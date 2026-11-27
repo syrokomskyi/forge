@@ -1,6 +1,6 @@
 {
   "name": "@warpgogol/forge",
-  "version": "10.8.1",
+  "version": "10.8.2",
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
@@ -29,324 +29,324 @@
   },
   "exports": {
     ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
     },
     "./types": {
-      "types": "./src/types.ts",
-      "default": "./src/types.ts"
+      "types": "./dist/src/types.d.ts",
+      "default": "./dist/src/types.js"
     },
     "./utils": {
-      "types": "./src/utils/index.ts",
-      "default": "./src/utils/index.ts"
+      "types": "./dist/src/utils/index.d.ts",
+      "default": "./dist/src/utils/index.js"
     },
     "./config": {
-      "types": "./src/config/forge-config.ts",
-      "default": "./src/config/forge-config.ts"
+      "types": "./dist/src/config/forge-config.d.ts",
+      "default": "./dist/src/config/forge-config.js"
     },
     "./registry": {
-      "types": "./src/registry.ts",
-      "default": "./src/registry.ts"
+      "types": "./dist/src/registry.d.ts",
+      "default": "./dist/src/registry.js"
     },
     "./reachability": {
-      "types": "./src/reachability/command-mentions.ts",
-      "default": "./src/reachability/command-mentions.ts"
+      "types": "./dist/src/reachability/command-mentions.d.ts",
+      "default": "./dist/src/reachability/command-mentions.js"
     },
     "./spec": {
-      "types": "./src/spec/resolve-spec-source.ts",
-      "default": "./src/spec/resolve-spec-source.ts"
+      "types": "./dist/src/spec/resolve-spec-source.d.ts",
+      "default": "./dist/src/spec/resolve-spec-source.js"
     },
     "./compass": {
-      "types": "./src/compass/index.ts",
-      "default": "./src/compass/index.ts"
+      "types": "./dist/src/compass/index.d.ts",
+      "default": "./dist/src/compass/index.js"
     },
     "./os/core": {
-      "types": "./os/core/core.module.ts",
-      "default": "./os/core/core.module.ts"
+      "types": "./dist/os/core/core.module.d.ts",
+      "default": "./dist/os/core/core.module.js"
     },
     "./os/core/lock-holder": {
-      "types": "./os/core/lock-holder.ts",
-      "default": "./os/core/lock-holder.ts"
+      "types": "./dist/os/core/lock-holder.d.ts",
+      "default": "./dist/os/core/lock-holder.js"
     },
     "./os/compass": {
-      "types": "./os/compass/index.ts",
-      "default": "./os/compass/index.ts"
+      "types": "./dist/os/compass/index.d.ts",
+      "default": "./dist/os/compass/index.js"
     },
     "./os/naming": {
-      "types": "./os/naming/index.ts",
-      "default": "./os/naming/index.ts"
+      "types": "./dist/os/naming/index.d.ts",
+      "default": "./dist/os/naming/index.js"
     },
     "./os/naming-module": {
-      "types": "./os/naming/naming.module.ts",
-      "default": "./os/naming/naming.module.ts"
+      "types": "./dist/os/naming/naming.module.d.ts",
+      "default": "./dist/os/naming/naming.module.js"
     },
     "./os/rfc": {
-      "types": "./os/rfc/index.ts",
-      "default": "./os/rfc/index.ts"
+      "types": "./dist/os/rfc/index.d.ts",
+      "default": "./dist/os/rfc/index.js"
     },
     "./os/rfc-module": {
-      "types": "./os/rfc/rfc.module.ts",
-      "default": "./os/rfc/rfc.module.ts"
+      "types": "./dist/os/rfc/rfc.module.d.ts",
+      "default": "./dist/os/rfc/rfc.module.js"
     },
     "./os/workflow": {
-      "types": "./os/workflow/index.ts",
-      "default": "./os/workflow/index.ts"
+      "types": "./dist/os/workflow/index.d.ts",
+      "default": "./dist/os/workflow/index.js"
     },
     "./os/workflow-module": {
-      "types": "./os/workflow/workflow.module.ts",
-      "default": "./os/workflow/workflow.module.ts"
+      "types": "./dist/os/workflow/workflow.module.d.ts",
+      "default": "./dist/os/workflow/workflow.module.js"
     },
     "./os/spec-module": {
-      "types": "./os/spec/spec.module.ts",
-      "default": "./os/spec/spec.module.ts"
+      "types": "./dist/os/spec/spec.module.d.ts",
+      "default": "./dist/os/spec/spec.module.js"
     },
     "./os/adr": {
-      "types": "./os/adr/index.ts",
-      "default": "./os/adr/index.ts"
+      "types": "./dist/os/adr/index.d.ts",
+      "default": "./dist/os/adr/index.js"
     },
     "./os/adr-module": {
-      "types": "./os/adr/adr.module.ts",
-      "default": "./os/adr/adr.module.ts"
+      "types": "./dist/os/adr/adr.module.d.ts",
+      "default": "./dist/os/adr/adr.module.js"
     },
     "./os/plan": {
-      "types": "./os/plan/index.ts",
-      "default": "./os/plan/index.ts"
+      "types": "./dist/os/plan/index.d.ts",
+      "default": "./dist/os/plan/index.js"
     },
     "./os/plan-module": {
-      "types": "./os/plan/plan.module.ts",
-      "default": "./os/plan/plan.module.ts"
+      "types": "./dist/os/plan/plan.module.d.ts",
+      "default": "./dist/os/plan/plan.module.js"
     },
     "./os/audit": {
-      "types": "./os/audit/index.ts",
-      "default": "./os/audit/index.ts"
+      "types": "./dist/os/audit/index.d.ts",
+      "default": "./dist/os/audit/index.js"
     },
     "./os/audit-module": {
-      "types": "./os/audit/audit.module.ts",
-      "default": "./os/audit/audit.module.ts"
+      "types": "./dist/os/audit/audit.module.d.ts",
+      "default": "./dist/os/audit/audit.module.js"
     },
     "./os/session": {
-      "types": "./os/session/index.ts",
-      "default": "./os/session/index.ts"
+      "types": "./dist/os/session/index.d.ts",
+      "default": "./dist/os/session/index.js"
     },
     "./os/session-module": {
-      "types": "./os/session/session.module.ts",
-      "default": "./os/session/session.module.ts"
+      "types": "./dist/os/session/session.module.d.ts",
+      "default": "./dist/os/session/session.module.js"
     },
     "./os/exploration": {
-      "types": "./os/exploration/index.ts",
-      "default": "./os/exploration/index.ts"
+      "types": "./dist/os/exploration/index.d.ts",
+      "default": "./dist/os/exploration/index.js"
     },
     "./os/exploration-module": {
-      "types": "./os/exploration/exploration.module.ts",
-      "default": "./os/exploration/exploration.module.ts"
+      "types": "./dist/os/exploration/exploration.module.d.ts",
+      "default": "./dist/os/exploration/exploration.module.js"
     },
     "./os/notes": {
-      "types": "./os/notes/index.ts",
-      "default": "./os/notes/index.ts"
+      "types": "./dist/os/notes/index.d.ts",
+      "default": "./dist/os/notes/index.js"
     },
     "./os/notes-module": {
-      "types": "./os/notes/notes.module.ts",
-      "default": "./os/notes/notes.module.ts"
+      "types": "./dist/os/notes/notes.module.d.ts",
+      "default": "./dist/os/notes/notes.module.js"
     },
     "./os/program": {
-      "types": "./os/program/program.module.ts",
-      "default": "./os/program/program.module.ts"
+      "types": "./dist/os/program/program.module.d.ts",
+      "default": "./dist/os/program/program.module.js"
     },
     "./os/plugin": {
-      "types": "./os/plugin/plugin.module.ts",
-      "default": "./os/plugin/plugin.module.ts"
+      "types": "./dist/os/plugin/plugin.module.d.ts",
+      "default": "./dist/os/plugin/plugin.module.js"
     },
     "./os/queue": {
-      "types": "./os/queue/index.ts",
-      "default": "./os/queue/index.ts"
+      "types": "./dist/os/queue/index.d.ts",
+      "default": "./dist/os/queue/index.js"
     },
     "./os/gate-run": {
-      "types": "./os/gate-run/index.ts",
-      "default": "./os/gate-run/index.ts"
+      "types": "./dist/os/gate-run/index.d.ts",
+      "default": "./dist/os/gate-run/index.js"
     },
     "./os/queue-module": {
-      "types": "./os/queue/queue.module.ts",
-      "default": "./os/queue/queue.module.ts"
+      "types": "./dist/os/queue/queue.module.d.ts",
+      "default": "./dist/os/queue/queue.module.js"
     },
     "./os/gate-run-module": {
-      "types": "./os/gate-run/gate-run.module.ts",
-      "default": "./os/gate-run/gate-run.module.ts"
+      "types": "./dist/os/gate-run/gate-run.module.d.ts",
+      "default": "./dist/os/gate-run/gate-run.module.js"
     },
     "./authority": {
-      "types": "./src/authority/index.ts",
-      "default": "./src/authority/index.ts"
+      "types": "./dist/src/authority/index.d.ts",
+      "default": "./dist/src/authority/index.js"
     },
     "./os/authority": {
-      "types": "./os/authority/index.ts",
-      "default": "./os/authority/index.ts"
+      "types": "./dist/os/authority/index.d.ts",
+      "default": "./dist/os/authority/index.js"
     },
     "./os/authority-module": {
-      "types": "./os/authority/authority.module.ts",
-      "default": "./os/authority/authority.module.ts"
+      "types": "./dist/os/authority/authority.module.d.ts",
+      "default": "./dist/os/authority/authority.module.js"
     },
     "./conformance": {
-      "types": "./src/conformance/index.ts",
-      "default": "./src/conformance/index.ts"
+      "types": "./dist/src/conformance/index.d.ts",
+      "default": "./dist/src/conformance/index.js"
     },
     "./formal": {
-      "types": "./src/formal/index.ts",
-      "default": "./src/formal/index.ts"
+      "types": "./dist/src/formal/index.d.ts",
+      "default": "./dist/src/formal/index.js"
     },
     "./os/conformance": {
-      "types": "./os/conformance/index.ts",
-      "default": "./os/conformance/index.ts"
+      "types": "./dist/os/conformance/index.d.ts",
+      "default": "./dist/os/conformance/index.js"
     },
     "./os/conformance-module": {
-      "types": "./os/conformance/conformance.module.ts",
-      "default": "./os/conformance/conformance.module.ts"
+      "types": "./dist/os/conformance/conformance.module.d.ts",
+      "default": "./dist/os/conformance/conformance.module.js"
     },
     "./os/flow": {
-      "types": "./os/flow/index.ts",
-      "default": "./os/flow/index.ts"
+      "types": "./dist/os/flow/index.d.ts",
+      "default": "./dist/os/flow/index.js"
     },
     "./os/flow/test-helpers": {
-      "types": "./os/flow/tests/helpers.ts",
-      "default": "./os/flow/tests/helpers.ts"
+      "types": "./dist/os/flow/tests/helpers.d.ts",
+      "default": "./dist/os/flow/tests/helpers.js"
     },
     "./os/flow-module": {
-      "types": "./os/flow/flow.module.ts",
-      "default": "./os/flow/flow.module.ts"
+      "types": "./dist/os/flow/flow.module.d.ts",
+      "default": "./dist/os/flow/flow.module.js"
     },
     "./os/formal": {
-      "types": "./os/formal/index.ts",
-      "default": "./os/formal/index.ts"
+      "types": "./dist/os/formal/index.d.ts",
+      "default": "./dist/os/formal/index.js"
     },
     "./os/formal-module": {
-      "types": "./os/formal/formal.module.ts",
-      "default": "./os/formal/formal.module.ts"
+      "types": "./dist/os/formal/formal.module.d.ts",
+      "default": "./dist/os/formal/formal.module.js"
     },
     "./os/friction": {
-      "types": "./os/friction/index.ts",
-      "default": "./os/friction/index.ts"
+      "types": "./dist/os/friction/index.d.ts",
+      "default": "./dist/os/friction/index.js"
     },
     "./os/friction-module": {
-      "types": "./os/friction/friction.module.ts",
-      "default": "./os/friction/friction.module.ts"
+      "types": "./dist/os/friction/friction.module.d.ts",
+      "default": "./dist/os/friction/friction.module.js"
     },
     "./os/correctness": {
-      "types": "./os/correctness/index.ts",
-      "default": "./os/correctness/index.ts"
+      "types": "./dist/os/correctness/index.d.ts",
+      "default": "./dist/os/correctness/index.js"
     },
     "./correctness": {
-      "types": "./src/correctness/index.ts",
-      "default": "./src/correctness/index.ts"
+      "types": "./dist/src/correctness/index.d.ts",
+      "default": "./dist/src/correctness/index.js"
     },
     "./os/correctness-module": {
-      "types": "./os/correctness/correctness.module.ts",
-      "default": "./os/correctness/correctness.module.ts"
+      "types": "./dist/os/correctness/correctness.module.d.ts",
+      "default": "./dist/os/correctness/correctness.module.js"
     },
     "./os/yaml": {
-      "types": "./os/yaml/index.ts",
-      "default": "./os/yaml/index.ts"
+      "types": "./dist/os/yaml/index.d.ts",
+      "default": "./dist/os/yaml/index.js"
     },
     "./os/yaml-module": {
-      "types": "./os/yaml/yaml.module.ts",
-      "default": "./os/yaml/yaml.module.ts"
+      "types": "./dist/os/yaml/yaml.module.d.ts",
+      "default": "./dist/os/yaml/yaml.module.js"
     },
     "./os/resolver-module": {
-      "types": "./os/resolver/resolver.module.ts",
-      "default": "./os/resolver/resolver.module.ts"
+      "types": "./dist/os/resolver/resolver.module.d.ts",
+      "default": "./dist/os/resolver/resolver.module.js"
     },
     "./os/instructions-module": {
-      "types": "./os/instructions/instructions.module.ts",
-      "default": "./os/instructions/instructions.module.ts"
+      "types": "./dist/os/instructions/instructions.module.d.ts",
+      "default": "./dist/os/instructions/instructions.module.js"
     },
     "./os/agent-module": {
-      "types": "./os/agent/agent.module.ts",
-      "default": "./os/agent/agent.module.ts"
+      "types": "./dist/os/agent/agent.module.d.ts",
+      "default": "./dist/os/agent/agent.module.js"
     },
     "./os/agent": {
-      "types": "./os/agent/index.ts",
-      "default": "./os/agent/index.ts"
+      "types": "./dist/os/agent/index.d.ts",
+      "default": "./dist/os/agent/index.js"
     },
     "./os/knowledge-module": {
-      "types": "./os/knowledge/knowledge.module.ts",
-      "default": "./os/knowledge/knowledge.module.ts"
+      "types": "./dist/os/knowledge/knowledge.module.d.ts",
+      "default": "./dist/os/knowledge/knowledge.module.js"
     },
     "./os/knowledge": {
-      "types": "./os/knowledge/index.ts",
-      "default": "./os/knowledge/index.ts"
+      "types": "./dist/os/knowledge/index.d.ts",
+      "default": "./dist/os/knowledge/index.js"
     },
     "./os/gate-module": {
-      "types": "./os/gate/gate.module.ts",
-      "default": "./os/gate/gate.module.ts"
+      "types": "./dist/os/gate/gate.module.d.ts",
+      "default": "./dist/os/gate/gate.module.js"
     },
     "./os/gate": {
-      "types": "./os/gate/index.ts",
-      "default": "./os/gate/index.ts"
+      "types": "./dist/os/gate/index.d.ts",
+      "default": "./dist/os/gate/index.js"
     },
     "./os/agent-tools-module": {
-      "types": "./os/agent-tools/agent-tools.module.ts",
-      "default": "./os/agent-tools/agent-tools.module.ts"
+      "types": "./dist/os/agent-tools/agent-tools.module.d.ts",
+      "default": "./dist/os/agent-tools/agent-tools.module.js"
     },
     "./os/agent-tools": {
-      "types": "./os/agent-tools/index.ts",
-      "default": "./os/agent-tools/index.ts"
+      "types": "./dist/os/agent-tools/index.d.ts",
+      "default": "./dist/os/agent-tools/index.js"
     },
     "./os/checks-module": {
-      "types": "./os/checks/checks.module.ts",
-      "default": "./os/checks/checks.module.ts"
+      "types": "./dist/os/checks/checks.module.d.ts",
+      "default": "./dist/os/checks/checks.module.js"
     },
     "./os/checks": {
-      "types": "./os/checks/index.ts",
-      "default": "./os/checks/index.ts"
+      "types": "./dist/os/checks/index.d.ts",
+      "default": "./dist/os/checks/index.js"
     },
     "./os/codebase": {
-      "types": "./os/codebase/index.ts",
-      "default": "./os/codebase/index.ts"
+      "types": "./dist/os/codebase/index.d.ts",
+      "default": "./dist/os/codebase/index.js"
     },
     "./os/codebase-module": {
-      "types": "./os/codebase/codebase.module.ts",
-      "default": "./os/codebase/codebase.module.ts"
+      "types": "./dist/os/codebase/codebase.module.d.ts",
+      "default": "./dist/os/codebase/codebase.module.js"
     },
     "./os/context-module": {
-      "types": "./os/context/context.module.ts",
-      "default": "./os/context/context.module.ts"
+      "types": "./dist/os/context/context.module.d.ts",
+      "default": "./dist/os/context/context.module.js"
     },
     "./os/context": {
-      "types": "./os/context/index.ts",
-      "default": "./os/context/index.ts"
+      "types": "./dist/os/context/index.d.ts",
+      "default": "./dist/os/context/index.js"
     },
     "./os/trajectory-module": {
-      "types": "./os/trajectory/trajectory.module.ts",
-      "default": "./os/trajectory/trajectory.module.ts"
+      "types": "./dist/os/trajectory/trajectory.module.d.ts",
+      "default": "./dist/os/trajectory/trajectory.module.js"
     },
     "./os/trajectory": {
-      "types": "./os/trajectory/index.ts",
-      "default": "./os/trajectory/index.ts"
+      "types": "./dist/os/trajectory/index.d.ts",
+      "default": "./dist/os/trajectory/index.js"
     },
     "./os/system": {
-      "types": "./os/system/index.ts",
-      "default": "./os/system/index.ts"
+      "types": "./dist/os/system/index.d.ts",
+      "default": "./dist/os/system/index.js"
     },
     "./os/system-module": {
-      "types": "./os/system/system.module.ts",
-      "default": "./os/system/system.module.ts"
+      "types": "./dist/os/system/system.module.d.ts",
+      "default": "./dist/os/system/system.module.js"
     },
     "./os/adversarial-module": {
-      "types": "./os/adversarial/adversarial.module.ts",
-      "default": "./os/adversarial/adversarial.module.ts"
+      "types": "./dist/os/adversarial/adversarial.module.d.ts",
+      "default": "./dist/os/adversarial/adversarial.module.js"
     },
     "./sdk": {
-      "types": "./src/sdk/types.ts",
-      "default": "./src/sdk/types.ts"
+      "types": "./dist/src/sdk/types.d.ts",
+      "default": "./dist/src/sdk/types.js"
     },
     "./sdk/context": {
-      "types": "./src/sdk/context.ts",
-      "default": "./src/sdk/context.ts"
+      "types": "./dist/src/sdk/context.d.ts",
+      "default": "./dist/src/sdk/context.js"
     },
     "./sdk/loader": {
-      "types": "./src/sdk/loader.ts",
-      "default": "./src/sdk/loader.ts"
+      "types": "./dist/src/sdk/loader.d.ts",
+      "default": "./dist/src/sdk/loader.js"
     },
     "./integration": {
-      "types": "./src/integration/enqueue.ts",
-      "default": "./src/integration/enqueue.ts"
+      "types": "./dist/src/integration/enqueue.d.ts",
+      "default": "./dist/src/integration/enqueue.js"
     }
   },
   "files": [
