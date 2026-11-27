@@ -15,20 +15,7 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
-    },
-    "./paths": {
-      "types": "./src/paths/typescript-paths.ts",
-      "default": "./src/paths/typescript-paths.ts"
-    },
-    "./invariants": {
-      "types": "./src/invariants/typescript-invariants.ts",
-      "default": "./src/invariants/typescript-invariants.ts"
-    },
-    "./checks/module": {
-      "types": "./src/checks/module.ts",
-      "default": "./src/checks/module.ts"
+      "default": "./dist/index.js"
     }
   },
   "files": [
