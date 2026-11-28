@@ -155,6 +155,35 @@ jobs:
     );
   });
 
+  it("a self-hosting workflow that runs the pinned forge CLI entry by node counts as adopted", () => {
+    const r = root();
+    mkdirSync(path.join(r, ".github/workflows"), { recursive: true });
+    const body = `name: forge-policy
+on:
+  push:
+    branches: [develop, main]
+jobs:
+  policy-surface:
+    runs-on: ubuntu-latest
+    steps:
+      - run: node node_modules/forge-stable/bin/cli.js correctness.gate --policy-only --base HEAD~1
+      - run: node node_modules/forge-stable/bin/cli.js pinned.validate --mode ci
+      - run: node node_modules/forge-stable/bin/cli.js policy.digest --verify
+`;
+    writeFileSync(path.join(r, ".github/workflows/forge-policy.yml"), body);
+    const result = scaffoldTrustBoundary(r, "@operator");
+    expect(result.replaced).not.toContain(".github/workflows/forge-policy.yml");
+    expect(readFileSync(path.join(r, ".github/workflows/forge-policy.yml"), "utf8")).toBe(body);
+  });
+
+  it("the scaffolded workflow runs node 24, the engine floor", () => {
+    const r = root();
+    scaffoldTrustBoundary(r, "@octo");
+    expect(readFileSync(path.join(r, ".github/workflows/forge-policy.yml"), "utf8")).toContain(
+      "node-version: 24",
+    );
+  });
+
   it("CX-28: an inert pre-planted file is rewritten, keeping its lines verbatim", () => {
     const r = root();
     const inert = path.join(r, ".github", "CODEOWNERS");

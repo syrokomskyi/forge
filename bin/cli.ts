@@ -98,14 +98,27 @@ import type {
   ForgeRegisteredCommandInfo,
   WorkspaceIO,
 } from "../src/types.ts";
-import { renderNextSteps, renderIdeRecommendation, generateHelp, shapeJsonOutput } from "../src/cli-output.ts";
+import {
+  renderNextSteps,
+  renderIdeRecommendation,
+  generateHelp,
+  shapeJsonOutput,
+} from "../src/cli-output.ts";
 import { resolveCliFlags } from "../src/cli-flags.ts";
-import type { ForgeModuleRegistry, ForgePipelineStep } from "../src/forge-module.ts";
+import type {
+  ForgeModuleRegistry,
+  ForgePipelineStep,
+} from "../src/forge-module.ts";
 import { loadForgeCommandModules } from "../src/command-modules.ts";
 import { adaptCommand, loadConsumerPlugins } from "../src/sdk/cli-bridge.ts";
+import { createRegistryInvoke } from "../src/registry-invoke.ts";
 import { resolveIo } from "../src/utils/io.ts";
 import { commonGitDir } from "../os/flow/registry.ts";
-import { GATE_RUN_ID_ENV, detachPointerLines, detachSelf } from "../os/gate-run/detach.ts";
+import {
+  GATE_RUN_ID_ENV,
+  detachPointerLines,
+  detachSelf,
+} from "../os/gate-run/detach.ts";
 import {
   finishGateRun,
   repoRelativeCwd,
@@ -182,14 +195,20 @@ async function buildRegistry(): Promise<ForgeCliRegistry> {
     const { plugins, report } = await loadConsumerPlugins(process.cwd());
     for (const plugin of plugins) {
       for (const cmd of plugin.commands) {
-        registry.registerCommand(adaptCommand(cmd, plugin.ctx, plugin.manifest.id));
+        registry.registerCommand(
+          adaptCommand(cmd, plugin.ctx, plugin.manifest.id),
+        );
       }
     }
     for (const failure of report.failed) {
-      process.stderr.write(`[forge] plugin load failed: ${failure.entry} — ${failure.error}\n`);
+      process.stderr.write(
+        `[forge] plugin load failed: ${failure.entry} — ${failure.error}\n`,
+      );
     }
   } catch (err) {
-    process.stderr.write(`[forge] plugin discovery error: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(
+      `[forge] plugin discovery error: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
   }
 
   return registry;
@@ -211,7 +230,9 @@ function readVersion(): string {
   for (const up of ["..", "../.."]) {
     const pkgPath = join(__dirname, up, "package.json");
     try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        version?: string;
+      };
       if (pkg.version) return pkg.version;
     } catch {
       // try next candidate
@@ -230,7 +251,9 @@ function resolveForgeRootFromCli(): string | undefined {
   for (const up of ["..", "../.."]) {
     const pkgPath = join(__dirname, up, "package.json");
     try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: string };
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        name?: string;
+      };
       if (pkg.name === "@warpgogol/forge") return join(__dirname, up);
     } catch {
       // try next candidate
@@ -245,8 +268,12 @@ function resolveForgeRootFromCli(): string | undefined {
  * only when `docs/command-manifest.generated.yaml` exists and lists the
  * name — forge-only consumer repos (no manifest) keep the old output.
  */
-function kernelCommandHint(commandName: string, workspaceRoot: string): string | undefined {
-  const hint = "Kernel commands run through the workshop host: pnpm exec forge <cmd>";
+function kernelCommandHint(
+  commandName: string,
+  workspaceRoot: string,
+): string | undefined {
+  const hint =
+    "Kernel commands run through the workshop host: pnpm exec forge <cmd>";
   if (commandName === "run") return hint;
   try {
     const manifest = readFileSync(
@@ -267,7 +294,10 @@ function kernelCommandHint(commandName: string, workspaceRoot: string): string |
   return undefined;
 }
 
-function printCommandHelp(registry: ForgeCliRegistry, commandName: string): void {
+function printCommandHelp(
+  registry: ForgeCliRegistry,
+  commandName: string,
+): void {
   const resolved = resolveCommandName(commandName, registry);
   const cmd = resolved ? registry.getCommand(resolved) : undefined;
   if (!resolved || !cmd) {
@@ -294,11 +324,16 @@ function printCommandHelp(registry: ForgeCliRegistry, commandName: string): void
 // Command-name resolution (RFC-0699)
 // ---------------------------------------------------------------------------
 
-function resolveCommandName(commandName: string, registry: ForgeCliRegistry): string | undefined {
+function resolveCommandName(
+  commandName: string,
+  registry: ForgeCliRegistry,
+): string | undefined {
   if (registry.getCommand(commandName)) {
     if (commandName.startsWith("forge.")) {
       const unqualified = commandName.slice("forge.".length);
-      logger.warn("'" + commandName + "' is deprecated; use '" + unqualified + "'");
+      logger.warn(
+        "'" + commandName + "' is deprecated; use '" + unqualified + "'",
+      );
     }
     return commandName;
   }
@@ -316,7 +351,11 @@ function resolveCommandName(commandName: string, registry: ForgeCliRegistry): st
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
 
-  if (argv.length === 0 || (argv[0] === "--help" && argv.length === 1) || argv[0] === "-h") {
+  if (
+    argv.length === 0 ||
+    (argv[0] === "--help" && argv.length === 1) ||
+    argv[0] === "-h"
+  ) {
     const registry = await buildRegistry();
     console.log(generateHelp(registry));
     process.exit(0);
@@ -397,6 +436,10 @@ async function main(): Promise<void> {
     outputFormat,
     commandRegistry: registry,
   };
+  // RFC-1306: the CLI is the command host — sibling invocation runs through
+  // its own registry (core + plugins), so invoke-dependent commands work
+  // standalone instead of failing closed.
+  context.invoke = createRegistryInvoke(registry, () => context);
 
   // RFC-1568: --detach on a non-detachable command refuses GATE-RUN-01 before
   // any work; under --dry-run GATE-RUN-02. On a detachable command the parent
@@ -427,7 +470,10 @@ async function main(): Promise<void> {
     });
     const detached = await detachSelf({
       entry: process.argv[1] ?? "",
-      argv: [commandName, ...rest.filter((t) => t !== "--detach" && !t.startsWith("--detach="))],
+      argv: [
+        commandName,
+        ...rest.filter((t) => t !== "--detach" && !t.startsWith("--detach=")),
+      ],
       record,
       commonGitDir: common,
     });
@@ -437,7 +483,11 @@ async function main(): Promise<void> {
       console.log(
         JSON.stringify(
           {
-            data: { runId: detached.runId, pid: detached.pid, logPath: detached.logPath },
+            data: {
+              runId: detached.runId,
+              pid: detached.pid,
+              logPath: detached.logPath,
+            },
             nextSteps: [],
           },
           null,
@@ -445,7 +495,11 @@ async function main(): Promise<void> {
         ),
       );
     } else {
-      for (const line of detachPointerLines(detached, common, "pnpm exec forge gate.run.status")) {
+      for (const line of detachPointerLines(
+        detached,
+        common,
+        "pnpm exec forge gate.run.status",
+      )) {
         console.log(line);
       }
     }
@@ -455,7 +509,11 @@ async function main(): Promise<void> {
   // RFC-1568: durable gate-run record for attached executions of detachable
   // commands; the detached child adopts the parent's record via env handoff.
   const ioForRecord = command.detachable === true ? resolveIo(undefined) : null;
-  let gateRun: { common: string; record: GateRunRecord; io: WorkspaceIO } | null = null;
+  let gateRun: {
+    common: string;
+    record: GateRunRecord;
+    io: WorkspaceIO;
+  } | null = null;
   if (ioForRecord !== null && command.detachable === true) {
     try {
       const common = await commonGitDir(ioForRecord, workspaceRoot);
@@ -474,12 +532,17 @@ async function main(): Promise<void> {
         }),
       };
     } catch (error) {
-      logger.warn(`[gate-run] record start failed (gate still runs): ${(error as Error).message}`);
+      logger.warn(
+        `[gate-run] record start failed (gate still runs): ${(error as Error).message}`,
+      );
     }
   }
 
   try {
-    const result = (await command.execute(input, context)) as ForgeCommandResult | void;
+    const result = (await command.execute(
+      input,
+      context,
+    )) as ForgeCommandResult | void;
     if (result && outputFormat === "json") {
       const output = shapeJsonOutput(result);
       console.log(JSON.stringify(output, null, 2));
@@ -505,14 +568,21 @@ async function main(): Promise<void> {
           gateRun.io,
         );
       } catch (recordError) {
-        logger.warn(`[gate-run] record finish failed: ${(recordError as Error).message}`);
+        logger.warn(
+          `[gate-run] record finish failed: ${(recordError as Error).message}`,
+        );
       }
     }
     process.exit(exitCode);
   } catch (error) {
     if (gateRun !== null) {
       try {
-        await finishGateRun(gateRun.common, gateRun.record, { exitCode: 1 }, gateRun.io);
+        await finishGateRun(
+          gateRun.common,
+          gateRun.record,
+          { exitCode: 1 },
+          gateRun.io,
+        );
       } catch {
         // warn-only — never mask the real error below
       }

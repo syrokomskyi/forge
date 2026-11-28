@@ -75,12 +75,19 @@ import {
   rfcFileMatchesId,
   loadRfcStatusMap,
 } from "../frontmatter-io.ts";
-import { evaluateAcceptanceCriteria, stripFencedCodeBlocks } from "./validate-rules.ts";
+import {
+  evaluateAcceptanceCriteria,
+  stripFencedCodeBlocks,
+} from "./validate-rules.ts";
 import { parseEvidenceAnnotation } from "../evidence-annotation.ts";
 import { evaluateDeviationGate } from "./implement-stamp-deviations.ts";
 import { evaluatePromotesGate } from "./implement-stamp-promotes.ts";
 import { toIsoDate } from "./shared.ts";
-import { byteHashHex, normalizeProbes, runRfcVerificationEmit } from "../verification-evidence.ts";
+import {
+  byteHashHex,
+  normalizeProbes,
+  runRfcVerificationEmit,
+} from "../verification-evidence.ts";
 import {
   PREREQUISITE_ORDER,
   RFC_DIR,
@@ -144,20 +151,36 @@ async function execGit(workspaceRoot: string, args: string[]): Promise<string> {
   return r.exitCode === 0 ? r.stdout.trim() : "";
 }
 
-async function isRfcFileClean(workspaceRoot: string, rfcRelPath: string): Promise<boolean> {
+async function isRfcFileClean(
+  workspaceRoot: string,
+  rfcRelPath: string,
+): Promise<boolean> {
   // A refused or failed read is NOT a clean file — the dirty verdict is
   // unverifiable, so `exitCode !== 0 → false` (CX-157: the `execGit`
   // nonzero→"" mapping reads a refusal as clean and skips RFC-IMP-04 on
   // exactly the dirty file it guards; the indexUnproven asymmetry keeps
   // every other stamp gate answering honestly, making this the only
   // blind gate).
-  const r = await verifierGit(workspaceRoot, ["status", "--porcelain", "--", rfcRelPath]);
+  const r = await verifierGit(workspaceRoot, [
+    "status",
+    "--porcelain",
+    "--",
+    rfcRelPath,
+  ]);
   return r.exitCode === 0 && r.stdout.trim().length === 0;
 }
 
-async function commitReachableFromHead(workspaceRoot: string, commitSha: string): Promise<boolean> {
+async function commitReachableFromHead(
+  workspaceRoot: string,
+  commitSha: string,
+): Promise<boolean> {
   // merge-base --is-ancestor exits 0 if ancestor, 1 if not, >1 on error.
-  const r = await verifierGit(workspaceRoot, ["merge-base", "--is-ancestor", commitSha, "HEAD"]);
+  const r = await verifierGit(workspaceRoot, [
+    "merge-base",
+    "--is-ancestor",
+    commitSha,
+    "HEAD",
+  ]);
   return r.exitCode === 0;
 }
 
@@ -165,7 +188,9 @@ async function autoDetectImplementationCommit(
   workspaceRoot: string,
   rfcId: string,
 ): Promise<
-  { sha: string } | { multiple: Array<{ sha: string; message: string }> } | { none: true }
+  | { sha: string }
+  | { multiple: Array<{ sha: string; message: string }> }
+  | { none: true }
 > {
   const hashes = await execGit(workspaceRoot, [
     "log",
@@ -217,14 +242,30 @@ async function commitCarriesGovernanceProvenance(
   const idUpper = rfcId.toUpperCase();
   // RFC-1321 review-r2: same (?!\d) boundary as commitReferencesRfc —
   // X-RFC: RFC-00011 must not satisfy provenance for RFC-0001.
-  const idRe = new RegExp(`${idUpper.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
-  const commitMsg = await execGit(workspaceRoot, ["log", "-1", "--format=%B", commitSha]);
+  const idRe = new RegExp(
+    `${idUpper.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`,
+  );
+  const commitMsg = await execGit(workspaceRoot, [
+    "log",
+    "-1",
+    "--format=%B",
+    commitSha,
+  ]);
   if (
-    commitMsg.split("\n").some((l) => /^X-(?:RFC|ADR):\s*\S/i.test(l) && idRe.test(l.toUpperCase()))
+    commitMsg
+      .split("\n")
+      .some(
+        (l) => /^X-(?:RFC|ADR):\s*\S/i.test(l) && idRe.test(l.toUpperCase()),
+      )
   ) {
     return true;
   }
-  const diff = await execGit(workspaceRoot, ["show", "-U0", "--format=", commitSha]);
+  const diff = await execGit(workspaceRoot, [
+    "show",
+    "-U0",
+    "--format=",
+    commitSha,
+  ]);
   return diff
     .split("\n")
     .some(
@@ -242,12 +283,22 @@ async function commitReferencesRfc(
   rfcId: string,
 ): Promise<boolean> {
   // Check the commit message and the diff for the RFC ID
-  const commitMsg = await execGit(workspaceRoot, ["log", "-1", "--format=%B", commitSha]);
+  const commitMsg = await execGit(workspaceRoot, [
+    "log",
+    "-1",
+    "--format=%B",
+    commitSha,
+  ]);
   // RFC-1321: governance ids compare case-insensitively — `--id rfc-1310` must
   // satisfy an `RFC-1310` subject (the RFC-IMP-03 false-fail). The (?!\d)
   // boundary keeps RFC-0001 from matching RFC-00011.
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (new RegExp(`${esc(rfcId.toUpperCase())}(?!\\d)`).test(commitMsg.toUpperCase())) return true;
+  if (
+    new RegExp(`${esc(rfcId.toUpperCase())}(?!\\d)`).test(
+      commitMsg.toUpperCase(),
+    )
+  )
+    return true;
 
   // Also check if the commit touched a file whose name contains the RFC id
   const changedFiles = await execGit(workspaceRoot, [
@@ -257,7 +308,8 @@ async function commitReferencesRfc(
     commitSha,
   ]);
   const slug = rfcId.toLowerCase();
-  if (new RegExp(`${esc(slug)}(?!\\d)`).test(changedFiles.toLowerCase())) return true;
+  if (new RegExp(`${esc(slug)}(?!\\d)`).test(changedFiles.toLowerCase()))
+    return true;
 
   return false;
 }
@@ -284,10 +336,16 @@ export async function acquireRfcLock(
 // RFC-1504: release only the lock we hold — after a dead/stale break a
 // contender may have written a fresh payload, and unlinking it would break
 // mutual exclusion entirely. Mirrors withFlowLock's ownership check.
-async function releaseRfcLock(lockPath: string, held?: StampLockHeld): Promise<void> {
+async function releaseRfcLock(
+  lockPath: string,
+  held?: StampLockHeld,
+): Promise<void> {
   try {
     if (held !== undefined) {
-      const parsed = JSON.parse(await io.readFile(lockPath)) as { pid?: number; at?: string };
+      const parsed = JSON.parse(await io.readFile(lockPath)) as {
+        pid?: number;
+        at?: string;
+      };
       if (parsed.pid !== held.pid || parsed.at !== held.at) return;
     }
     await io.rm(lockPath);
@@ -308,23 +366,42 @@ async function checkExistingEvidence(
   malformed: boolean;
 }> {
   const slug = rfcId.toLowerCase();
-  const evidencePath = join(workspaceRoot, VERIFICATION_DIR, `${slug}.generated.yaml`);
+  const evidencePath = join(
+    workspaceRoot,
+    VERIFICATION_DIR,
+    `${slug}.generated.yaml`,
+  );
   let content: string;
   try {
     content = await io.readFile(evidencePath);
   } catch {
-    return { exists: false, overall: "missing", envelope: null, malformed: false };
+    return {
+      exists: false,
+      overall: "missing",
+      envelope: null,
+      malformed: false,
+    };
   }
   let parsed: unknown;
   try {
     parsed = yamlParse(content);
   } catch {
-    return { exists: true, overall: "malformed", envelope: null, malformed: true };
+    return {
+      exists: true,
+      overall: "malformed",
+      envelope: null,
+      malformed: true,
+    };
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     // Fail closed: a committed envelope that parses to a scalar/array is
     // malformed evidence, not absent evidence.
-    return { exists: true, overall: "malformed", envelope: null, malformed: true };
+    return {
+      exists: true,
+      overall: "malformed",
+      envelope: null,
+      malformed: true,
+    };
   }
   const evidence = parsed as VerificationEvidence;
   return {
@@ -350,7 +427,10 @@ function mutateFrontmatter(
 
   // Replace implementedAt (may be empty or already set)
   if (/^implementedAt:.*$/m.test(content)) {
-    content = content.replace(/^implementedAt:.*$/m, `implementedAt: ${implementedAt}`);
+    content = content.replace(
+      /^implementedAt:.*$/m,
+      `implementedAt: ${implementedAt}`,
+    );
   } else {
     // Insert after updatedAt
     content = content.replace(
@@ -408,7 +488,10 @@ export async function resolveCriterionEvidence(
   const statFile = async (filePath: string): Promise<boolean> => {
     if (filePath === "") return false;
     const resolved = resolve(workspaceRoot, filePath);
-    if (resolved !== workspaceRoot && !resolved.startsWith(workspaceRoot + sep)) {
+    if (
+      resolved !== workspaceRoot &&
+      !resolved.startsWith(workspaceRoot + sep)
+    ) {
       return false;
     }
     try {
@@ -449,16 +532,25 @@ export function envelopeNeedsRefresh(
   rfcMarkdown: string,
   acceptance: unknown,
 ): boolean {
-  if (!evidenceCheck.exists || evidenceCheck.malformed || !evidenceCheck.envelope) {
+  if (
+    !evidenceCheck.exists ||
+    evidenceCheck.malformed ||
+    !evidenceCheck.envelope
+  ) {
     return true;
   }
   const env = evidenceCheck.envelope;
   if (!env.rfcFileHash || !env.acceptanceHash) return true;
   const currentFileHash = byteHashHex(rfcMarkdown);
   const currentAcceptanceHash = byteHashHex(
-    normalizeProbes(Array.isArray(acceptance) ? (acceptance as AcceptanceProbe[]) : []),
+    normalizeProbes(
+      Array.isArray(acceptance) ? (acceptance as AcceptanceProbe[]) : [],
+    ),
   );
-  return env.rfcFileHash !== currentFileHash || env.acceptanceHash !== currentAcceptanceHash;
+  return (
+    env.rfcFileHash !== currentFileHash ||
+    env.acceptanceHash !== currentAcceptanceHash
+  );
 }
 
 /** RFC-1333: committed acceptance reports for an RFC (frontmatter only). */
@@ -485,9 +577,19 @@ export async function readAcceptanceReports(
 }
 
 /** RFC-1333: candidate..HEAD may contain only verifier-trailer or docs-only commits. */
-export async function candidateBoundToHead(workspaceRoot: string, sha: string): Promise<boolean> {
+export async function candidateBoundToHead(
+  workspaceRoot: string,
+  sha: string,
+): Promise<boolean> {
   const isAnc =
-    (await verifierGit(workspaceRoot, ["merge-base", "--is-ancestor", sha, "HEAD"])).exitCode === 0;
+    (
+      await verifierGit(workspaceRoot, [
+        "merge-base",
+        "--is-ancestor",
+        sha,
+        "HEAD",
+      ])
+    ).exitCode === 0;
   if (!isAnc) return false;
   // --first-parent -m: a merge reports its full first-parent diff, so code
   // brought in by a merge cannot pass as an empty "docs-only" commit.
@@ -500,7 +602,8 @@ export async function candidateBoundToHead(workspaceRoot: string, sha: string): 
     `${sha}..HEAD`,
   ]);
   const count = Number(
-    (await execGit(workspaceRoot, ["rev-list", "--count", `${sha}..HEAD`])) || "0",
+    (await execGit(workspaceRoot, ["rev-list", "--count", `${sha}..HEAD`])) ||
+      "0",
   );
   const chunks = log.split("\x1e").filter((c) => c.includes("\x1f"));
   // Fail closed: commits exist but their log could not be read.
@@ -567,7 +670,14 @@ async function evaluateStampEvidenceGates(opts: {
   warnings: RfcImplementStampViolation[];
   evidenceRelPath?: string;
 }> {
-  const { evidenceCheck, requiresEvidence, hasProbes, targetId, rfcFilePath, acceptance } = opts;
+  const {
+    evidenceCheck,
+    requiresEvidence,
+    hasProbes,
+    targetId,
+    rfcFilePath,
+    acceptance,
+  } = opts;
   const violations: RfcImplementStampViolation[] = [];
   const warnings: RfcImplementStampViolation[] = [];
   let evidenceRelPath: string | undefined;
@@ -622,7 +732,9 @@ async function evaluateStampEvidenceGates(opts: {
     const formal = evaluateFormalProofGate({
       targetId,
       frontmatter: opts.frontmatter,
-      probes: (Array.isArray(acceptance) ? acceptance : []) as AcceptanceProbe[],
+      probes: (Array.isArray(acceptance)
+        ? acceptance
+        : []) as AcceptanceProbe[],
       evidenceRecords: evidenceCheck.envelope?.probes,
     });
     violations.push(...formal.errors);
@@ -644,7 +756,9 @@ async function evaluateStampEvidenceGates(opts: {
     if (outcomeSurfaces.length > 0) {
       const outcome = await evaluateOutcomeGate({
         targetId,
-        probes: (Array.isArray(acceptance) ? acceptance : []) as AcceptanceProbe[],
+        probes: (Array.isArray(acceptance)
+          ? acceptance
+          : []) as AcceptanceProbe[],
         evidenceRecords: evidenceCheck.envelope?.probes,
         git: createOriginGit(opts.workspaceRoot),
         rfcRelPath: relative(opts.workspaceRoot, rfcFilePath),
@@ -662,13 +776,16 @@ async function evaluateStampEvidenceGates(opts: {
   if (runIndependent) {
     let reviewsDir: string | null = null;
     try {
-      reviewsDir = loadForgeConfig(opts.workspaceRoot).bindings?.paths?.reviewsDir ?? null;
+      reviewsDir =
+        loadForgeConfig(opts.workspaceRoot).bindings?.paths?.reviewsDir ?? null;
     } catch {
       // No readable forge.yaml → null reviewsDir → gate passes.
     }
     const deviations = await evaluateDeviationGate({
       rfcId: targetId,
-      strippedRfcBody: stripFencedCodeBlocks(await opts.io.readFile(rfcFilePath)),
+      strippedRfcBody: stripFencedCodeBlocks(
+        await opts.io.readFile(rfcFilePath),
+      ),
       git: createOriginGit(opts.workspaceRoot),
       reviewsDir,
     });
@@ -695,7 +812,10 @@ async function evaluateStampEvidenceGates(opts: {
         fixHint: `run rfc.verification.emit --id ${targetId} and fix the failing probe(s) — the default repair pass emits a missing/stale envelope in-process but cannot make a failing probe pass`,
       });
     } else {
-      evidenceRelPath = join(VERIFICATION_DIR, `${targetId.toLowerCase()}.generated.yaml`);
+      evidenceRelPath = join(
+        VERIFICATION_DIR,
+        `${targetId.toLowerCase()}.generated.yaml`,
+      );
     }
   }
 
@@ -720,7 +840,9 @@ async function evaluateStampEvidenceGates(opts: {
     } else {
       const rfcMarkdown = await opts.io.readFile(rfcFilePath);
       const currentFileHash = byteHashHex(rfcMarkdown);
-      const currentAcceptanceHash = byteHashHex(normalizeProbes(acceptance as AcceptanceProbe[]));
+      const currentAcceptanceHash = byteHashHex(
+        normalizeProbes(acceptance as AcceptanceProbe[]),
+      );
       const env = evidenceCheck.envelope;
       if (!env.rfcFileHash || !env.acceptanceHash) {
         violations.push({
@@ -797,7 +919,14 @@ async function autoCheckCriteria(opts: {
       outcome.pendingRefresh.push(line);
       continue;
     }
-    if (await resolveCriterionEvidence(annotation, opts.envelope, opts.workspaceRoot, opts.io)) {
+    if (
+      await resolveCriterionEvidence(
+        annotation,
+        opts.envelope,
+        opts.workspaceRoot,
+        opts.io,
+      )
+    ) {
       outcome.flippable.push(line);
       outcome.flippedIds.push(label);
     } else {
@@ -832,7 +961,11 @@ export function flipCriteriaInSource(
       inSection = /^## Acceptance criteria\s*$/.test(line);
       continue;
     }
-    if (inSection && /^\s*- \[ \]/.test(line) && uncheckedTargets.has(line.trim())) {
+    if (
+      inSection &&
+      /^\s*- \[ \]/.test(line) &&
+      uncheckedTargets.has(line.trim())
+    ) {
       lines[i] = line.replace(/- \[ \]/, "- [x]");
     }
   }
@@ -855,11 +988,14 @@ export async function runRfcImplementStamp(
   // (repeated --id forms an array) degrades to absent rather than crashing.
   const rawId = input.flags["id"];
   const targetId = typeof rawId === "string" ? rawId.toUpperCase() : undefined;
-  let implementationCommit = input.flags["implementation-commit"] as string | undefined;
+  let implementationCommit = input.flags["implementation-commit"] as
+    string | undefined;
 
   // ── Flag validation ───────────────────────────────────────────────────────
   if (!targetId) {
-    throw new Error("rfc.implement.stamp requires --id flag (e.g. --id RFC-0476).");
+    throw new Error(
+      "rfc.implement.stamp requires --id flag (e.g. --id RFC-0476).",
+    );
   }
 
   const violations: RfcImplementStampViolation[] = [];
@@ -918,14 +1054,14 @@ export async function runRfcImplementStamp(
   // ── RFC-1306: --sync runs the evidence-resync chain before stamping ────────
   // Positioned after the target RFC resolves (so --id is real) and before any
   // criteria/commit/evidence read, so the IMP-06/09 gates see fresh artifacts.
-  // The chain is delegated by name through the kernel host's invoke port — the
-  // standalone forge CLI has no host and fails closed like rfc.evidence.sync.
+  // The chain is delegated by name through the host's invoke port (the forge
+  // CLI provides it); a programmatic host without one fails closed.
   if (input.flags["sync"] === true) {
     if (!context.invoke) {
       violations.push({
         rule: "EVIDENCE-SYNC-01",
         message:
-          "--sync requires the werkstatt kernel host (context.invoke is absent). Run via `pnpm exec forge rfc.implement.stamp --id <id> --sync`, or resync manually.",
+          "--sync requires a host that provides context.invoke — run it through the forge CLI (`pnpm exec forge rfc.implement.stamp --id <id> --sync`), or resync manually.",
       });
       return stampFailResult(violations, isDryRun, outputFormat, logger);
     }
@@ -935,7 +1071,9 @@ export async function runRfcImplementStamp(
       // sync chain — probes re-execute even inside the freshness window.
       syncReport = await context.invoke("rfc.evidence.sync", {
         id: targetId,
-        ...(input.flags["no-evidence-reuse"] === true ? { "no-evidence-reuse": "true" } : {}),
+        ...(input.flags["no-evidence-reuse"] === true
+          ? { "no-evidence-reuse": "true" }
+          : {}),
       });
     } catch (err) {
       violations.push({
@@ -951,7 +1089,9 @@ export async function runRfcImplementStamp(
       });
       return stampFailResult(violations, isDryRun, outputFormat, logger);
     }
-    logger.info(`[rfc.implement.stamp] --sync: ${syncReport.summary ?? "resync chain completed"}`);
+    logger.info(
+      `[rfc.implement.stamp] --sync: ${syncReport.summary ?? "resync chain completed"}`,
+    );
   }
 
   // ── RFC-IMP-02: criterion checks (V-26/V-27 semantics) ────────────────────
@@ -1007,7 +1147,10 @@ export async function runRfcImplementStamp(
   // set — a trailer on any implementation-shaped commit counts.
   const provenanceCandidateShas: string[] = [];
   if (!implementationCommit) {
-    const detected = await autoDetectImplementationCommit(workspaceRoot, targetId);
+    const detected = await autoDetectImplementationCommit(
+      workspaceRoot,
+      targetId,
+    );
     if ("sha" in detected) {
       implementationCommit = detected.sha;
       provenanceCandidateShas.push(detected.sha);
@@ -1068,7 +1211,10 @@ export async function runRfcImplementStamp(
 
   // ── RFC-IMP-03: implementation commit validation ──────────────────────────
   if (implementationCommit) {
-    const reachable = await commitReachableFromHead(workspaceRoot, implementationCommit);
+    const reachable = await commitReachableFromHead(
+      workspaceRoot,
+      implementationCommit,
+    );
     if (!reachable) {
       violations.push({
         rule: "RFC-IMP-03",
@@ -1093,13 +1239,21 @@ export async function runRfcImplementStamp(
         // (or an auto-detected sibling candidate) must carry the X-RFC
         // trailer or an injected CHANGE_SUMMARY item, else the stamp would
         // certify a provenance-broken implementation (DNA-59).
-        const scanShas = [...new Set([implementationCommit, ...provenanceCandidateShas])];
+        const scanShas = [
+          ...new Set([implementationCommit, ...provenanceCandidateShas]),
+        ];
         logger.info(
           `[rfc.implement.stamp] STAMP-GOV-01 scanning ${scanShas.length} commit(s): ${scanShas.join(", ")}`,
         );
         let provenance = false;
         for (const sha of scanShas) {
-          if (await commitCarriesGovernanceProvenance(workspaceRoot, sha, targetId)) {
+          if (
+            await commitCarriesGovernanceProvenance(
+              workspaceRoot,
+              sha,
+              targetId,
+            )
+          ) {
             provenance = true;
             break;
           }
@@ -1117,7 +1271,8 @@ export async function runRfcImplementStamp(
 
   // ── RFC-IMP-06: probe-bearing RFCs require passing evidence ───────────────
   const acceptance = fm["acceptance"];
-  const hasProbes = Array.isArray(acceptance) && (acceptance as unknown[]).length > 0;
+  const hasProbes =
+    Array.isArray(acceptance) && (acceptance as unknown[]).length > 0;
   const createdAtStr = String(fm["createdAt"] ?? "");
   const requiresEvidence = createdAtStr >= RFC_METADATA_CUTOFF && hasProbes;
   const rfcFilePath = join(rfcDirPath, targetFile);
@@ -1127,7 +1282,9 @@ export async function runRfcImplementStamp(
   const stampWarnings: RfcImplementStampViolation[] = [];
   const waiverFlag = input.flags["waive-independent-verification"];
   const waiverReason =
-    typeof waiverFlag === "string" && waiverFlag.trim() ? waiverFlag.trim() : undefined;
+    typeof waiverFlag === "string" && waiverFlag.trim()
+      ? waiverFlag.trim()
+      : undefined;
   // RFC-1453: operator-only waiver for the outcome gate — agents MUST NOT
   // pass it unless the operator directed it in the current request.
   const outcomeWaiverFlag = input.flags["waive-outcome"];
@@ -1176,7 +1333,11 @@ export async function runRfcImplementStamp(
   // acceptance probe. Policy and deprecation kinds are exempt.
   const rfcKind = String(fm["kind"] ?? "");
   const probeGateKinds = new Set(["architecture", "contract", "command"]);
-  if (createdAtStr >= RFC_PROBE_BINDING_CUTOFF && probeGateKinds.has(rfcKind) && !hasProbes) {
+  if (
+    createdAtStr >= RFC_PROBE_BINDING_CUTOFF &&
+    probeGateKinds.has(rfcKind) &&
+    !hasProbes
+  ) {
     violations.push({
       rule: "RFC-IMP-08",
       message: `RFC ${targetId} (kind: ${rfcKind}) has no acceptance probes. Post-cutoff architecture/contract/command RFCs require at least one probe (RFC-0997). See RFC-0996 for the authoring standard.`,
@@ -1220,12 +1381,16 @@ export async function runRfcImplementStamp(
   // Under the default repair pass the lock must precede the FIRST write —
   // which is the emit-if-needed envelope refresh, not the stamp mutation —
   // so all envelope-independent gates above abort before this point.
-  const { acquired, lockPath, held } = await acquireRfcLock(workspaceRoot, targetId, {
-    onStale: (info) =>
-      logger.warn(
-        `broke ${info.reason} stamp lock ${info.path} (pid ${info.pid ?? "?"} on ${info.host ?? "?"})`,
-      ),
-  });
+  const { acquired, lockPath, held } = await acquireRfcLock(
+    workspaceRoot,
+    targetId,
+    {
+      onStale: (info) =>
+        logger.warn(
+          `broke ${info.reason} stamp lock ${info.path} (pid ${info.pid ?? "?"} on ${info.host ?? "?"})`,
+        ),
+    },
+  );
   if (!acquired) {
     violations.push({
       rule: "RFC-IMP-05",
@@ -1252,14 +1417,18 @@ export async function runRfcImplementStamp(
       // runRfcVerificationEmit call the post-stamp re-emit uses — on the
       // committed bytes, so IMP-09 keeps evaluating a real file state. The
       // freshness precheck (RFC-1320) gates this emit exactly as a manual one.
-      const needsEmit = hasProbes && envelopeNeedsRefresh(evidenceCheck, rfcSource, acceptance);
+      const needsEmit =
+        hasProbes && envelopeNeedsRefresh(evidenceCheck, rfcSource, acceptance);
       evidenceWouldRefresh = needsEmit;
       // RFC-1483: the envelope emit is the first link of the repair chain —
       // computed for dry-run too, executed only on a real run.
       if (needsEmit) {
         repaired.push({
           kind: "envelope-emitted",
-          detail: join(VERIFICATION_DIR, `${targetId.toLowerCase()}.generated.yaml`),
+          detail: join(
+            VERIFICATION_DIR,
+            `${targetId.toLowerCase()}.generated.yaml`,
+          ),
         });
       }
       if (needsEmit && !isDryRun) {
@@ -1272,7 +1441,9 @@ export async function runRfcImplementStamp(
               flags: {
                 id: targetId,
                 ...(waiveOutcome ? { "waive-outcome": waiveOutcome } : {}),
-                ...(input.flags["no-evidence-reuse"] === true ? { "no-evidence-reuse": true } : {}),
+                ...(input.flags["no-evidence-reuse"] === true
+                  ? { "no-evidence-reuse": true }
+                  : {}),
               },
             },
             context,
@@ -1315,10 +1486,13 @@ export async function runRfcImplementStamp(
           });
           violations.push(...stale.violations);
           stampWarnings.push(...stale.warnings);
-          for (const w of stale.warnings) logger.warn(`${w.rule}: ${w.message}`);
+          for (const w of stale.warnings)
+            logger.warn(`${w.rule}: ${w.message}`);
           return stampFailResult(violations, isDryRun, outputFormat, logger);
         }
-        logger.info(`[rfc.implement.stamp] repair: refreshed stale/missing envelope`);
+        logger.info(
+          `[rfc.implement.stamp] repair: refreshed stale/missing envelope`,
+        );
         evidenceCheck = await checkExistingEvidence(workspaceRoot, targetId);
       }
 
@@ -1341,14 +1515,19 @@ export async function runRfcImplementStamp(
           message:
             `${auto.failures.length} unchecked acceptance criteria lack resolvable (evidence: ...) annotations — ` +
             `supply a resolvable reference (test:<path>, file:<path>, <path>:<line>, or probe:AC-N bound to a passing envelope probe): ` +
-            auto.failures.map((f) => `${f.criterion} [${f.annotation}]`).join("; "),
+            auto.failures
+              .map((f) => `${f.criterion} [${f.annotation}]`)
+              .join("; "),
           fixHint: `annotate each listed criterion with a resolvable evidence reference — test:<path>, file:<path>, <path>:<line>, or probe:AC-N bound to a passing envelope probe`,
         });
       }
 
       if (auto.flippable.length > 0) {
         stampSource = flipCriteriaInSource(rfcSource, new Set(auto.flippable));
-        repaired.push({ kind: "criteria-checked", detail: auto.flippedIds.join(",") });
+        repaired.push({
+          kind: "criteria-checked",
+          detail: auto.flippedIds.join(","),
+        });
       }
 
       // Post-flip criteria gates on the mutation-bound bytes (step 6): a
@@ -1359,7 +1538,9 @@ export async function runRfcImplementStamp(
       // run resolves them against the refreshed envelope.
       const pendingSet = new Set(auto.pendingRefresh);
       const postFlipEval = evaluateAcceptanceCriteria(stampSource);
-      const residualUnchecked = postFlipEval.uncheckedLines.filter((l) => !pendingSet.has(l));
+      const residualUnchecked = postFlipEval.uncheckedLines.filter(
+        (l) => !pendingSet.has(l),
+      );
       if (residualUnchecked.length > 0) {
         violations.push({
           rule: "RFC-IMP-02",
@@ -1410,21 +1591,34 @@ export async function runRfcImplementStamp(
 
     const today = toIsoDate(new Date());
     const stampedAt = new Date().toISOString();
-    const mutatedSource = mutateFrontmatter(stampSource, "implemented", today, today);
+    const mutatedSource = mutateFrontmatter(
+      stampSource,
+      "implemented",
+      today,
+      today,
+    );
 
     if (isDryRun) {
       if (outputFormat === "pretty") {
         logger.success(`[dry-run] ${targetId} would be stamped as implemented`);
         logger.info(`  implementation commit: ${implementationCommit}`);
-        logger.info(`  criteria checked: ${effectiveCriteriaChecked} of ${criteriaTotal}`);
+        logger.info(
+          `  criteria checked: ${effectiveCriteriaChecked} of ${criteriaTotal}`,
+        );
         if (criteriaAutoChecked && criteriaAutoChecked.length > 0) {
-          logger.info(`  criteria auto-checked: ${criteriaAutoChecked.join(", ")}`);
+          logger.info(
+            `  criteria auto-checked: ${criteriaAutoChecked.join(", ")}`,
+          );
         }
         if (criteriaPendingRefresh.length > 0) {
-          logger.info(`  criteria pending envelope refresh: ${criteriaPendingRefresh.join(", ")}`);
+          logger.info(
+            `  criteria pending envelope refresh: ${criteriaPendingRefresh.join(", ")}`,
+          );
         }
         if (evidenceWouldRefresh) {
-          logger.info(`  evidence envelope would be refreshed (missing or stale)`);
+          logger.info(
+            `  evidence envelope would be refreshed (missing or stale)`,
+          );
         }
         if (evidenceRelPath) {
           logger.info(`  evidence: ${evidenceRelPath}`);
@@ -1491,14 +1685,19 @@ export async function runRfcImplementStamp(
             flags: {
               id: targetId,
               ...(waiveOutcome ? { "waive-outcome": waiveOutcome } : {}),
-              ...(input.flags["no-evidence-reuse"] === true ? { "no-evidence-reuse": true } : {}),
+              ...(input.flags["no-evidence-reuse"] === true
+                ? { "no-evidence-reuse": true }
+                : {}),
             },
           },
           context,
         );
         evidenceReEmitted = emitResult.exitCode === 0;
         if (evidenceReEmitted) {
-          evidenceRelPath = join(VERIFICATION_DIR, `${targetId.toLowerCase()}.generated.yaml`);
+          evidenceRelPath = join(
+            VERIFICATION_DIR,
+            `${targetId.toLowerCase()}.generated.yaml`,
+          );
         } else {
           logger.warn(
             `[evidence] post-stamp re-emit failed for ${targetId} — re-run: site-kernel run rfc.verification.emit --id ${targetId}`,
@@ -1514,9 +1713,13 @@ export async function runRfcImplementStamp(
     if (outputFormat === "pretty") {
       logger.success(`${targetId} stamped as implemented`);
       logger.info(`  implementation commit: ${implementationCommit}`);
-      logger.info(`  criteria checked: ${effectiveCriteriaChecked} of ${criteriaTotal}`);
+      logger.info(
+        `  criteria checked: ${effectiveCriteriaChecked} of ${criteriaTotal}`,
+      );
       if (criteriaAutoChecked && criteriaAutoChecked.length > 0) {
-        logger.info(`  criteria auto-checked: ${criteriaAutoChecked.join(", ")}`);
+        logger.info(
+          `  criteria auto-checked: ${criteriaAutoChecked.join(", ")}`,
+        );
       }
       if (evidenceRelPath) {
         logger.info(`  evidence: ${evidenceRelPath}`);
@@ -1535,7 +1738,9 @@ export async function runRfcImplementStamp(
           stampedAt,
           criteriaChecked: effectiveCriteriaChecked,
           criteriaTotal,
-          ...(repairEnabled ? { criteriaAutoChecked: criteriaAutoChecked ?? [] } : {}),
+          ...(repairEnabled
+            ? { criteriaAutoChecked: criteriaAutoChecked ?? [] }
+            : {}),
           ...(repaired.length > 0 ? { repaired } : {}),
           ...(evidenceRelPath ? { evidencePath: evidenceRelPath } : {}),
           ...(hasProbes ? { evidenceReEmitted } : {}),
@@ -1577,7 +1782,9 @@ function stampFailResult(
   });
   if (outputFormat === "pretty") {
     for (const v of ordered) {
-      logger.warn(`${prefix}${v.rule}: ${v.message}${v.fixHint ? `\n  fix: ${v.fixHint}` : ""}`);
+      logger.warn(
+        `${prefix}${v.rule}: ${v.message}${v.fixHint ? `\n  fix: ${v.fixHint}` : ""}`,
+      );
     }
   }
   return {

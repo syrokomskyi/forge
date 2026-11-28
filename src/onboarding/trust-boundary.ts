@@ -662,7 +662,10 @@ function workflowAdopted(body: string): boolean {
       runInvokes(
         run,
         new RegExp(
-          `^\\s*(?:pnpm\\s+exec\\s+|npx\\s+|yarn\\s+exec\\s+|bunx?\\s+)?(?:forge|werkstatt)\\s+(?:run\\s+)?${cmd}\\b`,
+          // `forge <cmd>` through a package runner, or the forge CLI entry run
+          // directly by node — the bootstrap form a self-hosting repository
+          // uses to judge with its pinned stable artifact.
+          `^\\s*(?:(?:pnpm\\s+exec\\s+|npx\\s+|yarn\\s+exec\\s+|bunx?\\s+)?forge|node\\s+\\S*node_modules/(?:@warpgogol/forge|forge-[a-z-]+)/bin/cli\\.js)\\s+${cmd}\\b`,
         ),
         extra,
       ),

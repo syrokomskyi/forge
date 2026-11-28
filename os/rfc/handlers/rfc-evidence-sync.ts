@@ -138,7 +138,8 @@ export function evaluateEvidenceReuse(opts: {
   // Freshness binds to the oldest replayed result, not the last emission:
   // `resultsFrom` is stamped when an envelope replays committed records, so
   // chained emit+commit cycles cannot extend result age past the window.
-  const anchor = typeof env.resultsFrom === "string" ? env.resultsFrom : env.emittedAt;
+  const anchor =
+    typeof env.resultsFrom === "string" ? env.resultsFrom : env.emittedAt;
   const anchorMs = Date.parse(anchor ?? "");
   const now = opts.now ?? Date.now();
   // Future timestamps are outside the window too (60s skew tolerance) —
@@ -150,7 +151,11 @@ export function evaluateEvidenceReuse(opts: {
   ) {
     return { reusable: false, reason: "expired" };
   }
-  return { reusable: true, reason: "envelope-reused", reusedFrom: env.emittedAt };
+  return {
+    reusable: true,
+    reason: "envelope-reused",
+    reusedFrom: env.emittedAt,
+  };
 }
 
 /** The committed envelope — read from HEAD bytes (`git show`), never the
@@ -190,7 +195,9 @@ export async function readCommittedEnvelope(
     typeof env.acceptanceHash !== "string" ||
     (env.overall !== "pass" && env.overall !== "fail") ||
     !Array.isArray(env.probes) ||
-    env.probes.some((r) => r === null || typeof r !== "object" || typeof r.ok !== "boolean") ||
+    env.probes.some(
+      (r) => r === null || typeof r !== "object" || typeof r.ok !== "boolean",
+    ) ||
     (env.resultsFrom !== undefined && typeof env.resultsFrom !== "string")
   ) {
     return { malformed: true };
@@ -199,7 +206,8 @@ export async function readCommittedEnvelope(
   // envelope legitimately describes a different-sized list. The verdict
   // classifies it as malformed only when the hash still matches (crafted).
   const probeCountMismatch =
-    expectedProbeCount !== undefined && env.probes.length !== expectedProbeCount;
+    expectedProbeCount !== undefined &&
+    env.probes.length !== expectedProbeCount;
   return { envelope: env as VerificationEvidence, probeCountMismatch };
 }
 
@@ -258,7 +266,12 @@ function syncResult(
   summary: string,
 ): ForgeCommandResult<SyncReport> {
   return {
-    data: { command: "rfc.evidence.sync", status, violations, ...(data ? { data } : {}) },
+    data: {
+      command: "rfc.evidence.sync",
+      status,
+      violations,
+      ...(data ? { data } : {}),
+    },
     exitCode: status === "pass" ? 0 : 1,
     summary,
   };
@@ -270,7 +283,8 @@ export async function runRfcEvidenceSync(
 ): Promise<ForgeCommandResult<SyncReport>> {
   const { logger, outputFormat } = context;
   const rfcId = input.flags["id"];
-  const rfcIdStr = typeof rfcId === "string" && rfcId !== "" ? rfcId : undefined;
+  const rfcIdStr =
+    typeof rfcId === "string" && rfcId !== "" ? rfcId : undefined;
   const isDryRun = context.dryRun || input.flags["dry-run"] === true;
   // RFC-1516: the escape flag forwards verbatim to the emit step — every
   // probe then re-executes regardless of envelope freshness.
@@ -300,7 +314,9 @@ export async function runRfcEvidenceSync(
         : p.step,
     );
     if (outputFormat === "pretty") {
-      logger.info(`[dry-run] rfc.evidence.sync would run ${plan.length} steps:`);
+      logger.info(
+        `[dry-run] rfc.evidence.sync would run ${plan.length} steps:`,
+      );
       for (const line of lines) logger.info(`  ${line}`);
     }
     return {
@@ -308,7 +324,11 @@ export async function runRfcEvidenceSync(
         command: "rfc.evidence.sync",
         status: "pass",
         violations: [],
-        data: { steps: [], planned: plan, ...(rfcIdStr ? { rfcId: rfcIdStr } : {}) },
+        data: {
+          steps: [],
+          planned: plan,
+          ...(rfcIdStr ? { rfcId: rfcIdStr } : {}),
+        },
       },
       exitCode: 0,
       summary: `[dry-run] rfc.evidence.sync: ${plan.length} steps — ${lines.join(" → ")}`,
@@ -323,13 +343,18 @@ export async function runRfcEvidenceSync(
       {
         rule: "EVIDENCE-SYNC-01",
         message:
-          "rfc.evidence.sync requires the werkstatt kernel host (context.invoke is absent). Run it via `pnpm exec forge rfc.evidence.sync`.",
+          "rfc.evidence.sync requires a host that provides context.invoke — run it through the forge CLI (`pnpm exec forge rfc.evidence.sync`).",
       },
     ];
     if (outputFormat === "pretty") {
       logger.warn(`EVIDENCE-SYNC-01: ${violations[0]!.message}`);
     }
-    return syncResult("fail", violations, undefined, "rfc.evidence.sync: no kernel host");
+    return syncResult(
+      "fail",
+      violations,
+      undefined,
+      "rfc.evidence.sync: no kernel host",
+    );
   }
 
   const steps: RfcEvidenceSyncStepResult[] = [];
@@ -351,7 +376,11 @@ export async function runRfcEvidenceSync(
       return syncResult(
         "fail",
         violations,
-        { steps, failedStep: planned.step, ...(rfcIdStr ? { rfcId: rfcIdStr } : {}) },
+        {
+          steps,
+          failedStep: planned.step,
+          ...(rfcIdStr ? { rfcId: rfcIdStr } : {}),
+        },
         `rfc.evidence.sync: step "${planned.step}" threw`,
       );
     }
@@ -406,7 +435,11 @@ export async function runRfcEvidenceSync(
       return syncResult(
         "fail",
         violations,
-        { steps, failedStep: planned.step, ...(rfcIdStr ? { rfcId: rfcIdStr } : {}) },
+        {
+          steps,
+          failedStep: planned.step,
+          ...(rfcIdStr ? { rfcId: rfcIdStr } : {}),
+        },
         `rfc.evidence.sync: failed at step "${planned.step}"`,
       );
     }
