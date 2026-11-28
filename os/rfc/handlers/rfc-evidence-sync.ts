@@ -323,7 +323,7 @@ export async function runRfcEvidenceSync(
       {
         rule: "EVIDENCE-SYNC-01",
         message:
-          "rfc.evidence.sync requires the werkstatt kernel host (context.invoke is absent). Run it via `pnpm exec werkstatt run rfc.evidence.sync`.",
+          "rfc.evidence.sync requires the werkstatt kernel host (context.invoke is absent). Run it via `pnpm exec forge rfc.evidence.sync`.",
       },
     ];
     if (outputFormat === "pretty") {

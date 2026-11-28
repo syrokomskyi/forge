@@ -613,7 +613,7 @@ describe("flow.integrate — RFC-1538 post-lock revalidation, session engine, au
       "command: rfc.index.generate\ngeneratedAt: 2026-11-08\ncount: 9\n",
     );
 
-    // No invoke port — the adapter spawns `pnpm exec werkstatt run …` in the
+    // No invoke port — the adapter spawns `pnpm exec forge …` in the
     // bare fixture worktree where no werkstatt binary resolves; the failure
     // escalates as FLOW-INT-02, proving the standalone path engaged.
     const data = await integrateFlowBranch(repo, ambientIo, {

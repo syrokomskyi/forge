@@ -463,7 +463,7 @@ describe("rfc.verification.refresh — RFC-1237 AC-2: emit-canonical header", ()
       // Structured marker keys — identical-by-construction to what emit writes.
       expect(raw).toMatch(/^generatedMarker: GENERATED\./);
       expect(raw).toContain("ownerCommand: rfc.verification.emit");
-      expect(raw).toContain("regenerateCommand: pnpm exec werkstatt run rfc.verification.emit");
+      expect(raw).toContain("regenerateCommand: pnpm exec forge rfc.verification.emit");
       // Refresh never stamps itself as owner — it is a conditional secondary writer.
       expect(raw).not.toContain("rfc.verification.refresh");
     } finally {

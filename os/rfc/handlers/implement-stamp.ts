@@ -925,7 +925,7 @@ export async function runRfcImplementStamp(
       violations.push({
         rule: "EVIDENCE-SYNC-01",
         message:
-          "--sync requires the werkstatt kernel host (context.invoke is absent). Run via `pnpm exec werkstatt run rfc.implement.stamp --id <id> --sync`, or resync manually.",
+          "--sync requires the werkstatt kernel host (context.invoke is absent). Run via `pnpm exec forge rfc.implement.stamp --id <id> --sync`, or resync manually.",
       });
       return stampFailResult(violations, isDryRun, outputFormat, logger);
     }

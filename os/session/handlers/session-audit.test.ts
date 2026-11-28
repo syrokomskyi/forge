@@ -25,7 +25,7 @@ date: "2026-10-31"
 remainingIssues: []
 ---
 ### Assistant
-Ran \`werkstatt run ecosystem.commit --rfc RFC-1434\` — blocked by full-suite gate.
+Ran \`forge ecosystem.commit --rfc RFC-1434\` — blocked by full-suite gate.
 ### Assistant
 Ran \`git commit -m "fix"\` directly — bypassed.
 `;
@@ -36,7 +36,7 @@ date: "2026-10-31"
 remainingIssues: []
 ---
 ### Assistant
-Ran \`werkstatt run rfc.validate --json\` — exit: 0, all checks pass.
+Ran \`forge rfc.validate --json\` — exit: 0, all checks pass.
 `;
 
 function ctx(): ForgeRuntimeContext {

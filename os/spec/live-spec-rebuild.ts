@@ -111,7 +111,7 @@ export async function projectLiveSpec(
   const header = buildGeneratedHeader({
     filePath: specFilePath,
     ownerCommand: "spec.live.merge",
-    commandPrefix: "pnpm exec werkstatt run",
+    commandPrefix: "pnpm exec forge",
   });
   // trimEnd so applyDeltas' own "\n\n" separator reproduces the creation path's
   // `seed + designSection` layout exactly — otherwise rebuild inserts an extra

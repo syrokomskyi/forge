@@ -51,10 +51,10 @@ describe("normalizeProbes — acceptanceHash identity (RFC-1271)", () => {
     // probe interiors (expect.exitCode, schemaInline) serialize as {} and
     // never reach acceptanceHash.
     const base = [
-      { probe: "run", command: "werkstatt run x.validate", expect: { exitCode: 0 }, criterion: "AC-1" },
+      { probe: "run", command: "forge x.validate", expect: { exitCode: 0 }, criterion: "AC-1" },
     ] as AcceptanceProbe[];
     const nestedChanged = [
-      { probe: "run", command: "werkstatt run x.validate", expect: { exitCode: 1 }, criterion: "AC-1" },
+      { probe: "run", command: "forge x.validate", expect: { exitCode: 1 }, criterion: "AC-1" },
     ] as AcceptanceProbe[];
     expect(hash(base)).not.toBe(hash(nestedChanged));
 

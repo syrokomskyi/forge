@@ -46,7 +46,7 @@ type BehavioralRegister = "business" | "creative";
  * RFC-1500: the repository's command prefix for generated flow instructions —
  * derived from the first resolvable `bindings.commands` value by cutting at
  * the dotted command token (`pnpm exec forge rfc.validate …` → `pnpm exec
- * forge`; `pnpm exec werkstatt run rfc.validate …` → `pnpm exec werkstatt
+ * forge`; `pnpm exec forge rfc.validate …` → `pnpm exec werkstatt
  * run`). Falls back to `pnpm exec forge`.
  */
 function resolveCommandPrefix(config: ForgeConfig): string {

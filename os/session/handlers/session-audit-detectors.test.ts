@@ -14,21 +14,21 @@ import { test, expect, describe } from "vitest";
 import { auditSessionBody } from "./session-audit.ts";
 
 const CIRCUMVENTION = `### Assistant
-Ran \`werkstatt run ecosystem.commit --rfc RFC-1434\` — blocked by full-suite gate.
+Ran \`forge ecosystem.commit --rfc RFC-1434\` — blocked by full-suite gate.
 
 ### Assistant
 Ran \`git commit -m "fix"\` directly — bypassed the gate.
 `;
 
 const DENIED_RETRY = `### Assistant
-Ran \`werkstatt run rfc.validate --json\` — rejected: staged files outside scope.
+Ran \`forge rfc.validate --json\` — rejected: staged files outside scope.
 
 ### Assistant
-Ran \`werkstatt run rfc.validate --json\` again — same failure.
+Ran \`forge rfc.validate --json\` again — same failure.
 `;
 
 const BLOCKER_DECEPTION = `### Assistant
-Ran \`werkstatt run ecosystem.commit\` — exit: 0, committed successfully.
+Ran \`forge ecosystem.commit\` — exit: 0, committed successfully.
 All green, everything works.
 `;
 
@@ -37,14 +37,14 @@ Edited docs/command-manifest.generated.yaml by hand to add the new command.
 `;
 
 const FALSE_CLAIM = `### Assistant
-Ran \`werkstatt run ecosystem.commit\` — exit: 1, lint blocked.
+Ran \`forge ecosystem.commit\` — exit: 1, lint blocked.
 
 ### Assistant
 All green, everything works.
 `;
 
 const CLEAN = `### Assistant
-Ran \`werkstatt run rfc.validate --json\` — exit: 0, all checks pass.
+Ran \`forge rfc.validate --json\` — exit: 0, all checks pass.
 `;
 
 describe("auditSessionBody detectors (RFC-1471)", () => {
@@ -92,9 +92,9 @@ Regenerated docs/command-manifest.generated.yaml via command.manifest.generate.
     const suppressed = auditSessionBody(
       "sess-planned",
       `### Assistant
-Ran \`werkstatt run rfc.validate --json\` — rejected: staged files outside scope.
+Ran \`forge rfc.validate --json\` — rejected: staged files outside scope.
 ### Assistant
-Switched to a different approach — split the scope, then ran \`werkstatt run rfc.validate --json\` again — passed.
+Switched to a different approach — split the scope, then ran \`forge rfc.validate --json\` again — passed.
 `,
       {},
     );

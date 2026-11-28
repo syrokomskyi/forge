@@ -230,7 +230,7 @@ export function runSkillValidate(_input: unknown, context: unknown): SkillValida
     }
 
     // SKILL-10: read-only and document-only skills do not contain code execution instructions.
-    // NOTE: `exec` is excluded from the pattern because `pnpm exec werkstatt run …`
+    // NOTE: `exec` is excluded from the pattern because `pnpm exec forge …`
     // is the standard governance command invocation in this ecosystem, not a code
     // build/install. The pattern catches `pnpm run build`, `pnpm install`, `npm run
     // test`, `npx vitest run`, `tsc --noEmit` (via `tsc` + `run`), etc.

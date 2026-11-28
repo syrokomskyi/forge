@@ -60,7 +60,7 @@ state: open
 
 ### 3. Validate
 
-Run the project's outbox validator (e.g. `forge outbox.validate` where registered, or `werkstatt run outbox.validate`). It must exit 0 — fix OUTBOX-01/02 diagnostics before committing.
+Run the project's outbox validator (e.g. `forge outbox.validate` where registered, or `forge outbox.validate`). It must exit 0 — fix OUTBOX-01/02 diagnostics before committing.
 
 ### 4. Commit with the product work
 

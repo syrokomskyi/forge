@@ -476,7 +476,7 @@ export function deriveModulePackageMap(workspaceRoot: string): {
  * command.manifest.generate consumes) UNION docs/command-manifest.generated.yaml
  * — the getLiveCommands merge pattern from os/rfc/handlers/lifecycle.ts.
  * Registry entries win on collision; the manifest covers commands whose modules
- * are not loaded in the current dispatch (werkstatt run injects no registry;
+ * are not loaded in the current dispatch (forge injects no registry;
  * site-scope modules live outside the forge registry).
  */
 export function loadCommandInventory(
@@ -1167,7 +1167,7 @@ export async function runPackageHealth(
         "no command inventory available — docs-drift gate skipped (context.commandRegistry unset and docs/command-manifest.generated.yaml absent or unparsable)",
       file: workspaceRoot,
       fixHint:
-        "Run `werkstatt run command.manifest.generate`, or dispatch through a host that injects commandRegistry.",
+        "Run `forge command.manifest.generate`, or dispatch through a host that injects commandRegistry.",
     });
   } else if (packagesChecked > 0 && commandInfos.length > 0 && attributed === 0) {
     // Inventory exists but no command resolved to a package — module→package

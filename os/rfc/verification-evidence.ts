@@ -257,8 +257,8 @@ async function freshnessPrecheck(
       .map((a) => {
         const remedy =
           a.owner && EVIDENCE_SYNC_STEPS.includes(a.owner)
-            ? `werkstatt run rfc.evidence.sync --id ${rfcId}`
-            : `werkstatt run ${a.owner ?? "<generator>"}`;
+            ? `forge rfc.evidence.sync --id ${rfcId}`
+            : `forge ${a.owner ?? "<generator>"}`;
         return `"${a.path}" (${a.verdict}, owner: ${a.owner ?? "unowned"}, remedy: ${remedy})`;
       })
       .join("; ");
@@ -404,7 +404,7 @@ export function serializeEvidenceEnvelope(envelope: VerificationEvidence): strin
   return `${yamlStringify({
     ...generatedHeaderFields({
       ownerCommand: "rfc.verification.emit",
-      commandPrefix: "pnpm exec werkstatt run",
+      commandPrefix: "pnpm exec forge",
     }),
     ...envelope,
   })}\n`;

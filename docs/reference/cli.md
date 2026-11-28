@@ -20,7 +20,7 @@ forge skill.doc-sync [--write] [--files <csv>] [--root <dir>]
 forge agents.generate
 ```
 
-`forge skill.doc-sync` derives skill counts and inventory tables in docs from `FORGE_SKILLS` (in the werkstatt monorepo: `werkstatt run forge.skill.doc-sync`). `--write` re-renders paired `forge:skills-count` / `forge:skills-inventory` HTML-comment marker regions in place; the default check mode fails on marked-region drift and on skill-count claims outside markers that contradict the registry (exempt intentional claims with a same-line `forge-skill-count:ok` comment). Scans `README*.md`, `AGENTS.md`, and `docs/**/*.md` minus record trees; `forge.package.health` composes the same check as PKG-HEALTH-13.
+`forge skill.doc-sync` derives skill counts and inventory tables in docs from `FORGE_SKILLS` (in the werkstatt monorepo: `forge forge.skill.doc-sync`). `--write` re-renders paired `forge:skills-count` / `forge:skills-inventory` HTML-comment marker regions in place; the default check mode fails on marked-region drift and on skill-count claims outside markers that contradict the registry (exempt intentional claims with a same-line `forge-skill-count:ok` comment). Scans `README*.md`, `AGENTS.md`, and `docs/**/*.md` minus record trees; `forge.package.health` composes the same check as PKG-HEALTH-13.
 
 ## RFC
 
@@ -153,13 +153,13 @@ forge pinned.init
 ## Package health
 
 ```sh
-werkstatt run forge.package.health
+forge forge.package.health
 ```
 
 ## Autonomy
 
 ```sh
-werkstatt run forge.autonomy.validate
+forge forge.autonomy.validate
 ```
 
 ## Authority delegations (RFC-1336)

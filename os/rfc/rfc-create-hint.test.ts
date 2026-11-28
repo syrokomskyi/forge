@@ -72,7 +72,7 @@ describe("rfc.create — RFC-1139 next-steps hint accuracy", () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  it("AC-1: next-steps hint is an executable werkstatt command with --id", async () => {
+  it("AC-1: next-steps hint is an executable forge command with --id", async () => {
     const result = await runRfcCreate(
       makeInput({ title: "Hint Test", kind: "command", scope: "workspace" }),
       makeContext(root),
@@ -82,11 +82,9 @@ describe("rfc.create — RFC-1139 next-steps hint accuracy", () => {
     expect(steps.length).toBeGreaterThan(0);
 
     for (const step of steps) {
-      const match = step.action.match(/pnpm exec (\S+) run ([\w.]+)/);
+      const match = step.action.match(/pnpm exec forge ([\w.]+)/);
       expect(match, `hint "${step.action}" must contain a runnable command`).not.toBeNull();
-      const [, binary, command] = match!;
-      // forge has no `run` subcommand — werkstatt does
-      expect(binary).toBe("werkstatt");
+      const [, command] = match!;
       expect(command).toBe("rfc.validate");
       // rfc.validate takes --id, not --file
       expect(step.action).toContain("--id RFC-");

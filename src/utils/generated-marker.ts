@@ -140,7 +140,7 @@ export interface GeneratedHeaderInput {
   site?: string;
   /**
    * Command prefix for the regenerate hint. Defaults to "forge" (autonomous mode).
-   * Site-kernel callers pass "pnpm exec werkstatt run" for Warpgogol context.
+   * Workshop callers pass "pnpm exec forge".
    */
   commandPrefix?: string;
   /**

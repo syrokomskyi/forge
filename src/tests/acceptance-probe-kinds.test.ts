@@ -112,7 +112,7 @@ describe("validateAcceptanceShape — unknown probe kind", () => {
 describe("validateAcceptanceShape — existing probe kinds (regression)", () => {
   it("accepts well-formed run probe", () => {
     const issues = validateAcceptanceShape([
-      { probe: "run", command: "werkstatt test", expect: { exitCode: 0 } },
+      { probe: "run", command: "forge test", expect: { exitCode: 0 } },
     ]);
     expect(issues).toEqual([]);
   });

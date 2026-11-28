@@ -81,8 +81,8 @@ paths: {}
 bindings:
   schema: forge/bindings@1
   commands:
-    outcomeBuild: pnpm exec werkstatt run mission.validate --site {target} --json
-    outcomeServe: pnpm exec werkstatt run outcome.serve --site {target}
+    outcomeBuild: pnpm exec forge mission.validate --site {target} --json
+    outcomeServe: pnpm exec forge outcome.serve --site {target}
   paths: {}
 outcomeSurfaces:
   - packages/werkstatt-site/src/domain/ui/**

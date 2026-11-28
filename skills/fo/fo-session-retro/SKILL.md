@@ -60,7 +60,7 @@ shell strings (F-0037/F-0054/F-0083/F-0116/F-0239 signature).
   nearest-flag suggestion inlined for autonomy), AGENT-TOOL-02 on the
   deny list, AGENT-TOOL-05 on unknown names; detachable commands spawn
   with --detach and return the gate-run id; runner is pnpm exec
-  werkstatt run where the bin resolves, pnpm exec forge otherwise
+  forge where the bin resolves, pnpm exec forge otherwise
 - generator refusals: AGENT-TOOL-03 (>40 front), AGENT-TOOL-04 (front
   name absent from the manifest); --check fails on byte drift
 - serve regenerates the file in memory on manifestHash drift and warns;
@@ -120,7 +120,7 @@ Session-end writes (transcript save, `docs.archive` moves, friction records, rul
 - **Writes expected** (nearly always — the Step 0 transcript alone counts when `saveSessions` is true) AND the current directory is a **primary checkout** on the fixed branch model → open a dedicated session worktree FIRST:
 
   ```bash
-  rtk pnpm exec werkstatt run flow.open --kind session --slug session-retro-<stamp>
+  rtk pnpm exec forge flow.open --kind session --slug session-retro-<stamp>
   ```
 
   `<stamp>` is `YYYYMMDD-HHMM` of the invocation moment. Detection: `flow.status` lists registered `auto/session-*` branches — when cwd is already a flow worktree (its branch is registered), skip this step; writes already land in the right place. Repositories not on the fixed branch model (`flow.status` refuses, no registered branches) skip this step silently.
@@ -205,7 +205,7 @@ This is safe to auto-run.
 Run the `docs.archive` umbrella command to move terminal RFCs, ADRs, plans, audits, sessions, and missions into their respective `archive/` subdirectories:
 
 ```bash
-rtk pnpm exec werkstatt run docs.archive
+rtk pnpm exec forge docs.archive
 ```
 
 The run takes minutes on a mature tree — launch it in a **background shell** and continue with insight gathering and the friction autopsy. It touches only `docs/{audits,plans,rfcs,sessions,missions}` plus generated indexes — never the friction store, `.agents/`, or `AGENTS.md`. **Synchronization point:** wait for it to finish before Step 3's `git status`/`git add`; its staged moves and regenerated artifacts are "our" changes committed in Step 3c.
@@ -561,12 +561,12 @@ Zero hits → append nothing; the report states «трений не было» i
 
 **Escapes carry a fixture.** A friction recording a gate escape — a defect that reached a rendered page, a deploy channel, or `develop` past all gates — is not complete until the known-bad case exists as a `docs/gate-probes/<contract>/<rule>/fixture.yaml` that fails for the right reason; the catching rule or probe follows it and is proven against it. The friction entry names the fixture path in `artifacts`. Recording the escape without the fixture is allowed only as an interim state — the fixture lands in the same session that found the defect.
 
-**d. Match against the friction registry.** The store is per-record files `docs/frictions/F-NNNN.yaml` (the legacy `docs/frictions.yaml` is still read until migrated — an absent registry is empty; a stale legacy file is removed once by `rtk pnpm exec werkstatt run friction.migrate`, an operator/one-time act, never a retro step). Read the files under `docs/frictions/` — never write them by hand: every write goes through `friction.add`, which reserves the id on the shared surface (safe under parallel retro worktrees) and validates before any file lands.
+**d. Match against the friction registry.** The store is per-record files `docs/frictions/F-NNNN.yaml` (the legacy `docs/frictions.yaml` is still read until migrated — an absent registry is empty; a stale legacy file is removed once by `rtk pnpm exec forge friction.migrate`, an operator/one-time act, never a retro step). Read the files under `docs/frictions/` — never write them by hand: every write goes through `friction.add`, which reserves the id on the shared surface (safe under parallel retro worktrees) and validates before any file lands.
 
 - **No match** → record via the command:
 
   ```bash
-  rtk pnpm exec werkstatt run friction.add --json \
+  rtk pnpm exec forge friction.add --json \
     --category <one of the five> \
     --signature "<normalized match phrase>" \
     --friction "<what slowed the session — one line>" \
@@ -581,7 +581,7 @@ Zero hits → append nothing; the report states «трений не было» i
 - **Match on `escalated`** → the friction recurred while its mechanical fix is still pending → `friction.add --recurrence-of <F-NNNN>`, keep `status: escalated`, and flag it in the report as a recurrence pressing on the pending mechanism («рецидив — механическая мера ещё не внедрена»). Do NOT re-escalate, do NOT change `measure` — the counter pressing on an open mechanism is the escalation ladder's backlog pressure signal.
 - A friction the same session already fixed (its measure was written into `AGENTS.md`, an ADR, or a doc during this session) may be added with `--status addressed --artifacts <paths>`.
 
-**e. Self-check the write.** Run `rtk pnpm exec werkstatt run friction.validate` after recording — a `fail` must be repaired before continuing.
+**e. Self-check the write.** Run `rtk pnpm exec forge friction.validate` after recording — a `fail` must be repaired before continuing.
 
 #### Harvest mode («разгребаем» / «трения» / "friction harvest")
 

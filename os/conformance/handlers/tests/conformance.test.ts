@@ -446,13 +446,13 @@ describe("forge.conformance.validate — CONF rules (AC-6)", () => {
     writeForgeYaml(`contractProducers:
   - id: intake
     emit:
-      argv: ["pnpm", "exec", "werkstatt", "run", "emit.golden", "{bundle}"]
+      argv: ["pnpm", "exec", "forge", "emit.golden", "{bundle}"]
     mirror:
-      argv: ["pnpm", "exec", "werkstatt", "run", "check.golden", "{bundle}"]
+      argv: ["pnpm", "exec", "forge", "check.golden", "{bundle}"]
     consumer:
       root: "./no-such-checkout"
       validator:
-        argv: ["pnpm", "exec", "werkstatt", "run", "x.validate", "--bundle", "{bundle}"]
+        argv: ["pnpm", "exec", "forge", "x.validate", "--bundle", "{bundle}"]
     test: "tests/c.test.ts"
 `);
     mkdirSync(join(ws, "tests"), { recursive: true });

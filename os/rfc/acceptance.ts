@@ -9,7 +9,7 @@ prose checklist.
 </purpose>
 <non-goals>
   <item>Do not run automatically inside rfc.validate — probes may run builds; on-demand only.</item>
-  <item>Do not allow arbitrary shell in `run` probes — the command string must start with "werkstatt ".</item>
+  <item>Do not allow arbitrary shell in `run` probes — the command string must start with "forge " and runs through the forge CLI.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
@@ -55,7 +55,7 @@ import { evaluateAcceptanceCriteria, computeProbeCoverage } from "./handlers/val
 // with `const io = resolveIo(context.io)` inside their own scope.
 const io = ambientIo;
 
-const RUN_PROBE_ALLOWED_PREFIX = "werkstatt ";
+const RUN_PROBE_ALLOWED_PREFIX = "forge ";
 
 async function loadManifestCommandNames(workspaceRoot: string): Promise<Set<string>> {
   const manifestPath = path.join(workspaceRoot, "docs", "command-manifest.generated.yaml");
@@ -285,7 +285,7 @@ export function validateAcceptanceShape(value: unknown): AcceptanceShapeIssue[] 
   return issues;
 }
 
-async function spawnSiteKernel(
+async function spawnForgeCli(
   workspaceRoot: string,
   commandLine: string,
   timeoutMs?: number,
@@ -295,10 +295,11 @@ async function spawnSiteKernel(
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  const binPath = path.join(workspaceRoot, "packages", "werkstatt-engine", "bin", "werkstatt.mjs");
+  // The probe runs the consumer's own forge CLI — the same surface operators use.
+  const binPath = path.join(workspaceRoot, "node_modules", ".bin", "forge");
 
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [binPath, ...args], {
+    const child = spawn(binPath, args, {
       cwd: workspaceRoot,
       stdio: "ignore",
     });
@@ -384,7 +385,7 @@ export async function runProbe(
           detail: `rejected: command must start with "${RUN_PROBE_ALLOWED_PREFIX}"`,
         };
       }
-      const { exitCode, timedOut } = await spawnSiteKernel(
+      const { exitCode, timedOut } = await spawnForgeCli(
         workspaceRoot,
         probe.command,
         probe.timeoutMs,

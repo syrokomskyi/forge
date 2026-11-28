@@ -38,7 +38,7 @@ const pageProbe: AcceptanceProbe = {
 
 const runProbe: AcceptanceProbe = {
   probe: "run",
-  command: "werkstatt run mission.validate --site site-a --json",
+  command: "forge mission.validate --site site-a --json",
   expect: { exitCode: 0 },
   criterion: "AC-2",
 };
@@ -76,7 +76,7 @@ const gate = (over: Partial<Parameters<typeof evaluateOutcomeGate>[0]> = {}) =>
     rfcRelPath: "docs/rfcs/rfc-9001-x.md",
     implementationCommit: "implsha",
     outcomeSurfaces: SURFACES,
-    outcomeBuild: "pnpm exec werkstatt run mission.validate --site {target} --json",
+    outcomeBuild: "pnpm exec forge mission.validate --site {target} --json",
     ...over,
   });
 
@@ -112,7 +112,7 @@ describe("RFC-IMP-14 outcome gate (AC-5)", () => {
   it("a `run` probe that is not the outcomeBuild binding does not satisfy the gate", async () => {
     const otherRun: AcceptanceProbe = {
       probe: "run",
-      command: "werkstatt run some.other --site site-a",
+      command: "forge some.other --site site-a",
       expect: { exitCode: 0 },
       criterion: "AC-2",
     };
@@ -164,29 +164,29 @@ describe("RFC-IMP-14 outcome gate (AC-7)", () => {
 });
 
 describe("runProbeMatchesOutcomeBuild / normalizeOutcomeBuildCommand", () => {
-  const binding = "pnpm exec werkstatt run mission.validate --site {target} --json";
+  const binding = "pnpm exec forge mission.validate --site {target} --json";
 
   it("strips the pnpm exec prefix and substitutes {target}", () => {
     expect(normalizeOutcomeBuildCommand(binding)).toBe(
-      "werkstatt run mission.validate --site {target} --json",
+      "forge mission.validate --site {target} --json",
     );
-    expect(runProbeMatchesOutcomeBuild("werkstatt run mission.validate --site dp7 --json", binding)).toBe(
+    expect(runProbeMatchesOutcomeBuild("forge mission.validate --site dp7 --json", binding)).toBe(
       true,
     );
   });
 
   it("collapses whitespace differences", () => {
     expect(
-      runProbeMatchesOutcomeBuild("werkstatt  run   mission.validate --site dp7 --json", binding),
+      runProbeMatchesOutcomeBuild("forge   mission.validate  --site dp7 --json", binding),
     ).toBe(true);
   });
 
   it("rejects a different command", () => {
-    expect(runProbeMatchesOutcomeBuild("werkstatt run other.cmd --site dp7", binding)).toBe(false);
+    expect(runProbeMatchesOutcomeBuild("forge other.cmd --site dp7", binding)).toBe(false);
   });
 
   it("rejects when the binding is absent", () => {
-    expect(runProbeMatchesOutcomeBuild("werkstatt run mission.validate --site dp7 --json", null)).toBe(
+    expect(runProbeMatchesOutcomeBuild("forge mission.validate --site dp7 --json", null)).toBe(
       false,
     );
   });

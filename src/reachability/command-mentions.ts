@@ -1,6 +1,6 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-1351: shared command doc-mention vocabulary — the file set, exclusions, and match patterns that decide when a documented `werkstatt run <name>`/`forge run <name>`/`forge <verb>` mention counts as a reachability edge. Single source consumed by `command.coverage.validate` (mention scan) and the RFC acceptance `reachable` probe (live-doc edge union).</purpose>
+<purpose>RFC-1351: shared command doc-mention vocabulary — the file set, exclusions, and match patterns that decide when a documented `forge <name>`/`forge <verb>` mention counts as a reachability edge. Single source consumed by `command.coverage.validate` (mention scan) and the RFC acceptance `reachable` probe (live-doc edge union).</purpose>
 <non-goals>
   <item>Do not import node:* or @warpgogol/* — this module is isomorphic; callers supply file enumeration and reads.</item>
   <item>No structural reachability — pipelines/invokers/coverage edges live in computeCommandReachability; this module is doc mentions only.</item>
@@ -23,7 +23,7 @@ Extract the RUN_MENTION_* vocabulary into @warpgogol/forge/reachability (Q-1/A):
 
 import picomatch from "picomatch";
 
-/** Files scanned for `werkstatt run <name>` / `forge run <name>` mentions. */
+/** Files scanned for `forge <name>` mentions. */
 export const RUN_MENTION_FILES = [
   "forge.yaml",
   "package.json",
@@ -59,8 +59,8 @@ export const RUN_MENTION_GLOBS = [
 export const RUN_MENTION_EXCLUDE =
   /(?:^|\/)docs\/COMMANDS\.md$|\.generated\.|(?:^|\/)(?:archive|historical|lagebild-archive|sessions|metrics|reviews|explorations|evidence|audits|rfcs|adrs|plans)\//;
 
-export const RUN_MENTION_RE =
-  /\b(?:werkstatt|forge)\s+run\s+([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+)/g;
+/** `forge <dotted.name>` — the single invocation surface. */
+export const RUN_MENTION_RE = /\bforge\s+(?:run\s+)?([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+)/g;
 
 /** `forge <verb>` resolves to `forge.<verb>` in the forge CLI (bare subcommands). */
 export const FORGE_VERB_RE = /\bforge\s+([a-z][a-z0-9-]*)\b/g;

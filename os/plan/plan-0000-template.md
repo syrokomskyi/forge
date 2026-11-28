@@ -28,7 +28,7 @@ scope:
 ### 2.1 Code and commands
 
 <!-- packages/*, services/*, apps/* files.
-     Site OS commands (pnpm exec werkstatt run ...).
+     Site OS commands (pnpm exec forge ...).
      Registry entries, module registrations, pipeline wiring. -->
 
 ### 2.2 Configuration and data
@@ -88,16 +88,16 @@ scope:
 - Update affected `docs/*.xml` Compass files (requirements, technology, development-plan, knowledge-graph, verification-plan, source-markup, styling) when repository-wide semantics changed.
 - Update `docs/architecture-dna.md` if a new DNA invariant was introduced.
 - **Verify every file listed in `scope.docs` is updated** — check each path against `git diff`; if a scope doc was not modified, document why.
-- Run `pnpm exec werkstatt run ecosystem.manifest.generate` if command surfaces or pipeline topology changed (do not hand-edit `docs/ecosystem.generated.yaml`).
+- Run `pnpm exec forge ecosystem.manifest.generate` if command surfaces or pipeline topology changed (do not hand-edit `docs/ecosystem.generated.yaml`).
 - **Run code review:** invoke `fo-review` via the `skill` tool on all session code changes (`git diff <merge-base-of-session>...HEAD`). Wait for the review report in `docs/reviews/code/`.
 - **Run fix if needed:** if `fo-review` reported findings, invoke `fo-fix` via the `skill` tool. Re-run `fo-review` to confirm all findings are resolved. Maximum 3 iterations.
 - **Check off acceptance criteria:** verify each criterion in the RFC against the implemented code. Mark `[x]` for verified criteria. For unchecked `[ ]` criteria, document why (e.g. "requires runtime command blocked by environment").
-- **Stamp the RFC as implemented:** run `pnpm exec werkstatt run rfc.implement.stamp --id RFC-XXXX --implementation-commit <sha>` to atomically transition `accepted → implemented` (RFC-0476). The command validates all preconditions (status, criteria, clean tree, commit reachability). Do NOT hand-edit `status`, `implementedAt`, or `closedAt` fields — use the command.
+- **Stamp the RFC as implemented:** run `pnpm exec forge rfc.implement.stamp --id RFC-XXXX --implementation-commit <sha>` to atomically transition `accepted → implemented` (RFC-0476). The command validates all preconditions (status, criteria, clean tree, commit reachability). Do NOT hand-edit `status`, `implementedAt`, or `closedAt` fields — use the command.
 
 **Validation:**
 
 - `git status` — no uncommitted changes from the current session.
-- `pnpm exec werkstatt run rfc.validate --id RFC-XXXX`
+- `pnpm exec forge rfc.validate --id RFC-XXXX`
 - Every file in `scope.docs` is either updated or documented as not-applicable.
 - Review report exists in `docs/reviews/code/` for this session.
 
@@ -111,10 +111,10 @@ scope:
 
 <!-- Commands that must pass before stamping implemented (RFC-0224). -->
 
-- `pnpm exec werkstatt run rfc.validate --id RFC-XXXX`
+- `pnpm exec forge rfc.validate --id RFC-XXXX`
 - `pnpm --filter <package> run build:check`
-- `pnpm exec werkstatt run rfc.acceptance.run --id RFC-XXXX` (if acceptance probes declared)
-- `pnpm exec werkstatt run rfc.verification.emit --id RFC-XXXX` (RFC-0330, for probe-bearing RFCs created on or after 2026-07-07)
+- `pnpm exec forge rfc.acceptance.run --id RFC-XXXX` (if acceptance probes declared)
+- `pnpm exec forge rfc.verification.emit --id RFC-XXXX` (RFC-0330, for probe-bearing RFCs created on or after 2026-07-07)
 
 ### 4.2 Evidence artifacts
 
@@ -137,7 +137,7 @@ scope:
 <!-- Conditions that should trigger rfc.supersede.propose (RFC-0334)
      instead of working around an invariant conflict. -->
 
-- If implementation reveals an invariant conflict with DNA-N, run `pnpm exec werkstatt run rfc.supersede.propose --id RFC-XXXX --reason "..." --invariant "DNA-N"` instead of working around it.
+- If implementation reveals an invariant conflict with DNA-N, run `pnpm exec forge rfc.supersede.propose --id RFC-XXXX --reason "..." --invariant "DNA-N"` instead of working around it.
 
 ## Falsified routes
 

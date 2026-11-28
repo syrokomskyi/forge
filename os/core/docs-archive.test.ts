@@ -414,7 +414,7 @@ describe("docs.archive runArchiveRegen (RFC-1528 AC-1/AC-7)", () => {
     expect(outcome.regenerated).toEqual(["docs/rfcs/index.yaml", "docs/ecosystem.generated.yaml"]);
   });
 
-  it("werkstatt run host shape — no commandRegistry, manifest-derived inventory still regens", async () => {
+  it("forge host shape — no commandRegistry, manifest-derived inventory still regens", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "archive-regen-"));
     mkdirSync(path.join(root, "docs"), { recursive: true });
     writeFileSync(

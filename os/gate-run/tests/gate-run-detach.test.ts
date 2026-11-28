@@ -102,7 +102,7 @@ describe("detachSelf", () => {
     const lines = detachPointerLines(
       { pid: 1, runId: "gr-x", logPath: join(gateRunsDir(common), "gr-x.log") },
       common,
-      "pnpm exec werkstatt run gate.run.status",
+      "pnpm exec forge gate.run.status",
     );
     expect(lines[0]).toContain("gr-x");
     expect(lines[1]).toContain(".git/forge/gate-runs/gr-x.log");

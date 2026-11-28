@@ -6,7 +6,7 @@
   per agentTools.front entry; command_run validates args against the
   generated schema (AGENT-TOOL-01 unknown argument, with the RFC-1514
   nearest-flag suggestion; AGENT-TOOL-02 denied command) and only then spawns
-  the workshop host — `pnpm exec werkstatt run` where the bin resolves,
+  the workshop host — `pnpm exec forge`,
   `pnpm exec forge` otherwise — so every existing guard and hook applies.
   Detachable commands run with --detach and return the gate-run id.
 </purpose>
@@ -20,8 +20,6 @@
 */
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 
 import type { AgentToolInputSchema, AgentToolDefinition, AgentToolsFile } from "./types.ts";
 import { toolNameFor } from "./types.ts";
@@ -220,10 +218,8 @@ function validateArgs(
 // existing hook and guard applies.
 // ---------------------------------------------------------------------------
 
-function resolveRunnerPrefix(workspaceRoot: string): string[] {
-  return existsSync(join(workspaceRoot, "node_modules", ".bin", "werkstatt"))
-    ? ["pnpm", "exec", "werkstatt", "run"]
-    : ["pnpm", "exec", "forge"];
+function resolveRunnerPrefix(_workspaceRoot: string): string[] {
+  return ["pnpm", "exec", "forge"];
 }
 
 /** Real runner: spawn the runner prefix, capture streams, parse the --json envelope. */

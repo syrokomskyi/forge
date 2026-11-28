@@ -56,7 +56,7 @@ export async function runCommandToolsGenerate(
       exitCode: 1,
       summary:
         `[command.tools.generate] FAIL ${COMMAND_MANIFEST_RELATIVE} is missing or unparsable — ` +
-        "run `pnpm exec werkstatt run command.manifest.generate` first",
+        "run `pnpm exec forge command.manifest.generate` first",
       nextSteps: [
         {
           kind: "required",

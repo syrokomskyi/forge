@@ -573,7 +573,7 @@ workspace:
         ### 3. Bootstrap workshop identity (required before first site)
 
         ```sh
-        pnpm exec werkstatt run identity.bootstrap --operator-name <name> --domain <domain>
+        pnpm exec forge identity.bootstrap --operator-name <name> --domain <domain>
         ```
 
         This creates `werkstatt.identity.json` and prints a private key — store it as `SIGNING_PRIVATE_KEY` in your environment. `sternsystem.register` refuses to run until both exist.
@@ -581,14 +581,14 @@ workspace:
         ### 4. Register your first site
 
         ```sh
-        pnpm exec werkstatt run sternsystem.register --id <site-id> --cosmicStar <StarName> --mirrors <cache,bare,...>
+        pnpm exec forge sternsystem.register --id <site-id> --cosmicStar <StarName> --mirrors <cache,bare,...>
         ```
 
         ### 5. Verify the workshop
 
         ```sh
         pnpm exec forge doctor
-        pnpm exec werkstatt run sternsystem.validate --id <site-id>
+        pnpm exec forge sternsystem.validate --id <site-id>
         ```
 
         ## Stack
@@ -601,7 +601,7 @@ workspace:
         ## Platform updates
 
         ```sh
-        pnpm exec werkstatt run werkstatt.platform.update --to latest
+        pnpm exec forge werkstatt.platform.update --to latest
         ```
 
         Bumps `@warpgogol/*` dependencies and reports Sternsystems whose `pinnedPlatform` drifts.
@@ -653,7 +653,7 @@ nextSteps: |
   ## Step 3: Bootstrap workshop identity (required before first site)
 
   ```sh
-  pnpm exec werkstatt run identity.bootstrap --operator-name <name> --domain <domain>
+  pnpm exec forge identity.bootstrap --operator-name <name> --domain <domain>
   ```
 
   This creates `werkstatt.identity.json` and prints a private key. Store the key as `SIGNING_PRIVATE_KEY` (or `SIGNING_PRIVATE_KEY_PATH`) in your environment — `sternsystem.register` blocks until both the identity file and the signing key exist. An unsigned passport is worse than no registration.
@@ -665,7 +665,7 @@ nextSteps: |
   ## Step 5: Register a site
 
   ```sh
-  pnpm exec werkstatt run sternsystem.register --id <site-id> --cosmicStar <StarName> --mirrors <cache,bare,...>
+  pnpm exec forge sternsystem.register --id <site-id> --cosmicStar <StarName> --mirrors <cache,bare,...>
   ```
 
   `systems-cache/` is a sibling directory (`../systems-cache/<id>`) — it is created on demand, never inside the workshop root.

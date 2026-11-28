@@ -27,7 +27,7 @@ READ_ONLY_GIT_QUERIES / isReadOnlyGitQuery replace the recording adapter's
 first-argument allowlist; the read-only adapter and the static scan use the same
 table. The kernel forwards --dry-run into commands that declare a dry-run flag,
 and flow.push / flow.hold dry-runs no longer fetch. The switch-over runbook goes
-back to werkstatt run flow.install --dry-run.</item>
+back to forge flow.install --dry-run.</item>
   <item>RFC-1515: harden forge flow worktree lifecycle against vanished paths, forge-local state, dead-holder locks and generated drift</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
   <history>RFC-1491</history>
