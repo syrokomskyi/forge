@@ -160,9 +160,9 @@ describe("buildGeneratedHeader", () => {
     const header = buildGeneratedHeader({
       filePath: "src/generated.ts",
       ownerCommand: "foo.generate",
-      commandPrefix: "pnpm exec werkstatt run",
+      commandPrefix: "pnpm exec forge",
     });
-    expect(header).toContain("pnpm exec werkstatt run foo.generate");
+    expect(header).toContain("pnpm exec forge foo.generate");
   });
 
   test("includes templatePath in Edit instead line", () => {

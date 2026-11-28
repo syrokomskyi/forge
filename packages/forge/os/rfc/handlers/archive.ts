@@ -273,7 +273,7 @@ export async function runRfcArchive(
     } catch (refreshErr) {
       if (outputFormat === "pretty") {
         logger.warn(
-          `rfc.archive: index refresh failed — run 'pnpm exec werkstatt run rfc.index.generate --write' manually: ${refreshErr instanceof Error ? refreshErr.message : String(refreshErr)}`,
+          `rfc.archive: index refresh failed — run 'pnpm exec forge rfc.index.generate --write' manually: ${refreshErr instanceof Error ? refreshErr.message : String(refreshErr)}`,
         );
       }
     }
@@ -293,7 +293,7 @@ export async function runRfcArchive(
       : `Moved ${moved.length} file(s), skipped ${skipped.length}`,
     nextSteps: [
       {
-        action: "Run: pnpm exec werkstatt run rfc.list --json to verify archive status",
+        action: "Run: pnpm exec forge rfc.list --json to verify archive status",
         kind: "optional",
       },
     ],

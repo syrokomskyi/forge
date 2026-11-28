@@ -37,7 +37,7 @@ shell strings (F-0037/F-0054/F-0083/F-0116/F-0239 signature).
   nearest-flag suggestion inlined for autonomy), AGENT-TOOL-02 on the
   deny list, AGENT-TOOL-05 on unknown names; detachable commands spawn
   with --detach and return the gate-run id; runner is pnpm exec
-  werkstatt run where the bin resolves, pnpm exec forge otherwise
+  forge where the bin resolves, pnpm exec forge otherwise
 - generator refusals: AGENT-TOOL-03 (>40 front), AGENT-TOOL-04 (front
   name absent from the manifest); --check fails on byte drift
 - serve regenerates the file in memory on manifestHash drift and warns;
@@ -246,7 +246,7 @@ function resolveForgeRootFromCli(): string | undefined {
  * name — forge-only consumer repos (no manifest) keep the old output.
  */
 function kernelCommandHint(commandName: string, workspaceRoot: string): string | undefined {
-  const hint = "Kernel commands run through the workshop host: pnpm exec werkstatt run <cmd>";
+  const hint = "Kernel commands run through the workshop host: pnpm exec forge <cmd>";
   if (commandName === "run") return hint;
   try {
     const manifest = readFileSync(

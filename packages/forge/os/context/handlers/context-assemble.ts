@@ -170,7 +170,7 @@ export async function runContextAssemble(
           skipped: 0,
         },
         summary:
-          "CONTEXT-01 index missing — run `werkstatt run context.index.build` or --auto-index",
+          "CONTEXT-01 index missing — run `forge context.index.build` or --auto-index",
         exitCode: 1,
       };
     }

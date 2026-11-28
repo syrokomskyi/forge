@@ -2,7 +2,7 @@
 <MODULE_CONTRACT>
 <purpose>Standalone invoke adapter for flow handlers (RFC-1545) — when no
 kernel invoke port is present, generated-owner regeneration commands still
-run by spawning `pnpm exec werkstatt run <command>` inside the session
+run by spawning `pnpm exec forge <command>` inside the session
 worktree, allowlisted to the declared generated-path owners only.</purpose>
 <non-goals>
   <item>No in-process dispatch — forge's standalone registry builder lives in bin/cli.ts and is not an os/ seam; the spawn contract keeps the adapter kernel-free (FORGE-AUTONOMY-01).</item>
@@ -10,7 +10,7 @@ worktree, allowlisted to the declared generated-path owners only.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>Spawn over in-process dispatch — the standalone CLI has no registry surface; `pnpm exec werkstatt run` resolves the worktree's engine.</item>
+  <item>Spawn over in-process dispatch — the standalone CLI has no registry surface; `pnpm exec forge` resolves the worktree's own forge and plugins.</item>
   <item>The allowlist is caller-derived (verdict.owners) — classifyRebaseConflicts names only recovered/generated-marker owners.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
@@ -40,9 +40,9 @@ function flagArgs(flags?: Record<string, ForgeFlagValue>): string[] {
 
 /**
  * RFC-1545 AC-2: `ForgeInvokeCommand` for the standalone `forge` CLI —
- * resolves each allowlisted owner command through `pnpm exec werkstatt run`
+ * resolves each allowlisted owner command through `pnpm exec forge`
  * spawned in the session worktree (the worktree's own dependency graph
- * decides which werkstatt build answers). Non-allowlisted commands fail
+ * decides which forge build and plugins answer). Non-allowlisted commands fail
  * closed; a spawn failure or non-zero exit surfaces as a ForgeInvokeResult
  * the caller escalates to FLOW-INT-02.
  */
@@ -64,7 +64,7 @@ export function standaloneInvoke(
     try {
       result = await io.exec(
         "pnpm",
-        ["exec", "werkstatt", "run", commandName, ...flagArgs(flags)],
+        ["exec", "forge", commandName, ...flagArgs(flags)],
         { cwd: worktreePath },
       );
     } catch (error) {

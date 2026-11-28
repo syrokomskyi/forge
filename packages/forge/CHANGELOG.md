@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.9.0] — 2026-11-28
+
+### Changed
+
+- **`forge <name>` is the single invocation surface.** RFC acceptance `run` probes must start with `forge ` and execute through the consumer's own `node_modules/.bin/forge`; the `werkstatt ` prefix and the werkstatt engine bin are no longer used. Probe commands in consumer RFCs move from `werkstatt run <name>` to `forge <name>`.
+- Reachability mention vocabulary (`RUN_MENTION_RE`) counts `forge <dotted.name>` (and `forge run <name>`) mentions; `werkstatt run` mentions no longer count.
+- Post-rebase regeneration, the standalone owner invoker and the agent-tools runner all spawn `pnpm exec forge` and check for the forge bin.
+- Every operator hint, generated-file header and next-step suggestion names `pnpm exec forge <name>` instead of `pnpm exec werkstatt run <name>`.
+
 ## [10.8.1] — 2026-11-26
 
 Republish of 10.8.0 — the 10.8.0 version number was burned by a staged-registry-state conflict during first publish; content identical.

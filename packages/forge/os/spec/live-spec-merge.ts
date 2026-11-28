@@ -213,7 +213,7 @@ export async function runSpecLiveMerge(
     const header = buildGeneratedHeader({
       filePath: specFilePath,
       ownerCommand: "spec.live.merge",
-      commandPrefix: "pnpm exec werkstatt run",
+      commandPrefix: "pnpm exec forge",
     });
 
     const newSpec: LivingSpec = {

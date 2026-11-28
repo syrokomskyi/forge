@@ -150,7 +150,7 @@ describe("reachable probe (RFC-1334)", () => {
     await repo({
       "docs/command-manifest.generated.yaml":
         "commands:\n  - name: lonely.run\n    reachableVia: []\n",
-      "AGENTS.md": "# Guide\n\nRun: `werkstatt run lonely.run --json` before shipping.\n",
+      "AGENTS.md": "# Guide\n\nRun: `forge lonely.run --json` before shipping.\n",
     });
     const res = await probeReachableCommand({ workspaceRoot: root, command: "lonely.run" });
     expect(res.ok, "AGENTS.md mention must count as a doc edge").toBe(true);
@@ -161,7 +161,7 @@ describe("reachable probe (RFC-1334)", () => {
     await repo({
       "docs/command-manifest.generated.yaml":
         "commands:\n  - name: lonely.run\n    reachableVia: []\n",
-      "docs/rfcs/rfc-9999-x.md": "Mentioned: `werkstatt run lonely.run` — historical.\n",
+      "docs/rfcs/rfc-9999-x.md": "Mentioned: `forge lonely.run` — historical.\n",
     });
     expect(
       (await probeReachableCommand({ workspaceRoot: root, command: "lonely.run" })).ok,
@@ -184,7 +184,7 @@ describe("reachable probe (RFC-1334)", () => {
     await repo({
       "docs/command-manifest.generated.yaml":
         "commands:\n  - name: ci.gate\n    reachableVia: []\n",
-      ".github/workflows/ci.yml": "steps:\n  - run: pnpm exec werkstatt run ci.gate\n",
+      ".github/workflows/ci.yml": "steps:\n  - run: pnpm exec forge ci.gate\n",
     });
     expect((await probeReachableCommand({ workspaceRoot: root, command: "ci.gate" })).ok).toBe(
       true,
@@ -199,7 +199,7 @@ describe("reachable probe (RFC-1334)", () => {
     // Written after `git add -A` — untracked on disk, still a live doc mention.
     await fs.writeFile(
       path.join(root, "AGENTS.md"),
-      "# Guide\n\nRun: `werkstatt run lonely.run` before shipping.\n",
+      "# Guide\n\nRun: `forge lonely.run` before shipping.\n",
     );
     expect((await probeReachableCommand({ workspaceRoot: root, command: "lonely.run" })).ok).toBe(
       true,

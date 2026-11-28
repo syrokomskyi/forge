@@ -308,7 +308,7 @@ workspace:
                 run: pnpm test
 
               - name: Compass header validation
-                run: pnpm exec werkstatt run compass.validate
+                run: pnpm exec forge compass.validate
 
         # Windows CI (optional — uncomment if Windows checks are needed):
         #
@@ -1068,9 +1068,9 @@ workspace:
         ### 4. Verify the workshop
 
         ```sh
-        pnpm exec werkstatt run forge.doctor
-        pnpm exec werkstatt run werkstatt.plugin.validate
-        pnpm exec werkstatt run werkstatt.autonomy.validate
+        pnpm exec forge forge.doctor
+        pnpm exec forge werkstatt.plugin.validate
+        pnpm exec forge werkstatt.autonomy.validate
         ```
 
         ## Running the game

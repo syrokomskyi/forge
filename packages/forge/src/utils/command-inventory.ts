@@ -4,7 +4,7 @@
 docs/command-manifest.generated.yaml (the getLiveCommands precedent from
 os/rfc/handlers/lifecycle.ts, widened to full reads/writes/flags entries for
 RFC-1528's owner-discovery and resolvability consumers). Required because
-werkstatt run injects no commandRegistry and lazy-loaded modules are invisible
+forge injects no commandRegistry and lazy-loaded modules are invisible
 to it — a registry-only read silently disables any consumer on the primary
 dispatch path (RFC-1518 r1, deviation D-001).</purpose>
 <non-goals>

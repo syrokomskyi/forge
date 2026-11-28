@@ -75,7 +75,7 @@ Some context.
 ### CLI surface
 
 \`\`\`sh
-pnpm exec werkstatt run spec.live.merge --id RFC-9001
+pnpm exec forge spec.live.merge --id RFC-9001
 \`\`\`
 
 ### TypeScript contracts
@@ -240,7 +240,7 @@ nonGoals: []
 
 \`\`\`sh
 ### this is a shell comment, not a heading
-werkstatt run spec.live.merge --id RFC-9005
+forge spec.live.merge --id RFC-9005
 \`\`\`
 
 ### TypeScript contracts

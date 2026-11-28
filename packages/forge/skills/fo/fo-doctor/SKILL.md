@@ -63,7 +63,7 @@ Run the budget gate and list offenders:
 ```sh
 pnpm exec forge instructions.budget.validate --json
 # or, where forge is not on PATH for this repo:
-pnpm exec werkstatt run instructions.budget.validate --json
+pnpm exec forge instructions.budget.validate --json
 ```
 
 - exit 0 → ok, report `filesScanned` and the diagnostic count.

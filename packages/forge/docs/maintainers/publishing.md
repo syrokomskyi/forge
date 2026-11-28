@@ -12,9 +12,9 @@
 From the werkstatt monorepo root (operator acts, RFC-1499):
 
 ```sh
-werkstatt run flow.cut --lines forge          # writes the version, lands the release, tags forge@X.Y.Z
-werkstatt run flow.digest                   # review the outbound digest
-werkstatt run flow.push --digest <digestId> # the only outbound step
+forge flow.cut --lines forge          # writes the version, lands the release, tags forge@X.Y.Z
+forge flow.digest                   # review the outbound digest
+forge flow.push --digest <digestId> # the only outbound step
 ```
 
 `flow.cut` + `flow.push` (RFC-1490/1491/1499) is the **only** supported export path — the retired `scripts/publish-forge.mjs`/`bump-forge.mjs` were removed by the fixed-branch switch-over. The pipeline:

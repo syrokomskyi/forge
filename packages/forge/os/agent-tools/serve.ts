@@ -63,7 +63,7 @@ export async function loadAgentToolsFile(opts: ServeOptions): Promise<AgentTools
   if (file !== undefined) {
     opts.logger?.warn(
       "[agent-tools] docs/agent-tools.generated.json is stale — regenerated in memory; " +
-        "run `pnpm exec werkstatt run command.tools.generate` to heal the file",
+        "run `pnpm exec forge command.tools.generate` to heal the file",
     );
   }
   return built.file;
@@ -82,7 +82,7 @@ export async function serveAgentTools(opts: ServeOptions): Promise<void> {
   if (file === undefined) {
     logger.error(
       `[agent-tools] ${AGENT_TOOLS_FILE_RELATIVE} missing and no command manifest to rebuild from — ` +
-        "run `pnpm exec werkstatt run command.tools.generate` first",
+        "run `pnpm exec forge command.tools.generate` first",
     );
     process.exitCode = 1;
     return;

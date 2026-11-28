@@ -45,8 +45,8 @@ The roster write surface (RFC-1641). Writes `system/products.yaml` and the gitig
 - Errors are `SYSTEM-PRODUCTS-03` (writes nothing); warnings are `SYSTEM-PRODUCTS-04`. Idempotent: an identical re-run reports `skipped: already-registered` rather than rewriting.
 
 ```bash
-werkstatt run system.product.register --id billing --remote git@github.com:org/billing.git --folder ../billing --offers billing-api
-werkstatt run system.product.register --discover --dry-run
+forge system.product.register --id billing --remote git@github.com:org/billing.git --folder ../billing --offers billing-api
+forge system.product.register --discover --dry-run
 ```
 
 ### `system.products.status`
@@ -64,7 +64,7 @@ It also scans the hub's **sibling directories** (the superfolder) and warns on:
 - a git-initialized sibling without `forge.yaml` — a pre-adoption signal
 
 ```bash
-werkstatt run system.products.status [--json]
+forge system.products.status [--json]
 ```
 
 ### `friction.migrate --from <external frictions.yaml>`
@@ -78,7 +78,7 @@ Ingests a legacy single-file `docs/frictions.yaml` registry from **outside** the
 The source file is removed **last**, only when the run is clean. `--from` must point outside the workspace; the no-flag path owns the workspace's own `docs/frictions.yaml` as before.
 
 ```bash
-werkstatt run friction.migrate --from ../docs/frictions.yaml [--dry-run] [--level folder] [--session <id>]
+forge friction.migrate --from ../docs/frictions.yaml [--dry-run] [--level folder] [--session <id>]
 ```
 
 ### `friction.add --level folder`
@@ -86,7 +86,7 @@ werkstatt run friction.migrate --from ../docs/frictions.yaml [--dry-run] [--leve
 Marks a new record as concerning the superfolder rather than the repo holding the registry. `repo` is the default and is omitted from the written record; any other value refuses (FRICTION-03).
 
 ```bash
-werkstatt run friction.add --category tooling --signature "…" --friction "…" \
+forge friction.add --category tooling --signature "…" --friction "…" \
   --measure "…" --level folder
 ```
 

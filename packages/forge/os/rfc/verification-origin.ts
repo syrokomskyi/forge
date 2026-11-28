@@ -623,7 +623,7 @@ async function declarationIntroductions(
 }
 
 function runCommandName(command: string): string | null {
-  const match = /^(?:pnpm\s+exec\s+)?werkstatt\s+(?:run|pipeline)\s+(\S+)/.exec(command.trim());
+  const match = /^(?:pnpm\s+exec\s+)?forge\s+(\S+)/.exec(command.trim());
   return match?.[1] ?? null;
 }
 

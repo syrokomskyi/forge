@@ -357,7 +357,7 @@ describe("runIntegratePreflight (RFC-1528 AC-2/AC-4)", () => {
     expect(result.checked).toContain("rfc.validate:RFC-1528");
   });
 
-  it("manifest-only inventory (werkstatt run host shape) still resolves validators", async () => {
+  it("manifest-only inventory (forge host shape) still resolves validators", async () => {
     const commands = ALL_VALIDATORS.map(
       (name) =>
         ({

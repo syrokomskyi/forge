@@ -66,7 +66,7 @@ const PROBE_BLOCK = {
   fileExistsManifest: `  - probe: file-exists\n    path: ${MANIFEST}\n    criterion: AC-1`,
   fileContainsManifest: `  - probe: file-contains\n    path: ${MANIFEST}\n    pattern: "command-manifest"\n    criterion: AC-1`,
   commandRegistered: `  - probe: command-registered\n    name: checks.commands.generate\n    criterion: AC-1`,
-  runOnly: `  - probe: run\n    command: "werkstatt run rfc.validate --id RFC-0100"\n    expect:\n      exitCode: 0\n    criterion: AC-1`,
+  runOnly: `  - probe: run\n    command: "forge rfc.validate --id RFC-0100"\n    expect:\n      exitCode: 0\n    criterion: AC-1`,
   emitOwned: `  - probe: file-exists\n    path: docs/rfcs/verification/rfc-0099.generated.yaml\n    criterion: AC-1`,
   unknownKind: `  - probe: teleport\n    path: anywhere\n    criterion: AC-1`,
 };

@@ -891,7 +891,7 @@ export async function runIntegratePreflight(
   const skipped: PreflightSkip[] = [];
   const tolerated: ToleratedEntry[] = [];
   const { io } = opts;
-  // D-001 union: werkstatt run supplies invoke but no commandRegistry — the
+  // D-001 union: forge supplies invoke but no commandRegistry — the
   // generated manifest (in the primary checkout) covers resolvability.
   const commands = opts.commands ?? loadLiveCommandInventory(opts.primary, opts.commandRegistry);
   const commandNames = new Set(commands.map((c) => c.name));
@@ -1302,7 +1302,7 @@ export async function runIntegratePreflight(
           ruleId: "FLOW-INT-12",
           message: `preflight: ecosystem.manifest.validate refused — ${manifestDrift.summary ?? `exit ${manifestDrift.exitCode}`}`,
           fixHint:
-            "regenerate the manifest via `pnpm exec werkstatt run ecosystem.manifest.generate`, commit, then re-run flow.integrate",
+            "regenerate the manifest via `pnpm exec forge ecosystem.manifest.generate`, commit, then re-run flow.integrate",
           data: { command: "ecosystem.manifest.validate", summary: manifestDrift.summary },
         },
       };

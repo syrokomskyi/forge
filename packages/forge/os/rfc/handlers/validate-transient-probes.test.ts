@@ -25,7 +25,7 @@ beforeAll(() => {
   mkdirSync(join(testWorkspace, "docs"), { recursive: true });
   writeFileSync(
     join(testWorkspace, "forge.yaml"),
-    'bindings:\n  commands:\n    outcomeBuild: "werkstatt run leitstand.build --id {target}"\n',
+    'bindings:\n  commands:\n    outcomeBuild: "forge leitstand.build --id {target}"\n',
   );
   writeFileSync(
     join(testWorkspace, "docs", "command-manifest.generated.yaml"),
@@ -172,7 +172,7 @@ describe("V-54: transient probe targets (RFC-1569)", () => {
         {
           probe: "run",
           criterion: "AC-1",
-          command: "werkstatt run mission.validate --mission m000219 --json",
+          command: "forge mission.validate --mission m000219 --json",
         },
       ]),
     );
@@ -186,7 +186,7 @@ describe("V-54: transient probe targets (RFC-1569)", () => {
         {
           probe: "run",
           criterion: "AC-1",
-          command: "pnpm exec werkstatt run agent.api-catalog.validate --app warpgogol",
+          command: "pnpm exec forge agent.api-catalog.validate --app warpgogol",
         },
       ]),
     );
@@ -200,7 +200,7 @@ describe("V-54: transient probe targets (RFC-1569)", () => {
         {
           probe: "run",
           criterion: "AC-1",
-          command: "werkstatt run leitstand.build --id warpgogol",
+          command: "forge leitstand.build --id warpgogol",
         },
       ]),
     );
@@ -213,7 +213,7 @@ describe("V-54: transient probe targets (RFC-1569)", () => {
         {
           probe: "run",
           criterion: "AC-1",
-          command: "pnpm exec werkstatt run rfc.validate --id RFC-9999",
+          command: "pnpm exec forge rfc.validate --id RFC-9999",
         },
       ]),
     );

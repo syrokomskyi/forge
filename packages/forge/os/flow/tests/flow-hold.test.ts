@@ -25,7 +25,7 @@ READ_ONLY_GIT_QUERIES / isReadOnlyGitQuery replace the recording adapter's
 first-argument allowlist; the read-only adapter and the static scan use the same
 table. The kernel forwards --dry-run into commands that declare a dry-run flag,
 and flow.push / flow.hold dry-runs no longer fetch. The switch-over runbook goes
-back to werkstatt run flow.install --dry-run.</item>
+back to forge flow.install --dry-run.</item>
   <item>RFC-1616: close RFC-1616 r11 trust-boundary counterexamples
 
 Independent clean-context verification (round 11, candidate 029219ca9)

@@ -156,7 +156,7 @@ export async function runRfcList(
       entries.length === 0
         ? [
             {
-              action: `Create a new RFC: pnpm exec werkstatt run rfc.create --title "..."`,
+              action: `Create a new RFC: pnpm exec forge rfc.create --title "..."`,
               kind: "optional",
             },
           ]
@@ -603,7 +603,7 @@ export async function runRfcCreate(
     summary: `Created ${nextId}: ${title}`,
     nextSteps: [
       {
-        action: `Validate the RFC: pnpm exec werkstatt run rfc.validate --id ${nextId}`,
+        action: `Validate the RFC: pnpm exec forge rfc.validate --id ${nextId}`,
         kind: "optional",
       },
     ],

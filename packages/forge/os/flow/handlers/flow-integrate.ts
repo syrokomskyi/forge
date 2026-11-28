@@ -1009,11 +1009,11 @@ async function integrateFlowBranchAttempt(
           ...owners.map((o) => o.command),
           "ecosystem.manifest.validate",
         ]);
-    // RFC-1574: the standalone fallback spawns `pnpm exec werkstatt run`
-    // in the worktree — without an engine build there it cannot run, and
-    // the owners are skipped rather than refused.
+    // RFC-1574: the standalone fallback spawns `pnpm exec forge <owner>` in
+    // the worktree — without an installed forge there it cannot run, and the
+    // owners are skipped rather than refused.
     const notRunnable =
-      !kernelBoundHere && !(await io.exists(join(worktree, "node_modules", ".bin", "werkstatt")))
+      !kernelBoundHere && !(await io.exists(join(worktree, "node_modules", ".bin", "forge")))
         ? new Set(owners.map((o) => o.command))
         : undefined;
     const regen = await regenerateAfterRebase({

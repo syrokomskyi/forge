@@ -124,7 +124,7 @@ describe("deriveProbeOrigins (RFC-1330)", () => {
     const runProbe: AcceptanceProbe = {
       probe: "run",
       criterion: "AC-2",
-      command: "werkstatt run demo.validate --json",
+      command: "forge demo.validate --json",
       expect: { exitCode: 0 },
     };
     await commit("accept", {
