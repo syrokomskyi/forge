@@ -52,9 +52,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../src/types.ts";
 import path from "node:path";
-import {
-  
-} from "../../src/utils/verifier-git.ts";
+import {} from "../../src/utils/verifier-git.ts";
 import {
   FORGE_SKILLS,
   discoverPackSkills,
@@ -67,16 +65,23 @@ import { resolveOwningCheckout } from "../flow/session-checkout.ts";
 
 export async function createForgeCoreModule(): Promise<ForgeModule> {
   const { runScaffold } = await import("../../src/onboarding/scaffold.ts");
-  const { runSkillValidate } = await import("../../src/validators/skill-validate.ts");
-  const { runSkillDocSync } = await import("../../src/validators/skill-doc-sync.ts");
-  const { runPortValidate } = await import("../../src/validators/port-validate.ts");
+  const { runSkillValidate } =
+    await import("../../src/validators/skill-validate.ts");
+  const { runSkillDocSync } =
+    await import("../../src/validators/skill-doc-sync.ts");
+  const { runPortValidate } =
+    await import("../../src/validators/port-validate.ts");
   const { runDoctor } = await import("../../src/onboarding/doctor.ts");
-  const { runAgentsGenerate } = await import("../../src/onboarding/agents-generate.ts");
-  const { runMemoryCompact } = await import("../../src/onboarding/memory-compact.ts");
-  const { runScaffoldProject } = await import("../../src/onboarding/scaffold-project.ts");
+  const { runAgentsGenerate } =
+    await import("../../src/onboarding/agents-generate.ts");
+  const { runMemoryCompact } =
+    await import("../../src/onboarding/memory-compact.ts");
+  const { runScaffoldProject } =
+    await import("../../src/onboarding/scaffold-project.ts");
   const { runUpgrade } = await import("../../src/onboarding/upgrade.ts");
   const { runCreate } = await import("../../src/onboarding/create.ts");
-  const { runProfileValidate } = await import("../../src/onboarding/profile-validate.ts");
+  const { runProfileValidate } =
+    await import("../../src/onboarding/profile-validate.ts");
   const { runDev } = await import("./handlers/dev.ts");
   const { runBuild } = await import("./handlers/build.ts");
   const { runValidate } = await import("./handlers/validate.ts");
@@ -87,11 +92,14 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
   const { runAssetsCheck } = await import("./handlers/assets-check.ts");
   const { runReleasePrepare } = await import("./handlers/release-prepare.ts");
   const { runReleasePublish } = await import("./handlers/release-publish.ts");
-  const { runKnowledgeCompact } = await import("./handlers/knowledge-compact.ts");
+  const { runKnowledgeCompact } =
+    await import("./handlers/knowledge-compact.ts");
   const { runPackageHealth } = await import("./handlers/package-health.ts");
-  const { runPublicSurfaceValidate } = await import("./handlers/public-surface.ts");
+  const { runPublicSurfaceValidate } =
+    await import("./handlers/public-surface.ts");
   const { runFileSizeLint } = await import("./handlers/file-size-lint.ts");
-  const { runCompassDocsScaffold } = await import("../compass/handlers/compass-docs-scaffold.ts");
+  const { runCompassDocsScaffold } =
+    await import("../compass/handlers/compass-docs-scaffold.ts");
 
   // RFC-1253: --compass-docs on lifecycle commands runs the corpus scaffold
   // after the primary operation (idempotent — re-invocation is a no-op).
@@ -105,7 +113,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     const ok = (docs.exitCode ?? 0) === 0;
     return {
       ...result,
-      data: { ...(result.data as Record<string, unknown>), compassDocs: docs.data },
+      data: {
+        ...(result.data as Record<string, unknown>),
+        compassDocs: docs.data,
+      },
       exitCode: ok ? result.exitCode : 1,
       summary: result.summary
         ? `${result.summary}; compassDocs scaffold ${ok ? "applied" : "FAILED"}`
@@ -122,10 +133,21 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     const nextSteps: ForgeNextStep[] =
       result.status === "pass"
         ? [
-            { action: "Edit the scaffolded SKILL.md to implement your skill", kind: "required" },
-            { action: "Run forge.skill.validate to check compliance", kind: "optional" },
+            {
+              action: "Edit the scaffolded SKILL.md to implement your skill",
+              kind: "required",
+            },
+            {
+              action: "Run forge.skill.validate to check compliance",
+              kind: "optional",
+            },
           ]
-        : [{ action: "Fix the errors above and re-run forge.port.scaffold", kind: "required" }];
+        : [
+            {
+              action: "Fix the errors above and re-run forge.port.scaffold",
+              kind: "required",
+            },
+          ];
     return {
       data: result,
       nextSteps,
@@ -145,7 +167,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     return {
       data: result,
       exitCode: result.status === "pass" ? 0 : 1,
-      summary: result.status === "pass" ? `[forge.skill.validate] OK — 0 violations` : undefined,
+      summary:
+        result.status === "pass"
+          ? `[forge.skill.validate] OK — 0 violations`
+          : undefined,
     };
   };
 
@@ -172,7 +197,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     return {
       data: result,
       exitCode: result.status === "pass" ? 0 : 1,
-      summary: result.status === "pass" ? `[forge.port.validate] OK — 0 violations` : undefined,
+      summary:
+        result.status === "pass"
+          ? `[forge.port.validate] OK — 0 violations`
+          : undefined,
     };
   };
   const skillListWrapper = async (
@@ -220,12 +248,24 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
   ): Promise<ForgeCommandResult> => {
     const result = await runDoctor(input, context);
     const allPass = result.data?.allPass === true;
-    const hasFails = (result.data?.checks ?? []).some((c) => c.status === "fail");
+    const hasFails = (result.data?.checks ?? []).some(
+      (c) => c.status === "fail",
+    );
     const nextSteps: ForgeNextStep[] = allPass
       ? []
       : hasFails
-        ? [{ action: "Fix the violations above and re-run forge.doctor", kind: "required" }]
-        : [{ action: "Review the warnings above — no action required", kind: "optional" }];
+        ? [
+            {
+              action: "Fix the violations above and re-run forge.doctor",
+              kind: "required",
+            },
+          ]
+        : [
+            {
+              action: "Review the warnings above — no action required",
+              kind: "optional",
+            },
+          ];
     return { ...result, nextSteps };
   };
 
@@ -269,11 +309,18 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     const nextSteps: ForgeNextStep[] =
       result.data?.valid === true
         ? []
-        : [{ action: "Fix the profile validation errors above", kind: "required" }];
+        : [
+            {
+              action: "Fix the profile validation errors above",
+              kind: "required",
+            },
+          ];
     return { ...result, nextSteps };
   };
 
-  const { runDeterminismCheck } = await import("./handlers/determinism-check.ts");
+  const { runDeterminismCheck } =
+    await import("./handlers/determinism-check.ts");
+  const { runBatch } = await import("./handlers/batch-run.ts");
 
   return {
     name: "forge-core",
@@ -281,6 +328,28 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     runtime: "autonomous",
     declarations: [],
     commands: [
+      {
+        name: "forge.batch.run",
+        mutatesState: true,
+        writes: [],
+        generates: [],
+        description:
+          "Run a manifest of forge commands sequentially in one process boot (YAML/JSON list of `run:` strings or `argv:` lists); aggregates per-entry results.",
+        scope: "workspace",
+        acceptsAllFlag: false,
+        flags: {
+          manifest: {
+            kind: "string",
+            required: true,
+            description: "Path to the batch manifest (YAML or JSON).",
+          },
+          "stop-on-fail": {
+            kind: "boolean",
+            description: "Stop at the first entry that does not pass.",
+          },
+        },
+        execute: runBatch,
+      },
       {
         name: "forge.doctor",
         mutatesState: true,
@@ -292,11 +361,13 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         flags: {
           strict: {
             kind: "boolean",
-            description: "Elevate domain invariant warnings to errors (RFC-0640).",
+            description:
+              "Elevate domain invariant warnings to errors (RFC-0640).",
           },
           fix: {
             kind: "boolean",
-            description: "Apply safe remediations for warn/fail checks (RFC-1151).",
+            description:
+              "Apply safe remediations for warn/fail checks (RFC-1151).",
           },
         },
         cacheable: false,
@@ -312,8 +383,14 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         scope: "workspace",
         acceptsAllFlag: false,
         flags: {
-          name: { kind: "string", description: "Skill or command name (kebab-case)." },
-          type: { kind: "string", description: "Type: 'skill' or 'command' (default: skill)." },
+          name: {
+            kind: "string",
+            description: "Skill or command name (kebab-case).",
+          },
+          type: {
+            kind: "string",
+            description: "Type: 'skill' or 'command' (default: skill).",
+          },
         },
         cacheable: false,
         execute: scaffoldWrapper,
@@ -367,7 +444,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             description:
               "Comma-separated doc paths (default: README*.md, AGENTS.md, docs/**/*.md minus record trees).",
           },
-          root: { kind: "string", description: "Package root to scan (default: workspace root)." },
+          root: {
+            kind: "string",
+            description: "Package root to scan (default: workspace root).",
+          },
         },
         reads: ["README*.md", "AGENTS.md", "docs/**/*.md", "src/registry.ts"],
         writes: ["README*.md", "AGENTS.md", "docs/**/*.md"],
@@ -387,7 +467,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         scope: "workspace",
         acceptsAllFlag: false,
         flags: {
-          name: { kind: "string", description: "Skill or command name to validate." },
+          name: {
+            kind: "string",
+            description: "Skill or command name to validate.",
+          },
         },
         reads: ["packages/forge/src/**/*.ts", "packages/forge/os/**/*.ts"],
         execute: portValidateWrapper,
@@ -444,11 +527,21 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           },
         },
         writes: [".agents/skills/**", "forge.yaml", "docs/*.xml"],
-        generates: [{ path: "docs/*.xml", phase: "on-demand", conditional: true }],
-        reads: ["forge.yaml", "packages/forge/skills/**", "packages/forge/package.json"],
+        generates: [
+          { path: "docs/*.xml", phase: "on-demand", conditional: true },
+        ],
+        reads: [
+          "forge.yaml",
+          "packages/forge/skills/**",
+          "packages/forge/package.json",
+        ],
         cacheable: false,
         execute: async (input, context) =>
-          maybeScaffoldCompassDocs(input, context, await runUpgrade(input, context)),
+          maybeScaffoldCompassDocs(
+            input,
+            context,
+            await runUpgrade(input, context),
+          ),
       },
       {
         name: "forge.scaffold",
@@ -467,11 +560,16 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             required: true,
             description: "Stack profile id (e.g. phaser-game).",
           },
-          name: { kind: "string", required: true, description: "Project name (kebab-case)." },
+          name: {
+            kind: "string",
+            required: true,
+            description: "Project name (kebab-case).",
+          },
           template: {
             kind: "string",
             required: false,
-            description: "Template id for multi-template profiles (e.g. react, html).",
+            description:
+              "Template id for multi-template profiles (e.g. react, html).",
           },
         },
         cacheable: false,
@@ -491,7 +589,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           "in-place": {
             kind: "boolean",
             required: true,
-            description: "Scaffold in the current directory (no subdirectory). Required.",
+            description:
+              "Scaffold in the current directory (no subdirectory). Required.",
           },
           profile: {
             kind: "string",
@@ -502,15 +601,18 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           name: {
             kind: "string",
             required: false,
-            description: "Project name override. If omitted, derived from the current folder name.",
+            description:
+              "Project name override. If omitted, derived from the current folder name.",
           },
           "package-manager": {
             kind: "string",
-            description: "Package manager to write into forge.yaml (default: pnpm).",
+            description:
+              "Package manager to write into forge.yaml (default: pnpm).",
           },
           template: {
             kind: "string",
-            description: "Template id for multi-template profiles (e.g. react, html).",
+            description:
+              "Template id for multi-template profiles (e.g. react, html).",
           },
           "compass-docs": {
             kind: "boolean",
@@ -525,7 +627,11 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         },
         cacheable: false,
         execute: async (input, context) =>
-          maybeScaffoldCompassDocs(input, context, await createWrapper(input, context)),
+          maybeScaffoldCompassDocs(
+            input,
+            context,
+            await createWrapper(input, context),
+          ),
       },
       {
         name: "forge.init",
@@ -546,7 +652,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             kind: "string",
             description: "Documentation language (default: en).",
           },
-          from: { kind: "string", description: "Detect stack from existing project path." },
+          from: {
+            kind: "string",
+            description: "Detect stack from existing project path.",
+          },
           "compass-docs": {
             kind: "boolean",
             description:
@@ -555,7 +664,11 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         },
         cacheable: false,
         execute: async (input, context) =>
-          maybeScaffoldCompassDocs(input, context, await initWrapper(input, context)),
+          maybeScaffoldCompassDocs(
+            input,
+            context,
+            await initWrapper(input, context),
+          ),
       },
       {
         name: "forge.profile.validate",
@@ -589,7 +702,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         flags: {
           "dry-run": {
             kind: "boolean",
-            description: "Print the resolved dev server command without executing.",
+            description:
+              "Print the resolved dev server command without executing.",
           },
           profile: {
             kind: "string",
@@ -664,7 +778,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         flags: {
           "dry-run": {
             kind: "boolean",
-            description: "Print resolved determinism inputs without executing builds.",
+            description:
+              "Print resolved determinism inputs without executing builds.",
           },
           profile: {
             kind: "string",
@@ -675,7 +790,11 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             description: "Check only the specified artifact id.",
           },
         },
-        reads: ["forge.yaml", "packages/forge/profiles/*.yaml", "dist/.determinism-cache.json"], // scan-coverage: post-build artifact — dist/ exists only after forge build
+        reads: [
+          "forge.yaml",
+          "packages/forge/profiles/*.yaml",
+          "dist/.determinism-cache.json",
+        ], // scan-coverage: post-build artifact — dist/ exists only after forge build
         writes: ["dist/.determinism-cache.json"], // scan-coverage: post-build artifact — dist/ exists only after forge build
         generates: [],
         cacheable: false,
@@ -783,7 +902,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         flags: {
           "dry-run": {
             kind: "boolean",
-            description: "Print the resolved publish target and file list without uploading.",
+            description:
+              "Print the resolved publish target and file list without uploading.",
           },
           profile: {
             kind: "string",
@@ -826,7 +946,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           },
           "retention-days": {
             kind: "string",
-            description: "L0 entries older than this many days are archived (default: 90).",
+            description:
+              "L0 entries older than this many days are archived (default: 90).",
           },
           "stale-days": {
             kind: "string",
@@ -834,7 +955,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
               "L2 entries with lastConfirmedAt older than this become stale (default: 90).",
           },
         },
-        writes: ["packages/forge/skills/**/*.md", "packages/forge/skills/**/*.archive.md"],
+        writes: [
+          "packages/forge/skills/**/*.md",
+          "packages/forge/skills/**/*.archive.md",
+        ],
         generates: [],
         reads: [
           "packages/forge/skills/**/*.md",
@@ -916,7 +1040,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           },
           verify: {
             kind: "boolean",
-            description: "Recompute and compare against .forge/policy.digest; exit 1 on mismatch.",
+            description:
+              "Recompute and compare against .forge/policy.digest; exit 1 on mismatch.",
           },
           base: {
             kind: "string",
@@ -957,7 +1082,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         flags: {
           ci: {
             kind: "boolean",
-            description: "Also generate .github/workflows/pinned-check.yml CI workflow.",
+            description:
+              "Also generate .github/workflows/pinned-check.yml CI workflow.",
           },
         },
         execute: runPinnedInit,
@@ -1032,7 +1158,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         flags: {
           "write-baseline": {
             kind: "boolean",
-            description: "Regenerate the oversized-file baseline instead of validating against it.",
+            description:
+              "Regenerate the oversized-file baseline instead of validating against it.",
           },
           "baseline-path": {
             kind: "string",
@@ -1089,11 +1216,13 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         flags: {
           "dry-run": {
             kind: "boolean",
-            description: "Preview what would be moved without touching the filesystem.",
+            description:
+              "Preview what would be moved without touching the filesystem.",
           },
           status: {
             kind: "string",
-            description: "Filter to a single terminal status (implemented, rejected, superseded).",
+            description:
+              "Filter to a single terminal status (implemented, rejected, superseded).",
           },
         },
         execute: async (input, context) => {
@@ -1130,9 +1259,12 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
 
           const { runRfcArchive } = await import("../rfc/handlers/archive.ts");
           const { runAdrArchive } = await import("../adr/handlers/archive.ts");
-          const { runPlanArchive } = await import("../plan/handlers/archive.ts");
-          const { runAuditArchive } = await import("../audit/handlers/archive.ts");
-          const { runSessionArchive } = await import("../session/handlers/archive.ts");
+          const { runPlanArchive } =
+            await import("../plan/handlers/archive.ts");
+          const { runAuditArchive } =
+            await import("../audit/handlers/archive.ts");
+          const { runSessionArchive } =
+            await import("../session/handlers/archive.ts");
 
           type ArchiveHandler = (
             input: ForgeCommandInput,
@@ -1144,16 +1276,23 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             { name: "adr.archive", fn: runAdrArchive as ArchiveHandler },
             { name: "plan.archive", fn: runPlanArchive as ArchiveHandler },
             { name: "audit.archive", fn: runAuditArchive as ArchiveHandler },
-            { name: "session.archive", fn: runSessionArchive as ArchiveHandler },
+            {
+              name: "session.archive",
+              fn: runSessionArchive as ArchiveHandler,
+            },
           ];
 
           for (const { name: cmdName, fn } of subCommands) {
             try {
               const result = await fn(input, routedContext);
-              const data = (result as { data?: { moved?: unknown[]; skipped?: unknown[] } })?.data;
+              const data = (
+                result as { data?: { moved?: unknown[]; skipped?: unknown[] } }
+              )?.data;
               if (data) {
                 totalMoved += Array.isArray(data.moved) ? data.moved.length : 0;
-                totalSkipped += Array.isArray(data.skipped) ? data.skipped.length : 0;
+                totalSkipped += Array.isArray(data.skipped)
+                  ? data.skipped.length
+                  : 0;
               }
               results[cmdName] = data ?? result;
             } catch (err) {
@@ -1167,7 +1306,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           // Merge failure stays non-fatal; V-LS-08 detects any coverage gap. ──
           const { readAndParseRfc } = await import("../rfc/frontmatter-io.ts");
           const { RFC_DIR } = await import("../rfc/types.ts");
-          const { runSpecLiveMerge } = await import("../spec/live-spec-merge.ts");
+          const { runSpecLiveMerge } =
+            await import("../spec/live-spec-merge.ts");
           const {
             collectLiveMergeTargets,
             classifyLiveMergeOutcome,
@@ -1187,7 +1327,9 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
                 }>;
               }
             | undefined;
-          const thisRunMoved = Array.isArray(rfcArchiveData?.moved) ? rfcArchiveData.moved : [];
+          const thisRunMoved = Array.isArray(rfcArchiveData?.moved)
+            ? rfcArchiveData.moved
+            : [];
           const movedById = new Map(thisRunMoved.map((m) => [m.id, m]));
           const selection = collectLiveMergeTargets(thisRunMoved);
           const liveMergeResults: Array<{
@@ -1224,7 +1366,9 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             if (parsed?.parsed.frontmatter["liveSpec"]) {
               liveMergeSkipped++;
               if (outputFormat === "pretty") {
-                logger.info(`  spec.live.merge: skipping ${rfcId} (status: rejected)`);
+                logger.info(
+                  `  spec.live.merge: skipping ${rfcId} (status: rejected)`,
+                );
               }
             }
           }
@@ -1275,8 +1419,6 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             }
           }
 
-
-
           // ── RFC-1602 (F-0212): owner-regen is DEFERRED to the integrate
           // fold — archive returns in seconds; flow.integrate regenerates the
           // full owner inventory post-rebase. The deferred set is recorded in
@@ -1293,13 +1435,15 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             stageMovedPairs,
             sweepMmResidue,
           } = await import("./archive-regen.ts");
-          const { loadLiveCommandInventory } = await import("../../src/utils/command-inventory.ts");
+          const { loadLiveCommandInventory } =
+            await import("../../src/utils/command-inventory.ts");
           if (totalMoved > 0) {
             const deferredMovedPaths = new Set<string>();
             for (const data of Object.values(results)) {
               // An archiver that threw records `{error}` with no moved[] — the
               // deferred set under-counts its partial moves (pre-existing shape).
-              const moved = (data as { moved?: Array<Record<string, unknown>> })?.moved;
+              const moved = (data as { moved?: Array<Record<string, unknown>> })
+                ?.moved;
               if (!Array.isArray(moved)) continue;
               for (const entry of moved) {
                 for (const key of ["from", "to", "file"] as const) {
@@ -1331,10 +1475,14 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             }
             if (outputFormat === "pretty") {
               for (const command of deferredOwners) {
-                logger.info(`  docs.archive: regen deferred to integrate fold — ${command}`);
+                logger.info(
+                  `  docs.archive: regen deferred to integrate fold — ${command}`,
+                );
               }
               for (const item of regenExcluded) {
-                logger.info(`  docs.archive: regen excluded ${item.command} (${item.reason})`);
+                logger.info(
+                  `  docs.archive: regen excluded ${item.command} (${item.reason})`,
+                );
               }
             }
           }
@@ -1352,12 +1500,14 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           if (!dryRun && totalMoved > 0) {
             const stagePaths = new Set<string>();
             for (const data of Object.values(results)) {
-              const moved = (data as { moved?: Array<Record<string, unknown>> })?.moved;
+              const moved = (data as { moved?: Array<Record<string, unknown>> })
+                ?.moved;
               if (!Array.isArray(moved)) continue;
               for (const entry of moved) {
                 for (const key of ["from", "to"] as const) {
                   const value = entry[key];
-                  if (typeof value === "string" && value.length > 0) stagePaths.add(value);
+                  if (typeof value === "string" && value.length > 0)
+                    stagePaths.add(value);
                 }
               }
             }
@@ -1365,7 +1515,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             const unstageable = await findUnstageablePaths({
               paths: stagePathList,
               workspaceRoot: routedContext.workspaceRoot,
-              exists: (relPath) => io.exists(path.join(routedContext.workspaceRoot, relPath)),
+              exists: (relPath) =>
+                io.exists(path.join(routedContext.workspaceRoot, relPath)),
             });
             if (unstageable.length > 0) {
               return {
@@ -1404,7 +1555,9 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             } else if (staged.staged > 0) {
               stagedMovePairs = staged.staged;
               if (outputFormat === "pretty") {
-                logger.info(`  docs.archive: staged ${staged.staged} move path(s) (both sides)`);
+                logger.info(
+                  `  docs.archive: staged ${staged.staged} move path(s) (both sides)`,
+                );
               }
             }
             // F-0004: an ignored move destination never staged — the commit

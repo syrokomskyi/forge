@@ -1,5 +1,5 @@
 packages:
   - "packages/*"
 minimumReleaseAgeExclude:
-  - '@warpgogol/forge@10.8.1'
+  - '@warpgogol/forge@10.8.1 || 10.9.0'
 publishBranch: develop

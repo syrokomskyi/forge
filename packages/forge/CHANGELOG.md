@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.10.0] — 2026-11-29
+
+### Added
+
+- **`forge batch.run --manifest <file> [--stop-on-fail]`** — runs a YAML/JSON list of forge commands (`run:` strings or `argv:` lists) sequentially in one process boot and aggregates per-entry results. Successor of the werkstatt kernel's `run --batch`.
+- **The forge CLI provides `context.invoke`** (RFC-1306) through its own command registry — core modules and consumer plugins. Commands that delegate to sibling commands (`rfc.implement.stamp --sync`, `rfc.evidence.sync`, `gate.probe`, archive regeneration, `agent.delegate`, authority checks) now run standalone instead of failing closed.
+
+### Fixed
+
+- **Trust-boundary scaffold no longer overwrites a self-hosting `forge-policy.yml`.** A workflow that runs the pinned forge CLI entry directly (`node node_modules/<forge-alias>/bin/cli.js correctness.gate …`) counts as adopted; previously `forge upgrade` replaced it with the template.
+- The scaffolded `forge-policy.yml` uses Node 24, the engine floor (was 22).
+
 ## [10.9.0] — 2026-11-28
 
 ### Changed
