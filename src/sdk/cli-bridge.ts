@@ -19,6 +19,7 @@ import { parse as parseYaml } from "yaml";
 
 import type { ForgeCommandDefinition, ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../types.ts";
 import { loadPlugin, type LoadedPlugin } from "./loader.ts";
+import type { ContextHostServices } from "./context.ts";
 import type { CommandModule, PluginContext } from "./types.ts";
 
 /** Read consumer plugin entries from forge.yaml — absent section means no plugins. */
@@ -102,13 +103,16 @@ export interface PluginLoadReport {
  * Discover and load all consumer plugins — fail-closed per plugin, but one
  * plugin's failure never blocks the others (each failure is reported loudly).
  */
-export async function loadConsumerPlugins(workspaceRoot: string): Promise<{ plugins: LoadedPlugin[]; report: PluginLoadReport }> {
+export async function loadConsumerPlugins(
+  workspaceRoot: string,
+  host?: Omit<ContextHostServices, "workspaceRoot">,
+): Promise<{ plugins: LoadedPlugin[]; report: PluginLoadReport }> {
   const entries = discoverPluginEntries(workspaceRoot);
   const plugins: LoadedPlugin[] = [];
   const report: PluginLoadReport = { loaded: [], failed: [] };
   for (const entry of entries) {
     try {
-      const loaded = await loadPlugin(entry, workspaceRoot, { workspaceRoot });
+      const loaded = await loadPlugin(entry, workspaceRoot, { ...host, workspaceRoot });
       plugins.push(loaded);
       report.loaded.push({ pluginId: loaded.manifest.id, commands: loaded.commands.map((c) => c.id) });
     } catch (err) {

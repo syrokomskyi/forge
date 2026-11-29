@@ -26,6 +26,7 @@ export interface ContextHostServices {
   hooks?: {
     evidenceConsult?: PluginContext["evidence"]["consult"];
     registerNode?: PluginContext["contracts"]["registerNode"];
+    invoke?: PluginContext["invoke"];
   };
 }
 
@@ -276,6 +277,7 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
   };
 
   return {
+    ...(host.hooks?.invoke ? { invoke: host.hooks.invoke } : {}),
     workspace: makeScopedPort(host.workspaceRoot, () => fsGrant, deny, "filesystem"),
     cacheClone: makeScopedPort(
       pathResolve(host.workspaceRoot, "..", "systems-cache"),

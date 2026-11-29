@@ -204,6 +204,21 @@ export interface PathResolverPort {
   root(): string;
 }
 
+/** Minimal sibling-command invocation result — structurally the forge core invoke result. */
+export interface PluginInvokeResult {
+  exitCode: number;
+  ok: boolean;
+  data?: unknown;
+  summary?: string;
+  filesModified?: string[];
+}
+
+/** Sibling-command invocation port exposed to plugin commands by hosts that own a command registry. */
+export type PluginInvokeCommand = (
+  commandName: string,
+  flags?: Record<string, boolean | string | string[]>,
+) => Promise<PluginInvokeResult>;
+
 export interface PluginContext {
   workspace: WorkspaceIOPort;
   evidence: EvidenceAccessPort;
@@ -222,6 +237,8 @@ export interface PluginContext {
      insufficient, read methods degrade to absent-shape when no git state exists. */
   primaryState: WorkspaceIOPort;
   cacheClone: WorkspaceIOPort;
+  /** Host-populated sibling-command port — absent in hosts without a command registry. */
+  invoke?: PluginInvokeCommand;
 }
 
 /* The journal record shape is open-ended by design — the flow machinery evolves

@@ -127,6 +127,8 @@ import {
 } from "../os/gate-run/record.ts";
 import type { GateRunRecord } from "../os/gate-run/types.ts";
 
+let activeRuntimeContext: ForgeRuntimeContext | undefined;
+
 class ForgeCliRegistry implements ForgeModuleRegistry, CommandRegistry {
   private commands = new Map<string, ForgeCommandDefinition>();
 
@@ -198,7 +200,15 @@ async function buildRegistry(): Promise<ForgeCliRegistry> {
   // RFC-1648 WP-6 — consumer plugins load through the standard SDK path and
   // register as first-class commands. Failures are loud on stderr, never silent.
   try {
-    const { plugins, report } = await loadConsumerPlugins(process.cwd());
+    const invoke = createRegistryInvoke(registry, () => {
+      if (!activeRuntimeContext) {
+        throw new Error("plugin invoke unavailable before the CLI runtime context is ready");
+      }
+      return activeRuntimeContext;
+    });
+    const { plugins, report } = await loadConsumerPlugins(process.cwd(), {
+      hooks: { invoke },
+    });
     for (const plugin of plugins) {
       for (const cmd of plugin.commands) {
         registry.registerCommand(
@@ -446,6 +456,7 @@ async function main(): Promise<void> {
   // its own registry (core + plugins), so invoke-dependent commands work
   // standalone instead of failing closed.
   context.invoke = createRegistryInvoke(registry, () => context);
+  activeRuntimeContext = context;
 
   // RFC-1568: --detach on a non-detachable command refuses GATE-RUN-01 before
   // any work; under --dry-run GATE-RUN-02. On a detachable command the parent
