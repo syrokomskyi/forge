@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@warpgogol/forge':
-        specifier: 10.11.0
-        version: 10.11.0
+        specifier: 10.11.1
+        version: 10.11.1
 
 packages:
 
@@ -154,8 +154,8 @@ packages:
     resolution: {integrity: sha512-X1Iui3FUNZP18EUvysTHxt+Avu2nlVzyf90YM8OYgP6SGzTzzX/0JgObfO1AQQDzuZtNNz29bVh8h5R97JrjxA==}
     engines: {node: '>=8'}
 
-  '@warpgogol/forge@10.11.0':
-    resolution: {integrity: sha512-O1wcZi4rj+j9i0zfp4XONgaWFSiMp1Ebluqm4Dx5VzdcXbrhERCPkFqZ6Y0KfHqV0gG8Lo+pD8QzcfV0LDDxew==}
+  '@warpgogol/forge@10.11.1':
+    resolution: {integrity: sha512-OhccLtqMNApuHIlx6ALorssR8x1dwF38QObKmVo6SPjoBWpJQGDcvNbNGN9P05ZE+5uDrvw5AaSvvlb6i3YEJw==}
     engines: {node: '>=24'}
     hasBin: true
 
@@ -1054,7 +1054,7 @@ snapshots:
 
   '@stroncium/procfs@1.2.1': {}
 
-  '@warpgogol/forge@10.11.0':
+  '@warpgogol/forge@10.11.1':
     dependencies:
       '@aws-sdk/client-s3': 3.1177.0
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
