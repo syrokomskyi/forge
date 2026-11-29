@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.12.0] — 2026-11-29
+
+### Added
+
+- **Plugin commands receive `ctx.invoke`** — the RFC-1306 sibling-command port, backed by the forge CLI's own core + plugin registry. Plugin commands can delegate by command name and inherit the host execution context instead of re-implementing orchestration or failing closed under the standalone CLI.
+
 ## [10.11.2] — 2026-11-29
 
 ### Fixed

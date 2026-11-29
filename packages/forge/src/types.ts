@@ -420,10 +420,11 @@ export interface ForgeRuntimeContext {
   io?: WorkspaceIO;
   /**
    * RFC-1306: optional sibling-command invocation port — populated when the
-   * command runs under a kernel host (the executor delegates by name through
-   * its own entry point, so the child resolves its own flags and io adapter).
-   * Absent under the standalone `forge` CLI — handlers that need it must
-   * fail closed with a diagnostic, never crash on the absent port.
+   * command runs under a host with a command registry (the executor delegates
+   * by name through its own entry point, so the child resolves its own flags
+   * and io adapter). The standalone `forge` CLI populates it from its core +
+   * plugin registry; other hosts may leave it absent, so handlers that need
+   * it must fail closed with a diagnostic, never crash on the absent port.
    */
   invoke?: ForgeInvokeCommand;
 }

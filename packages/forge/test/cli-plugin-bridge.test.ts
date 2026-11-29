@@ -81,6 +81,23 @@ describe("cli-plugin bridge", () => {
     }
   });
 
+  it("passes the host sibling-invoke port into every plugin context", async () => {
+    const { root, cleanup } = makeConsumerWithPlugin();
+    try {
+      const invoke = async () => ({ exitCode: 0, ok: true, summary: "invoked" });
+      const { plugins, report } = await loadConsumerPlugins(root, { hooks: { invoke } });
+      expect(report.failed).toEqual([]);
+      expect(plugins[0].ctx.invoke).toBe(invoke);
+      await expect(plugins[0].ctx.invoke?.("test.hello", {})).resolves.toEqual({
+        exitCode: 0,
+        ok: true,
+        summary: "invoked",
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
   it("reports failures loudly without blocking other plugins", async () => {
     const { root, cleanup } = makeConsumerWithPlugin();
     try {
