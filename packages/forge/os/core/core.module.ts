@@ -333,6 +333,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
       {
         name: "forge.command.registry.export",
         coverage: "operator" as const,
+        // The export reflects the loaded code, not workspace files — never cache it.
+        cacheable: false,
         mutatesState: true,
         // Read-only unless --out names a file; the target path is caller-chosen.
         mutatingFlags: ["out"],
