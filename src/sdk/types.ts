@@ -210,13 +210,22 @@ export interface PluginInvokeResult {
   ok: boolean;
   data?: unknown;
   summary?: string;
+  /** True when the invocation crossed its timeout budget and was reported as failed. */
+  timedOut?: boolean;
   filesModified?: string[];
+}
+
+/** Optional invocation controls for sibling-command execution. */
+export interface PluginInvokeOptions {
+  /** Milliseconds after which the invocation reports a timeout failure. */
+  timeoutMs?: number;
 }
 
 /** Sibling-command invocation port exposed to plugin commands by hosts that own a command registry. */
 export type PluginInvokeCommand = (
   commandName: string,
   flags?: Record<string, boolean | string | string[]>,
+  options?: PluginInvokeOptions,
 ) => Promise<PluginInvokeResult>;
 
 export interface PluginContext {

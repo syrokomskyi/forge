@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.13.0] — 2026-11-29
+
+### Added
+
+- **`ctx.invoke` accepts a timeout budget.** Sibling-command invocation now takes an optional third argument `{ timeoutMs }`; when omitted, the child command's declared `timeoutMs` metadata supplies the budget. A timeout returns a failed minimal invocation result with `timedOut: true` instead of leaving orchestrators without kernel-parity timeout accounting. The timeout is a race-report boundary, like the kernel executor's — it does not pretend arbitrary in-process async work can be force-killed.
+
 ## [10.12.0] — 2026-11-29
 
 ### Added

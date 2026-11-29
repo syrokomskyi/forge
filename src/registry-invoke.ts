@@ -11,6 +11,9 @@ context, and reports the minimal ForgeInvokeResult shape.
   <item>No flag parsing — flags arrive already typed from the caller.</item>
   <item>No filesModified accounting — the ambient io adapter records none.</item>
 </non-goals>
+<CHANGE_SUMMARY>
+  <item>RFC-1656: timeout-aware invocation — callers may pass an explicit budget and command metadata supplies the default, matching the kernel executor's fail-report semantics without pretending in-process async work can be force-killed.</item>
+</CHANGE_SUMMARY>
 </MODULE_CONTRACT>
 */
 import type {
@@ -21,17 +24,19 @@ import type {
   ForgeRuntimeContext,
 } from "./types.ts";
 
+class InvokeTimeoutError extends Error {
+  constructor(commandName: string, timeoutMs: number) {
+    super(`invoke ${commandName} timed out after ${timeoutMs}ms`);
+    this.name = "InvokeTimeoutError";
+  }
+}
+
 export function createRegistryInvoke(
   registry: Pick<CommandRegistry, "getCommand">,
   context: () => ForgeRuntimeContext,
 ): ForgeInvokeCommand {
-  return async (
-    commandName: string,
-    flags: Record<string, ForgeFlagValue> = {},
-  ) => {
-    const command =
-      registry.getCommand(commandName) ??
-      registry.getCommand(`forge.${commandName}`);
+  return async (commandName: string, flags: Record<string, ForgeFlagValue> = {}, options = {}) => {
+    const command = registry.getCommand(commandName) ?? registry.getCommand(`forge.${commandName}`);
     if (!command) {
       return {
         exitCode: 1,
@@ -39,11 +44,39 @@ export function createRegistryInvoke(
         summary: `invoke: unknown command ${commandName}`,
       };
     }
+    const timeoutMs = options.timeoutMs ?? command.timeoutMs;
+    const execute = () =>
+      Promise.resolve(
+        command.execute({ argv: [], flags }, context()) as ForgeCommandResult | void,
+      );
     try {
-      const result = (await command.execute(
-        { argv: [], flags },
-        context(),
-      )) as ForgeCommandResult | void;
+      let result: ForgeCommandResult | void;
+      if (timeoutMs !== undefined && timeoutMs > 0) {
+        let timer: NodeJS.Timeout | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new InvokeTimeoutError(command.name, timeoutMs)),
+            timeoutMs,
+          );
+        });
+        try {
+          result = await Promise.race([execute(), timeout]);
+        } catch (error) {
+          if (error instanceof InvokeTimeoutError) {
+            return {
+              exitCode: 1,
+              ok: false,
+              summary: error.message,
+              timedOut: true,
+            };
+          }
+          throw error;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      } else {
+        result = await execute();
+      }
       const exitCode = result?.exitCode ?? 0;
       return {
         exitCode,
