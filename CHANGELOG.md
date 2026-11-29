@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.11.2] — 2026-11-29
+
+### Fixed
+
+- `forge command.registry.export` declares `cacheable: false` — its output reflects the loaded command code, not workspace files (CRC-01).
+
 ## [10.11.1] — 2026-11-29
 
 ### Added
