@@ -15,7 +15,9 @@ const FLAG_KINDS = new Set(["boolean", "string", "string[]"]);
 const RULE_SEVERITIES = new Set(["error", "warning"]);
 const COVERAGE = new Set(["operator", "ci", "delegated"]);
 const FLAG_NAME = /^[a-z][a-z0-9-]*$/;
-const RULE_ID = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+$/;
+const RULE_ID = /^[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*$/;
+const PHASES = new Set(["build.prepare", "build.post", "on-demand"]);
+const MARKER_POLICIES = new Set(["embedded", "registry-only"]);
 
 const isStringArray = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string" && x.length > 0);
@@ -61,6 +63,32 @@ export function commandMetadataProblems(cmd: CommandModule): string[] {
   for (const key of ["reads", "writes"] as const) {
     if (cmd[key] !== undefined && !isStringArray(cmd[key]))
       field(key, "must be an array of non-empty globs");
+  }
+  if (cmd.generates !== undefined) {
+    if (!Array.isArray(cmd.generates)) {
+      field("generates", "must be an array of { path, phase }");
+    } else {
+      for (const g of cmd.generates) {
+        if (!g || typeof g.path !== "string" || g.path.length === 0) {
+          field("generates", "entry needs a non-empty path");
+          continue;
+        }
+        if (!PHASES.has(g.phase))
+          field(
+            `generates.${g.path}.phase`,
+            `must be one of ${[...PHASES].join("|")}`,
+          );
+        if (
+          g.markerPolicy !== undefined &&
+          !MARKER_POLICIES.has(g.markerPolicy)
+        ) {
+          field(
+            `generates.${g.path}.markerPolicy`,
+            "must be embedded|registry-only",
+          );
+        }
+      }
+    }
   }
   for (const key of [
     "mutatesState",

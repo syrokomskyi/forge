@@ -108,6 +108,27 @@ describe("commandMetadataProblems", () => {
     expect(text).toContain("timeoutMs must be a positive number");
   });
 
+  it("accepts underscore rule ids and validates generates entries", () => {
+    expect(
+      commandMetadataProblems(
+        command({
+          contract: "dist",
+          rules: [{ id: "DIST_MISSING", severity: "error" }],
+          writes: ["public/out.json"],
+          generates: [{ path: "public/out.json", phase: "on-demand" }],
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      commandMetadataProblems(
+        command({ generates: [{ path: "x", phase: "nightly" as never }] }),
+      ).join("\n"),
+    ).toContain("generates.x.phase must be one of");
+    expect(pluginMetadata(command({ generates: [] }))).toEqual({
+      generates: [],
+    });
+  });
+
   it("requires a contract when rules are declared", () => {
     expect(
       commandMetadataProblems(

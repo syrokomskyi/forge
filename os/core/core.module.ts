@@ -332,6 +332,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     commands: [
       {
         name: "forge.command.registry.export",
+        coverage: "operator" as const,
         mutatesState: true,
         // Read-only unless --out names a file; the target path is caller-chosen.
         mutatingFlags: ["out"],

@@ -46,6 +46,7 @@ export function pluginMetadata(cmd: CommandModule): Partial<ForgeCommandDefiniti
   if (cmd.flags) out.flags = cmd.flags;
   if (cmd.reads) out.reads = cmd.reads;
   if (cmd.writes) out.writes = cmd.writes;
+  if (cmd.generates) out.generates = cmd.generates;
   if (cmd.mutatesState !== undefined) out.mutatesState = cmd.mutatesState;
   if (cmd.requiresNetwork !== undefined) out.requiresNetwork = cmd.requiresNetwork;
   if (cmd.envInputs) out.envInputs = cmd.envInputs;

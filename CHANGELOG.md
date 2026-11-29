@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.11.1] — 2026-11-29
+
+### Added
+
+- Plugin commands may declare `generates` (RFC-0960 generated-artifact specs; `[]` states the writes generate nothing), carried into the registry like the other metadata.
+
+### Fixed
+
+- Plugin rule ids may use underscores (`DIST_MISSING`) — the 10.11.0 validator refused them and with them the whole plugin.
+- `forge command.registry.export` declares `coverage: "operator"`.
+
 ## [10.11.0] — 2026-11-29
 
 ### Added
