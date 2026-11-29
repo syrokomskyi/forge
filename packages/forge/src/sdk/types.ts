@@ -92,6 +92,17 @@ export interface PluginCommandMetadata {
   reads?: string[];
   /** Workspace-relative globs the command writes. */
   writes?: string[];
+  /**
+   * Generated artifacts among the writes (RFC-0960) — `[]` states that the
+   * writes generate nothing.
+   */
+  generates?: Array<{
+    path: string;
+    phase: "build.prepare" | "build.post" | "on-demand";
+    conditional?: boolean;
+    markerPolicy?: "embedded" | "registry-only";
+    volatile?: boolean;
+  }>;
   mutatesState?: boolean;
   requiresNetwork?: boolean;
   envInputs?: Array<{ name: string; required: boolean }>;
