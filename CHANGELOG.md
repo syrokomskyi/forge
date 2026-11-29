@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.11.0] — 2026-11-29
+
+### Added
+
+- **Declarative metadata on plugin commands.** A plugin `CommandModule` may declare the same governance surface a core command has — `flags`, `reads`, `writes`, `mutatesState`, `requiresNetwork`, `envInputs`, `contract` + `rules`, `coverage`/`coverageNote`, `timeoutMs`, `longRunning`. The loader validates the declarations fail-closed (a malformed one refuses the plugin, like a missing module) and the CLI registry carries them, so a plugin command with declared `flags` gets strict flag parsing (unknown flags refuse) and every metadata consumer sees it. Registered plugin commands also record the `plugin` id that registered them.
+- **`forge command.registry.export [--out <file>] [--plugin <id>]`** — the whole registered command surface, core and plugins, with that metadata as `forge/command-registry@1` JSON.
+
+### Fixed
+
+- **`--json` output is no longer truncated when stdout is a pipe.** The CLI called `process.exit()` right after printing, which dropped everything past the ~64 KiB pipe buffer of a large report; it now exits once stdout has drained.
+
 ## [10.10.1] — 2026-11-29
 
 ### Fixed

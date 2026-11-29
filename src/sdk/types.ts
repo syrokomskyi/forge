@@ -61,7 +61,7 @@ export interface CommandResult {
   data?: Record<string, unknown>;
 }
 
-export interface CommandModule {
+export interface CommandModule extends PluginCommandMetadata {
   /** Namespaced, e.g. "typescript.validate". */
   id: string;
   scope: "repo" | "workspace" | "system";
@@ -69,6 +69,41 @@ export interface CommandModule {
   /** zod schema — closed flag vocabulary. */
   flagsSchema?: unknown;
   run(ctx: PluginContext, args: Record<string, unknown>): Promise<CommandResult>;
+}
+
+/** One declared flag — mirrors the CLI registry's ForgeFlagSpec. */
+export interface PluginFlagSpec {
+  kind: "boolean" | "string" | "string[]";
+  required?: boolean;
+  default?: string | boolean | string[];
+  description: string;
+}
+
+/**
+ * Declarative command metadata (RFC-1656 follow-up): the same governance
+ * surface a core command declares — flags, IO globs, env inputs, emitted
+ * rules — so plugin commands are first-class in the registry, the command
+ * manifest and every metadata consumer. All fields are optional; a declared
+ * `flags` map turns on strict CLI flag parsing (unknown flags refuse).
+ */
+export interface PluginCommandMetadata {
+  flags?: Record<string, PluginFlagSpec>;
+  /** Workspace-relative globs the command reads. */
+  reads?: string[];
+  /** Workspace-relative globs the command writes. */
+  writes?: string[];
+  mutatesState?: boolean;
+  requiresNetwork?: boolean;
+  envInputs?: Array<{ name: string; required: boolean }>;
+  /** Contract id the declared rules belong to — required when `rules` is set. */
+  contract?: string;
+  /** Rule ids the command emits, with their emission severity. */
+  rules?: Array<{ id: string; severity: "error" | "warning" }>;
+  /** Reachability class (RFC-1243). */
+  coverage?: "operator" | "ci" | "delegated";
+  coverageNote?: string;
+  timeoutMs?: number;
+  longRunning?: boolean;
 }
 
 /** Lifecycle hooks — closed list in v1; new hook points require core minor versions. */

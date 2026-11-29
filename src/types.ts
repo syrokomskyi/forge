@@ -291,6 +291,8 @@ export interface GateMetadata {
 export interface ForgeRegisteredCommandInfo extends ForgeCommandMetadata {
   name: string;
   provider: "workspace";
+  /** Id of the consumer plugin that registered the command; absent for core commands. */
+  plugin?: string;
   module?: string;
   flags?: Record<string, ForgeFlagSpec>;
   reads?: string[];
@@ -302,6 +304,8 @@ export interface ForgeRegisteredCommandInfo extends ForgeCommandMetadata {
 
 export interface ForgeCommandDefinition<TData = unknown> extends ForgeCommandMetadata {
   name: string;
+  /** Id of the consumer plugin that registered the command; absent for core commands. */
+  plugin?: string;
   flags?: Record<string, ForgeFlagSpec>;
   reads?: string[];
   writes?: string[];

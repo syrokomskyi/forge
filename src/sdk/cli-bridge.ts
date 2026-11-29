@@ -9,7 +9,7 @@ any load phase is entirely absent — partial activation impossible — and the 
 failure surfaces as a loud CLI diagnostic, never silent absence.
 </purpose>
 <non-goals><item>No compile cache — plugins ship compiled dist per RFC-1648.</item></non-goals>
-<CHANGE_SUMMARY><item>WP-5/WP-6: initial bridge.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>WP-5/WP-6: initial bridge.</item><item>Plugin commands carry their declarative metadata (flags, reads/writes, envInputs, rules, coverage) into the registry.</item></CHANGE_SUMMARY>
 */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -36,12 +36,36 @@ export function discoverPluginEntries(workspaceRoot: string): string[] {
   }
 }
 
+/**
+ * The declarative metadata a plugin command carries, in the registry's shape.
+ * Only declared fields are copied — an undeclared `flags` keeps the lenient
+ * legacy parse, a declared one makes the CLI refuse unknown flags.
+ */
+export function pluginMetadata(cmd: CommandModule): Partial<ForgeCommandDefinition> {
+  const out: Partial<ForgeCommandDefinition> = {};
+  if (cmd.flags) out.flags = cmd.flags;
+  if (cmd.reads) out.reads = cmd.reads;
+  if (cmd.writes) out.writes = cmd.writes;
+  if (cmd.mutatesState !== undefined) out.mutatesState = cmd.mutatesState;
+  if (cmd.requiresNetwork !== undefined) out.requiresNetwork = cmd.requiresNetwork;
+  if (cmd.envInputs) out.envInputs = cmd.envInputs;
+  if (cmd.contract) out.contract = cmd.contract;
+  if (cmd.rules) out.rules = cmd.rules;
+  if (cmd.coverage) out.coverage = cmd.coverage;
+  if (cmd.coverageNote) out.coverageNote = cmd.coverageNote;
+  if (cmd.timeoutMs !== undefined) out.timeoutMs = cmd.timeoutMs;
+  if (cmd.longRunning !== undefined) out.longRunning = cmd.longRunning;
+  return out;
+}
+
 /** Adapt one SDK command into the CLI registry shape. */
 export function adaptCommand(cmd: CommandModule, ctx: PluginContext, pluginId: string): ForgeCommandDefinition {
   return {
     name: cmd.id,
     description: `[${pluginId}] ${cmd.description}`,
     scope: "workspace",
+    plugin: pluginId,
+    ...pluginMetadata(cmd),
     async execute(input: ForgeCommandInput, _runtime: ForgeRuntimeContext): Promise<ForgeCommandResult> {
       const args = (input.flags ?? {}) as Record<string, unknown>;
       try {

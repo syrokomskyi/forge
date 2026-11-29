@@ -159,6 +159,12 @@ class ForgeCliRegistry implements ForgeModuleRegistry, CommandRegistry {
       reads: c.reads,
       writes: c.writes,
       generates: c.generates,
+      envInputs: c.envInputs,
+      contract: c.contract,
+      rules: c.rules,
+      coverage: c.coverage,
+      coverageNote: c.coverageNote,
+      plugin: c.plugin,
     }));
   }
 
@@ -573,7 +579,7 @@ async function main(): Promise<void> {
         );
       }
     }
-    process.exit(exitCode);
+    await exitAfterFlush(exitCode);
   } catch (error) {
     if (gateRun !== null) {
       try {
@@ -593,6 +599,18 @@ async function main(): Promise<void> {
     );
     process.exit(1);
   }
+}
+
+/**
+ * Exit once stdout has drained. A piped stdout is asynchronous: process.exit()
+ * right after printing a large --json report dropped everything past the
+ * ~64 KiB pipe buffer, so consumers parsed a truncated envelope.
+ */
+async function exitAfterFlush(code: number): Promise<never> {
+  await new Promise<void>((resolve) =>
+    process.stdout.write("", () => resolve()),
+  );
+  process.exit(code);
 }
 
 main().catch((error) => {
