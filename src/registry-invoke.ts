@@ -9,10 +9,10 @@ context, and reports the minimal ForgeInvokeResult shape.
 </purpose>
 <non-goals>
   <item>No flag parsing — flags arrive already typed from the caller.</item>
-  <item>No filesModified accounting — the ambient io adapter records none.</item>
 </non-goals>
 <CHANGE_SUMMARY>
   <item>RFC-1656: timeout-aware invocation — callers may pass an explicit budget and command metadata supplies the default, matching the kernel executor's fail-report semantics without pretending in-process async work can be force-killed.</item>
+  <item>RFC-1656: carry child filesModified through the invoke result when the command host reports it.</item>
 </CHANGE_SUMMARY>
 </MODULE_CONTRACT>
 */
@@ -35,8 +35,14 @@ export function createRegistryInvoke(
   registry: Pick<CommandRegistry, "getCommand">,
   context: () => ForgeRuntimeContext,
 ): ForgeInvokeCommand {
-  return async (commandName: string, flags: Record<string, ForgeFlagValue> = {}, options = {}) => {
-    const command = registry.getCommand(commandName) ?? registry.getCommand(`forge.${commandName}`);
+  return async (
+    commandName: string,
+    flags: Record<string, ForgeFlagValue> = {},
+    options = {},
+  ) => {
+    const command =
+      registry.getCommand(commandName) ??
+      registry.getCommand(`forge.${commandName}`);
     if (!command) {
       return {
         exitCode: 1,
@@ -47,7 +53,10 @@ export function createRegistryInvoke(
     const timeoutMs = options.timeoutMs ?? command.timeoutMs;
     const execute = () =>
       Promise.resolve(
-        command.execute({ argv: [], flags }, context()) as ForgeCommandResult | void,
+        command.execute(
+          { argv: [], flags },
+          context(),
+        ) as ForgeCommandResult | void,
       );
     try {
       let result: ForgeCommandResult | void;
@@ -83,6 +92,9 @@ export function createRegistryInvoke(
         ok: exitCode === 0,
         ...(result?.data !== undefined ? { data: result.data } : {}),
         ...(result?.summary ? { summary: result.summary } : {}),
+        ...(result?.filesModified !== undefined
+          ? { filesModified: result.filesModified }
+          : {}),
       };
     } catch (error) {
       return {

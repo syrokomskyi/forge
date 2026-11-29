@@ -14,6 +14,7 @@ can be registered in a Warpgogol kernel without direct dependency.</purpose>
   <item>RFC-1622: honor RFC-1622 receipt capability</item>
   <item>RFC-1622: preserve single manifest render during archive replay RFC-1622</item>
   <item>RFC-1639: revert container-scope contracts — superfolder governance moves to the system hub</item>
+  <item>RFC-1656: report filesystem-port writes on ForgeCommandResult for invoke parity</item>
   <history>RFC-0518, RFC-1097, RFC-1147, RFC-1231, RFC-1306, RFC-1354, RFC-1360, RFC-1366, RFC-1461, RFC-1463</history>
 </CHANGE_SUMMARY>
 */
@@ -76,7 +77,11 @@ export interface WorkspaceIO {
   copyFile(src: string, dst: string): Promise<void>;
   /** Create a unique temporary directory under `prefix`; returns its path. */
   mkdtemp(prefix: string): Promise<string>;
-  exec(command: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
+  exec(
+    command: string,
+    args: string[],
+    opts?: ExecOptions,
+  ): Promise<ExecResult>;
   /**
    * RFC-1176: `true` only on the read-only adapter (`mutatesState: false`
    * commands). Best-effort bookkeeping writes must be skipped with
@@ -141,6 +146,8 @@ export interface ForgeCommandResult<TData = unknown> {
   exitCode?: number;
   summary?: string;
   timing?: ForgeCommandTiming;
+  /** Workspace-relative paths written through a command's filesystem ports. */
+  filesModified?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -262,7 +269,8 @@ export interface ForgeCommandMetadata {
 // ---------------------------------------------------------------------------
 
 export type GateSeverity = "error" | "warning" | "mixed";
-export type GatePhase = "author" | "postbuild" | "workspace" | "mission" | "release";
+export type GatePhase =
+  "author" | "postbuild" | "workspace" | "mission" | "release";
 
 /** RFC-1461: declared severity for a rule id — structural mirror of the kernel type (FORGE-AUTONOMY-01). */
 export type CommandRuleSeverity = "error" | "warning";
@@ -302,7 +310,9 @@ export interface ForgeRegisteredCommandInfo extends ForgeCommandMetadata {
   hidden?: boolean;
 }
 
-export interface ForgeCommandDefinition<TData = unknown> extends ForgeCommandMetadata {
+export interface ForgeCommandDefinition<
+  TData = unknown,
+> extends ForgeCommandMetadata {
   name: string;
   /** Id of the consumer plugin that registered the command; absent for core commands. */
   plugin?: string;
@@ -314,7 +324,10 @@ export interface ForgeCommandDefinition<TData = unknown> extends ForgeCommandMet
   execute(
     input: ForgeCommandInput,
     context: ForgeRuntimeContext,
-  ): Promise<void | ForgeCommandResult<TData>> | void | ForgeCommandResult<TData>;
+  ):
+    | Promise<void | ForgeCommandResult<TData>>
+    | void
+    | ForgeCommandResult<TData>;
 }
 
 // ---------------------------------------------------------------------------
