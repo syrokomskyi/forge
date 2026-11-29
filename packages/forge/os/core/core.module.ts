@@ -321,6 +321,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
   const { runDeterminismCheck } =
     await import("./handlers/determinism-check.ts");
   const { runBatch } = await import("./handlers/batch-run.ts");
+  const { runCommandRegistryExport } =
+    await import("./handlers/command-registry-export.ts");
 
   return {
     name: "forge-core",
@@ -328,6 +330,30 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
     runtime: "autonomous",
     declarations: [],
     commands: [
+      {
+        name: "forge.command.registry.export",
+        mutatesState: true,
+        // Read-only unless --out names a file; the target path is caller-chosen.
+        mutatingFlags: ["out"],
+        writes: ["**"],
+        generates: [],
+        description:
+          "Print every registered command — core and consumer plugins — with its declarative metadata (flags, reads/writes, envInputs, contract/rules, coverage, plugin) as forge/command-registry@1 JSON; --out writes it to a file.",
+        scope: "workspace",
+        acceptsAllFlag: false,
+        flags: {
+          out: {
+            kind: "string",
+            description:
+              "Write the export to this workspace-relative path instead of only printing it.",
+          },
+          plugin: {
+            kind: "string",
+            description: "Only commands registered by this plugin id.",
+          },
+        },
+        execute: runCommandRegistryExport,
+      },
       {
         name: "forge.batch.run",
         mutatesState: true,

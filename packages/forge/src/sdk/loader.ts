@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { createPluginContext, type ContextHostServices } from "./context.ts";
+import { commandMetadataProblems } from "./command-metadata.ts";
 import { LIFECYCLE_HOOKS, PluginLoadError, type CommandModule, type HookModule, type PluginContext, type PluginManifest } from "./types.ts";
 
 /** The running core version — plugins' forgeRange is checked against this. */
@@ -141,6 +142,14 @@ export async function loadPlugin(entry: string, consumerRoot: string, host: Cont
     const command = mod.default ?? mod.command;
     if (!command || typeof command.id !== "string" || typeof command.run !== "function") {
       throw new PluginLoadError("registration-refused", `command module ${modulePath} does not implement CommandModule`, manifest.id);
+    }
+    const metadataProblems = commandMetadataProblems(command);
+    if (metadataProblems.length > 0) {
+      throw new PluginLoadError(
+        "registration-refused",
+        `command module ${modulePath} declares invalid metadata: ${metadataProblems.join("; ")}`,
+        manifest.id,
+      );
     }
     commands.push(command);
   }
