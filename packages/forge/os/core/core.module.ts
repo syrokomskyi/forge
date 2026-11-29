@@ -331,7 +331,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
       {
         name: "forge.batch.run",
         mutatesState: true,
-        writes: [],
+        // Entries are arbitrary forge commands — the batch writes whatever they write.
+        writes: ["**"],
         generates: [],
         description:
           "Run a manifest of forge commands sequentially in one process boot (YAML/JSON list of `run:` strings or `argv:` lists); aggregates per-entry results.",

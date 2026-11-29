@@ -48,7 +48,10 @@ scaffold (CODEOWNERS + forge-policy workflow) and reference docs.</item>
 </CHANGE_SUMMARY>
 */
 
-import { ensureGitignoreEntry } from "../utils/gitignore-entry.ts";
+import {
+  ensureGitignoreEntry,
+  hasTrackedFiles,
+} from "../utils/gitignore-entry.ts";
 import type { WorkspaceIO } from "../types.ts";
 import { resolveIo } from "../utils/io.ts";
 import { hasGeneratedMarker, mergeEditableGenerated } from "../utils/index.ts";
@@ -88,7 +91,12 @@ import { resolveWorkspaceTypes } from "./workspace-discovery.ts";
 import { scaffoldMemoryLayer } from "./memory-scaffold.ts";
 import { scaffoldTrustBoundary } from "./trust-boundary.ts";
 import type { SkippedSkill } from "./init.ts";
-import type { ForgeCommandInput, ForgeCommandResult, ForgeNextStep, ForgeRuntimeContext } from "../types.ts";
+import type {
+  ForgeCommandInput,
+  ForgeCommandResult,
+  ForgeNextStep,
+  ForgeRuntimeContext,
+} from "../types.ts";
 
 export interface UpgradeResult {
   command: "forge.upgrade";
@@ -105,7 +113,11 @@ export interface UpgradeResult {
   nestedAgentsPreserved: string[];
   /** RFC-1153: hand-written or unmapped files skipped by the merge. */
   nestedAgentsSkipped: string[];
-  memoryScaffold: { created: string[]; gitignoreUpdated: boolean; skipped: string[] };
+  memoryScaffold: {
+    created: string[];
+    gitignoreUpdated: boolean;
+    skipped: string[];
+  };
   npmUpdated: boolean;
   npmUpdateSkipped: string | null;
   latestNpmVersion: string | null;
@@ -156,7 +168,8 @@ async function detectFlowReport(
   const repoRoot = (await topLevel(workspaceRoot, io)) ?? workspaceRoot;
   const detection = await detectRepoKind(repoRoot, io);
   if (!detection.ok) return null;
-  if (detection.repoKind.kind === "exempt") return { state: "exempt", nextSteps: [] };
+  if (detection.repoKind.kind === "exempt")
+    return { state: "exempt", nextSteps: [] };
   if (detection.repoKind.kind === "ungoverned") return null;
 
   if (!(await isFlowAdopted(repoRoot, io))) {
@@ -182,7 +195,10 @@ async function detectFlowReport(
       [PREPUSH_FILE, "pre-push"],
     ] as const) {
       const res = await git(repoRoot, io, ["show", `develop:${file}`]);
-      if (res.exitCode !== 0 || mergeManagedBlockForMode(res.stdout, mode) !== null) {
+      if (
+        res.exitCode !== 0 ||
+        mergeManagedBlockForMode(res.stdout, mode) !== null
+      ) {
         drift = true;
         break;
       }
@@ -191,13 +207,20 @@ async function detectFlowReport(
   return drift
     ? {
         state: "guard-drift",
-        nextSteps: ["Re-run pnpm exec forge flow.install — it replaces the guard block"],
+        nextSteps: [
+          "Re-run pnpm exec forge flow.install — it replaces the guard block",
+        ],
       }
     : { state: "adopted", nextSteps: [] };
 }
 
-async function isMonorepoForge(workspaceRoot: string, io: WorkspaceIO): Promise<boolean> {
-  return io.exists(path.join(workspaceRoot, "packages", "forge", "package.json"));
+async function isMonorepoForge(
+  workspaceRoot: string,
+  io: WorkspaceIO,
+): Promise<boolean> {
+  return io.exists(
+    path.join(workspaceRoot, "packages", "forge", "package.json"),
+  );
 }
 
 async function updateNpmPackage(
@@ -207,7 +230,10 @@ async function updateNpmPackage(
   io: WorkspaceIO,
 ): Promise<{ updated: boolean; skipped: string | null }> {
   if (await isMonorepoForge(workspaceRoot, io)) {
-    return { updated: false, skipped: "monorepo (local package, not npm-installed)" };
+    return {
+      updated: false,
+      skipped: "monorepo (local package, not npm-installed)",
+    };
   }
 
   const pm = config.project.packageManager;
@@ -219,18 +245,28 @@ async function updateNpmPackage(
   }
 
   const result = await io
-    .exec(installArgs[0]!, [...installArgs.slice(1), "@warpgogol/forge@latest"], {
-      cwd: workspaceRoot,
-      timeoutMs: 120_000,
-    })
+    .exec(
+      installArgs[0]!,
+      [...installArgs.slice(1), "@warpgogol/forge@latest"],
+      {
+        cwd: workspaceRoot,
+        timeoutMs: 120_000,
+      },
+    )
     .catch(() => null);
   if (result && result.exitCode === 0) {
     return { updated: true, skipped: null };
   }
-  return { updated: false, skipped: "install failed (network error or registry unavailable)" };
+  return {
+    updated: false,
+    skipped: "install failed (network error or registry unavailable)",
+  };
 }
 
-async function readForgePackageVersion(forgeRoot: string, io: WorkspaceIO): Promise<string> {
+async function readForgePackageVersion(
+  forgeRoot: string,
+  io: WorkspaceIO,
+): Promise<string> {
   const pkgPath = path.join(forgeRoot, "package.json");
   const pkg = JSON.parse(await io.readFile(pkgPath)) as { version?: string };
   return pkg.version ?? "0.0.0-unknown";
@@ -246,11 +282,16 @@ async function checkLatestNpmVersion(
     return { latest: null, warning: null };
   }
   try {
-    const result = await io.exec("npm", ["view", "@warpgogol/forge", "version"], {
-      cwd: workspaceRoot,
-      timeoutMs: 15_000,
-    });
-    if (result.exitCode !== 0) throw new Error(result.stderr || "npm view failed");
+    const result = await io.exec(
+      "npm",
+      ["view", "@warpgogol/forge", "version"],
+      {
+        cwd: workspaceRoot,
+        timeoutMs: 15_000,
+      },
+    );
+    if (result.exitCode !== 0)
+      throw new Error(result.stderr || "npm view failed");
     const latest = result.stdout.trim();
     if (!latest || !/^\d+\.\d+\.\d+/.test(latest)) {
       return { latest: null, warning: null };
@@ -284,8 +325,12 @@ async function syncForgeSkills(
 ): Promise<{ updated: string[]; knowledgeConflicts: string[] }> {
   const updated: string[] = [];
   const knowledgeConflicts: string[] = [];
-  // RFC-1648: generated view — untracked by construction (see init.ts).
-  if (!dryRun) ensureGitignoreEntry(workspaceRoot, `${skillsDir}/`);
+  // RFC-1648: generated view — untracked by construction (see init.ts),
+  // unless the repository already versions the tree (an ignore entry would
+  // only hide new skill files there).
+  if (!dryRun && !hasTrackedFiles(workspaceRoot, skillsDir)) {
+    ensureGitignoreEntry(workspaceRoot, `${skillsDir}/`);
+  }
   const agentsSkillsDir = path.join(workspaceRoot, skillsDir);
 
   for (const skill of FORGE_SKILLS) {
@@ -323,7 +368,10 @@ async function syncForgeSkills(
                 for (const id of syncResult.conflicts) {
                   knowledgeConflicts.push(`${skillName}/${kf}#${id}`);
                 }
-                if (syncResult.action === "copied" || syncResult.action === "unchanged") {
+                if (
+                  syncResult.action === "copied" ||
+                  syncResult.action === "unchanged"
+                ) {
                   markerFiles.push(kf);
                 }
               }
@@ -350,7 +398,13 @@ async function syncSharedKnowledge(
 ): Promise<{ updated: string[]; knowledgeConflicts: string[] }> {
   const updated: string[] = [];
   const knowledgeConflicts: string[] = [];
-  const srcPath = path.join(forgeRoot, "skills", "shared", "knowledge", "learned-principles.md");
+  const srcPath = path.join(
+    forgeRoot,
+    "skills",
+    "shared",
+    "knowledge",
+    "learned-principles.md",
+  );
   if (!(await io.exists(srcPath))) return { updated, knowledgeConflicts };
 
   const destDir = path.join(workspaceRoot, skillsDir, "shared-knowledge");
@@ -420,7 +474,8 @@ async function syncPluginSkills(
   const updated: string[] = [];
   const skipped: SkippedSkill[] = [];
   const agentsSkillsDir = path.join(workspaceRoot, skillsDir);
-  let plugins: Array<{ manifest: { id: string }; skillsDir: string | null }> = [];
+  let plugins: Array<{ manifest: { id: string }; skillsDir: string | null }> =
+    [];
   try {
     const { loadConsumerPlugins } = await import("../sdk/cli-bridge.ts");
     const loaded = await loadConsumerPlugins(workspaceRoot);
@@ -442,7 +497,10 @@ async function syncPluginSkills(
       const skillSrcDir = path.join(plugin.skillsDir, entry.name);
       if (!(await io.exists(path.join(skillSrcDir, "SKILL.md")))) continue;
       if (alreadyWritten.has(entry.name)) {
-        skipped.push({ name: entry.name, reason: `conflict — already provided (plugin ${plugin.manifest.id})` });
+        skipped.push({
+          name: entry.name,
+          reason: `conflict — already provided (plugin ${plugin.manifest.id})`,
+        });
         continue;
       }
       const destDir = path.join(agentsSkillsDir, entry.name);
@@ -475,7 +533,11 @@ async function syncPackSkills(
   skillsDir: string,
   dryRun: boolean,
   io: WorkspaceIO,
-): Promise<{ updated: string[]; skipped: SkippedSkill[]; knowledgeConflicts: string[] }> {
+): Promise<{
+  updated: string[];
+  skipped: SkippedSkill[];
+  knowledgeConflicts: string[];
+}> {
   const updated: string[] = [];
   const skipped: SkippedSkill[] = [];
   const knowledgeConflicts: string[] = [];
@@ -528,7 +590,10 @@ async function syncPackSkills(
                 for (const id of syncResult.conflicts) {
                   knowledgeConflicts.push(`${skillName}/${kf}#${id}`);
                 }
-                if (syncResult.action === "copied" || syncResult.action === "unchanged") {
+                if (
+                  syncResult.action === "copied" ||
+                  syncResult.action === "unchanged"
+                ) {
                   markerFiles.push(kf);
                 }
               }
@@ -573,7 +638,13 @@ async function reconcileGeneratedSurface(
     dryRun,
     io,
   );
-  const packResult = await syncPackSkills(workspaceRoot, config, config.paths.skillsDir, dryRun, io);
+  const packResult = await syncPackSkills(
+    workspaceRoot,
+    config,
+    config.paths.skillsDir,
+    dryRun,
+    io,
+  );
   const sharedKnowledgeResult = await syncSharedKnowledge(
     workspaceRoot,
     forgeRoot,
@@ -636,7 +707,9 @@ async function reconcileGeneratedSurface(
         io,
       );
     } catch (err) {
-      warnings.push(`.prettierignore reconcile failed: ${(err as Error).message}`);
+      warnings.push(
+        `.prettierignore reconcile failed: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -708,7 +781,9 @@ async function reportKnowledgeConflicts(
   logger: ForgeRuntimeContext["logger"],
 ): Promise<string | null> {
   if (conflicts.length === 0) return null;
-  const reportPath = isDryRun ? null : await writeKnowledgeConflictsReport(workspaceRoot, conflicts, io);
+  const reportPath = isDryRun
+    ? null
+    : await writeKnowledgeConflictsReport(workspaceRoot, conflicts, io);
   logger.warn(
     `forge.upgrade: ${conflicts.length} knowledge entr${conflicts.length === 1 ? "y" : "ies"} ` +
       `diverge between package and project — local versions kept` +
@@ -791,7 +866,10 @@ async function updateSyncedVersion(
   );
   // RFC-1118: serializeForgeConfig writes the declared profile id verbatim —
   // never the resolved StackProfile object, never drops an unresolvable id.
-  await io.writeFile(forgeYamlPath, stringifyYaml(serializeForgeConfig(config)));
+  await io.writeFile(
+    forgeYamlPath,
+    stringifyYaml(serializeForgeConfig(config)),
+  );
 }
 
 /**
@@ -841,7 +919,9 @@ async function applyPolicyScaffold(
     { path: ["policy"], value: DEFAULT_FORGE_POLICY },
   ]);
   if (patched === null) {
-    warn("forge.upgrade: policy scaffold patch failed — policy: block not added");
+    warn(
+      "forge.upgrade: policy scaffold patch failed — policy: block not added",
+    );
     return false;
   }
   if (patched === raw) return false;
@@ -889,9 +969,15 @@ export async function runUpgrade(
         skillsKeptWithConsumerFiles: [],
         prettierignore: "skipped",
       },
-      nextSteps: [{ action: "Run 'forge create' to create forge.yaml first", kind: "required" }],
+      nextSteps: [
+        {
+          action: "Run 'forge create' to create forge.yaml first",
+          kind: "required",
+        },
+      ],
       exitCode: 1,
-      summary: "[forge.upgrade] FAIL — forge.yaml not found. Run 'forge create' first.",
+      summary:
+        "[forge.upgrade] FAIL — forge.yaml not found. Run 'forge create' first.",
     };
   }
 
@@ -903,9 +989,16 @@ export async function runUpgrade(
     try {
       configForNpm = loadForgeConfig(workspaceRoot);
     } catch {
-      configForNpm = { project: { packageManager: "npm" } } as unknown as ForgeConfig;
+      configForNpm = {
+        project: { packageManager: "npm" },
+      } as unknown as ForgeConfig;
     }
-    const npmResult = await updateNpmPackage(workspaceRoot, configForNpm, isDryRun, fio);
+    const npmResult = await updateNpmPackage(
+      workspaceRoot,
+      configForNpm,
+      isDryRun,
+      fio,
+    );
     npmUpdated = npmResult.updated;
     npmUpdateSkipped = npmResult.skipped;
   }
@@ -941,7 +1034,11 @@ export async function runUpgrade(
         prettierignore: "skipped",
       },
       nextSteps: [
-        { action: "Install @warpgogol/forge first: npm install @warpgogol/forge", kind: "required" },
+        {
+          action:
+            "Install @warpgogol/forge first: npm install @warpgogol/forge",
+          kind: "required",
+        },
       ],
       exitCode: 1,
       summary: `[forge.upgrade] FAIL — ${(err as Error).message}`,
@@ -949,7 +1046,12 @@ export async function runUpgrade(
   }
 
   // Step 1.5: Check npm for newer version (non-fatal)
-  const npmCheck = await checkLatestNpmVersion(workspaceRoot, toVersion, await isMonorepoForge(workspaceRoot, fio), fio);
+  const npmCheck = await checkLatestNpmVersion(
+    workspaceRoot,
+    toVersion,
+    await isMonorepoForge(workspaceRoot, fio),
+    fio,
+  );
   if (npmCheck.warning && context.outputFormat === "pretty") {
     context.logger.warn(`⚠ ${npmCheck.warning}`);
   }
@@ -983,7 +1085,10 @@ export async function runUpgrade(
         prettierignore: "skipped",
       },
       nextSteps: [
-        { action: `Fix forge.yaml: ${(err as Error).message}`, kind: "required" },
+        {
+          action: `Fix forge.yaml: ${(err as Error).message}`,
+          kind: "required",
+        },
       ],
       exitCode: 1,
       summary: `[forge.upgrade] FAIL — forge.yaml invalid: ${(err as Error).message}`,
@@ -997,10 +1102,14 @@ export async function runUpgrade(
   try {
     flow = (await detectFlowReport(workspaceRoot, fio)) ?? undefined;
     if (flow === undefined) {
-      context.logger.warn("forge.upgrade: could not determine flow adoption state — flow field omitted");
+      context.logger.warn(
+        "forge.upgrade: could not determine flow adoption state — flow field omitted",
+      );
     }
   } catch (err) {
-    context.logger.warn(`forge.upgrade: flow state probe failed — ${(err as Error).message}`);
+    context.logger.warn(
+      `forge.upgrade: flow state probe failed — ${(err as Error).message}`,
+    );
     flow = undefined;
   }
 
@@ -1074,12 +1183,16 @@ export async function runUpgrade(
         trustBoundaryScaffolded: noopTrust.created,
       },
       nextSteps: [
-        ...(npmCheck.warning ? [{ action: npmCheck.warning, kind: "optional" as const }] : []),
+        ...(npmCheck.warning
+          ? [{ action: npmCheck.warning, kind: "optional" as const }]
+          : []),
         ...(reconcile.knowledgeConflicts.length > 0
-          ? [{
-              action: `Run 'forge knowledge.conflicts.resolve' to resolve ${reconcile.knowledgeConflicts.length} knowledge ID conflict(s)`,
-              kind: "optional" as const,
-            }]
+          ? [
+              {
+                action: `Run 'forge knowledge.conflicts.resolve' to resolve ${reconcile.knowledgeConflicts.length} knowledge ID conflict(s)`,
+                kind: "optional" as const,
+              },
+            ]
           : []),
       ],
       exitCode: 0,
@@ -1118,7 +1231,9 @@ export async function runUpgrade(
   );
 
   // Step 3d: Scaffold memory layer (RFC-0664)
-  const memoryScaffold = isDryRun ? { created: [], gitignoreUpdated: false, skipped: [] } : scaffoldMemoryLayer(workspaceRoot);
+  const memoryScaffold = isDryRun
+    ? { created: [], gitignoreUpdated: false, skipped: [] }
+    : scaffoldMemoryLayer(workspaceRoot);
 
   // Step 4: Add missing binding defaults
   const bindingsAdded = addMissingBindingDefaults(config, isDryRun);
@@ -1155,9 +1270,17 @@ export async function runUpgrade(
   let nestedAgentsPreserved: string[] = [];
   const nestedAgentsSkipped: string[] = [];
   try {
-    const nestedResult = await generateNestedAgentsMd(workspaceRoot, config, isDryRun, undefined, fio);
+    const nestedResult = await generateNestedAgentsMd(
+      workspaceRoot,
+      config,
+      isDryRun,
+      undefined,
+      fio,
+    );
     if (isDryRun) {
-      for (const [relPath, rendered] of Object.entries(nestedResult.renderedFiles)) {
+      for (const [relPath, rendered] of Object.entries(
+        nestedResult.renderedFiles,
+      )) {
         const absPath = path.join(workspaceRoot, relPath);
         let existing: string | null = null;
         if (await fio.exists(absPath)) {
@@ -1202,9 +1325,15 @@ export async function runUpgrade(
   // Step 7: Build nextSteps
   const nextSteps: ForgeNextStep[] = [];
   if (isDryRun) {
-    nextSteps.push({ action: "Re-run without --dry-run to apply changes", kind: "required" });
+    nextSteps.push({
+      action: "Re-run without --dry-run to apply changes",
+      kind: "required",
+    });
   } else {
-    nextSteps.push({ action: "Review updated skills in .agents/skills/", kind: "optional" });
+    nextSteps.push({
+      action: "Review updated skills in .agents/skills/",
+      kind: "optional",
+    });
     if (bindingsAdded.length > 0) {
       nextSteps.push({
         action: "Review newly added binding defaults in forge.yaml",
@@ -1219,7 +1348,10 @@ export async function runUpgrade(
     });
   }
   for (const c of trustBoundary.conflicts) {
-    nextSteps.push({ action: `Trust-boundary conflict: ${c}`, kind: "required" });
+    nextSteps.push({
+      action: `Trust-boundary conflict: ${c}`,
+      kind: "required",
+    });
   }
 
   const status: UpgradeResult["status"] = "pass";
