@@ -13,7 +13,7 @@
     "typecheck": "pnpm -r run typecheck"
   },
   "devDependencies": {
-    "forge-stable": "npm:@warpgogol/forge@10.13.0"
+    "forge-stable": "npm:@warpgogol/forge@10.13.1"
   },
   "packageManager": "pnpm@11.20.0"
 }
