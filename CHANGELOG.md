@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.10.1] — 2026-11-29
+
+### Fixed
+
+- `forge upgrade` no longer appends the skills tree to `.gitignore` when the repository versions it (git-tracked files under `.agents/skills/`); the ignore entry only hid new skill files there.
+- `forge.batch.run` declares `writes: ["**"]` — its entries are arbitrary commands (CMD-MAN-02 conformance).
+
 ## [10.10.0] — 2026-11-29
 
 ### Added
