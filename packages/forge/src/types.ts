@@ -439,14 +439,23 @@ export interface ForgeInvokeResult {
   ok: boolean;
   data?: unknown;
   summary?: string;
+  /** True when the invocation crossed its timeout budget and was reported as failed. */
+  timedOut?: boolean;
   /** Workspace-relative paths the child wrote (RFC-0326 report field). */
   filesModified?: string[];
+}
+
+/** Optional invocation controls for sibling-command execution. */
+export interface ForgeInvokeOptions {
+  /** Milliseconds after which the invocation reports a timeout failure. */
+  timeoutMs?: number;
 }
 
 /** RFC-1306: signature of the kernel-populated `ForgeRuntimeContext.invoke` port. */
 export type ForgeInvokeCommand = ((
   commandName: string,
   flags?: Record<string, ForgeFlagValue>,
+  options?: ForgeInvokeOptions,
 ) => Promise<ForgeInvokeResult>) & {
   /** The host explicitly supports an attempt-local manifest render receipt. */
   manifestReceiptV1?: true;

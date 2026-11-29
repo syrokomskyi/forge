@@ -52,6 +52,45 @@ describe("createRegistryInvoke", () => {
     expect(await invoke("doctor")).toEqual({ exitCode: 2, ok: false });
   });
 
+  it("times out a child after the explicit invocation budget", async () => {
+    const invoke = createRegistryInvoke(
+      registry([
+        def("slow", async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return { exitCode: 0 };
+        }),
+      ]),
+      () => ctx,
+    );
+    const result = await invoke("slow", {}, { timeoutMs: 5 });
+    expect(result).toMatchObject({ exitCode: 1, ok: false, timedOut: true });
+    expect(result.summary).toContain("timed out after 5ms");
+  });
+
+  it("uses command timeout metadata as the default invocation budget", async () => {
+    const slow = def("slow.default", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { exitCode: 0 };
+    });
+    slow.timeoutMs = 5;
+    const invoke = createRegistryInvoke(registry([slow]), () => ctx);
+    const result = await invoke("slow.default");
+    expect(result.timedOut).toBe(true);
+    expect(result.ok).toBe(false);
+  });
+
+  it("lets fast children return normally when a budget is present", async () => {
+    const invoke = createRegistryInvoke(
+      registry([def("fast", async () => ({ exitCode: 0, summary: "fast ok" }))]),
+      () => ctx,
+    );
+    await expect(invoke("fast", {}, { timeoutMs: 100 })).resolves.toEqual({
+      exitCode: 0,
+      ok: true,
+      summary: "fast ok",
+    });
+  });
+
   it("reports unknown commands and contains thrown errors", async () => {
     const invoke = createRegistryInvoke(
       registry([
