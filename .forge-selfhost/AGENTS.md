@@ -21,7 +21,7 @@ This is a **package** workspace. Expose stable typed APIs. Do not import from ap
 
 **External:**
 
-- `@warpgogol/forge` `10.11.2`
+- `@warpgogol/forge` `10.12.0`
 
 See the root `AGENTS.md` for project-wide rules, skills, and capabilities.
 <!-- forge:custom -->

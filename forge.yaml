@@ -15,7 +15,7 @@ paths:
   skillsDir: .agents/skills
   sessionsDir: docs/sessions
 forge:
-  syncedVersion: 10.11.2
+  syncedVersion: 10.12.0
 policy:
   mutable:
     - project

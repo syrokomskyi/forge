@@ -9,8 +9,8 @@ importers:
   .:
     devDependencies:
       forge-stable:
-        specifier: npm:@warpgogol/forge@10.11.2
-        version: '@warpgogol/forge@10.11.2'
+        specifier: npm:@warpgogol/forge@10.12.0
+        version: '@warpgogol/forge@10.12.0'
 
   packages/forge:
     dependencies:
@@ -599,8 +599,8 @@ packages:
   '@vitest/spy@5.1.1':
     resolution: {integrity: sha512-6K8C6alQG1/Yc8/ZI22iJS7JEsxPdVzqtqDq+/xM4Z0mGVykemMVjLhqMy/q6/IHYG3kKD8hKSwRen/ZdyI9vQ==}
 
-  '@warpgogol/forge@10.11.2':
-    resolution: {integrity: sha512-kwK4hh6PeXDALP2ieDcjA8RzjZPKLR0beRvvQ/0Awyyf1M63GjmMzMWOlSW9FneGWRpOG0M1IyTSDB0VsNNmng==}
+  '@warpgogol/forge@10.12.0':
+    resolution: {integrity: sha512-xXph8OdhREDrvlNffJx3JfoEE+SRN7zvl8kkKwtQFa858+yI8o47MH6ovu+b8Y1SfYO5nSuOtloBEAwR/6I48A==}
     engines: {node: '>=24'}
     hasBin: true
 
@@ -2287,7 +2287,7 @@ snapshots:
 
   '@vitest/spy@5.1.1': {}
 
-  '@warpgogol/forge@10.11.2':
+  '@warpgogol/forge@10.12.0':
     dependencies:
       '@aws-sdk/client-s3': 3.1176.0
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
