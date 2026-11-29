@@ -30,7 +30,12 @@ describe("createRegistryInvoke", () => {
       registry([
         def("rfc.validate", async (input, c) => {
           seen = { flags: input.flags, root: c.workspaceRoot };
-          return { exitCode: 0, summary: "ok", data: { n: 1 } };
+          return {
+            exitCode: 0,
+            summary: "ok",
+            data: { n: 1 },
+            filesModified: ["out.txt"],
+          };
         }),
       ]),
       () => ctx,
@@ -40,6 +45,7 @@ describe("createRegistryInvoke", () => {
       ok: true,
       summary: "ok",
       data: { n: 1 },
+      filesModified: ["out.txt"],
     });
     expect(seen).toEqual({ flags: { id: "RFC-1" }, root: "/ws" });
   });
@@ -81,7 +87,9 @@ describe("createRegistryInvoke", () => {
 
   it("lets fast children return normally when a budget is present", async () => {
     const invoke = createRegistryInvoke(
-      registry([def("fast", async () => ({ exitCode: 0, summary: "fast ok" }))]),
+      registry([
+        def("fast", async () => ({ exitCode: 0, summary: "fast ok" })),
+      ]),
       () => ctx,
     );
     await expect(invoke("fast", {}, { timeoutMs: 100 })).resolves.toEqual({

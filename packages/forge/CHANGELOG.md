@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.13.1] — 2026-11-29
+
+### Fixed
+
+- Plugin command execution now reports `filesModified` for writes routed through the SDK filesystem ports, and `ctx.invoke` carries that field through to sibling callers. The tracking context is invocation-local, so concurrent plugin invocations do not mix write sets — closing the kernel pipeline executor's RFC-0326 parity gap without pretending spawned child processes or ambient `node:fs` writes are intercepted.
+
 ## [10.13.0] — 2026-11-29
 
 ### Added
