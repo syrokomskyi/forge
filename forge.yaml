@@ -18,6 +18,11 @@ forge:
   syncedVersion: 10.13.0
 push:
   expectedRemote: "git@github.com:syrokomskyi/forge.git"
+  # RFC-1643: operator-reviewed verifier-trailer history (2026-12-01): the 4
+  # X-Expectation-Origin/X-Verifier-Report/X-Correctness-Weakening commits are
+  # ancestors of this tip — extraction-inherited attestations plus the operator-approved
+  # push.expectedRemote contour acceptance.
+  verifierReviewedThrough: "ba156d8667af226566476552b58344bcd982ec32"
 
 policy:
   mutable:
