@@ -1549,9 +1549,14 @@ export async function collectDigest(
   // publication fields stay in the returned object as preview data but
   // leave the hash: a foreign push or journal `push` record can no longer
   // move a digest the operator already reviewed.
+  // Coerce missing locals BEFORE hashing: the persisted data object below
+  // carries the coerced "" form, and recomputePersistedDigestId re-derives
+  // the preimage from that file — hashing the raw null here made every
+  // repository without a local main mint digests nothing could preimage
+  // (FLOW-PUSH-15 on the first push of the standalone forge repository).
   const digestId = computeDigestId({
-    developLocal,
-    mainLocal,
+    developLocal: developLocal ?? "",
+    mainLocal: mainLocal ?? "",
     releaseTags,
     tagTriggers,
     correctnessTrail,
