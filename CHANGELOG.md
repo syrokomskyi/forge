@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.13.2] — 2026-12-01
+
+### Fixed
+
+- `repoShaped` discriminates evidence-lock contamination: a `.git` directory whose only member is the consult-lock machinery's own `forge/` fragment no longer reclassifies a non-repo surface as repository-shaped — strict judged consults stop refusing against fixture trees parented by a contaminated tmpdir, while the fail-closed posture for real gitdirs (HEAD/objects/refs) and adversarial node shapes is unchanged.
+- The push publication path links `node_modules/.bin/repo-extract` from the published `@warpgogol/repo-extract` package (FLOW-PUSH-07).
+
 ## [10.13.1] — 2026-11-29
 
 ### Fixed
