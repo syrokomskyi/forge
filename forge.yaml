@@ -22,7 +22,7 @@ push:
   # X-Expectation-Origin/X-Verifier-Report/X-Correctness-Weakening commits are
   # ancestors of this tip — extraction-inherited attestations plus the operator-approved
   # push.expectedRemote contour acceptance.
-  verifierReviewedThrough: "ba156d8667af226566476552b58344bcd982ec32"
+  verifierReviewedThrough: "ba0a599ca610930c0a6e5418be6239fc26a14681"
 
 policy:
   mutable:
