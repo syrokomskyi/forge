@@ -16,6 +16,9 @@ paths:
   sessionsDir: docs/sessions
 forge:
   syncedVersion: 10.13.0
+push:
+  expectedRemote: "git@github.com:syrokomskyi/forge.git"
+
 policy:
   mutable:
     - project
