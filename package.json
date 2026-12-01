@@ -4,7 +4,7 @@
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Repository-native governance for AI-assisted software development \u2014 project contracts, RFCs, ADRs, agent skills and deterministic validation.",
+  "description": "Repository-native governance for AI-assisted software development — project contracts, RFCs, ADRs, agent skills and deterministic validation.",
   "keywords": [
     "ai",
     "agent",
@@ -705,5 +705,6 @@
         "default": "./dist/integration/enqueue.js"
       }
     }
-  }
+  },
+  "packageManager": "pnpm@11.20.0"
 }
