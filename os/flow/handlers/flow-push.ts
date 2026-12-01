@@ -750,13 +750,19 @@ export async function pushFlow(
     [digest.develop.local, digest.develop.remote],
     [digest.main.local, digest.main.remote],
   ] as const) {
+    // A branch line absent locally contributes nothing to the push — skip it.
+    // The digest seeds missing locals as "" (not null), and "" passed the
+    // null check below into scanVerifierTrailers as an empty range — every
+    // repository without a local main hit FLOW-PUSH-13 on its first push
+    // (discovered bootstrapping the standalone forge repository, 2026-12-01).
+    if (!local) continue;
     // An unverified remote tip is a session-mutable tracking ref — planting
     // it at a trailer commit would take the commit out of the scan range
     // (CX-82: --dry-run's fetch:false path reported a false-clean preview).
     // The strictest honest range scans the whole local branch when the
     // remote was never contacted.
     const range = remote === null || !digest.remoteVerified ? local : `${remote}..${local}`;
-    if (range === null || scannedRanges.includes(range)) continue;
+    if (!range || scannedRanges.includes(range)) continue;
     scannedRanges.push(range);
     const scan = await scanVerifierTrailers(repoRoot, io, range);
     if (scan === null) {
@@ -904,17 +910,21 @@ export async function pushFlow(
     }
   }
 
-  for (const [branch, remote] of [
-    ["develop", digest.develop.remote],
-    ["main", digest.main.remote],
+  for (const [branch, line] of [
+    ["develop", digest.develop],
+    ["main", digest.main],
   ] as const) {
-    if (remote === null) continue;
+    // No local branch — nothing is pushed for this line, so there is no
+    // ancestry to judge; refs/heads/<branch> would not resolve and read
+    // as a false positive divergence (same missing-main hole class as
+    // the empty-range scan).
+    if (!line.local || line.remote === null) continue;
     // RFC-1643: fully qualified — a shadow `refs/tags/<branch>` must not
     // stand in for the local branch.
     const ancestor = await gitEvidence(repoRoot, [
       "merge-base",
       "--is-ancestor",
-      remote,
+      line.remote,
       `refs/heads/${branch}`,
     ]);
     assertJudgedEvidence(ancestor);
