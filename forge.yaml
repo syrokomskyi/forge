@@ -15,7 +15,7 @@ paths:
   skillsDir: .agents/skills
   sessionsDir: docs/sessions
 forge:
-  syncedVersion: 10.13.0
+  syncedVersion: 10.13.2
 push:
   expectedRemote: "git@github.com:syrokomskyi/forge.git"
   # RFC-1643: operator-reviewed verifier-trailer history (2026-12-01): the 4
