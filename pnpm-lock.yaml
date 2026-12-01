@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@warpgogol/repo-extract':
+        specifier: ^1.6.0
+        version: 1.6.0
       forge-stable:
         specifier: npm:@warpgogol/forge@10.13.1
         version: '@warpgogol/forge@10.13.1'
@@ -604,6 +607,16 @@ packages:
     engines: {node: '>=24'}
     hasBin: true
 
+  '@warpgogol/repo-extract@1.6.0':
+    resolution: {integrity: sha512-LOypIsIYZeVDhlZQ/c0ANFaMBgApqlIS+at4NpjGE2m0oU8kgignYzCkPZA/TffdJjru0V4AgfYrAIfHkzm6qg==}
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      '@warpgogol/changelog-live': '*'
+    peerDependenciesMeta:
+      '@warpgogol/changelog-live':
+        optional: true
+
   accepts@2.0.0:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
     engines: {node: '>= 0.6'}
@@ -684,6 +697,10 @@ packages:
   chunkify@5.0.0:
     resolution: {integrity: sha512-G8dj/3/Gm+1yL4oWSdwIxihZWFlgC4V2zYtIApacI0iPIRKBHlBGOGAiDUBZgrj4H8MBA8g8fPFwnJrWF3wl7Q==}
     engines: {node: '>=18'}
+
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
 
   content-disposition@2.0.1:
     resolution: {integrity: sha512-e+H0ZXHSWYrENhQzw1LPuP4oF5MzVKmDU6d3hxlvaPEYLLg62MxtQNPRx4SYSuYJSBUgnQIG4HIN2tEtNv7Dog==}
@@ -2302,6 +2319,13 @@ snapshots:
       - canvas
       - supports-color
 
+  '@warpgogol/repo-extract@1.6.0':
+    dependencies:
+      commander: 15.1.0
+      tslib: 2.9.1
+      yaml: 2.9.1
+      zod: 4.6.7
+
   accepts@2.0.0:
     dependencies:
       mime-types: 3.0.2
@@ -2390,6 +2414,8 @@ snapshots:
   chai@6.3.0: {}
 
   chunkify@5.0.0: {}
+
+  commander@15.1.0: {}
 
   content-disposition@2.0.1: {}
 
