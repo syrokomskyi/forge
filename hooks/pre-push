@@ -1,0 +1,4 @@
+#!/bin/sh
+# >>> forge flow guard (managed by flow.install) >>>
+sh "$(git rev-parse --show-toplevel)/hooks/flow-guard.sh" pre-push || exit 1
+# <<< forge flow guard <<<
