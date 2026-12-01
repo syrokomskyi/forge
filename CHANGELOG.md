@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.13.3] — 2026-12-01
+
+### Fixed
+
+- `flow.push` closes the missing-local-branch hole class: a repository without a local branch line (no local `main`) minted digests nothing could preimage (FLOW-PUSH-15), scanned an empty verifier range (FLOW-PUSH-13), and misread the absent branch as a foreign-push divergence (FLOW-PUSH-03) — missing lines are now coerced and skipped consistently, with end-to-end regression coverage pushing a main-less fixture.
+
 ## [10.13.2] — 2026-12-01
 
 ### Fixed
