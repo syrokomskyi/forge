@@ -50,6 +50,10 @@ export interface PluginManifest {
     skills?: string;
     contractNodes?: string[];
     hooks?: string[];
+    /** RFC-0026: package-relative directory of forge/stack-profile@1 yaml
+        documents — the plugin-shipped stack-profile surface. Malformed
+        values (non-string, empty, absolute) fail the plugin load closed. */
+    profiles?: string;
   };
   pluginDependencies?: Record<string, string>;
 }

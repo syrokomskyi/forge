@@ -75,6 +75,18 @@ export function verifyManifest(raw: unknown, pluginDir: string): PluginManifest 
     }
   }
   // registers.hooks entries are module paths — validated at load, not here.
+  // RFC-0026: registers.profiles — package-relative directory string or absent;
+  // anything else fails the plugin load closed, same discipline as forgeRange.
+  const profiles = m.registers?.profiles;
+  if (profiles !== undefined) {
+    if (typeof profiles !== "string" || profiles.length === 0 || profiles.startsWith("/") || profiles.startsWith("..")) {
+      throw new PluginLoadError(
+        "manifest-invalid",
+        `registers.profiles must be a package-relative directory string, got: ${JSON.stringify(profiles)}`,
+        m.id,
+      );
+    }
+  }
   void pluginDir;
   return { schema: "forge:plugin-manifest/v1", ...m } as PluginManifest;
 }
@@ -85,6 +97,8 @@ export interface LoadedPlugin {
   commands: CommandModule[];
   hooks: HookModule[];
   skillsDir: string | null;
+  /** RFC-0026: absolute path of the plugin-shipped stack-profile directory, null when undeclared. */
+  profilesDir: string | null;
   dir: string;
 }
 
@@ -176,7 +190,8 @@ export async function loadPlugin(entry: string, consumerRoot: string, host: Cont
   }
 
   const skillsDir = manifest.registers.skills ? join(dir, manifest.registers.skills) : null;
-  return { manifest, ctx, commands, hooks, skillsDir, dir };
+  const profilesDir = manifest.registers.profiles ? join(dir, manifest.registers.profiles.replace(/\/+$/, "")) : null;
+  return { manifest, ctx, commands, hooks, skillsDir, profilesDir, dir };
 }
 
 /** Plugin dependency resolution — refuse-on-conflict across the active set. */
