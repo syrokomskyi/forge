@@ -161,12 +161,18 @@ export async function runScaffoldProject(
       const v = containmentViolation(file.path);
       if (v) violations.push(`workspace file ${v}`);
     }
-    const fw = profile.firstWorkspace;
-    if (fw) {
+    const checkWorkspace = (fw: { path: string; files: Array<{ path: string }> } | undefined, label: string): void => {
+      if (!fw) return;
+      const pv = containmentViolation(fw.path);
+      if (pv) violations.push(`${label} path ${pv}`);
       for (const file of fw.files) {
         const v = containmentViolation(file.path);
-        if (v) violations.push(`firstWorkspace file ${v}`);
+        if (v) violations.push(`${label} file ${v}`);
       }
+    };
+    checkWorkspace(profile.firstWorkspace, "firstWorkspace");
+    for (const template of profile.templates ?? []) {
+      checkWorkspace(template.firstWorkspace, `template "${template.id}" firstWorkspace`);
     }
     if (violations.length > 0) {
       return fail("forge.scaffold", profileId, `Profile "${profileId}" declares paths outside the project root — refusing to scaffold untrusted layout: ${violations.join("; ")}`, errors, outputFormat, logger);

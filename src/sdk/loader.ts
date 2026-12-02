@@ -40,25 +40,31 @@ export function coreVersion(): string {
 }
 
 function semverSatisfies(version: string, range: string): boolean {
-  // Minimal honest semver: caret ranges and exact pins — the vocabulary forgeRange uses.
+  // REVIEW-RFC-0026 round-1 F-5: correct npm caret semantics — ^x.y.z admits
+  // <(x+1).0.0 for x>0, <0.(y+1).0 for y>0, exactly 0.0.z otherwise. Anchored
+  // parsing — trailing garbage and prerelease suffixes never silently strip.
   const parse = (v: string): [number, number, number] => {
-    const m = v.match(/^(\d+)\.(\d+)\.(\d+)/);
+    const m = v.match(/^(\d+)\.(\d+)\.(\d+)$/);
     if (!m) throw new Error(`unparseable version: ${v}`);
     return [Number(m[1]), Number(m[2]), Number(m[3])];
   };
-  const [maj, min, pat] = parse(version);
+  const cmp = (a: [number, number, number], b: [number, number, number]): number => {
+    for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return 0;
+  };
+  const v = parse(version);
   if (range.startsWith("^")) {
-    const [rMaj, rMin, rPat] = parse(range.slice(1));
-    if (maj !== rMaj) return false;
-    if (maj === 0) return min === rMin && pat >= rPat;
-    return min > rMin || (min === rMin && pat >= rPat);
+    const rp = parse(range.slice(1));
+    if (cmp(v, rp) < 0) return false;
+    if (rp[0] > 0) return v[0] === rp[0];
+    if (rp[1] > 0) return v[0] === 0 && v[1] === rp[1];
+    return cmp(v, rp) === 0;
   }
-  if (range.startsWith(">=")) {
-    const [rMaj, rMin, rPat] = parse(range.slice(2));
-    return maj > rMaj || (maj === rMaj && (min > rMin || (min === rMin && pat >= rPat)));
+  if (/^>=\d+\.\d+\.\d+$/.test(range)) {
+    return cmp(v, parse(range.slice(2))) >= 0;
   }
-  const [eMaj, eMin, ePat] = parse(range);
-  return maj === eMaj && min === eMin && pat === ePat;
+  const ep = parse(range);
+  return cmp(v, ep) === 0;
 }
 
 const KNOWN_CAPABILITIES = new Set(["filesystem", "network", "processSpawn", "gitMutation", "envKeys", "forgeState", "primaryState", "cacheClone"]);
@@ -79,7 +85,7 @@ export function verifyManifest(raw: unknown, pluginDir: string): PluginManifest 
   // anything else fails the plugin load closed, same discipline as forgeRange.
   const profiles = m.registers?.profiles;
   if (profiles !== undefined) {
-    if (typeof profiles !== "string" || profiles.length === 0 || profiles.startsWith("/") || profiles === ".." || profiles.startsWith("../") || profiles.includes("/../") || profiles.endsWith("/..")) {
+    if (typeof profiles !== "string" || profiles.length === 0 || profiles.startsWith("/") || profiles === ".." || profiles.startsWith("../") || profiles.includes("/../") || profiles.includes("\\") || profiles.endsWith("/..")) {
       throw new PluginLoadError(
         "manifest-invalid",
         `registers.profiles must be a package-relative directory string, got: ${JSON.stringify(profiles)}`,

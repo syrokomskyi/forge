@@ -13,7 +13,7 @@
 */
 
 import { createHash } from "node:crypto";
-import { mkdtempSync, existsSync, mkdirSync, renameSync, readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, existsSync, mkdirSync, renameSync, readFileSync, writeFileSync, rmSync, readdirSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -269,6 +269,29 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
       }
     }
     execFileSync("tar", ["-xzf", path.join(tmp, "plugin.tgz"), "-C", tmp], { stdio: "pipe" });
+    // REVIEW-RFC-0026 round-1 F-3: the verbose-listing scan is defense-in-depth
+    // only — archive-controlled metadata can desynchronize it. The reliable
+    // check is post-extraction: lstat every node and refuse any non-regular,
+    // non-directory entry (symlink, fifo, device) regardless of how the
+    // archive described it.
+    const rejectNonRegular = (dir: string): string | null => {
+      for (const entry of readdirSync(dir)) {
+        const full = path.join(dir, entry);
+        const st = lstatSync(full);
+        if (st.isSymbolicLink() || (!st.isFile() && !st.isDirectory())) return full;
+        if (st.isDirectory()) {
+          const nested = rejectNonRegular(full);
+          if (nested) return nested;
+        }
+      }
+      return null;
+    };
+    {
+      const bad = rejectNonRegular(tmp);
+      if (bad && !bad.endsWith("plugin.tgz")) {
+        return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `extracted tree carries a non-regular entry at ${bad} — symlink/device entries are refused`, pluginId } };
+      }
+    }
     const extractedRoot = path.join(tmp, "package");
     if (!existsSync(path.join(extractedRoot, "forge.plugin.yaml"))) {
       return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: "tarball carries no forge.plugin.yaml — not a forge plugin", pluginId } };
