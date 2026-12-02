@@ -145,31 +145,16 @@ test("detectStack matches on exact filename", async () => {
   expect(match?.id).toBe("ts");
 });
 
-test("shipped phaser-game profile validates", () => {
-  const profile = loadStackProfile(join(FORGE_ROOT, "profiles", "phaser-game.yaml"));
-  expect(profile.id).toBe("phaser-game");
-  expect(profile.workspace.dirs.length).toBeGreaterThan(0);
-});
-
-test("shipped godot-game profile validates", () => {
-  const profile = loadStackProfile(join(FORGE_ROOT, "profiles", "godot-game.yaml"));
-  expect(profile.id).toBe("godot-game");
-  expect(profile.workspace.dirs.length).toBeGreaterThan(0);
-});
-
 test("listStackProfiles finds all shipped profiles", () => {
+  // RFC-0026: the core surface carries exactly one profile — forge-shell.
   const profiles = listStackProfiles(FORGE_ROOT);
   const ids = profiles.map((p) => p.id).sort();
-  expect(ids).toContain("phaser-game");
-  expect(ids).toContain("godot-game");
-  expect(ids).toContain("forge-shell");
+  expect(ids).toEqual(["forge-shell"]);
 });
 
 test("all shipped profiles include @warpgogol/forge in install steps or package.json template", () => {
   const profiles = listStackProfiles(FORGE_ROOT);
   for (const profile of profiles) {
-    // knowledge uses @warpgogol/werkstatt-knowledge plugin, not forge
-    if (profile.id === "knowledge") continue;
     const hasForgeInInstall = profile.install.some((cmd) => cmd.includes("@warpgogol/forge"));
     const pkgFile = profile.workspace.files.find((f) => f.path === "package.json");
     const hasForgeInPkg = pkgFile?.content.includes("@warpgogol/forge") ?? false;

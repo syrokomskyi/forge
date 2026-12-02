@@ -126,15 +126,17 @@ test("forge.scaffold creates workspace files in empty dir (no install)", async (
 });
 
 test("forge.init --from detects stack from existing project", async () => {
-  // Create a fake project with phaser.config.ts
+  // RFC-0026: phaser-game is removed; the core-resident catalog carries only
+  // forge-shell, which declares no detect markers — a phaser-flavored project
+  // now yields no detection. Plugin-catalog detection at init time is wave-5
+  // machinery; this pins the honest interim behavior.
   const fakeProject = join(tempDir, "fake-project");
   await mkdir(fakeProject, { recursive: true });
   await writeFile(join(fakeProject, "phaser.config.ts"), "export default {}", "utf8");
 
   const result = runInit({ flags: { from: fakeProject } }, { workspaceRoot: WORKSPACE_ROOT });
   expect(result.status).toBe("pass");
-  expect(result.detection).toBeDefined();
-  expect(result.detection?.profile).toBe("phaser-game");
+  expect(result.detection?.profile ?? null).toBeNull();
 });
 
 test("forge.init --from reports null when stack undetectable", async () => {

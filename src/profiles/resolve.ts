@@ -16,6 +16,12 @@ import path from "node:path";
 import { loadStackProfile, type StackProfile } from "./stack-profile.ts";
 import type { ProfileRef } from "./profile-ref.ts";
 
+/**
+ * Non-enumerable trust marker: the namespace scan records the directory a
+ * profile was loaded from. Never forgeable through yaml parsing.
+ */
+export const PROFILE_TEMPLATE_DIR: unique symbol = Symbol.for("forge.profileTemplateDir");
+
 /** One namespace of profiles: core or a named plugin. */
 export interface ProfileNamespace {
   /** "core" or the plugin id (npm name minus scope, e.g. "forge-astro"). */
@@ -49,7 +55,19 @@ export function scanNamespace(owner: string, dir: string): ProfileNamespace {
   if (fs.existsSync(dir)) {
     for (const entry of fs.readdirSync(dir)) {
       if (entry.endsWith(".yaml") && !entry.startsWith(".")) {
-        profiles.push(loadStackProfile(path.join(dir, entry)));
+        const profile = loadStackProfile(path.join(dir, entry));
+        // Plugin-shipped templates travel with the profile: the scan records
+        // the namespace dir in a non-enumerable symbol so agents-generate can
+        // resolve the relative rootAgentsMdTemplate there. The marker cannot
+        // be forged through yaml parsing — loadStackProfile never copies
+        // symbol-keyed properties — which keeps the absolute-path rejection
+        // in selectRootTemplate intact against consumer-authored profiles.
+        Object.defineProperty(profile, PROFILE_TEMPLATE_DIR, {
+          value: dir,
+          enumerable: false,
+          configurable: true,
+        });
+        profiles.push(profile);
       }
     }
   }

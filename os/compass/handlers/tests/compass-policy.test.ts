@@ -121,9 +121,31 @@ describe("resolveCompassPolicy (RFC-1096)", () => {
   });
 
   it("AC-2: profile compass section applies when forge.yaml declares `profile`", () => {
-    writeFileSync(join(root, "forge.yaml"), FORGE_YAML_WITH_PROFILE);
-    const policy = resolveCompassPolicy(root, FORGE_ROOT);
-    expect(policy.source.profile).toBe("godot-game");
+    // RFC-0026: no shipped profile carries a compass section anymore (the godot
+    // profile was removed in the v10 triage) — the fixture writes its own
+    // profile-bearing forge root so the machinery itself stays under test.
+    const fixtureForgeRoot = join(root, "fixture-forge-root");
+    mkdirSync(join(fixtureForgeRoot, "profiles"), { recursive: true });
+    writeFileSync(
+      join(fixtureForgeRoot, "profiles", "fixture-game.yaml"),
+      [
+        "schema: forge/stack-profile@1",
+        "id: fixture-game",
+        "displayName: Fixture Game",
+        "detect:",
+        "  anyOf: [fixture.config.yaml]",
+        "compass:",
+        "  fileExtensions: [.cs, .tscn, .tres, .gd]",
+        "workspace:",
+        "  dirs: [src]",
+        "  files: []",
+        "install: []",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(join(root, "forge.yaml"), FORGE_YAML_WITH_PROFILE.replace("godot-game", "fixture-game"));
+    const policy = resolveCompassPolicy(root, fixtureForgeRoot);
+    expect(policy.source.profile).toBe("fixture-game");
     for (const ext of [".cs", ".tscn", ".tres", ".gd"]) {
       expect(policy.fileExtensions.has(ext), `missing ${ext}`).toBe(true);
     }

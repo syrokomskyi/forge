@@ -34,6 +34,7 @@ import { generateNestedAgentsMd } from "./nested-agents-generate.ts";
 import { injectSemanticLayerBlock, semanticLayerLines } from "./compass-docs/semantic-layer-block.ts";
 import { resolveWorkspaceTypes } from "./workspace-discovery.ts";
 import type { StackProfile } from "../profiles/stack-profile.ts";
+import { PROFILE_TEMPLATE_DIR } from "../profiles/resolve.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -110,17 +111,25 @@ export function selectRootTemplate(
   // Profile-driven root template (rootAgentsMdTemplate)
   if (profile?.rootAgentsMdTemplate) {
     const templateRel = profile.rootAgentsMdTemplate;
-    // Path traversal guard: reject absolute paths and ..
+    // Path traversal guard: reject absolute paths and .. — a consumer-authored
+    // profile must never read outside profile template dirs.
     if (!path.isAbsolute(templateRel) && !templateRel.includes("..")) {
-      const forgeRoot = resolveForgePackageRoot(import.meta.dirname);
-      const profilesDir = path.join(forgeRoot, "profiles");
-      const templatePath = path.resolve(profilesDir, templateRel);
-      // Ensure resolved path is within profiles directory
-      if (templatePath.startsWith(profilesDir + path.sep) || templatePath === profilesDir) {
-        try {
-          return fs.readFileSync(templatePath, "utf8");
-        } catch {
-          // Template file not found — fall through to register-based template
+      // RFC-0026: a plugin-shipped profile carries its namespace dir in the
+      // scan-time trust marker — resolve there first, then the core dir.
+      const trustedDir = (profile as unknown as Record<PropertyKey, unknown>)[PROFILE_TEMPLATE_DIR] as string | undefined;
+      const candidateDirs = [
+        ...(trustedDir ? [trustedDir] : []),
+        path.join(resolveForgePackageRoot(import.meta.dirname), "profiles"),
+      ];
+      for (const baseDir of candidateDirs) {
+        const templatePath = path.resolve(baseDir, templateRel);
+        // Ensure resolved path is within the candidate directory
+        if (templatePath.startsWith(baseDir + path.sep) || templatePath === baseDir) {
+          try {
+            return fs.readFileSync(templatePath, "utf8");
+          } catch {
+            // Template file not found here — try the next candidate
+          }
         }
       }
     }

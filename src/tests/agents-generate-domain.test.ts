@@ -15,6 +15,7 @@ path traversal rejection, details field, and regression.</purpose>
 
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -23,6 +24,7 @@ import {
   selectRootTemplate,
 } from "../onboarding/agents-generate.ts";
 import { selectNestedTemplate } from "../onboarding/nested-agents-templates.ts";
+import { PROFILE_TEMPLATE_DIR } from "../profiles/resolve.ts";
 import type { ForgeRuntimeContext } from "../types.ts";
 import type { ProfileWorkspaceType } from "../profiles/profile-schema.ts";
 import type { StackProfile } from "../profiles/stack-profile.ts";
@@ -150,12 +152,19 @@ test("creative template contains {{dynamicSections}} marker", () => {
 });
 
 test("selectRootTemplate with profile rootAgentsMdTemplate loads profile template", () => {
+  // RFC-0026: plugin-shipped profiles carry templates as absolute paths
+  // absolutized by the namespace scan — the fixture exercises that resolution.
+  const tmp = mkdtempSync(join(tmpdir(), "agents-tpl-"));
+  const tplPath = join(tmp, "plugin-template.md");
+  writeFileSync(tplPath, "# Plugin-owned template\n\n{{dynamicSections}}\n");
   const profile = {
-    id: "godot-game",
-    rootAgentsMdTemplate: "root-agents-godot.md",
+    id: "plugin-profile",
+    rootAgentsMdTemplate: "plugin-template.md",
   } as StackProfile;
+  // Simulate the namespace scan's non-enumerable trust marker (resolve.ts).
+  Object.defineProperty(profile, PROFILE_TEMPLATE_DIR, { value: tmp, enumerable: false });
   const content = selectRootTemplate("creative", profile);
-  expect(content).toContain("Godot 4.x with .NET / C#");
+  expect(content).toContain("Plugin-owned template");
   expect(content).toContain("{{dynamicSections}}");
 });
 
@@ -305,8 +314,11 @@ test("agents-generate with creative register uses creative template", async () =
   expect(rootDetail?.register).toBe("creative");
 });
 
-test("agents-generate with godot-game profile generates Godot-specific AGENTS.md", async () => {
-  await makeForgeYaml(tempDir, "profile: godot-game");
+test("agents-generate with forge-shell profile generates AGENTS.md end to end", async () => {
+  // RFC-0026: godot-game is removed; forge-shell is the core-resident profile.
+  // Plugin-namespace resolution at config time is wave-5 machinery — this test
+  // pins the config-driven end-to-end path for the core-resident profile.
+  await makeForgeYaml(tempDir, "profile: forge-shell");
   const ctx = makeContext(tempDir);
   ctx.dryRun = true;
 
@@ -314,8 +326,5 @@ test("agents-generate with godot-game profile generates Godot-specific AGENTS.md
   expect(result.exitCode).toBe(0);
   const content = result.data?.renderedFiles?.["AGENTS.md"];
   expect(content).toBeDefined();
-  expect(content).toContain("Godot 4.x with .NET / C#");
-  expect(content).toContain("dotnet build");
-  expect(content).toContain("Scenes and Resources");
-  expect(content).toContain("Definition of Done");
+  expect(content).toContain("forge agents.generate");
 });

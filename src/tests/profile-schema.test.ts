@@ -163,22 +163,19 @@ test("artifacts with missing required extensions field fails", () => {
 });
 
 test("all shipped profiles parse without changes", () => {
+  // RFC-0026: core ships exactly forge-shell; plugin profiles are schema-checked
+  // in their owning packages and by the resolution probes.
   const profiles = listStackProfiles(FORGE_ROOT);
-  expect(profiles.length).toBe(7);
+  expect(profiles.length).toBe(1);
   for (const profile of profiles) {
     expect(profile.id).toBeDefined();
     expect(profile.workspace.dirs.length).toBeGreaterThan(0);
-    // Domain fields should be undefined for existing software-domain profiles
-    if (profile.id !== "godot-game") {
-      expect(profile.domain).toBeUndefined();
-      expect(profile.register).toBeUndefined();
-    }
   }
 });
 
-test("shipped phaser-game profile loads via loadStackProfile", () => {
-  const profile = loadStackProfile(join(FORGE_ROOT, "profiles", "phaser-game.yaml"));
-  expect(profile.id).toBe("phaser-game");
+test("shipped forge-shell profile loads via loadStackProfile", () => {
+  const profile = loadStackProfile(join(FORGE_ROOT, "profiles", "forge-shell.yaml"));
+  expect(profile.id).toBe("forge-shell");
 });
 
 test("UNIVERSAL_TERMINOLOGY_KEYS contains the 7 documented keys", () => {

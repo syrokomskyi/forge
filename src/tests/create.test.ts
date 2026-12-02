@@ -73,7 +73,8 @@ test("forge create --in-place scaffolds in cwd with forge.yaml and docs dirs", a
   expect(existsSync(join(tempDir, "PREFERENCES.md"))).toBe(true);
   expect(existsSync(join(tempDir, "package.json"))).toBe(true);
   expect(existsSync(join(tempDir, "scripts", "clean.mjs"))).toBe(true);
-  expect(existsSync(join(tempDir, "hooks", "pre-user-prompt-wrapper.mjs"))).toBe(true);
+  // RFC-0026: the v10 forge-shell rewrite dropped the v9 hook machinery —
+  // no pre-user-prompt wrapper ships anymore.
 }, 120000);
 
 test("forge create --in-place refuses when forge artifacts already exist", async () => {
@@ -334,95 +335,3 @@ test("forge create --in-place derives name from folder name when --name omitted"
   const pkgJson = JSON.parse(await readFileAsync(join(namedDir, "package.json"), "utf8"));
   expect(pkgJson.name).toBe("my-derived-project");
 }, 120000);
-
-test("forge create --profile godot-game writes compass.fileExtensions into forge.yaml", async () => {
-  const result = await runCreate(
-    {
-      argv: [],
-      flags: { "in-place": true, "no-flow": true, profile: "godot-game", name: "my-game" },
-    },
-    makeContext(tempDir),
-  );
-  expect(result.exitCode, JSON.stringify(result.data?.errors ?? result.summary)).toBe(0);
-
-  const { readFile: readFileAsync } = await import("node:fs/promises");
-  const forgeYaml = await readFileAsync(join(tempDir, "forge.yaml"), "utf8");
-  expect(forgeYaml).toContain("compass:");
-  expect(forgeYaml).toContain("fileExtensions:");
-  expect(forgeYaml).toContain(".cs");
-  expect(forgeYaml).toContain(".tscn");
-  expect(forgeYaml).toContain(".tres");
-  expect(forgeYaml).toContain(".gd");
-}, 120000);
-
-test("forge create --in-place setup-git-guards.sh contains shell auto-detection (RFC-1019)", async () => {
-  const result = await runCreate(
-    {
-      argv: [],
-      flags: { "in-place": true, "no-flow": true, profile: "forge-shell", name: "my-project" },
-    },
-    makeContext(tempDir),
-  );
-  expect(result.exitCode).toBe(0);
-
-  const { readFile: readFileAsync } = await import("node:fs/promises");
-  const setupScript = await readFileAsync(join(tempDir, "scripts", "setup-git-guards.sh"), "utf8");
-  expect(setupScript).toContain(".zshenv");
-  expect(setupScript).toContain(".bashrc");
-  expect(setupScript).toContain("profile_file");
-}, 120000);
-
-test("forge create --in-place .windsurf/hooks.json calls wrapper not bash directly (RFC-1019)", async () => {
-  const result = await runCreate(
-    {
-      argv: [],
-      flags: { "in-place": true, "no-flow": true, profile: "forge-shell", name: "my-project" },
-    },
-    makeContext(tempDir),
-  );
-  expect(result.exitCode).toBe(0);
-
-  const { readFile: readFileAsync } = await import("node:fs/promises");
-  const hooksJson = await readFileAsync(join(tempDir, ".windsurf", "hooks.json"), "utf8");
-  expect(hooksJson).toContain("pre-user-prompt-wrapper.mjs");
-  expect(hooksJson).not.toContain("2>/dev/null || true");
-}, 120000);
-
-test("forge create --in-place pins pre-user-prompt-wrapper.mjs in pinned.yaml (RFC-1019)", async () => {
-  const result = await runCreate(
-    {
-      argv: [],
-      flags: { "in-place": true, "no-flow": true, profile: "forge-shell", name: "my-project" },
-    },
-    makeContext(tempDir),
-  );
-  expect(result.exitCode).toBe(0);
-
-  const { readFile: readFileAsync } = await import("node:fs/promises");
-  const pinnedYaml = await readFileAsync(join(tempDir, ".forge", "pinned.yaml"), "utf8");
-  expect(pinnedYaml).toContain("pre-user-prompt-wrapper.mjs");
-}, 120000);
-
-test("forge create --profile phaser-game writes compass.fileExtensions into forge.yaml", async () => {
-  const result = await runCreate(
-    {
-      argv: [],
-      flags: { "in-place": true, "no-flow": true, profile: "phaser-game", name: "my-phaser-game" },
-    },
-    makeContext(tempDir),
-  );
-  // Printed live so a cancelled CI log still carries the failing payload.
-  if (result.exitCode !== 0) {
-    console.log(
-      `[phaser-create] exitCode=${String(result.exitCode)} errors=${JSON.stringify(result.data?.errors ?? null)} summary=${JSON.stringify(result.summary ?? null)}`,
-    );
-  }
-  expect(result.exitCode).toBe(0);
-
-  const { readFile: readFileAsync } = await import("node:fs/promises");
-  const forgeYaml = await readFileAsync(join(tempDir, "forge.yaml"), "utf8");
-  expect(forgeYaml).toContain("compass:");
-  expect(forgeYaml).toContain("fileExtensions:");
-  // phaser pulls real packages over the network — cold-store installs on
-  // Windows runners legitimately exceed the default scaffold timeouts.
-}, 600000);

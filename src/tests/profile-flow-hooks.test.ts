@@ -22,7 +22,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { listStackProfiles } from "../profiles/stack-profile.ts";
+import { listStackProfiles, loadStackProfile } from "../profiles/stack-profile.ts";
 
 const FORGE_ROOT = join(import.meta.dirname, "..", "..");
 const HOOK_PATHS = ["hooks/integration-gate.sh", "hooks/worktree-setup.sh"];
@@ -30,18 +30,10 @@ const HOOK_PATHS = ["hooks/integration-gate.sh", "hooks/worktree-setup.sh"];
 describe("RFC-1500: built-in profiles ship flow hooks (AC-4)", () => {
   const profiles = listStackProfiles(FORGE_ROOT);
 
-  it("loads at least the six built-in profiles", () => {
+  it("loads the core-resident built-in profile", () => {
+    // RFC-0026: core carries exactly forge-shell; stack profiles ship from plugins.
     const ids = profiles.map((p) => p.id);
-    for (const expected of [
-      "typescript",
-      "phaser-game",
-      "godot-game",
-      "knowledge",
-      "forge-shell",
-      "site-workshop",
-    ]) {
-      expect(ids).toContain(expected);
-    }
+    expect(ids).toContain("forge-shell");
   });
 
   for (const profile of profiles) {
@@ -86,8 +78,11 @@ describe("RFC-1500: built-in profiles ship flow hooks (AC-4)", () => {
   }
 
   it("the system profile gates integrations on system.map.validate", () => {
-    const system = profiles.find((p) => p.id === "system");
-    const gate = system?.workspace.files.find((f) => f.path === "hooks/integration-gate.sh");
-    expect(gate?.content).toContain("pnpm exec forge system.map.validate");
+    // RFC-0026: the system profile migrated into the forge-system plugin.
+    const pluginSystem = loadStackProfile(
+      join(FORGE_ROOT, "..", "forge-system", "profiles", "system.yaml"),
+    );
+    const gate = pluginSystem.workspace.files.find((f) => f.path === "hooks/integration-gate.sh");
+    expect(gate?.content).toContain("system.map.validate");
   });
 });

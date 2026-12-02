@@ -49,7 +49,14 @@ describe("system profile (forge create)", () => {
     const result = await runCreate(
       {
         argv: [],
-        flags: { "in-place": true, profile: "system", name: "demo-system", "no-flow": true },
+        // RFC-0026: the system profile migrated into the forge-system plugin; the
+        // file form is the local-resolution path for in-monorepo creation.
+        flags: {
+          "in-place": true,
+          profile: path.join(FORGE_ROOT, "..", "forge-system", "profiles", "system.yaml"),
+          name: "demo-system",
+          "no-flow": true,
+        },
       },
       createContext(root),
     );
@@ -80,11 +87,15 @@ describe("system profile (forge create)", () => {
   });
 
   it("AC-10: profiles/system.yaml satisfies the stack-profile schema with a unique id", () => {
-    const profile = loadStackProfile(path.join(FORGE_ROOT, "profiles", "system.yaml"));
+    // RFC-0026: the system profile migrated into its owning plugin.
+    const profile = loadStackProfile(path.join(FORGE_ROOT, "..", "forge-system", "profiles", "system.yaml"));
     expect(profile.id).toBe("system");
     expect(profile.workspace.dirs).toContain("system");
     expect(profile.workspace.dirs).not.toContain("missions");
+    // Post-migration the core surface carries only forge-shell; system resolves
+    // through the forge-system plugin namespace (RFC-0026).
     const ids = listStackProfiles(FORGE_ROOT).map((p) => p.id);
-    expect(ids.filter((id) => id === "system")).toHaveLength(1);
+    expect(ids).toContain("forge-shell");
+    expect(ids).not.toContain("system");
   });
 });

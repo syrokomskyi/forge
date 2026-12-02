@@ -588,7 +588,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           profile: {
             kind: "string",
             required: true,
-            description: "Stack profile id (e.g. phaser-game).",
+            description: "Stack profile reference (e.g. forge-shell or forge-astro/astro-site).",
           },
           name: {
             kind: "string",
@@ -626,7 +626,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             kind: "string",
             required: true,
             description:
-              "Stack profile id. Required. Available: forge-shell, phaser-game, godot-game, knowledge, system, typescript.",
+              "Stack profile reference. Core-resident: forge-shell. Plugin-shipped (qualified): forge-typescript/typescript, forge-system/system, forge-astro/astro-site.",
           },
           name: {
             kind: "string",
