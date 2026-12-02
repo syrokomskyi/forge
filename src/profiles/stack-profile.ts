@@ -151,7 +151,17 @@ export function listStackProfiles(forgeRoot: string): StackProfile[] {
   for (const entry of entries) {
     if (entry.endsWith(".yaml") && !entry.startsWith(".")) {
       const profilePath = path.join(profilesDir, entry);
-      profiles.push(loadStackProfile(profilePath));
+      const profile = loadStackProfile(profilePath);
+      // Scan-time trust marker, same as scanNamespace in resolve.ts — the
+      // registered symbol cannot be forged through yaml parsing and lets
+      // downstream consumers (scaffold provenance tiering, template
+      // resolution) distinguish core-resident profiles from remote content.
+      Object.defineProperty(profile, Symbol.for("forge.profileTemplateDir"), {
+        value: profilesDir,
+        enumerable: false,
+        configurable: true,
+      });
+      profiles.push(profile);
     }
   }
 
