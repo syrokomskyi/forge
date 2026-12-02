@@ -116,6 +116,42 @@ function integrityOf(buf: Buffer): string {
  * Fetch a plugin's profile surface by bootstrap. npm name resolution mirrors
  * the workspace loader: scoped `@warpgogol/<id>` first, bare `<id>` on 404.
  */
+
+/** REVIEW-RFC-0026 residual: response bodies are attacker-sized. Real packuments
+ * run a few MiB at most; real plugin tarballs hundreds of KiB. Caps are enforced
+ * DURING the read — checking after arrayBuffer() would already have paid the memory. */
+export const MAX_PACKUMENT_BYTES = 32 * 1024 * 1024;
+export const MAX_TARBALL_BYTES = 64 * 1024 * 1024;
+
+async function readBodyCapped(res: Response, capBytes: number): Promise<{ ok: true; buf: Buffer } | { ok: false; cause: string }> {
+  const lenHeader = res.headers?.get?.("content-length");
+  if (lenHeader != null && Number(lenHeader) > capBytes) {
+    return { ok: false, cause: `content-length ${lenHeader} exceeds the ${capBytes}-byte cap` };
+  }
+  const body = (res as { body?: { getReader?: () => { read: () => Promise<{ done: boolean; value?: Uint8Array }>; cancel: () => Promise<void> } } }).body;
+  if (!body?.getReader) {
+    // Test doubles and exotic runtimes without web streams: fall back to a
+    // post-hoc cap — still honest for real servers, never a bypass for real bytes.
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.byteLength > capBytes) return { ok: false, cause: `body ${buf.byteLength} bytes exceeds the ${capBytes}-byte cap` };
+    return { ok: true, buf };
+  }
+  const reader = body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value?.byteLength ?? 0;
+    if (total > capBytes) {
+      await reader.cancel();
+      return { ok: false, cause: `body exceeds the ${capBytes}-byte cap mid-stream` };
+    }
+    if (value) chunks.push(Buffer.from(value));
+  }
+  return { ok: true, buf: Buffer.concat(chunks) };
+}
+
 export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions): Promise<FetchResult> {
   const registry = (opts.registryBase ?? process.env.npm_config_registry ?? "https://registry.npmjs.org").replace(/\/+$/, "");
   const cacheRoot = opts.cacheRoot ?? defaultCacheRoot();
@@ -142,7 +178,11 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
           // namespace-substitution path.
           return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `packument read failed: ${candidate} — HTTP ${res.status}`, pluginId } };
         }
-        packument = (await res.json()) as typeof packument;
+        const packed = await readBodyCapped(res, MAX_PACKUMENT_BYTES);
+        if (!packed.ok) {
+          return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `packument read failed: ${candidate} — ${packed.cause}`, pluginId } };
+        }
+        packument = JSON.parse(packed.buf.toString("utf8")) as typeof packument;
         npmName = candidate;
         break;
       } catch (err) {
@@ -235,7 +275,11 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
     if (!res.ok) {
       return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball HTTP ${res.status}`, pluginId } };
     }
-    tarball = Buffer.from(await res.arrayBuffer());
+    const capped = await readBodyCapped(res, MAX_TARBALL_BYTES);
+    if (!capped.ok) {
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball — ${capped.cause}`, pluginId } };
+    }
+    tarball = capped.buf;
   } catch (err) {
     return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball fetch — ${(err as Error).message}`, pluginId } };
   }

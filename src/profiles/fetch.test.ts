@@ -54,6 +54,34 @@ describe("fetchPluginProfiles (RFC-0026)", () => {
     if (r.ok) expect(r.profilesDir).toContain("profiles");
   });
 
+  it("refuses a packument whose content-length exceeds the cap (size-cap residual)", async () => {
+    const overSized = async () =>
+      new Response('{"versions":{}}', {
+        status: 200,
+        headers: { "content-length": String(40 * 1024 * 1024), "content-type": "application/json" },
+      });
+    const r = await fetchPluginProfiles("forge-astro", { registryBase: registry.baseUrl, cliVersion: "10.5.0", versionPin: null, cacheRoot, fetchFn: overSized as typeof fetch });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.refusal.kind).toBe("fetch-failed");
+    if (!r.ok && r.refusal.kind === "fetch-failed") expect(r.refusal.cause).toContain("exceeds the");
+  });
+
+  it("refuses a tarball whose content-length exceeds the cap (size-cap residual)", async () => {
+    const realFetch = fetch;
+    const hybrid = async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if (u.endsWith(".tgz")) {
+        return new Response("tiny", { status: 200, headers: { "content-length": String(80 * 1024 * 1024) } });
+      }
+      return realFetch(url as never, init);
+    };
+    const freshCache = mkdtempSync(path.join(tmpdir(), "forge-fetch-cap-"));
+    const r = await fetchPluginProfiles("forge-astro", { registryBase: registry.baseUrl, cliVersion: "10.5.0", versionPin: null, cacheRoot: freshCache, fetchFn: hybrid as typeof fetch });
+    rmSync(freshCache, { recursive: true, force: true });
+    expect(r.ok).toBe(false);
+    if (!r.ok && r.refusal.kind === "fetch-failed") expect(r.refusal.cause).toContain("exceeds the");
+  });
+
   it("refuses CREATE-PROFILE-03 when no published version admits the CLI", async () => {
     const r = await fetchPluginProfiles("forge-broken", { registryBase: registry.baseUrl, cliVersion: "10.5.0", versionPin: null, cacheRoot });
     expect(r).toMatchObject({ ok: false });
