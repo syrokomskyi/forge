@@ -15,7 +15,6 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import type { AddressInfo } from "node:net";
 
 export interface FixturePluginSpec {
   /** npm name, e.g. "@warpgogol/forge-astro". */

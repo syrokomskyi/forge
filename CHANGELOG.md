@@ -14,6 +14,12 @@ For the full commit history, see the [GitHub releases page](https://github.com/s
 - `flow.digest` now reports `digestPersistence` explicitly and exits non-zero when a normal reviewed digest cannot be persisted; FLOW-PUSH-15 points the operator at that diagnostic instead of exposing only the downstream missing-record refusal.
 - The integration queue test fixture types its violation list explicitly, restoring a clean package typecheck for the standalone publish workflow.
 
+## [10.14.1] — 2026-12-02
+
+### Fixed
+
+- Removed an unused type import in the fixture-registry harness that failed the extracted standalone's lint gate — 10.14.0 never reached npm because of it and remains a pushed-but-unpublished tag.
+
 ## [10.14.0] — 2026-12-02
 
 ### Added
