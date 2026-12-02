@@ -264,7 +264,7 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
       }
       const name = line.split(/\s+/).slice(5).join(" ");
       const normalized = path.posix.normalize(name);
-      if (path.posix.isAbsolute(name) || /^[A-Za-z]:/.test(name) || normalized.startsWith("..") || normalized.includes("/../")) {
+      if (path.posix.isAbsolute(name) || /^[A-Za-z]:/.test(name) || normalized.startsWith("..") || normalized.includes("/../")) { // pkg-health-10: detection literal — the guard refuses traversal sequences, not a path reference
         return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball entry escapes the extraction root: ${name}`, pluginId } };
       }
     }
