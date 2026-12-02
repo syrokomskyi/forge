@@ -50,6 +50,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   consultDescendsIgnoredDirs,
   evidenceRepoPreflight,
+  evidenceSpawnArgs,
   evidencePinEnv,
   verifierGit,
   worktreeConsultScope,
@@ -358,6 +359,46 @@ describe("CX-r42-F1: the descent classifier models the spawned child's parse", (
     // Other modes stay descending.
     expect(consultDescendsIgnoredDirs(["status", "-uall"])).toBe(true);
     expect(consultDescendsIgnoredDirs(["status", "--untracked-files=normal"])).toBe(true);
+  });
+
+  it("status `--ignored=matching`/`no` does not descend ignored interiors; traditional does", () => {
+    // The caller-selected explicit mode survives evidenceSpawnArgs (no bare
+    // --ignored is appended), and the classifier judges the spawned argv.
+    expect(
+      consultDescendsIgnoredDirs(
+        evidenceSpawnArgs(["status", "--porcelain", "-uall", "--ignored=matching"]),
+      ),
+    ).toBe(false);
+    expect(
+      consultDescendsIgnoredDirs(
+        evidenceSpawnArgs(["status", "--porcelain", "-uall", "--ignored=no"]),
+      ),
+    ).toBe(false);
+    expect(
+      consultDescendsIgnoredDirs(
+        evidenceSpawnArgs(["status", "--porcelain", "-uall", "--ignored=traditional"]),
+      ),
+    ).toBe(true);
+    // No explicit mode: the honesty transform appends bare --ignored, which
+    // is traditional and therefore still descends.
+    expect(consultDescendsIgnoredDirs(evidenceSpawnArgs(["status", "--porcelain", "-uall"]))).toBe(
+      true,
+    );
+    // Last occurrence wins in either direction.
+    expect(
+      consultDescendsIgnoredDirs([
+        "status",
+        "--ignored=matching",
+        "--ignored=traditional",
+      ]),
+    ).toBe(true);
+    expect(
+      consultDescendsIgnoredDirs([
+        "status",
+        "--ignored=traditional",
+        "--ignored=matching",
+      ]),
+    ).toBe(false);
   });
 
   it("worktreeConsultScope mirrors the same `-u` parse", () => {

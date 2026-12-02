@@ -5319,6 +5319,26 @@ function statusConsultsUntracked(args: readonly string[]): boolean {
   return mode !== "no";
 }
 
+/**
+ * Whether a spawned `status` argv enumerates the members of ignored
+ * directories. Git's default/bare `--ignored` mode is `traditional`, which
+ * does descend; `matching` reports the ignored directory itself and `no`
+ * suppresses ignored entries, and neither opens the ignored interior
+ * (Git 2.53, strace-verified). Only exact `--ignored` spellings narrow the
+ * verdict — ambiguous abbreviations fail the child honestly, and the
+ * conservative default stays "descends". Last occurrence wins.
+ */
+function statusIgnoredModeDescends(args: readonly string[]): boolean {
+  let mode: string | null = null;
+  for (const a of args.slice(1)) {
+    if (a === "--") break;
+    if (a === "--no-ignored") mode = "no";
+    else if (a === "--ignored") mode = "traditional";
+    else if (a.startsWith("--ignored=")) mode = a.slice("--ignored=".length);
+  }
+  return mode === null || mode === "traditional";
+}
+
 export function worktreeConsultScope(args: readonly string[]): WorktreeConsultScope {
   const op = args[0] ?? "";
   if (op === "status") {
@@ -5446,11 +5466,13 @@ export function worktreeArmPlan(
  * consumption — not flag spellings (CX-r42-F1). Callers evaluate it on
  * `evidenceSpawnArgs(args)`, the argv the child actually runs:
  *
- * - `status` post-transform always carries `--ignored`, and `--ignored`
- *   opens every ignored dir and probes its `.gitignore` even when the
- *   output collapses to `!! dir/` (Git 2.53, strace-verified) — only an
- *   ATTACHED `-u`/`--untracked-files` mode of `no` skips the untracked
- *   walk; bare `-u` forms leave the following token a pathspec.
+ * - `status` post-transform carries bare `--ignored` unless the caller
+ *   selected an explicit ignored mode. Bare/`traditional` opens every
+ *   ignored dir and probes its `.gitignore` even when the output collapses
+ *   to `!! dir/`; `matching`/`no` do not open the ignored interior (Git
+ *   2.53, strace-verified) — independently, only an ATTACHED
+ *   `-u`/`--untracked-files` mode of `no` skips the untracked walk; bare
+ *   `-u` forms leave the following token a pathspec.
  * - `ls-files -o`/`--others` post-transform carries NO exclusion
  *   machinery, so the enumeration opens every ignored interior. The
  *   `--directory` collapse reports dir entries without reading them —
@@ -5467,7 +5489,7 @@ export function worktreeArmPlan(
  */
 export function consultDescendsIgnoredDirs(args: readonly string[]): boolean {
   const op = args[0] ?? "";
-  if (op === "status") return statusConsultsUntracked(args);
+  if (op === "status") return statusConsultsUntracked(args) && statusIgnoredModeDescends(args);
   if (op === "ls-files") {
     // The argv model must follow GIT's parse, not flag spellings
     // (CX-r42-F1): OPT_BOOL `--dir*`/`--no-di*` negations toggle the

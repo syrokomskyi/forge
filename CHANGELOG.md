@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.14.3] — 2026-12-02
+
+### Fixed
+
+- `statusDirty` now uses `--ignored=matching` for the initial ignored-claim scan and the evidence worktree classifier understands the mode, so large ignored output trees are neither recursively opened by the consulted git child nor captured into the evidence arm. Unproven collapsed claims are expanded only on demand, preserving granular dirty-path diagnostics without making routine integrates depend on `node_modules`-scale ignored interiors.
+
+## [10.14.2] — 2026-12-02
+
+### Fixed
+
+- Removed an unused type import in the fixture-registry harness that failed the extracted standalone's lint gate — 10.14.0 never reached npm because of it and remains a pushed-but-unpublished tag. The same class also made the already-cut 10.14.1 tag unsuitable for publication, so the publishable line moves forward to 10.14.2.
+
 ## [10.14.1] — 2026-12-02
 
 ### Fixed
@@ -13,12 +25,6 @@ For the full commit history, see the [GitHub releases page](https://github.com/s
 - `flow.digest`/`flow.push` attestation is bound to exact collector inputs instead of a whole-worktree `git status` proxy (RFC-0027). Repositories with large ignored output trees no longer fail digest persistence through the evidence worktree-surface bound, ignored output-only writes do not invalidate reviewed digests, and relevant `forge.yaml`/RFC-frontmatter changes still do.
 - `flow.digest` now reports `digestPersistence` explicitly and exits non-zero when a normal reviewed digest cannot be persisted; FLOW-PUSH-15 points the operator at that diagnostic instead of exposing only the downstream missing-record refusal.
 - The integration queue test fixture types its violation list explicitly, restoring a clean package typecheck for the standalone publish workflow.
-
-## [10.14.2] — 2026-12-02
-
-### Fixed
-
-- Removed an unused type import in the fixture-registry harness that failed the extracted standalone's lint gate — 10.14.0 never reached npm because of it and remains a pushed-but-unpublished tag. The same class also made the already-cut 10.14.1 tag unsuitable for publication, so the publishable line moves forward to 10.14.2.
 
 ## [10.14.0] — 2026-12-02
 

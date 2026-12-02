@@ -1218,7 +1218,7 @@ export async function statusDirty(worktree: string, io: WorkspaceIO): Promise<Di
     return { entries: [], toleratedState: [], vanished: true };
   }
   const result = throwOnFailure(
-    await gitEvidence(worktree, ["status", "--porcelain", "-uall"]),
+    await gitEvidence(worktree, ["status", "--porcelain", "-uall", "--ignored=matching"]),
     "git status --porcelain",
   );
   const entries: string[] = [];
@@ -1284,12 +1284,36 @@ export async function statusDirty(worktree: string, io: WorkspaceIO): Promise<Di
       );
     }
     for (const p of unproven) {
-      if (entries.some((e) => e.slice(3) === p) || toleratedState.includes(p)) continue;
-      // An unproven `.forge/` hidden path can only be covered by a
-      // `.forge/`-scoped rule — same tolerated partition as session
-      // rules and `??` forge-state paths above.
-      if (isForgeStatePath(p)) toleratedState.push(p);
-      else entries.push(`?? ${p}`);
+      // `--ignored=matching` collapses an ignored dir to `!! dir/`. Expand
+      // only the unproven collapsed claims back to member paths so the
+      // dirty verdict keeps the granular shape callers and trust-boundary
+      // oracles assert; proven claims never pay the recursive enumeration.
+      const claims = p.endsWith("/")
+        ? await (async (): Promise<string[]> => {
+            const expanded = await gitEvidence(worktree, [
+              "status",
+              "--porcelain",
+              "-uall",
+              "--ignored=traditional",
+              "--",
+              `:(literal)${p}`,
+            ]);
+            if (expanded.exitCode !== 0) return [p];
+            const members = porcelainLines(expanded.stdout)
+              .filter((l) => l.startsWith("!! "))
+              .map((l) => l.slice(3))
+              .filter((member) => member.startsWith(p));
+            return members.length > 0 ? members : [p];
+          })()
+        : [p];
+      for (const claim of claims) {
+        if (entries.some((e) => e.slice(3) === claim) || toleratedState.includes(claim)) continue;
+        // An unproven `.forge/` hidden path can only be covered by a
+        // `.forge/`-scoped rule — same tolerated partition as session
+        // rules and `??` forge-state paths above.
+        if (isForgeStatePath(claim)) toleratedState.push(claim);
+        else entries.push(`?? ${claim}`);
+      }
     }
   }
   return { entries, toleratedState, vanished: false };
