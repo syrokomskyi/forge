@@ -139,6 +139,37 @@ test("forge.init --from detects stack from existing project", async () => {
   expect(result.detection?.profile ?? null).toBeNull();
 });
 
+test("forge.init --from detects through an installed plugin namespace (RFC-0026 wave 6)", async () => {
+  // A workspace declaring a profile-carrying plugin detects marker files
+  // against the plugin's catalog, not just core: astro.config.ts → astro-site.
+  const ws = join(tempDir, "ws-with-plugin");
+  const pluginDir = join(ws, "node_modules", "@warpgogol", "forge-fakeastro");
+  await mkdir(join(pluginDir, "profiles"), { recursive: true });
+  await writeFile(
+    join(pluginDir, "forge.plugin.yaml"),
+    ["schema: forge:plugin-manifest/v1", "id: forge-fakeastro", "version: 1.0.0", 'forgeRange: ">=10.0.0"', "registers:", "  profiles: profiles/", ""].join("\n"),
+    "utf8",
+  );
+  await writeFile(
+    join(pluginDir, "profiles", "fakeastro-site.yaml"),
+    ["schema: forge/stack-profile@1", "id: fakeastro-site", "displayName: Fake Astro", "detect:", "  anyOf: [astro.config.ts]", "workspace:", "  dirs: [src]", "  files: []", "install: []", ""].join("\n"),
+    "utf8",
+  );
+  await writeFile(
+    join(ws, "forge.yaml"),
+    ["schema: forge/config@1", "project:", "  name: ws", "  stack: [typescript]", "  packageManager: pnpm", "paths:", "  rfcsDir: docs/rfcs", "  adrsDir: docs/adrs", "  plansDir: docs/plans", "  auditsDir: docs/audits", "  specsDir: docs/specs", "  skillsDir: .agents/skills", "plugins:", '  - "@warpgogol/forge-fakeastro"', ""].join("\n"),
+    "utf8",
+  );
+  const fakeProject = join(tempDir, "astro-flavored-project");
+  await mkdir(fakeProject, { recursive: true });
+  await writeFile(join(fakeProject, "astro.config.ts"), "export default {}", "utf8");
+
+  const result = runInit({ flags: { from: fakeProject } }, { workspaceRoot: ws, forgeRoot: FORGE_ROOT });
+  expect(result.errors ?? [], "init errors").toEqual([]);
+  expect(result.status).toBe("pass");
+  expect(result.detection?.profile).toBe("fakeastro-site");
+});
+
 test("forge.init --from reports null when stack undetectable", async () => {
   const fakeProject = join(tempDir, "fake-project");
   await mkdir(fakeProject, { recursive: true });

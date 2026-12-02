@@ -15,7 +15,6 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
 export interface FixturePluginSpec {
@@ -59,7 +58,10 @@ function buildTarball(files: Record<string, string>): { buf: Buffer; integrity: 
  * Start a fixture registry serving the given plugin specs.
  * Wire shape: GET /<name> → packument JSON; GET /tarball/<key> → gzipped bytes.
  */
-export async function startFixtureRegistry(specs: FixturePluginSpec[]): Promise<FixtureRegistry> {
+export async function startFixtureRegistry(
+  specs: FixturePluginSpec[],
+  opts?: { passthroughToRealNpm?: boolean },
+): Promise<FixtureRegistry> {
   const tarballs = new Map<string, Buffer>();
   const packuments = new Map<string, unknown>();
 
@@ -78,41 +80,27 @@ export async function startFixtureRegistry(specs: FixturePluginSpec[]): Promise<
     packuments.set(spec.npmName, { name: spec.npmName, versions });
   }
 
-  const server: Server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const pathname = decodeURIComponent(url.pathname);
-    if (pathname.startsWith("/tarball/")) {
-      const key = pathname.slice("/tarball/".length);
-      const buf = tarballs.get(key);
-      if (!buf) {
-        res.writeHead(404).end("not found");
-        return;
-      }
-      res.writeHead(200, { "content-type": "application/octet-stream" }).end(buf);
-      return;
-    }
-    const name = pathname.replace(/^\/+/, "");
-    const packument = packuments.get(name);
-    if (!packument) {
-      res.writeHead(404).end("not found");
-      return;
-    }
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(packument));
+  // The server runs in a worker thread: execSync in the code under test (the
+  // npm-token probe, pnpm install spawns) blocks the main thread's event loop,
+  // and a same-thread server would starve — falsifying every probe result.
+  const { Worker } = await import("node:worker_threads");
+  const tarballsB64 = [...tarballs.entries()].map(([k, buf]) => [k, buf.toString("base64")]);
+  const packumentsRaw = Object.fromEntries(packuments.entries());
+  const workerPath = path.join(import.meta.dirname, "fixture-registry-worker.cjs");
+  const worker = new Worker(workerPath, {
+    workerData: { tarballsB64, packumentsRaw, passthrough: opts?.passthroughToRealNpm === true },
   });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as AddressInfo).port;
+  const port = await new Promise<number>((resolve, reject) => {
+    worker.once("message", (msg: { port: number }) => resolve(msg.port));
+    worker.once("error", reject);
+  });
   const baseUrl = `http://127.0.0.1:${port}`;
-
-  // Rewrite the tarball URL placeholders now that the port is known.
-  for (const packument of packuments.values()) {
-    for (const v of Object.values((packument as { versions: Record<string, { dist: { tarball: string } }> }).versions)) {
-      v.dist.tarball = v.dist.tarball.replace("__BASE__", baseUrl);
-    }
-  }
 
   return {
     baseUrl,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: async () => {
+      worker.postMessage("close");
+      await worker.terminate();
+    },
   };
 }

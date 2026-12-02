@@ -47,6 +47,10 @@ export const stackProfileSchema = z.object({
     ),
   }),
   install: z.array(z.string()).default([]),
+  // RFC-0026: companion plugins the scaffolded project needs in forge.yaml
+  // plugins[] — the profile author knows which validator namespaces its CI
+  // invokes. The profile-owning plugin is merged in by create.ts regardless.
+  plugins: z.array(z.string()).default([]),
   firstWorkspace: z
     .object({
       path: z.string().min(1),
@@ -101,6 +105,7 @@ export interface StackProfile extends StackProfileDomainFields {
     files: ProfileFile[];
   };
   install: string[];
+  plugins?: string[];
   firstWorkspace?: {
     path: string;
     files: ProfileFile[];

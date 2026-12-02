@@ -33,7 +33,8 @@ import { writeSkillMarkerSync } from "./skill-markers.ts";
 import { planPrettierignoreSync, applyPrettierignoreSync } from "./prettierignore.ts";
 import { resolveWorkspaceTypes } from "./workspace-discovery.ts";
 import { defaultForgeConfig, loadForgeConfig, resolveForgeRoot, type ForgeConfig } from "../config/forge-config.ts";
-import { listStackProfiles, detectStack } from "../profiles/stack-profile.ts";
+import { listStackProfiles, detectStack, type StackProfile } from "../profiles/stack-profile.ts";
+import { scanWorkspaceNamespaces } from "../profiles/resolve.ts";
 import { scaffoldTrustBoundary } from "./trust-boundary.ts";
 import { ensureGitignoreEntry } from "../utils/gitignore-entry.ts";
 
@@ -112,7 +113,22 @@ export function runInit(
         forgeRootForProfiles = workspaceRoot;
       }
     }
-    const profiles = listStackProfiles(forgeRootForProfiles);
+    const profiles: StackProfile[] = listStackProfiles(forgeRootForProfiles);
+    // RFC-0026 wave 6: detection scans the workspace's installed plugin
+    // namespaces alongside core — a project with astro.config.ts should detect
+    // forge-astro's astro-site when the plugin is already a declared dependency.
+    try {
+      const wsForgeYaml = path.join(workspaceRoot, "forge.yaml");
+      if (fs.existsSync(wsForgeYaml)) {
+        const wsConfig = parseYaml(fs.readFileSync(wsForgeYaml, "utf8")) as { plugins?: unknown };
+        const entries = Array.isArray(wsConfig?.plugins) ? wsConfig.plugins.filter((e): e is string => typeof e === "string") : [];
+        for (const ns of scanWorkspaceNamespaces(workspaceRoot, entries)) {
+          profiles.push(...ns.profiles);
+        }
+      }
+    } catch {
+      // Malformed workspace forge.yaml — detection falls back to the core catalog.
+    }
     const match = detectStack(resolvedFrom, profiles);
     detection = {
       profile: match?.id ?? null,

@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdtempSync, existsSync, mkdirSync, renameSync, readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
-import { tmpdir, homedir } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
@@ -199,8 +199,11 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
     return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: "tarball integrity mismatch — refusing to use unverified bytes", pluginId } };
   }
 
-  // Atomic extraction: temp dir, verify shape, rename into the integrity-keyed final path.
-  const tmp = mkdtempSync(path.join(tmpdir(), "forge-plugin-extract-"));
+  // Atomic extraction: staging dir INSIDE the cache root so the final rename
+  // never crosses filesystems (EXDEV — /tmp is commonly a different mount than
+  // ~/.cache); temp dir, verify shape, rename into the integrity-keyed final path.
+  mkdirSync(cacheRoot, { recursive: true });
+  const tmp = mkdtempSync(path.join(cacheRoot, ".staging-"));
   try {
     writeFileSync(path.join(tmp, "plugin.tgz"), tarball);
     execFileSync("tar", ["-xzf", path.join(tmp, "plugin.tgz"), "-C", tmp], { stdio: "pipe" });

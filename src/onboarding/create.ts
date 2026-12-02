@@ -461,6 +461,24 @@ export async function runCreate(
     }
 
     resolvedProfile = resolution.profile;
+    // RFC-0026 AC-4 provenance honesty: when the profile arrives by fetch, the
+    // scaffolded install lines must install the EXACT resolved version — an
+    // unpinned `pnpm add` would pull latest and silently contradict the pin
+    // step 11.6 records into package.json. Token-boundary rewrite only.
+    if (profileSource?.kind === "fetch" && typeof profileSource.npmName === "string" && typeof profileSource.version === "string") {
+      const npmName = profileSource.npmName as string;
+      const version = profileSource.version as string;
+      const pinToken = `${npmName}@${version}`;
+      resolvedProfile = {
+        ...resolvedProfile,
+        install: resolvedProfile.install.map((cmd) =>
+          cmd
+            .split(/(\s+)/)
+            .map((token) => (token === npmName ? pinToken : token))
+            .join(""),
+        ),
+      };
+    }
     if (!profileSource) {
       profileSource = resolution.owner === "core" ? { kind: "core" } : resolution.owner === "file" ? { kind: "file", path: profile } : { kind: "workspace-plugin", pluginId: resolution.owner };
     }
@@ -647,7 +665,29 @@ export async function runCreate(
     try {
       if (await fio.exists(forgeYamlPath)) {
         const raw = await fio.readFile(forgeYamlPath);
-        const patched = applyForgeYamlPatches(raw, [{ path: ["plugins"], value: [profileSource.npmName as string] }]);
+        // Profile-declared companion plugins merge with the fetch-resolved
+        // owner — the profile author knows which validator namespaces its CI
+        // invokes (RFC-0026: astro-site gates need forge-typescript alongside
+        // the owning forge-astro).
+        const declared = Array.isArray(resolvedProfile?.plugins) ? resolvedProfile.plugins : [];
+        const merged = [...new Set([profileSource.npmName as string, ...declared])];
+        const patched = applyForgeYamlPatches(raw, [{ path: ["plugins"], value: merged }]);
+        if (patched !== null) await fio.writeFile(forgeYamlPath, patched);
+      }
+    } catch {
+      // Best-effort like step 11.
+    }
+  }
+
+  // 11.7. RFC-0026: profile-declared plugins merge into forge.yaml plugins[] for
+  // non-fetch resolution kinds too (core/workspace-plugin/file) — the declaration
+  // is profile-authored truth regardless of how the profile was reached.
+  if (profileSource?.kind !== "fetch" && Array.isArray(resolvedProfile?.plugins) && resolvedProfile.plugins.length > 0) {
+    const forgeYamlPath = path.join(targetDir, "forge.yaml");
+    try {
+      if (await fio.exists(forgeYamlPath)) {
+        const raw = await fio.readFile(forgeYamlPath);
+        const patched = applyForgeYamlPatches(raw, [{ path: ["plugins"], value: [...resolvedProfile.plugins] }]);
         if (patched !== null) await fio.writeFile(forgeYamlPath, patched);
       }
     } catch {
