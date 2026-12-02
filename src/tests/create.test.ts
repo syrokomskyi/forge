@@ -20,6 +20,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCreate } from "../onboarding/create.ts";
+import { createForgeCoreModule } from "../../os/core/core.module.ts";
 import { loadForgeConfig } from "../config/forge-config.ts";
 import type { ForgeRuntimeContext } from "../types.ts";
 
@@ -335,3 +336,13 @@ test("forge create --in-place derives name from folder name when --name omitted"
   const pkgJson = JSON.parse(await readFileAsync(join(namedDir, "package.json"), "utf8"));
   expect(pkgJson.name).toBe("my-derived-project");
 }, 120000);
+
+
+test("forge create declares the npm registry env input", async () => {
+  const mod = await createForgeCoreModule();
+  const cmd = mod.commands.find((c) => c.name === "forge.create");
+  expect(cmd).toBeDefined();
+  expect(cmd?.envInputs).toEqual(
+    expect.arrayContaining([{ name: "npm_config_registry", required: false }]),
+  );
+});

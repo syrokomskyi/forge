@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.14.4] — 2026-12-02
+
+### Fixed
+
+- `forge.create` declares the optional `npm_config_registry` environment input used by plugin-profile tarball resolution, restoring a zero-debt `command.manifest.validate` verdict in consumer workspaces.
+
 ## [10.14.3] — 2026-12-02
 
 ### Fixed

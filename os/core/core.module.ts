@@ -607,6 +607,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
       },
       {
         name: "forge.create",
+        envInputs: [{ name: "npm_config_registry", required: false }],
         mutatesState: true,
         writes: ["**"],
         generates: [],
