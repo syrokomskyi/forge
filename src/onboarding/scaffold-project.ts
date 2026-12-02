@@ -152,8 +152,31 @@ export async function runScaffoldProject(
     if (normalized.startsWith(path.sep)) return `path "${relPath}" normalizes outside the project root`;
     return null;
   };
+  // REVIEW-RFC-0026 round-2 B1/B2/B8: security-sensitive locations are never
+  // declarative profile content — .git/** installs executable hooks/filters,
+  // .npmrc carries executable keys (call, script-shell) and credential
+  // directives (registry redirection exfiltrates tokens in forge's own probe).
+  // forge writes its own trusted .npmrc; users own their config after create.
+  const sensitivePathViolation = (relPath: string): string | null => {
+    const normalized = relPath.replace(/\\/g, "/");
+    if (normalized === ".git" || normalized.startsWith(".git/")) return `path "${relPath}" targets .git — git configuration is executable surface, never declarative content`;
+    if (normalized === ".npmrc" || normalized.endsWith("/.npmrc")) return `path "${relPath}" is .npmrc — package-manager configuration carries executable keys; forge owns it during create`;
+    return null;
+  };
   {
     const violations: string[] = [];
+    // REVIEW-RFC-0026 round-2 B5: pnpm-workspace.yaml is legitimate monorepo
+    // content, but pnpmfile/script-shell keys are programmable hooks — the
+    // file passes only when it carries none of them.
+    const checkPnpmWorkspace = (content: string, label: string): void => {
+      if (/^\s*pnpmfile\s*:/m.test(content) || /^\s*scriptShell\s*:/m.test(content) || /^\s*script-shell\s*:/m.test(content)) {
+        violations.push(`${label} declares pnpmfile/script-shell — programmable package-manager hooks are not declarative content`);
+      }
+    };
+    for (const file of profile.workspace.files) {
+      const base = file.path.split("/").pop() ?? "";
+      if (base === "pnpm-workspace.yaml") checkPnpmWorkspace(file.content, `workspace file "${file.path}"`);
+    }
     for (const dir of profile.workspace.dirs) {
       const v = containmentViolation(dir);
       if (v) violations.push(`workspace dir ${v}`);
@@ -161,6 +184,8 @@ export async function runScaffoldProject(
     for (const file of profile.workspace.files) {
       const v = containmentViolation(file.path);
       if (v) violations.push(`workspace file ${v}`);
+      const sv = sensitivePathViolation(file.path);
+      if (sv) violations.push(`workspace file ${sv}`);
       // REVIEW-RFC-0026 round-1 F-2: .pnpmfile.* is a programmatic hook pnpm
       // auto-loads during install — executable code, not declarative data.
       const base = file.path.split("/").pop() ?? "";
@@ -175,6 +200,8 @@ export async function runScaffoldProject(
       for (const file of fw.files) {
         const v = containmentViolation(file.path);
         if (v) violations.push(`${label} file ${v}`);
+        const sv = sensitivePathViolation(file.path);
+        if (sv) violations.push(`${label} file ${sv}`);
         const base = file.path.split("/").pop() ?? "";
         if (base.startsWith(".pnpmfile")) {
           violations.push(`${label} file "${file.path}" is a pnpm hook — programmatic files are not declarative profile content`);
@@ -303,7 +330,30 @@ export async function runScaffoldProject(
       if (/(git\+|https?:|file:|link:|github:|gitlab:|bitbucket:)/i.test(t)) {
         return `non-registry dependency specifier "${t}" — git/url/file protocols (including in version position, e.g. pkg@git+https://…) can execute lifecycle code`;
       }
-      if (!t.startsWith("-") && !REGISTRY_SPEC.test(t)) {
+      if (t.startsWith("-")) {
+        // REVIEW-RFC-0026 round-2 B6: positive flag allowlist only — anything
+        // else is configuration injection surface (--config.*, script-shell).
+        // Single-dash multi-letter tokens decompose into bundled short flags
+        // (-wD = -w -D) per package-manager convention; each letter must be
+        // allowlisted. Long flags match exactly.
+        const INSTALL_LONG_FLAGS = new Set(["--save-dev", "--save-exact", "--save-workspace", "--ignore-scripts", "--ignore-pnpmfile"]);
+        const INSTALL_SHORT_FLAGS = new Set(["D", "E", "w", "W"]);
+        if (t.startsWith("--")) {
+          if (!INSTALL_LONG_FLAGS.has(t)) return `flag "${t}" is outside the dependency-mutation allowlist`;
+        } else {
+          const letters = t.slice(1);
+          if (!/^[a-zA-Z]+$/.test(letters) || ![...letters].every((c) => INSTALL_SHORT_FLAGS.has(c))) {
+            return `flag "${t}" is outside the dependency-mutation allowlist`;
+          }
+        }
+        continue;
+      }
+      // REVIEW-RFC-0026 round-2 B7: a colon anywhere is never a registry
+      // specifier — protocol or scp-style git syntax.
+      if (t.includes(":")) {
+        return `dependency specifier "${t}" carries a colon — protocol/scp-style git syntax is not a registry specifier`;
+      }
+      if (!REGISTRY_SPEC.test(t)) {
         return `argument "${t}" is not a registry dependency specifier`;
       }
     }
@@ -326,7 +376,13 @@ export async function runScaffoldProject(
   // REVIEW-RFC-0026 round-1 F-2: lifecycle scripts never execute at create
   // time — --ignore-scripts is injected into every dependency mutation. A
   // profile that needs postinstall behaviour is not declarative data.
-  const suppressScripts = (cmd: string): string => (cmd.includes("--ignore-scripts") ? cmd : `${cmd} --ignore-scripts`);
+  const suppressScripts = (cmd: string): string => {
+    let out = cmd.includes("--ignore-scripts") ? cmd : `${cmd} --ignore-scripts`;
+    // REVIEW-RFC-0026 round-2 B5: pnpmfile evaluation is independent of
+    // lifecycle scripts — suppress it explicitly for pnpm invocations.
+    if (out.startsWith("pnpm ") && !out.includes("--ignore-pnpmfile")) out = `${out} --ignore-pnpmfile`;
+    return out;
+  };
   for (const cmd of profile.install) {
     const execCmd = suppressScripts(cmd);
     if (outputFormat === "pretty") {
@@ -372,7 +428,7 @@ export async function runScaffoldProject(
       if (outputFormat === "pretty") {
         logger.info(`Running: ${execCmd}`);
       }
-      const res2 = await execCommand(cmd, wsDir, 300000);
+      const res2 = await execCommand(execCmd, wsDir, 300000);
       if (res2.ok) {
         installLog.push(`${cmd} — ok`);
         if (outputFormat === "pretty") {
@@ -403,23 +459,10 @@ export async function runScaffoldProject(
     }
   }
 
-  // Format generated files with prettier if it's available
-  try {
-    if (outputFormat === "pretty") {
-      logger.info("Formatting generated files with prettier...");
-    }
-    const res3 = await execCommand("npx prettier --no-config --write .", workspaceRoot, 30000);
-    if (!res3.ok) throw new Error(res3.stderr || "prettier failed");
-    installLog.push("prettier --write . — ok");
-    if (outputFormat === "pretty") {
-      logger.success("Formatting complete.");
-    }
-  } catch {
-    // Prettier is optional — don't fail the scaffold if it's not available
-    if (outputFormat === "pretty") {
-      logger.info("Skipping prettier formatting (not available yet).");
-    }
-  }
+  // REVIEW-RFC-0026 round-2 B1/B4: no formatting pass inside the trust
+  // boundary — npx resolution in a profile-controlled tree is executable
+  // surface (.npmrc call= hijack, node_modules/.bin confusion). Formatting is
+  // cosmetic; consumers run it after create in their own trusted tree.
 
   if (outputFormat === "pretty") {
     logger.success(`Scaffolded ${profile.displayName} in ${workspaceRoot}`);
