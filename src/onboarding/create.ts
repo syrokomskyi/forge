@@ -40,7 +40,11 @@ import {
   applyCliBindingDefaults,
   type ForgeYamlPatch,
 } from "../config/forge-config.ts";
-import { listStackProfiles } from "../profiles/stack-profile.ts";
+import { listStackProfiles, type StackProfile } from "../profiles/stack-profile.ts";
+import { parseProfileRef } from "../profiles/profile-ref.ts";
+import { resolveProfileRef, scanNamespace, type ProfileNamespace } from "../profiles/resolve.ts";
+import { fetchPluginProfiles, scanFetchedCache, type FetchResult } from "../profiles/fetch.ts";
+import { coreVersion, resolvePluginDir } from "../sdk/loader.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -55,6 +59,9 @@ interface CreateCommandResult {
   profile: string;
   filesCreated: string[];
   errors: string[];
+  violations?: Array<{ ruleId: string; message: string; severity: "error" }>;
+  /** RFC-0026: provenance of the resolved profile — core, file, workspace plugin, or fetch with exact version + integrity. */
+  profileSource?: Record<string, unknown>;
   flow?:
     | { status: "adopted"; develop: string; main: string; tags: string[] }
     | { status: "skipped"; reason: "no-flow-flag" | "git-init-failed" | "commit-failed" }
@@ -66,10 +73,9 @@ interface CreateCommandResult {
  * Returns register, domain, terminology, and semanticBindings derived from profile.artifacts[].
  * When the profile has no domain fields, returns empty object (fallback to current behavior).
  */
-function loadProfileDomainFields(profileId: string, forgeRoot: string): InitDomainFields {
+function loadProfileDomainFields(profileId: string, forgeRoot: string, preResolved?: StackProfile): InitDomainFields {
   try {
-    const profiles = listStackProfiles(forgeRoot);
-    const profile = profiles.find((p) => p.id === profileId);
+    const profile = preResolved ?? listStackProfiles(forgeRoot).find((p) => p.id === profileId);
     if (!profile) return {};
 
     const fields: InitDomainFields = {};
@@ -299,6 +305,170 @@ export async function runCreate(
     };
   }
 
+  // 6.4. RFC-0026: resolve the profile reference BEFORE any project file is
+  // written (AC-3) — parse, scan core + workspace-resolvable plugin
+  // namespaces, fetch-on-bootstrap when qualified and unresolvable locally.
+  const offline = input.flags["offline"] === true;
+  let resolvedProfile: StackProfile | undefined;
+  let profileSource: Record<string, unknown> | undefined;
+  {
+    const parsed = parseProfileRef(profile);
+    if (!parsed.ok) {
+      const msg = `Malformed profile reference "${profile}": ${parsed.reason}`;
+      errors.push(msg);
+      if (outputFormat === "pretty") logger.error(msg);
+      return {
+        data: { command: "forge.create" as const, status: "fail" as const, projectDir: targetDir, profile, filesCreated: [], errors },
+        nextSteps: failNextSteps,
+        exitCode: 1,
+        summary: `forge.create: failed — ${msg}`,
+      };
+    }
+
+    const failRefusal = (ruleId: string, msg: string): ForgeCommandResult<CreateCommandResult> => {
+      errors.push(msg);
+      if (outputFormat === "pretty") logger.error(msg);
+      return {
+        data: {
+          command: "forge.create",
+          status: "fail" as const,
+          projectDir: targetDir,
+          profile,
+          filesCreated: [],
+          errors,
+          violations: [{ ruleId, message: msg, severity: "error" as const }],
+        },
+        nextSteps: failNextSteps,
+        exitCode: 1,
+        summary: `forge.create: failed — ${msg}`,
+      };
+    };
+
+    // Namespaces: core first, then workspace-resolvable plugins (installed or path-declared).
+    let forgeRootForProfiles: string;
+    if (context.forgeRoot) {
+      forgeRootForProfiles = context.forgeRoot;
+    } else {
+      try {
+        forgeRootForProfiles = resolveForgeRoot(context.workspaceRoot);
+      } catch {
+        forgeRootForProfiles = context.workspaceRoot;
+      }
+    }
+    const namespaces: ProfileNamespace[] = [scanNamespace("core", path.join(forgeRootForProfiles, "profiles"))];
+
+    // Workspace-resolvable plugin scan: forge.yaml plugins[] entries (installed
+    // or path-declared) contribute their profile namespaces — never fetch what's
+    // already local. Matters for non-in-place creation inside an existing
+    // workspace; in a truly empty dir the scan finds nothing.
+    const scanWorkspacePlugin = async (pluginEntry: string): Promise<void> => {
+      try {
+        const pluginDir = resolvePluginDir(pluginEntry, context.workspaceRoot);
+        const { parse: parseYamlFn } = await import("yaml");
+        const { readFileSync: rfs, existsSync: exs } = await import("node:fs");
+        const manifestPath = `${pluginDir}/forge.plugin.yaml`;
+        if (exs(manifestPath)) {
+          const m = parseYamlFn(rfs(manifestPath, "utf8")) as { id?: string; registers?: { profiles?: string } };
+          if (typeof m?.registers?.profiles === "string") {
+            const owner = typeof m.id === "string" ? m.id : pluginEntry.replace(/^@warpgogol\//, "");
+            namespaces.push(scanNamespace(owner, `${pluginDir}/${m.registers.profiles.replace(/\/+$/, "")}`));
+          }
+        }
+      } catch {
+        // Unresolvable workspace plugin — not a creation blocker.
+      }
+    };
+    {
+      const { existsSync: exs2, readFileSync: rfs2 } = await import("node:fs");
+      const wsForgeYaml = `${context.workspaceRoot}/forge.yaml`;
+      if (exs2(wsForgeYaml)) {
+        try {
+          const { parse: parseYamlFn2 } = await import("yaml");
+          const wsConfig = parseYamlFn2(rfs2(wsForgeYaml, "utf8")) as { plugins?: string[] };
+          for (const entry of wsConfig?.plugins ?? []) {
+            if (typeof entry === "string") await scanWorkspacePlugin(entry.replace(/^@warpgogol\//, ""));
+          }
+        } catch {
+          // Malformed workspace forge.yaml — init would surface it; creation continues.
+        }
+      }
+    }
+    if (parsed.ref.kind === "qualified") {
+      const qid = parsed.ref.pluginId;
+      if (!namespaces.some((n) => n.owner === qid)) {
+        await scanWorkspacePlugin(qid);
+      }
+    }
+
+    // Bare-id scans cover core + workspace plugins + every previously fetched
+    // plugin namespace in the cache (RFC-0026: "core + all fetched plugin
+    // profile namespaces"). Qualified refs skip this — their namespace arrives
+    // via the targeted fetch below.
+    if (parsed.ref.kind === "bare") {
+      for (const entry of scanFetchedCache()) {
+        if (!entry.profilesDir) continue;
+        const owner = entry.npmName.replace(/^@warpgogol\//, "");
+        if (!namespaces.some((n) => n.owner === owner)) {
+          namespaces.push(scanNamespace(owner, entry.profilesDir));
+        }
+      }
+    }
+
+    let resolution = resolveProfileRef(parsed.ref, namespaces);
+
+    if (!resolution.ok && "needsFetch" in resolution && resolution.needsFetch) {
+      const fetchResult: FetchResult = await fetchPluginProfiles(resolution.pluginId, {
+        cliVersion: coreVersion(),
+        versionPin: resolution.versionPin,
+        offline,
+      });
+      if (!fetchResult.ok) {
+        const r = fetchResult.refusal;
+        const msg =
+          r.ruleId === "CREATE-PROFILE-03"
+            ? `Plugin "${r.pluginId}" has no published version compatible with the running forge CLI. Required: forge ${"requiredCli" in r ? r.requiredCli : "unknown"} — upgrade the CLI and retry. [${r.ruleId}]`
+            : r.ruleId === "CREATE-PROFILE-05"
+              ? `Plugin "${r.pluginId}" is not in the local cache and --offline forbids the fetch. Run once online to warm the cache. [${r.ruleId}]`
+              : `Failed to fetch plugin "${r.pluginId}" for profile resolution: ${"cause" in r ? r.cause : "unknown"}. [${r.ruleId}]`;
+        return failRefusal(r.ruleId, msg);
+      }
+      if (fetchResult.profilesDir) {
+        namespaces.push(scanNamespace(resolution.pluginId, fetchResult.profilesDir));
+      }
+      resolution = resolveProfileRef(parsed.ref, namespaces);
+      if (resolution.ok) {
+        profileSource = { kind: "fetch", npmName: fetchResult.npmName, version: fetchResult.version, integrity: fetchResult.integrity };
+      }
+    }
+
+    if (!resolution.ok) {
+      if ("collisions" in resolution) {
+        return failRefusal(
+          "CREATE-PROFILE-02",
+          `Bare profile id "${resolution.id}" is ambiguous — it exists in more than one namespace. Use the qualified form: ${resolution.collisions.join(", ")}. [CREATE-PROFILE-02]`,
+        );
+      }
+      if ("removalReason" in resolution) {
+        const reason = resolution.removalReason;
+        return failRefusal(
+          "CREATE-PROFILE-01",
+          reason
+            ? `Unknown profile "${resolution.id}" — ${reason}. [CREATE-PROFILE-01]`
+            : `Unknown profile "${resolution.id}" — no core or plugin namespace provides it. [CREATE-PROFILE-01]`,
+        );
+      }
+      return failRefusal("CREATE-PROFILE-01", `Profile "${profile}" did not resolve. [CREATE-PROFILE-01]`);
+    }
+
+    resolvedProfile = resolution.profile;
+    if (!profileSource) {
+      profileSource = resolution.owner === "core" ? { kind: "core" } : resolution.owner === "file" ? { kind: "file", path: profile } : { kind: "workspace-plugin", pluginId: resolution.owner };
+    }
+    if (outputFormat === "pretty") {
+      logger.info(`Resolved profile ${resolvedProfile.id} (owner: ${resolution.owner})`);
+    }
+  }
+
   // 6.5. Initialize git repo with main branch (if not already initialized)
   // This is a hard guard — forge.create programmatically ensures main branch,
   // so greenfield projects don't depend on the agent running git init correctly.
@@ -345,7 +515,7 @@ export async function runCreate(
     argv: [],
     flags: { profile, name, ...(template ? { template } : {}) },
   };
-  const scaffoldResult = await runScaffoldProject(scaffoldInput, childContext);
+  const scaffoldResult = await runScaffoldProject(scaffoldInput, childContext, resolvedProfile);
   if (scaffoldResult.exitCode !== 0) {
     const scaffoldErrors = scaffoldResult.data?.errors ?? ["scaffold failed"];
     return {
@@ -365,7 +535,7 @@ export async function runCreate(
 
   // 10. Run forge.init inside target dir
   // RFC-0640: load profile domain fields and pass them to runInit
-  const initDomainFields = loadProfileDomainFields(profile, forgeRoot);
+  const initDomainFields = loadProfileDomainFields(resolvedProfile?.id ?? profile, forgeRoot, resolvedProfile);
   const initInput: ForgeCommandInput = {
     argv: [],
     flags: {},
@@ -456,6 +626,32 @@ export async function runCreate(
       } catch {
         // Best-effort like step 11 — correctness.manifest.validate reports CORR-01 when unbound.
       }
+    }
+  }
+
+  // 11.6. RFC-0026 AC-4: fetch-resolved profiles record exact provenance —
+  // the exact plugin version pinned in package.json devDependencies, the
+  // plugin id in forge.yaml plugins[].
+  if (profileSource?.kind === "fetch" && typeof profileSource.npmName === "string" && typeof profileSource.version === "string") {
+    const pkgJsonPath = path.join(targetDir, "package.json");
+    try {
+      if (await fio.exists(pkgJsonPath)) {
+        const pkg = JSON.parse(await fio.readFile(pkgJsonPath)) as { devDependencies?: Record<string, string> };
+        pkg.devDependencies = { ...(pkg.devDependencies ?? {}), [profileSource.npmName as string]: profileSource.version as string };
+        await fio.writeFile(pkgJsonPath, JSON.stringify(pkg, null, 2) + "\n");
+      }
+    } catch {
+      // Best-effort — provenance failure never breaks a created project.
+    }
+    const forgeYamlPath = path.join(targetDir, "forge.yaml");
+    try {
+      if (await fio.exists(forgeYamlPath)) {
+        const raw = await fio.readFile(forgeYamlPath);
+        const patched = applyForgeYamlPatches(raw, [{ path: ["plugins"], value: [profileSource.npmName as string] }]);
+        if (patched !== null) await fio.writeFile(forgeYamlPath, patched);
+      }
+    } catch {
+      // Best-effort like step 11.
     }
   }
 
@@ -623,6 +819,7 @@ pnpm exec forge flow.install
       filesCreated,
       errors: [],
       flow,
+      ...(profileSource ? { profileSource } : {}),
     },
     nextSteps:
       flowExitCode !== 0

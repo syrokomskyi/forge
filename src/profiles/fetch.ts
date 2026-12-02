@@ -240,6 +240,45 @@ function materialize(
   return { ok: true, npmName, version, integrity, extractDir: finalDir, profilesDir, fromCache };
 }
 
+export interface CachedPluginEntry {
+  npmName: string;
+  version: string;
+  extractDir: string;
+  profilesDir: string | null;
+}
+
+/**
+ * Enumerate every complete cache entry — the "all fetched plugin profile
+ * namespaces" surface bare-id resolution scans (RFC-0026). Cheap readdir
+ * walk; incomplete entries (crash-interrupted extractions) are invisible.
+ */
+export function scanFetchedCache(cacheRoot?: string): CachedPluginEntry[] {
+  const root = cacheRoot ?? defaultCacheRoot();
+  const out: CachedPluginEntry[] = [];
+  if (!existsSync(root)) return out;
+  for (const encodedName of require_readdirSafe(root)) {
+    const nameDir = path.join(root, encodedName);
+    for (const version of require_readdirSafe(nameDir)) {
+      const versionDir = path.join(nameDir, version);
+      for (const keyDir of require_readdirSafe(versionDir)) {
+        const extractDir = path.join(versionDir, keyDir);
+        if (!existsSync(path.join(extractDir, ".complete"))) continue;
+        let profilesDir: string | null = null;
+        try {
+          const manifest = parseYaml(readFileSync(path.join(extractDir, "forge.plugin.yaml"), "utf8")) as { registers?: { profiles?: string } };
+          if (typeof manifest?.registers?.profiles === "string" && manifest.registers.profiles.length > 0) {
+            profilesDir = path.join(extractDir, manifest.registers.profiles.replace(/\/+$/, ""));
+          }
+        } catch {
+          // Unparseable cached manifest — skip profile surface, keep the entry honest.
+        }
+        out.push({ npmName: decodeURIComponent(encodedName), version, extractDir, profilesDir });
+      }
+    }
+  }
+  return out;
+}
+
 /** Offline/cache-fallback hit scan: newest cached version of the plugin (optionally pinned). */
 function findCacheHit(cacheRoot: string, pluginId: string, versionPin: string | null): FetchResult | null {
   for (const candidate of [`@warpgogol/${pluginId}`, pluginId]) {

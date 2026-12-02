@@ -58,6 +58,7 @@ interface ScaffoldProjectResult {
 export async function runScaffoldProject(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
+  preResolvedProfile?: StackProfile,
 ): Promise<ForgeCommandResult<ScaffoldProjectResult>> {
   const { workspaceRoot, logger, outputFormat } = context;
   const fio = resolveIo(context.io);
@@ -119,17 +120,20 @@ export async function runScaffoldProject(
     }
   }
 
-  let profiles: StackProfile[];
-  try {
-    profiles = listStackProfiles(forgeRoot);
-  } catch (err) {
-    return fail("forge.scaffold", profileId, `Failed to load profiles: ${(err as Error).message}`, errors, outputFormat, logger);
-  }
-
-  const profile = profiles.find((p) => p.id === profileId);
+  let profile: StackProfile | undefined = preResolvedProfile;
   if (!profile) {
-    const available = profiles.map((p) => p.id).join(", ");
-    return fail("forge.scaffold", profileId, `Unknown profile "${profileId}". Available: ${available}`, errors, outputFormat, logger);
+    let profiles: StackProfile[];
+    try {
+      profiles = listStackProfiles(forgeRoot);
+    } catch (err) {
+      return fail("forge.scaffold", profileId, `Failed to load profiles: ${(err as Error).message}`, errors, outputFormat, logger);
+    }
+
+    profile = profiles.find((p) => p.id === profileId);
+    if (!profile) {
+      const available = profiles.map((p) => p.id).join(", ");
+      return fail("forge.scaffold", profileId, `Unknown profile "${profileId}". Available: ${available}`, errors, outputFormat, logger);
+    }
   }
 
   // Create workspace directories
