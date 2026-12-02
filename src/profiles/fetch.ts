@@ -379,14 +379,18 @@ function findCacheHit(cacheRoot: string, pluginId: string, versionPin: string | 
       for (const keyDir of require_readdirSafe(versionDir)) {
         const finalDir = path.join(versionDir, keyDir);
         if (existsSync(path.join(finalDir, ".complete"))) {
-          // REVIEW-RFC-0026 F-9: the completion marker IS the integrity —
-          // serve it in provenance instead of an empty string.
+          // REVIEW-RFC-0026 F-9/round-1 F-4: the completion marker IS the
+          // integrity — but only serve bytes whose marker is well-formed SRI
+          // AND consistent with the integrity-keyed directory name. A marker
+          // that fails either check attests nothing.
           let integrity = "";
           try {
-            integrity = readFileSync(path.join(finalDir, ".complete"), "utf8");
+            integrity = readFileSync(path.join(finalDir, ".complete"), "utf8").trim();
           } catch {
             continue;
           }
+          if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(integrity)) continue;
+          if (createHash("sha256").update(integrity).digest("hex").slice(0, 32) !== keyDir) continue;
           return materialize(candidate, version, integrity, finalDir, true);
         }
       }

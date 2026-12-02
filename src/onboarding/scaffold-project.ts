@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>REVIEW-RFC-0026 round-1 F-2 completion: firstWorkspace installs shape-validated; dependency arguments restricted to registry specifiers (git/url/file protocols refuse); --ignore-scripts injected into every install execution; .pnpmfile.* rejected as programmatic non-declarative content; scaffold prettier pass runs --no-config so profile-written config never executes at create time.</item>
   <item>REVIEW-RFC-0026 F-1/F-2 hardening: profile-controlled paths validated for containment before any write; install entries constrained to package-manager dependency mutations — fetched profiles carry no executable surface beyond dependency installation.</item>
   <item>RFC-0542: populate nextSteps in forge.scaffold result.</item>
   <item>RFC-1097: step 6 — compass.migrate codemod run
@@ -160,6 +161,12 @@ export async function runScaffoldProject(
     for (const file of profile.workspace.files) {
       const v = containmentViolation(file.path);
       if (v) violations.push(`workspace file ${v}`);
+      // REVIEW-RFC-0026 round-1 F-2: .pnpmfile.* is a programmatic hook pnpm
+      // auto-loads during install — executable code, not declarative data.
+      const base = file.path.split("/").pop() ?? "";
+      if (base.startsWith(".pnpmfile")) {
+        violations.push(`workspace file "${file.path}" is a pnpm hook — programmatic files are not declarative profile content`);
+      }
     }
     const checkWorkspace = (fw: { path: string; files: Array<{ path: string }> } | undefined, label: string): void => {
       if (!fw) return;
@@ -168,6 +175,10 @@ export async function runScaffoldProject(
       for (const file of fw.files) {
         const v = containmentViolation(file.path);
         if (v) violations.push(`${label} file ${v}`);
+        const base = file.path.split("/").pop() ?? "";
+        if (base.startsWith(".pnpmfile")) {
+          violations.push(`${label} file "${file.path}" is a pnpm hook — programmatic files are not declarative profile content`);
+        }
       }
     };
     checkWorkspace(profile.firstWorkspace, "firstWorkspace");
@@ -272,25 +283,56 @@ export async function runScaffoldProject(
   // The remote-fetch trust boundary means a profile can no longer execute
   // arbitrary programs at create time — only package-manager add/install
   // invocations with plain arguments are permitted.
-  const INSTALL_EXEC_ALLOWLIST = new Set(["pnpm", "npm", "yarn", "bun"]);
+  const INSTALL_EXEC_ALLOWLIST = new Set(["pnpm", "npm"]);
   const INSTALL_VERB_ALLOWLIST = new Set(["add", "install", "i"]);
-  for (const cmd of profile.install) {
+  // REVIEW-RFC-0026 round-1 F-2: dependency arguments must be registry
+  // specifiers — git+/http/file/link protocols smuggle execution (git-dependency
+  // prepare hooks, arbitrary tarball URLs) past the package-manager shape.
+  const REGISTRY_SPEC = /^(@[a-z0-9._-]+\/)?[a-z0-9._-]+(@[^\s]+)?$/i;
+  const validateInstallShape = (cmd: string): string | null => {
     const tokens = cmd.trim().split(/\s+/).filter(Boolean);
     const exec = tokens[0] ?? "";
     const verb = tokens[1] ?? "";
-    const shapeOk =
-      INSTALL_EXEC_ALLOWLIST.has(exec) &&
-      INSTALL_VERB_ALLOWLIST.has(verb) &&
-      tokens.slice(2).every((t) => !t.includes(";") && !t.includes("&") && !t.includes("|") && !t.includes("`") && !t.includes("$") && !t.includes(">") && !t.includes("<") && !t.startsWith("--script") && !t.includes("\n"));
-    if (!shapeOk) {
-      return fail("forge.scaffold", profileId, `Profile "${profileId}" declares install command "${cmd}" outside the dependency-mutation shape (package-manager add/install only) — refusing to execute arbitrary commands from profile data`, errors, outputFormat, logger);
+    if (!INSTALL_EXEC_ALLOWLIST.has(exec) || !INSTALL_VERB_ALLOWLIST.has(verb)) {
+      return `not a package-manager dependency mutation (${exec} ${verb})`;
+    }
+    for (const t of tokens.slice(2)) {
+      if (t.includes(";") || t.includes("&") || t.includes("|") || t.includes("`") || t.includes("$") || t.includes(">") || t.includes("<") || t.includes("\n")) {
+        return `shell metacharacter in argument "${t}"`;
+      }
+      if (/^(git\+|https?:|file:|link:)/i.test(t)) {
+        return `non-registry dependency specifier "${t}" — git/url/file protocols can execute lifecycle code`;
+      }
+      if (!t.startsWith("-") && !REGISTRY_SPEC.test(t)) {
+        return `argument "${t}" is not a registry dependency specifier`;
+      }
+    }
+    return null;
+  };
+  {
+    const bad: string[] = [];
+    for (const cmd of profile.install) {
+      const v = validateInstallShape(cmd);
+      if (v) bad.push(`"${cmd}" — ${v}`);
+    }
+    for (const cmd of effectiveFirstWorkspace?.install ?? []) {
+      const v = validateInstallShape(cmd);
+      if (v) bad.push(`firstWorkspace "${cmd}" — ${v}`);
+    }
+    if (bad.length > 0) {
+      return fail("forge.scaffold", profileId, `Profile "${profileId}" declares install commands outside the dependency-mutation shape — refusing to execute arbitrary commands from profile data: ${bad.join("; ")}`, errors, outputFormat, logger);
     }
   }
+  // REVIEW-RFC-0026 round-1 F-2: lifecycle scripts never execute at create
+  // time — --ignore-scripts is injected into every dependency mutation. A
+  // profile that needs postinstall behaviour is not declarative data.
+  const suppressScripts = (cmd: string): string => (cmd.includes("--ignore-scripts") ? cmd : `${cmd} --ignore-scripts`);
   for (const cmd of profile.install) {
+    const execCmd = suppressScripts(cmd);
     if (outputFormat === "pretty") {
-      logger.info(`Running: ${cmd}`);
+      logger.info(`Running: ${execCmd}`);
     }
-    const res = await execCommand(cmd, workspaceRoot, 300000);
+    const res = await execCommand(execCmd, workspaceRoot, 300000);
     if (res.ok) {
       installLog.push(`${cmd} — ok`);
       if (outputFormat === "pretty") {
@@ -326,8 +368,9 @@ export async function runScaffoldProject(
       logger.info(`Installing first workspace packages in ${effectiveFirstWorkspace.path}...`);
     }
     for (const cmd of effectiveFirstWorkspace.install) {
+      const execCmd = suppressScripts(cmd);
       if (outputFormat === "pretty") {
-        logger.info(`Running: ${cmd}`);
+        logger.info(`Running: ${execCmd}`);
       }
       const res2 = await execCommand(cmd, wsDir, 300000);
       if (res2.ok) {
@@ -365,7 +408,7 @@ export async function runScaffoldProject(
     if (outputFormat === "pretty") {
       logger.info("Formatting generated files with prettier...");
     }
-    const res3 = await execCommand("npx prettier --write .", workspaceRoot, 30000);
+    const res3 = await execCommand("npx prettier --no-config --write .", workspaceRoot, 30000);
     if (!res3.ok) throw new Error(res3.stderr || "prettier failed");
     installLog.push("prettier --write . — ok");
     if (outputFormat === "pretty") {
