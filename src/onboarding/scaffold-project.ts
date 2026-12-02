@@ -168,9 +168,20 @@ export async function runScaffoldProject(
     // REVIEW-RFC-0026 round-2 B5: pnpm-workspace.yaml is legitimate monorepo
     // content, but pnpmfile/script-shell keys are programmable hooks — the
     // file passes only when it carries none of them.
+    // REVIEW-RFC-0026 round-3: positive key allowlist, not a blocklist —
+    // pnpm-workspace.yaml in v10 is the primary behavioral-config carrier:
+    // overrides/patchedDependencies redirect dependency identity (supply-chain
+    // integrity), hooks execute, script-shell/pnpmfile program. Scaffold
+    // content needs only the declarative workspace shape — everything
+    // behavioral is the consumer's post-create domain.
+    const PNPM_WORKSPACE_KEY_ALLOWLIST = new Set(["packages", "catalog", "catalogs"]);
     const checkPnpmWorkspace = (content: string, label: string): void => {
-      if (/^\s*pnpmfile\s*:/m.test(content) || /^\s*scriptShell\s*:/m.test(content) || /^\s*script-shell\s*:/m.test(content)) {
-        violations.push(`${label} declares pnpmfile/script-shell — programmable package-manager hooks are not declarative content`);
+      for (const line of content.split("\n")) {
+        const m = line.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*:/);
+        if (m && !PNPM_WORKSPACE_KEY_ALLOWLIST.has(m[1])) {
+          violations.push(`${label} declares key "${m[1]}" outside the declarative allowlist (packages/catalog/catalogs) — behavioral package-manager configuration is not declarative content`);
+          return;
+        }
       }
     };
     for (const file of profile.workspace.files) {
