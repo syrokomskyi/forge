@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { loadContractGraph, type ContractGraph } from "../../src/contract/graph.ts";
 import { createEvidenceStore } from "../../src/contract/evidence-store.ts";
 import type { Executor } from "../../src/contract/evaluator.ts";
-import type { ContractNode } from "../../src/contract/types.ts";
+import type { ContractNode, Violation } from "../../src/contract/types.ts";
 import { createQueueStore, type QueueStore } from "../../src/integration/store.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync, existsSync } from "node:fs";
@@ -55,7 +55,7 @@ export function createQueueFixture(queueDir: string, evidenceDir: string): Queue
     [`${PASS_NODE}.exec`]: async () => ({ status: "pass" }),
     [`${MARKER_NODE}.exec`]: async ({ treeRoot }) => {
       // Fails when any .txt file in the candidate tree contains "forbidden".
-      const violations = [];
+      const violations: Violation[] = [];
       const scan = (dir: string): void => {
         for (const entry of readdir(dir)) {
           const p = join(dir, entry);
