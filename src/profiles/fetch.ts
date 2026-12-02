@@ -1,0 +1,269 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0026 wave 2b: fetch-on-bootstrap — read the npm packument once, select the highest plugin version whose peerDependencies["@warpgogol/forge"] admits the running CLI, fetch the tarball, verify dist.integrity, and extract atomically (temp-dir + rename) into the user-level integrity-keyed cache. Read-only extraction: no lifecycle scripts ever execute, only yaml documents under the declared profiles directory are consumed downstream.</purpose>
+<non-goals>
+  <item>Do not resolve references — resolve.ts owns that; this module only materializes plugin profile directories.</item>
+  <item>Do not implement a general npm client — exactly the packument+tarball reads creation needs.</item>
+</non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>RFC-0026 wave 2b: packument read, compatibility-filtered version selection, integrity-verified atomic extraction, offline mode.</item>
+</CHANGE_SUMMARY>
+*/
+
+import { createHash } from "node:crypto";
+import { mkdtempSync, existsSync, mkdirSync, renameSync, readFileSync, writeFileSync, rmSync, readdirSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { parse as parseYaml } from "yaml";
+
+export type FetchRefusal =
+  | { ruleId: "CREATE-PROFILE-03"; kind: "incompatible-plugin"; requiredCli: string; pluginId: string }
+  | { ruleId: "CREATE-PROFILE-04"; kind: "fetch-failed"; cause: string; pluginId: string }
+  | { ruleId: "CREATE-PROFILE-05"; kind: "offline-cache-miss"; pluginId: string };
+
+export type FetchResult =
+  | { ok: true; npmName: string; version: string; integrity: string; extractDir: string; profilesDir: string | null; fromCache: boolean }
+  | { ok: false; refusal: FetchRefusal };
+
+export interface FetchOptions {
+  /** Registry base URL — defaults to npm_config_registry env or https://registry.npmjs.org. */
+  registryBase?: string;
+  /** Running CLI version — compatibility filter input. */
+  cliVersion: string;
+  /** Exact version pin from the reference, or null for compatibility-filtered selection. */
+  versionPin: string | null;
+  /** Offline mode — only integrity-keyed cache hits, no network. */
+  offline?: boolean;
+  /** Cache root override (tests) — default user-level cache home. */
+  cacheRoot?: string;
+  /** Injectable fetch for tests — defaults to global fetch. */
+  fetchFn?: typeof fetch;
+}
+
+interface PackumentVersion {
+  version: string;
+  peerDependencies?: Record<string, string>;
+  dist?: { tarball?: string; integrity?: string; shasum?: string };
+}
+
+/** Minimal honest semver — same vocabulary as the SDK loader: caret ranges, >= ranges, exact pins. */
+export function semverSatisfies(version: string, range: string): boolean {
+  const parse = (v: string): [number, number, number] => {
+    const core = v.split(/[-+]/)[0];
+    const [maj, min, pat] = core.split(".").map((x) => Number.parseInt(x ?? "0", 10) || 0);
+    return [maj, min, pat];
+  };
+  const [maj, min, pat] = parse(version);
+  const r = range.trim();
+  if (r.startsWith("^")) {
+    const [rMaj, rMin, rPat] = parse(r.slice(1));
+    if (maj !== rMaj) return false;
+    return min > rMin || (min === rMin && pat >= rPat);
+  }
+  if (r.startsWith(">=")) {
+    const [rMaj, rMin, rPat] = parse(r.slice(2));
+    return maj > rMaj || (maj === rMaj && (min > rMin || (min === rMin && pat >= rPat)));
+  }
+  const [eMaj, eMin, ePat] = parse(r);
+  return maj === eMaj && min === eMin && pat === ePat;
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(/[-+]/)[0].split(".").map((x) => Number.parseInt(x, 10) || 0);
+  const pb = b.split(/[-+]/)[0].split(".").map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
+export function defaultCacheRoot(): string {
+  const xdg = process.env.XDG_CACHE_HOME;
+  return path.join(xdg && xdg.length > 0 ? xdg : path.join(homedir(), ".cache"), "forge", "plugin-profiles");
+}
+
+function integrityOf(buf: Buffer): string {
+  return `sha512-${createHash("sha512").update(buf).digest("base64")}`;
+}
+
+/**
+ * Fetch a plugin's profile surface by bootstrap. npm name resolution mirrors
+ * the workspace loader: scoped `@warpgogol/<id>` first, bare `<id>` on 404.
+ */
+export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions): Promise<FetchResult> {
+  const registry = (opts.registryBase ?? process.env.npm_config_registry ?? "https://registry.npmjs.org").replace(/\/+$/, "");
+  const cacheRoot = opts.cacheRoot ?? defaultCacheRoot();
+  const fetcher = opts.fetchFn ?? fetch;
+
+  const candidates = [`@warpgogol/${pluginId}`, pluginId];
+  let npmName: string | null = null;
+  let packument: { versions?: Record<string, PackumentVersion> } | null = null;
+  let lastError = "";
+
+  if (!opts.offline) {
+    for (const candidate of candidates) {
+      try {
+        const res = await fetcher(`${registry}/${encodeURIComponent(candidate).replace("%40", "@")}`, {
+          headers: { accept: "application/json" },
+        });
+        if (res.status === 404) {
+          lastError = `packument not found: ${candidate}`;
+          continue;
+        }
+        if (!res.ok) {
+          lastError = `packument read failed: ${candidate} — HTTP ${res.status}`;
+          continue;
+        }
+        packument = (await res.json()) as typeof packument;
+        npmName = candidate;
+        break;
+      } catch (err) {
+        lastError = `packument read failed: ${candidate} — ${(err as Error).message}`;
+      }
+    }
+    if (!packument || !npmName) {
+      // Offline-cache fallback is legal even when the network failed: a cache hit needs no network.
+      const hit = findCacheHit(cacheRoot, pluginId, opts.versionPin);
+      if (hit) return hit;
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: lastError || "no candidate resolved", pluginId } };
+    }
+  }
+
+  // Offline mode: cache-only, keyed by pluginId directory scan.
+  if (opts.offline) {
+    const hit = findCacheHit(cacheRoot, pluginId, opts.versionPin);
+    if (hit) return hit;
+    return { ok: false, refusal: { ruleId: "CREATE-PROFILE-05", kind: "offline-cache-miss", pluginId } };
+  }
+
+  const versions = Object.values(packument!.versions ?? {});
+  if (versions.length === 0) {
+    return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: "packument carries no versions", pluginId } };
+  }
+
+  // Version selection: pinned exact version, else highest whose peer range admits the CLI.
+  let selected: PackumentVersion | null = null;
+  if (opts.versionPin) {
+    selected = versions.find((v) => v.version === opts.versionPin) ?? null;
+    if (!selected) {
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `pinned version ${opts.versionPin} not published`, pluginId } };
+    }
+    const range = selected.peerDependencies?.["@warpgogol/forge"];
+    if (range && !semverSatisfies(opts.cliVersion, range)) {
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-03", kind: "incompatible-plugin", requiredCli: range, pluginId } };
+    }
+  } else {
+    const sorted = [...versions].sort((a, b) => compareSemver(b.version, a.version));
+    for (const v of sorted) {
+      const range = v.peerDependencies?.["@warpgogol/forge"];
+      if (!range || semverSatisfies(opts.cliVersion, range)) {
+        selected = v;
+        break;
+      }
+    }
+    if (!selected) {
+      const newest = sorted[0];
+      const range = newest?.peerDependencies?.["@warpgogol/forge"] ?? "unknown";
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-03", kind: "incompatible-plugin", requiredCli: range, pluginId } };
+    }
+  }
+
+  const tarballUrl = selected.dist?.tarball;
+  if (!tarballUrl) {
+    return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `version ${selected.version} carries no dist.tarball`, pluginId } };
+  }
+
+  // Cache hit: the integrity key is the packument-declared integrity — verified bytes only.
+  const declaredIntegrity = selected.dist?.integrity ?? "";
+  const cacheKey = `${encodeURIComponent(npmName!)}/${selected.version}/${declaredIntegrity.replace(/[^A-Za-z0-9_-]/g, "_") || "nointegrity"}`;
+  const finalDir = path.join(cacheRoot, cacheKey);
+  if (existsSync(path.join(finalDir, ".complete"))) {
+    return materialize(npmName!, selected.version, declaredIntegrity, finalDir, true);
+  }
+
+  // Fetch + verify + atomic extract.
+  let tarball: Buffer;
+  try {
+    const res = await fetcher(tarballUrl);
+    if (!res.ok) {
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball HTTP ${res.status}`, pluginId } };
+    }
+    tarball = Buffer.from(await res.arrayBuffer());
+  } catch (err) {
+    return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball fetch — ${(err as Error).message}`, pluginId } };
+  }
+
+  if (declaredIntegrity && integrityOf(tarball) !== declaredIntegrity) {
+    return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: "tarball integrity mismatch — refusing to use unverified bytes", pluginId } };
+  }
+
+  // Atomic extraction: temp dir, verify shape, rename into the integrity-keyed final path.
+  const tmp = mkdtempSync(path.join(tmpdir(), "forge-plugin-extract-"));
+  try {
+    writeFileSync(path.join(tmp, "plugin.tgz"), tarball);
+    execFileSync("tar", ["-xzf", path.join(tmp, "plugin.tgz"), "-C", tmp], { stdio: "pipe" });
+    const extractedRoot = path.join(tmp, "package");
+    if (!existsSync(path.join(extractedRoot, "forge.plugin.yaml"))) {
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: "tarball carries no forge.plugin.yaml — not a forge plugin", pluginId } };
+    }
+    mkdirSync(path.dirname(finalDir), { recursive: true });
+    writeFileSync(path.join(extractedRoot, ".complete"), declaredIntegrity);
+    if (existsSync(finalDir)) rmSync(finalDir, { recursive: true, force: true });
+    renameSync(extractedRoot, finalDir);
+  } catch (err) {
+    return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `extraction — ${(err as Error).message}`, pluginId } };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+
+  return materialize(npmName!, selected.version, declaredIntegrity, finalDir, false);
+}
+
+function materialize(
+  npmName: string,
+  version: string,
+  integrity: string,
+  finalDir: string,
+  fromCache: boolean,
+): FetchResult {
+  let profilesDir: string | null = null;
+  try {
+    const manifest = parseYaml(readFileSync(path.join(finalDir, "forge.plugin.yaml"), "utf8")) as { registers?: { profiles?: string } };
+    if (typeof manifest?.registers?.profiles === "string" && manifest.registers.profiles.length > 0) {
+      profilesDir = path.join(finalDir, manifest.registers.profiles.replace(/\/+$/, ""));
+    }
+  } catch {
+    // A manifest that does not parse yields no profiles — the plugin is useless for creation but the bytes are cached honestly.
+  }
+  return { ok: true, npmName, version, integrity, extractDir: finalDir, profilesDir, fromCache };
+}
+
+/** Offline/cache-fallback hit scan: newest cached version of the plugin (optionally pinned). */
+function findCacheHit(cacheRoot: string, pluginId: string, versionPin: string | null): FetchResult | null {
+  for (const candidate of [`@warpgogol/${pluginId}`, pluginId]) {
+    const base = path.join(cacheRoot, encodeURIComponent(candidate));
+    if (!existsSync(base)) continue;
+    const versions = require_readdirSafe(base).sort(compareSemver).reverse();
+    for (const version of versions) {
+      if (versionPin && version !== versionPin) continue;
+      const versionDir = path.join(base, version);
+      for (const keyDir of require_readdirSafe(versionDir)) {
+        const finalDir = path.join(versionDir, keyDir);
+        if (existsSync(path.join(finalDir, ".complete"))) {
+          return materialize(candidate, version, "", finalDir, true);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function require_readdirSafe(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}

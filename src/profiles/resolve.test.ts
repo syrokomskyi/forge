@@ -41,7 +41,7 @@ describe("resolveProfileRef (RFC-0026)", () => {
   it("bare form matching two namespaces refuses CREATE-PROFILE-02 listing collisions", () => {
     const r = resolveProfileRef({ kind: "bare", profileId: "astro-site" }, [core, astro, ts]);
     expect(r).toMatchObject({ ok: false, ruleId: "CREATE-PROFILE-02" });
-    if (!r.ok && r.ruleId === "CREATE-PROFILE-02") {
+    if (!r.ok && "collisions" in r) {
       expect(r.collisions).toContain("forge-astro/astro-site");
       expect(r.collisions).toContain("forge-typescript/astro-site");
     }
@@ -51,7 +51,7 @@ describe("resolveProfileRef (RFC-0026)", () => {
     for (const id of Object.keys(REMOVED_PROFILES)) {
       const r = resolveProfileRef({ kind: "bare", profileId: id }, [core]);
       expect(r).toMatchObject({ ok: false, ruleId: "CREATE-PROFILE-01" });
-      if (!r.ok && r.ruleId === "CREATE-PROFILE-01") expect(r.removalReason).toBeTruthy();
+      if (!r.ok && "removalReason" in r) expect(r.removalReason).toBeTruthy();
     }
   });
 
