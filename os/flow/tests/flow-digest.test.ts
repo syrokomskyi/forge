@@ -66,10 +66,12 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { collectDigest } from "../digest.ts";
+import { runFlowDigest } from "../handlers/flow-digest.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
 import { writeReleaseTag, releaseTagAnnotation } from "../release-tags.ts";
 import { gitExec, initRepo, remoteAddGitDaemon } from "./helpers.ts";
+import type { ForgeCommandInput, ForgeRuntimeContext } from "../../../src/types.ts";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
 
@@ -112,6 +114,24 @@ async function repoWithOrigin(): Promise<{ repo: string; origin: string }> {
   const push = await gitExec(repo, ["push", "-u", "origin", "develop", "main"]);
   if (push.exitCode !== 0) throw new Error(`initial push failed: ${push.stderr}`);
   return { repo, origin };
+}
+
+
+function digestCtx(workspaceRoot: string): ForgeRuntimeContext {
+  return {
+    workspaceRoot,
+    io: ambientIo,
+    logger: {
+      section: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+      success: () => {},
+      getEvents: () => [],
+    },
+    dryRun: false,
+    outputFormat: "json",
+  } as unknown as ForgeRuntimeContext;
 }
 
 async function openSession(repo: string, slug: string) {
@@ -390,4 +410,20 @@ describe("flow.digest", () => {
     ).toBe(true);
     expect(data.fetched).toBe(false);
   }, 30_000);
+
+  it("RFC-0027 AC-5: failed persistence is reported and exits non-zero", async () => {
+    const { repo } = await repoWithOrigin();
+    await unpushedCommit(repo, "work.txt", "w\n");
+    await mkdir(join(repo, ".git", "forge"), { recursive: true });
+    await writeFile(join(repo, ".git", "forge", "digests"), "not a directory\n");
+
+    const result = await runFlowDigest(
+      { argv: [], flags: { "no-fetch": true } } as unknown as ForgeCommandInput,
+      digestCtx(repo),
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.data?.digestPersistence?.state).toBe("failed");
+    expect(result.data?.digestPersistence?.reason).toBeTruthy();
+    expect(result.data?.diagnostics.some((d) => d.ruleId === "FLOW-DIGEST-01")).toBe(true);
+  }, 60_000);
 });

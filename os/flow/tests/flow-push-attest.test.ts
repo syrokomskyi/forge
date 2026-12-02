@@ -84,7 +84,8 @@ describe("flow.push attestation by persisted digest (RFC-1638)", () => {
     const d = result.diagnostics.find((x) => x.ruleId === "FLOW-PUSH-15");
     expect(d).toBeDefined();
     expect(d!.severity).toBe("error");
-    expect(d!.message).toContain("flow.digest");
+    expect(d!.message).toContain("never persisted");
+    expect(d!.message).toContain("digestPersistence");
   }, 120_000);
 
   it("AC-5: an unknown-schema persisted record refuses FLOW-PUSH-15", async () => {

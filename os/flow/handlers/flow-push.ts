@@ -21,6 +21,7 @@ path.</purpose>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
   <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
   <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
+  <item>RFC-0027: exact-input attestation and absent-digest diagnostics</item>
   <item>RFC-1643: committed verifier-review baseline for flow.push</item>
   <history>RFC-1491, RFC-1501, RFC-1503, RFC-1616</history>
 </CHANGE_SUMMARY>
@@ -653,8 +654,8 @@ export async function pushFlow(
     if (persisted === "missing") {
       return refuse(
         "FLOW-PUSH-15",
-        `no persisted digest ${opts.digest} under .git/forge/digests — the quoted id predates persistence or the forge state was cleaned; re-run flow.digest to record a fresh reviewed state`,
-        "re-run flow.digest, review the new state and re-run flow.push --digest <id>",
+        `no persisted digest ${opts.digest} under .git/forge/digests — the digest was never persisted, the quoted id predates persistence, or the forge state was cleaned; inspect the latest flow.digest digestPersistence report for the reason`,
+        "re-run flow.digest, confirm digestPersistence.state is persisted, review the new state and re-run flow.push --digest <id>",
       );
     }
     if (persisted === "unknown") {
@@ -679,7 +680,7 @@ export async function pushFlow(
         "re-run flow.digest, review the new state and re-run flow.push --digest <id>",
       );
     }
-    const inputs = await observeDigestInputs(repoRoot, io);
+    const inputs = (await observeDigestInputs(repoRoot, io, persisted.digest)).inputs;
     if (inputs !== null && digestInputHash(inputs) === persisted.inputHash) {
       digest = persisted.digest;
       attestation = "input-hash";

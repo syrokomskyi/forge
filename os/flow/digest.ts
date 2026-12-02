@@ -24,6 +24,7 @@ stay empty by construction.</purpose>
   <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
   <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
   <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
+  <item>RFC-0027: exact semantic digest inputs replace the worktree status proxy; non-persistence is reported</item>
   <item>RFC-1643: committed verifier-review baseline for flow.push</item>
   <history>RFC-1491, RFC-1498, RFC-1503, RFC-1580, RFC-1616</history>
 </CHANGE_SUMMARY>
@@ -127,6 +128,16 @@ export interface FlowDigestData {
   correctnessTrail: {
     weakenings: Array<{ sha: string; subject: string; reason: string }>;
     verifierCommits: Array<{ sha: string; subject: string; report: string | null }>;
+  };
+  /**
+   * RFC-0027: whether the reviewed digest was persisted for flow.push
+   * attestation. Optional for additive schema evolution; collectDigest sets
+   * it on every current-path digest.
+   */
+  digestPersistence?: {
+    state: "persisted" | "disabled" | "skipped-unverifiable" | "failed";
+    path?: string;
+    reason?: string;
   };
   diagnostics: Diagnostic[];
 }
@@ -816,8 +827,13 @@ export interface DigestInputs {
   journalTailSha256: string;
   /** Registered branch set, sorted. */
   sessions: string[];
-  /** sha256 over `git status --porcelain=v1 -z` on the calling worktree and the primary. */
-  statusPorcelainSha256: string;
+  /**
+   * sha256 over the exact worktree-derived semantic inputs the collector
+   * consumes: the resolved path configuration plus the RFC facts of the
+   * digest items. RFC-0027 replaces the former whole-worktree status proxy —
+   * ignored output trees are not digest inputs and never enter attestation.
+   */
+  semanticWorktreeInputsSha256: string;
 }
 
 /** `.git/forge/digests/<digestId>.json` — the reviewed digest plus the input hash that attests it (RFC-1638). */
@@ -933,15 +949,45 @@ async function workflowFilesSha256(dir: string, io: WorkspaceIO): Promise<string
   return hash.digest("hex");
 }
 
+export interface DigestInputsObservation {
+  inputs: DigestInputs | null;
+  /** null when every input was observed; otherwise the reason attestation is unprovable. */
+  error: string | null;
+}
+
+/** sha256 over the exact worktree-derived semantic inputs used by the collector. */
+async function semanticWorktreeInputsSha256(
+  repoRoot: string,
+  io: WorkspaceIO,
+  digest: FlowDigestData,
+): Promise<string> {
+  const pathConfig = await readPathConfig(repoRoot, io);
+  const ids = [...new Set(digest.items.flatMap((item) => item.rfcs))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const facts = await rfcFacts(repoRoot, ids);
+  return createHash("sha256")
+    .update(
+      canonicalJson({
+        pathConfig,
+        rfcFacts: ids.map((id) => [id, facts.get(id) ?? null]),
+      }),
+    )
+    .digest("hex");
+}
+
 /**
  * Re-observe every cheap digest input through the judged channel (RFC-1638:
  * attestation feeds a refusal decision — a verdict input, never bestEffort).
- * `null` means some input is unprovable — the caller falls back to recount.
+ * RFC-0027: worktree-derived inputs are exact semantic values, never a
+ * whole-worktree status proxy. `inputs:null` means attestation is unprovable
+ * and `error` carries the reason for digestPersistence reporting.
  */
 export async function observeDigestInputs(
   repoRoot: string,
   io: WorkspaceIO,
-): Promise<DigestInputs | null> {
+  digest: FlowDigestData,
+): Promise<DigestInputsObservation> {
   try {
     const urlSet = async (args: string[]): Promise<string> => {
       const r = await gitEvidence(repoRoot, args);
@@ -982,31 +1028,27 @@ export async function observeDigestInputs(
     const sessions = (await readRegistry(io, common)).branches
       .map((b) => b.name)
       .sort((a, b) => a.localeCompare(b));
-    const repoStatus = await gitEvidence(repoRoot, ["status", "--porcelain=v1", "-z"]);
-    const primaryStatus =
-      primary === repoRoot
-        ? repoStatus
-        : await gitEvidence(primary, ["status", "--porcelain=v1", "-z"]);
-    // A refused status consult cannot prove worktree state — attestation is
-    // a verdict input, so the observation itself is unprovable (CX-174).
-    if (repoStatus.exitCode !== 0 || primaryStatus.exitCode !== 0) return null;
     return {
-      head,
-      developLocal,
-      mainLocal,
-      developRemote,
-      mainRemote,
-      remoteConfigSha256,
-      releaseTags,
-      tagTriggerFilesSha256: await workflowFilesSha256(join(primary, WORKFLOWS_DIR), io),
-      journalTailSha256,
-      sessions,
-      statusPorcelainSha256: createHash("sha256")
-        .update(canonicalJson({ repo: repoStatus.stdout, primary: primaryStatus.stdout }))
-        .digest("hex"),
+      inputs: {
+        head,
+        developLocal,
+        mainLocal,
+        developRemote,
+        mainRemote,
+        remoteConfigSha256,
+        releaseTags,
+        tagTriggerFilesSha256: await workflowFilesSha256(join(primary, WORKFLOWS_DIR), io),
+        journalTailSha256,
+        sessions,
+        semanticWorktreeInputsSha256: await semanticWorktreeInputsSha256(repoRoot, io, digest),
+      },
+      error: null,
     };
-  } catch {
-    return null;
+  } catch (error) {
+    return {
+      inputs: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
@@ -1581,28 +1623,47 @@ export async function collectDigest(
     diagnostics,
   };
 
-  // RFC-1638 persist — the reviewed digest + its input hash, so flow.push
-  // attests staleness in seconds instead of recounting. Best-effort: a
-  // failed persist degrades to the recount path (FLOW-PUSH-15 upstream),
-  // never blocks the digest itself. `persist:false` (dry-run callers)
-  // leaves the digests dir untouched.
-  try {
-    const inputs = opts?.persist === false ? null : await observeDigestInputs(repoRoot, io);
-    if (inputs !== null) {
-      await persistDigest(io, common, {
-        schema: PERSISTED_DIGEST_SCHEMA,
-        digestId,
-        inputHash: digestInputHash(inputs),
-        computedAt: new Date().toISOString(),
-        releaseTags,
-        digest: data,
-      });
-    }
-  } catch (error) {
+  // RFC-1638/RFC-0027 persist — the reviewed digest + its exact input hash,
+  // so flow.push attests staleness in seconds instead of recounting. A
+  // normal digest that cannot persist is no longer a silent downgrade: the
+  // returned data names the state and reason, and flow.digest exits non-zero.
+  if (opts?.persist === false) {
+    data.digestPersistence = { state: "disabled", reason: "persist:false" };
+    return data;
+  }
+
+  const observation = await observeDigestInputs(repoRoot, io, data);
+  if (observation.inputs === null) {
+    data.digestPersistence = {
+      state: "skipped-unverifiable",
+      reason: observation.error ?? "digest inputs could not be re-observed",
+    };
     diagnostics.push({
       ruleId: "FLOW-DIGEST-01",
       severity: "warning",
-      message: `the persisted digest could not be written — flow.push will recount instead of attesting: ${error instanceof Error ? error.message : String(error)}`,
+      message: `the digest inputs are unverifiable — the reviewed digest was not persisted: ${data.digestPersistence.reason}`,
+    });
+    return data;
+  }
+
+  const persistPath = join(common, PERSISTED_DIGESTS_DIR, `${digestId}.json`);
+  data.digestPersistence = { state: "persisted", path: persistPath };
+  try {
+    await persistDigest(io, common, {
+      schema: PERSISTED_DIGEST_SCHEMA,
+      digestId,
+      inputHash: digestInputHash(observation.inputs),
+      computedAt: new Date().toISOString(),
+      releaseTags,
+      digest: data,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    data.digestPersistence = { state: "failed", path: persistPath, reason };
+    diagnostics.push({
+      ruleId: "FLOW-DIGEST-01",
+      severity: "warning",
+      message: `the persisted digest could not be written — flow.push cannot attest this reviewed state: ${reason}`,
     });
   }
 

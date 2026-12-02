@@ -17,6 +17,7 @@ flow.digest now reads .github/workflows on the primary checkout and reports tagT
 flow.digest lists X-Correctness-Weakening trailers and verifier-trailer commits (correctnessTrail, part of digestId); rfc.verify.workspace --manifest exports the oracle-review surface with MANIFEST-REVIEW-BUNDLE.md hashes; operating model §7 product tiers and §8 'a self oracle never covers an anchor of a product correctness manifest'; fo-review oracle review mode producing forge/oracle-review@1; fo-idea-implement step 4.4c; correctness-gate reference page; forge AGENTS.md gate rules.</item>
   <item>RFC-1616: close RFC-1616 r5 trust-boundary counterexamples</item>
   <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
+  <item>RFC-0027: digestPersistence reporting and non-zero non-persisted digest</item>
   <history>RFC-1491</history>
 </CHANGE_SUMMARY>
 */
@@ -134,12 +135,23 @@ export async function runFlowDigest(
       if (d.severity === "error") logger.error(`  ${d.ruleId}: ${d.message}`);
       else logger.warn(`  ${d.ruleId}: ${d.message}`);
     }
+    if (data.digestPersistence !== undefined) {
+      const p = data.digestPersistence;
+      const detail = `${p.state}${p.reason ? ` — ${p.reason}` : ""}`;
+      if (p.state === "persisted" || p.state === "disabled") logger.info(`  digestPersistence: ${detail}`);
+      else logger.error(`  digestPersistence: ${detail}`);
+    }
     logger.info(`  digestId: ${data.digestId}`);
   }
 
+  const persistenceFailed =
+    data.digestPersistence !== undefined &&
+    data.digestPersistence.state !== "persisted" &&
+    data.digestPersistence.state !== "disabled";
+
   return {
     data,
-    exitCode: errors.length > 0 ? 1 : 0,
+    exitCode: errors.length > 0 || persistenceFailed ? 1 : 0,
     summary: `[flow.digest] ${data.digestId} — ${data.items.length} item(s), ${data.tags.length} tag(s), ${data.pendingPublications.length} pending publication(s)`,
   };
 }

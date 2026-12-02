@@ -79,7 +79,7 @@ function classifyConsult(argv: readonly string[]): InputField | undefined {
   ) {
     return "machinery";
   }
-  if (op === "status") return "statusPorcelainSha256";
+  if (op === "status") return undefined;
   if (op === "remote" || op === "ls-remote" || op === "fetch") return "remoteConfigSha256";
   if (op === "config") {
     // Only the remote-identity consults are hashed — anything else read
@@ -97,7 +97,7 @@ function classifyConsult(argv: readonly string[]): InputField | undefined {
     return undefined; // any other rev-parse resolves a surface no input pins
   }
   if (op === "worktree") return "sessions";
-  if (op === "check-ignore" || op === "ls-files") return "statusPorcelainSha256";
+  if (op === "check-ignore" || op === "ls-files") return undefined;
   // Object/graph reads pinned by the recorded branch tips + HEAD.
   if (
     [
@@ -140,9 +140,19 @@ function classifyIoPath(path: string): InputField | undefined {
   if (p.includes("/.git/objects/") || p.includes("/.git/worktrees/")) return "head";
   if (p.includes(tmpdir().replaceAll("\\", "/"))) return "machinery";
   if (p.includes("/node_modules/")) return "machinery";
-  // Worktree file reads (forge.yaml, package.json, pnpm-workspace.yaml,
-  // docs/**, hooks/**, *.md, .gitignore) — the porcelain belt pins them.
-  if (!p.includes("/.git/")) return "statusPorcelainSha256";
+  // Exact worktree-derived semantic inputs (RFC-0027): forge.yaml feeds
+  // pathConfig; RFC frontmatter feeds rfcFacts; workspace/release-line
+  // discovery files feed the releaseTags input they enumerate.
+  if (p.endsWith("/forge.yaml")) return "semanticWorktreeInputsSha256";
+  if (p.includes("/docs/rfcs/")) return "semanticWorktreeInputsSha256";
+  if (
+    p.endsWith("/pnpm-workspace.yaml") ||
+    p.endsWith("/extract.config.yaml") ||
+    p.endsWith("/package.json")
+  ) {
+    return "releaseTags";
+  }
+  if (!p.includes("/.git/")) return undefined;
   // Any other .git-internal read — index, COMMIT_EDITMSG, hooks state —
   // maps to no input: fail the test so DigestInputs must grow.
   return undefined;
@@ -168,9 +178,10 @@ describe("flow.digest persisted digest (RFC-1638, AC-1)", () => {
 
     // The persisted input hash re-observes equal on unchanged state — that
     // is the equality attestation relies on.
-    const inputs = await observeDigestInputs(repo, ambientIo);
-    expect(inputs).not.toBeNull();
-    expect(digestInputHash(inputs!)).toBe(persisted.inputHash);
+    const observation = await observeDigestInputs(repo, ambientIo, data);
+    expect(observation.error).toBeNull();
+    expect(observation.inputs).not.toBeNull();
+    expect(digestInputHash(observation.inputs!)).toBe(persisted.inputHash);
   }, 90_000);
 
   it("every collector read maps to a declared DigestInputs field", async () => {
