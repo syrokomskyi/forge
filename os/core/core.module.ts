@@ -622,6 +622,12 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             description:
               "Scaffold in the current directory (no subdirectory). Required.",
           },
+          offline: {
+            type: "boolean",
+            default: false,
+            description:
+              "Offline mode — resolve plugin profiles only from the integrity-keyed fetch cache; no network access (CREATE-PROFILE-05 on cache miss).",
+          },
           profile: {
             kind: "string",
             required: true,

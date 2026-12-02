@@ -8,6 +8,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0026 wave 2b: packument read, compatibility-filtered version selection, integrity-verified atomic extraction, offline mode.</item>
+  <item>REVIEW-RFC-0026 F-3/F-4/F-5/F-6/F-9 hardening: tarball entry-type and traversal validation pre-extraction; mandatory dist.integrity with lossless hashed cache keys and marker-verified hits; correct 0.x caret semantics with fail-closed unsupported range grammar; absent peer ranges are incompatible, never silent admissions; only authoritative 404 legitimizes the bare-name fallback; cache hits serve their stored integrity in provenance.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -48,26 +49,49 @@ interface PackumentVersion {
   dist?: { tarball?: string; integrity?: string; shasum?: string };
 }
 
-/** Minimal honest semver — same vocabulary as the SDK loader: caret ranges, >= ranges, exact pins. */
+/**
+ * Minimal exact semver — caret ranges (with correct 0.x semantics), >= ranges,
+ * exact pins. Unsupported range grammar (compound ranges, wildcards, tildes,
+ * prereleases) fails CLOSED — an unevaluable compatibility claim is never a
+ * compatibility admission (REVIEW-RFC-0026 F-5).
+ */
 export function semverSatisfies(version: string, range: string): boolean {
-  const parse = (v: string): [number, number, number] => {
+  const parse = (v: string): [number, number, number] | null => {
     const core = v.split(/[-+]/)[0];
+    if (!/^\d+\.\d+\.\d+$/.test(core)) return null;
     const [maj, min, pat] = core.split(".").map((x) => Number.parseInt(x ?? "0", 10) || 0);
     return [maj, min, pat];
   };
-  const [maj, min, pat] = parse(version);
+  const vParsed = parse(version);
+  if (!vParsed) return false;
+  const [maj, min, pat] = vParsed;
   const r = range.trim();
+  const cmp = (a: [number, number, number], b: [number, number, number]): number => {
+    for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return 0;
+  };
   if (r.startsWith("^")) {
-    const [rMaj, rMin, rPat] = parse(r.slice(1));
-    if (maj !== rMaj) return false;
-    return min > rMin || (min === rMin && pat >= rPat);
+    const rp = parse(r.slice(1));
+    if (!rp) return false;
+    // npm caret semantics: ^x.y.z admits <(x+1).0.0 for x>0; ^0.y.z admits
+    // <0.(y+1).0 for y>0; ^0.0.z admits exactly 0.0.z.
+    if (cmp([maj, min, pat], rp) < 0) return false;
+    if (rp[0] > 0) return maj === rp[0];
+    if (rp[1] > 0) return maj === 0 && min === rp[1];
+    return maj === 0 && min === 0 && pat === rp[2];
   }
-  if (r.startsWith(">=")) {
-    const [rMaj, rMin, rPat] = parse(r.slice(2));
-    return maj > rMaj || (maj === rMaj && (min > rMin || (min === rMin && pat >= rPat)));
+  if (/^>=\d+\.\d+\.\d+$/.test(r)) {
+    const rp = parse(r.slice(2));
+    if (!rp) return false;
+    return cmp([maj, min, pat], rp) >= 0;
   }
-  const [eMaj, eMin, ePat] = parse(r);
-  return maj === eMaj && min === eMin && pat === ePat;
+  if (/^\d+\.\d+\.\d+$/.test(r)) {
+    const ep = parse(r);
+    if (!ep) return false;
+    return cmp([maj, min, pat], ep) === 0;
+  }
+  // Compound ranges, wildcards, tilde, prerelease grammar — unsupported: fail closed.
+  return false;
 }
 
 function compareSemver(a: string, b: string): number {
@@ -113,14 +137,16 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
           continue;
         }
         if (!res.ok) {
-          lastError = `packument read failed: ${candidate} — HTTP ${res.status}`;
-          continue;
+          // REVIEW-RFC-0026 F-6: only an authoritative 404 legitimizes the
+          // bare-name fallback — every other failure is terminal, never a
+          // namespace-substitution path.
+          return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `packument read failed: ${candidate} — HTTP ${res.status}`, pluginId } };
         }
         packument = (await res.json()) as typeof packument;
         npmName = candidate;
         break;
       } catch (err) {
-        lastError = `packument read failed: ${candidate} — ${(err as Error).message}`;
+        return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `packument read failed: ${candidate} — ${(err as Error).message}`, pluginId } };
       }
     }
     if (!packument || !npmName) {
@@ -151,14 +177,16 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
       return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `pinned version ${opts.versionPin} not published`, pluginId } };
     }
     const range = selected.peerDependencies?.["@warpgogol/forge"];
-    if (range && !semverSatisfies(opts.cliVersion, range)) {
-      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-03", kind: "incompatible-plugin", requiredCli: range, pluginId } };
+    if (!range || !semverSatisfies(opts.cliVersion, range)) {
+      return { ok: false, refusal: { ruleId: "CREATE-PROFILE-03", kind: "incompatible-plugin", requiredCli: range ?? "unverifiable — no @warpgogol/forge peer range declared", pluginId } };
     }
   } else {
     const sorted = [...versions].sort((a, b) => compareSemver(b.version, a.version));
     for (const v of sorted) {
       const range = v.peerDependencies?.["@warpgogol/forge"];
-      if (!range || semverSatisfies(opts.cliVersion, range)) {
+      // REVIEW-RFC-0026 F-5: a version without a forge peer range makes no
+      // compatibility claim — silence is not compatibility; fail closed.
+      if (range && semverSatisfies(opts.cliVersion, range)) {
         selected = v;
         break;
       }
@@ -175,12 +203,29 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
     return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `version ${selected.version} carries no dist.tarball`, pluginId } };
   }
 
-  // Cache hit: the integrity key is the packument-declared integrity — verified bytes only.
+  // REVIEW-RFC-0026 F-4: integrity is mandatory — a version without
+  // dist.integrity can never enter the cache or the consumer's project.
   const declaredIntegrity = selected.dist?.integrity ?? "";
-  const cacheKey = `${encodeURIComponent(npmName!)}/${selected.version}/${declaredIntegrity.replace(/[^A-Za-z0-9_-]/g, "_") || "nointegrity"}`;
+  if (!declaredIntegrity) {
+    return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `version ${selected.version} declares no dist.integrity — unverifiable bytes refused`, pluginId } };
+  }
+  // Lossless cache key: sha256 of the exact integrity string — the lossy
+  // character-replacement encoding could collide distinct integrities.
+  const integrityKey = createHash("sha256").update(declaredIntegrity).digest("hex").slice(0, 32);
+  const cacheKey = `${encodeURIComponent(npmName!)}/${selected.version}/${integrityKey}`;
   const finalDir = path.join(cacheRoot, cacheKey);
   if (existsSync(path.join(finalDir, ".complete"))) {
-    return materialize(npmName!, selected.version, declaredIntegrity, finalDir, true);
+    // F-4: a cache hit is verified bytes only when its completion marker
+    // attests EXACTLY the packument-declared integrity.
+    try {
+      if (readFileSync(path.join(finalDir, ".complete"), "utf8") !== declaredIntegrity) {
+        rmSync(finalDir, { recursive: true, force: true });
+      } else {
+        return materialize(npmName!, selected.version, declaredIntegrity, finalDir, true);
+      }
+    } catch {
+      rmSync(finalDir, { recursive: true, force: true });
+    }
   }
 
   // Fetch + verify + atomic extract.
@@ -195,7 +240,7 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
     return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball fetch — ${(err as Error).message}`, pluginId } };
   }
 
-  if (declaredIntegrity && integrityOf(tarball) !== declaredIntegrity) {
+  if (integrityOf(tarball) !== declaredIntegrity) {
     return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: "tarball integrity mismatch — refusing to use unverified bytes", pluginId } };
   }
 
@@ -206,6 +251,23 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
   const tmp = mkdtempSync(path.join(cacheRoot, ".staging-"));
   try {
     writeFileSync(path.join(tmp, "plugin.tgz"), tarball);
+    // REVIEW-RFC-0026 F-3: inspect entries BEFORE extraction — reject any
+    // entry that is not a regular file or directory, or whose name escapes
+    // the extraction root (absolute, drive-letter, .. traversal). GNU tar
+    // reports entry types in its verbose listing.
+    const listing = execFileSync("tar", ["-tzvf", path.join(tmp, "plugin.tgz")], { stdio: "pipe", encoding: "utf8" }) as string;
+    for (const line of listing.split("\n")) {
+      if (!line.trim()) continue;
+      const typeChar = line[0];
+      if (typeChar !== "-" && typeChar !== "d") {
+        return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball carries a non-file entry (type "${typeChar}") — symlink/link/device entries are refused`, pluginId } };
+      }
+      const name = line.split(/\s+/).slice(5).join(" ");
+      const normalized = path.posix.normalize(name);
+      if (path.posix.isAbsolute(name) || /^[A-Za-z]:/.test(name) || normalized.startsWith("..") || normalized.includes("/../")) {
+        return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball entry escapes the extraction root: ${name}`, pluginId } };
+      }
+    }
     execFileSync("tar", ["-xzf", path.join(tmp, "plugin.tgz"), "-C", tmp], { stdio: "pipe" });
     const extractedRoot = path.join(tmp, "package");
     if (!existsSync(path.join(extractedRoot, "forge.plugin.yaml"))) {
@@ -294,7 +356,15 @@ function findCacheHit(cacheRoot: string, pluginId: string, versionPin: string | 
       for (const keyDir of require_readdirSafe(versionDir)) {
         const finalDir = path.join(versionDir, keyDir);
         if (existsSync(path.join(finalDir, ".complete"))) {
-          return materialize(candidate, version, "", finalDir, true);
+          // REVIEW-RFC-0026 F-9: the completion marker IS the integrity —
+          // serve it in provenance instead of an empty string.
+          let integrity = "";
+          try {
+            integrity = readFileSync(path.join(finalDir, ".complete"), "utf8");
+          } catch {
+            continue;
+          }
+          return materialize(candidate, version, integrity, finalDir, true);
         }
       }
     }

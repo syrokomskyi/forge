@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>REVIEW-RFC-0026 F-1/F-2 hardening: profile-controlled paths validated for containment before any write; install entries constrained to package-manager dependency mutations — fetched profiles carry no executable surface beyond dependency installation.</item>
   <item>RFC-0542: populate nextSteps in forge.scaffold result.</item>
   <item>RFC-1097: step 6 — compass.migrate codemod run
 
@@ -136,6 +137,42 @@ export async function runScaffoldProject(
     }
   }
 
+  // REVIEW-RFC-0026 F-1: every profile-controlled path is validated BEFORE any
+  // write — profiles can now arrive through the remote-fetch trust boundary, so
+  // containment is a hard precondition, not a convention. A path must normalize
+  // to a relative location strictly inside its target root: no absolute paths,
+  // no drive letters, no empty or traversal segments.
+  const containmentViolation = (relPath: string): string | null => {
+    if (path.isAbsolute(relPath) || /^[A-Za-z]:/.test(relPath)) return `absolute path "${relPath}"`;
+    const normalized = path.normalize(relPath);
+    if (normalized === ".." || normalized.startsWith(`..${path.sep}`) || normalized.includes(`${path.sep}..${path.sep}`) || normalized.endsWith(`${path.sep}..`)) {
+      return `path "${relPath}" escapes the project root`;
+    }
+    if (normalized.startsWith(path.sep)) return `path "${relPath}" normalizes outside the project root`;
+    return null;
+  };
+  {
+    const violations: string[] = [];
+    for (const dir of profile.workspace.dirs) {
+      const v = containmentViolation(dir);
+      if (v) violations.push(`workspace dir ${v}`);
+    }
+    for (const file of profile.workspace.files) {
+      const v = containmentViolation(file.path);
+      if (v) violations.push(`workspace file ${v}`);
+    }
+    const fw = profile.firstWorkspace;
+    if (fw) {
+      for (const file of fw.files) {
+        const v = containmentViolation(file.path);
+        if (v) violations.push(`firstWorkspace file ${v}`);
+      }
+    }
+    if (violations.length > 0) {
+      return fail("forge.scaffold", profileId, `Profile "${profileId}" declares paths outside the project root — refusing to scaffold untrusted layout: ${violations.join("; ")}`, errors, outputFormat, logger);
+    }
+  }
+
   // Create workspace directories
   for (const dir of profile.workspace.dirs) {
     const dirPath = path.join(workspaceRoot, dir);
@@ -224,6 +261,24 @@ export async function runScaffoldProject(
   // Root workspace install commands
   if (outputFormat === "pretty" && profile.install.length > 0) {
     logger.info(`Installing ${profile.install.length} root workspace package(s)...`);
+  }
+  // REVIEW-RFC-0026 F-2: install entries are dependency mutations, not a shell.
+  // The remote-fetch trust boundary means a profile can no longer execute
+  // arbitrary programs at create time — only package-manager add/install
+  // invocations with plain arguments are permitted.
+  const INSTALL_EXEC_ALLOWLIST = new Set(["pnpm", "npm", "yarn", "bun"]);
+  const INSTALL_VERB_ALLOWLIST = new Set(["add", "install", "i"]);
+  for (const cmd of profile.install) {
+    const tokens = cmd.trim().split(/\s+/).filter(Boolean);
+    const exec = tokens[0] ?? "";
+    const verb = tokens[1] ?? "";
+    const shapeOk =
+      INSTALL_EXEC_ALLOWLIST.has(exec) &&
+      INSTALL_VERB_ALLOWLIST.has(verb) &&
+      tokens.slice(2).every((t) => !t.includes(";") && !t.includes("&") && !t.includes("|") && !t.includes("`") && !t.includes("$") && !t.includes(">") && !t.includes("<") && !t.startsWith("--script") && !t.includes("\n"));
+    if (!shapeOk) {
+      return fail("forge.scaffold", profileId, `Profile "${profileId}" declares install command "${cmd}" outside the dependency-mutation shape (package-manager add/install only) — refusing to execute arbitrary commands from profile data`, errors, outputFormat, logger);
+    }
   }
   for (const cmd of profile.install) {
     if (outputFormat === "pretty") {

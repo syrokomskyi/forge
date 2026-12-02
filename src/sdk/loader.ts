@@ -79,7 +79,7 @@ export function verifyManifest(raw: unknown, pluginDir: string): PluginManifest 
   // anything else fails the plugin load closed, same discipline as forgeRange.
   const profiles = m.registers?.profiles;
   if (profiles !== undefined) {
-    if (typeof profiles !== "string" || profiles.length === 0 || profiles.startsWith("/") || profiles.startsWith("..")) {
+    if (typeof profiles !== "string" || profiles.length === 0 || profiles.startsWith("/") || profiles === ".." || profiles.startsWith("../") || profiles.includes("/../") || profiles.endsWith("/..")) {
       throw new PluginLoadError(
         "manifest-invalid",
         `registers.profiles must be a package-relative directory string, got: ${JSON.stringify(profiles)}`,
