@@ -1,0 +1,115 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0026: resolve parsed profile references against profile namespaces — core dir plus plugin-shipped profile directories. Pure resolution over provided namespaces: ambiguity detection (CREATE-PROFILE-02), unknown and removed ids (CREATE-PROFILE-01), and the needsFetch seam that lets create.ts perform fetch-on-bootstrap (wave 2b) and re-resolve.</purpose>
+<non-goals>
+  <item>Do not fetch from npm — the fetch seam only REPORTS that a fetch is needed.</item>
+  <item>Do not scaffold — create.ts owns scaffolding.</item>
+</non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>RFC-0026 wave 2a: namespaces, resolution order, ambiguity + removed-id refusals.</item>
+</CHANGE_SUMMARY>
+*/
+
+import * as fs from "../utils/sync-fs.ts";
+import path from "node:path";
+import { loadStackProfile, type StackProfile } from "./stack-profile.ts";
+import type { ProfileRef } from "./profile-ref.ts";
+
+/** One namespace of profiles: core or a named plugin. */
+export interface ProfileNamespace {
+  /** "core" or the plugin id (npm name minus scope, e.g. "forge-astro"). */
+  owner: string;
+  /** Absolute directory the profiles were read from. */
+  dir: string;
+  profiles: StackProfile[];
+}
+
+/** RFC-0026 triage: removed v9-era profile ids and their recorded reasons. */
+export const REMOVED_PROFILES: Record<string, string> = {
+  knowledge:
+    "removed in the v10 triage — @warpgogol/werkstatt-knowledge has no v10 successor; resurrection path: a plugin claims the knowledge domain and ships its own profile (docs/reference/stack-profiles.md)",
+  "godot-game":
+    "removed in the v10 triage — no v10 plugin home exists for the Godot stack; resurrection path: a godot plugin ships forge-godot/godot-game (docs/reference/stack-profiles.md)",
+  "phaser-game":
+    "removed in the v10 triage — no v10 plugin home exists for the Phaser stack; resurrection path: a phaser plugin ships forge-phaser/phaser-game (docs/reference/stack-profiles.md)",
+  "site-workshop":
+    "removed in the v10 triage — werkstatt-studio private machinery, never belonged in the public CLI artifact (docs/reference/stack-profiles.md)",
+};
+
+export type ProfileResolution =
+  | { ok: true; owner: string; profile: StackProfile }
+  | { ok: false; ruleId: "CREATE-PROFILE-01"; kind: "unknown-profile"; id: string; removalReason: string | null }
+  | { ok: false; ruleId: "CREATE-PROFILE-02"; kind: "ambiguous-bare-id"; id: string; collisions: string[] }
+  | { ok: false; needsFetch: true; pluginId: string; profileId: string; versionPin: string | null };
+
+/** Load every yaml profile in a namespace directory. Missing dir yields an empty namespace. */
+export function scanNamespace(owner: string, dir: string): ProfileNamespace {
+  const profiles: StackProfile[] = [];
+  if (fs.existsSync(dir)) {
+    for (const entry of fs.readdirSync(dir)) {
+      if (entry.endsWith(".yaml") && !entry.startsWith(".")) {
+        profiles.push(loadStackProfile(path.join(dir, entry)));
+      }
+    }
+  }
+  return { owner, dir, profiles };
+}
+
+/**
+ * Resolve a parsed reference against namespaces. Order per RFC-0026:
+ * qualified plugin form first (workspace-resolvable only — absence yields
+ * needsFetch, never a scan of other namespaces), then bare-id scan across
+ * core first then plugin namespaces in declaration order. Removed ids refuse
+ * as CREATE-PROFILE-01 with the recorded removal reason.
+ */
+export function resolveProfileRef(ref: ProfileRef, namespaces: ProfileNamespace[]): ProfileResolution {
+  if (ref.kind === "file") {
+    // File form: the caller loads the file directly — resolution is trivially the file itself.
+    const profile = loadStackProfile(ref.path);
+    return { ok: true, owner: "file", profile };
+  }
+
+  if (ref.kind === "qualified") {
+    const ns = namespaces.find((n) => n.owner === ref.pluginId);
+    if (!ns) {
+      return { ok: false, needsFetch: true, pluginId: ref.pluginId, profileId: ref.profileId, versionPin: ref.versionPin };
+    }
+    const profile = ns.profiles.find((p) => p.id === ref.profileId);
+    if (!profile) {
+      return refuseUnknown(ref.profileId);
+    }
+    return { ok: true, owner: ns.owner, profile };
+  }
+
+  // Bare form: scan core first, then plugins; collect every match.
+  const ordered = [...namespaces.filter((n) => n.owner === "core"), ...namespaces.filter((n) => n.owner !== "core")];
+  const matches: Array<{ owner: string; profile: StackProfile }> = [];
+  for (const ns of ordered) {
+    for (const p of ns.profiles) {
+      if (p.id === ref.profileId) matches.push({ owner: ns.owner, profile: p });
+    }
+  }
+  if (matches.length === 0) return refuseUnknown(ref.profileId);
+  const distinctOwners = new Set(matches.map((m) => m.owner));
+  if (distinctOwners.size > 1) {
+    return {
+      ok: false,
+      ruleId: "CREATE-PROFILE-02",
+      kind: "ambiguous-bare-id",
+      id: ref.profileId,
+      collisions: matches.map((m) => `${m.owner}/${m.profile.id}`),
+    };
+  }
+  return { ok: true, owner: matches[0].owner, profile: matches[0].profile };
+}
+
+function refuseUnknown(id: string): ProfileResolution {
+  return {
+    ok: false,
+    ruleId: "CREATE-PROFILE-01",
+    kind: "unknown-profile",
+    id,
+    removalReason: REMOVED_PROFILES[id] ?? null,
+  };
+}
