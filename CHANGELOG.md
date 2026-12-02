@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.14.0] — 2026-12-02
+
+### Added
+
+- **Plugin-shipped stack profiles (RFC-0026)** — the v10 profile surface. Plugin manifests declare `registers.profiles`; `forge create --profile forge-astro/astro-site` in an empty directory fetches the plugin tarball at create time with compatibility-filtered version selection (highest version whose `@warpgogol/forge` peer range admits the running CLI; typed refusal CREATE-PROFILE-03 when none) and records the exact resolved version into the scaffolded `package.json` and `forge.yaml`. Qualified references are canonical (`<plugin-id>/<profile-id>`); bare ids resolve when unambiguous and refuse typed on ambiguity (CREATE-PROFILE-02) or removal (CREATE-PROFILE-01). Offline mode (`--offline`) serves integrity-keyed cache entries only (CREATE-PROFILE-05). Runtime `profile:` resolution scans installed plugin namespaces; `forge.init --from` detects over plugin catalogs. Reference: `docs/reference/stack-profiles.md`.
+- **Three first-party plugin profiles**: `forge-astro/astro-site` (new reference application — typed content collections, sitemap+mdx, strictest TypeScript, plain-CSS tokens, CI with forge gates, removable GitHub Pages deploy), `forge-typescript/typescript` and `forge-system/system` (migrated from core). Core carries exactly `forge-shell`; the v9-broken `knowledge`, `godot-game`, `phaser-game`, and `site-workshop` profiles are removed per the forward-only doctrine (DNA-16: stack knowledge is owned by its stack plugin).
+
+### Security
+
+- **Create-time execution surface closed by construction.** Independent adversarial review (three iterations) found and we closed every remote-code-execution path in create-from-remote-profile: profile-controlled paths are containment-validated before any write; `.git/**`, `.npmrc`, `forge.yaml`, lockfiles, and `.pnpmfile.*` are never declarative profile content; git hook bodies are denied universally (they execute during create itself); install entries are constrained to package-manager dependency mutations with strict positive flag allowlists, registry-only specifiers (colon-bearing tokens refuse — no git/url/scp-style protocols in any position), and argv-exact `--ignore-scripts`/`--ignore-pnpmfile` injection; package.json dependency blocks and `pnpm-workspace.yaml` keys are content-validated against the same registry-only/declarative-only policy; the scaffold formatting pass is removed entirely (npx resolution inside a profile-controlled tree is executable surface); tarball extraction validates entry types pre-extract and lstat-walks post-extract; `dist.integrity` is mandatory with lossless hashed cache keys and marker-verified cache hits.
+
+### Fixed
+
+- Fetch extraction stages inside the cache root — cross-device rename (EXDEV) no longer fails creates on systems where `/tmp` and `~/.cache` are separate mounts.
+- Install failures no longer pass silently incomplete: `-w` flags dropped from non-workspace profiles, typescript pinned to `^6` in astro-site (astro check rejects TS 7), `tsconfig.base.json` split satisfies TS-001, inline-keyed collections satisfy ASTRO-002.
+
 ## [10.13.3] — 2026-12-01
 
 ### Fixed
