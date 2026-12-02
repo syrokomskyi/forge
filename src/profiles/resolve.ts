@@ -13,6 +13,7 @@
 
 import * as fs from "../utils/sync-fs.ts";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { loadStackProfile, type StackProfile } from "./stack-profile.ts";
 import type { ProfileRef } from "./profile-ref.ts";
 
@@ -120,6 +121,50 @@ export function resolveProfileRef(ref: ProfileRef, namespaces: ProfileNamespace[
     };
   }
   return { ok: true, owner: matches[0].owner, profile: matches[0].profile };
+}
+
+
+/**
+ * Scan the profile namespaces of a workspace's installed plugins (wave 6).
+ * `pluginEntries` are forge.yaml `plugins[]` strings — npm names or local
+ * paths. Each resolvable plugin carrying `registers.profiles` in its manifest
+ * contributes a namespace. Unresolvable or profile-less entries are skipped —
+ * runtime resolution never fetches and never blocks on a missing plugin.
+ */
+export function scanWorkspaceNamespaces(workspaceRoot: string, pluginEntries: string[]): ProfileNamespace[] {
+  const namespaces: ProfileNamespace[] = [];
+  for (const rawEntry of pluginEntries) {
+    if (typeof rawEntry !== "string" || rawEntry.length === 0) continue;
+    try {
+      const dir = probePluginDir(rawEntry, workspaceRoot);
+      if (!dir) continue;
+      const manifestPath = path.join(dir, "forge.plugin.yaml");
+      if (!fs.existsSync(manifestPath)) continue;
+      const manifest = parseYaml(fs.readFileSync(manifestPath, "utf8")) as {
+        id?: string;
+        registers?: { profiles?: string };
+      };
+      if (typeof manifest?.registers?.profiles !== "string") continue;
+      const owner = typeof manifest.id === "string" ? manifest.id : rawEntry.replace(/^@warpgogol\//, "");
+      namespaces.push(scanNamespace(owner, path.join(dir, manifest.registers.profiles.replace(/\/+$/, ""))));
+    } catch {
+      // Unresolvable or malformed plugin — runtime resolution skips it.
+    }
+  }
+  return namespaces;
+}
+
+/** Minimal plugin-dir probe mirroring sdk/loader.ts resolvePluginDir without the sdk dependency chain. */
+function probePluginDir(entry: string, consumerRoot: string): string | null {
+  if (entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/")) {
+    const p = path.resolve(consumerRoot, entry);
+    if (fs.existsSync(path.join(p, "forge.plugin.yaml")) || fs.existsSync(path.join(p, "package.json"))) return p;
+  }
+  const nm = path.join(consumerRoot, "node_modules", entry);
+  if (fs.existsSync(nm)) return nm;
+  const scopedNm = path.join(consumerRoot, "node_modules", "@warpgogol", entry);
+  if (fs.existsSync(scopedNm)) return scopedNm;
+  return null;
 }
 
 function refuseUnknown(id: string): ProfileResolution {

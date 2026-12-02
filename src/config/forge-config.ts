@@ -25,6 +25,8 @@ import {
   type CompassPolicyOverrides,
 } from "../profiles/profile-schema.ts";
 import { listStackProfiles, type StackProfile } from "../profiles/stack-profile.ts";
+import { parseProfileRef } from "../profiles/profile-ref.ts";
+import { resolveProfileRef, scanNamespace, scanWorkspaceNamespaces, type ProfileNamespace } from "../profiles/resolve.ts";
 
 // ---------------------------------------------------------------------------
 // Bindings schema (forge/bindings@1) — RFC-0393
@@ -765,9 +767,28 @@ export function loadForgeConfig(workspaceRoot: string, forgeRootOverride?: strin
       // unreadable catalog (forge not installed, fallback path) must surface as
       // "catalog-unavailable", not "unknown" (which would fail doctor spuriously).
       if (fs.existsSync(path.join(forgeRoot, "profiles"))) {
-        const profiles = listStackProfiles(forgeRoot);
         catalogAvailable = true;
-        loadedProfile = profiles.find((p) => p.id === profileId);
+        // RFC-0026 wave 6: runtime resolution scans core plus the workspace's
+        // installed plugin namespaces (the post-create steady state — the
+        // profile resolves from the project's own pinned dependencies).
+        // Runtime never fetches: an uninstalled plugin resolves as unknown.
+        const namespaces: ProfileNamespace[] = [scanNamespace("core", path.join(forgeRoot, "profiles"))];
+        const pluginEntries = Array.isArray((config as unknown as Record<string, unknown>)["plugins"])
+          ? ((config as unknown as Record<string, unknown>)["plugins"] as unknown[]).filter((e): e is string => typeof e === "string")
+          : [];
+        namespaces.push(...scanWorkspaceNamespaces(workspaceRoot, pluginEntries));
+        const parsedRef = parseProfileRef(profileId);
+        if (parsedRef.ok) {
+          const resolution = resolveProfileRef(parsedRef.ref, namespaces);
+          if (resolution.ok) {
+            loadedProfile = resolution.profile;
+          }
+        } else {
+          // Legacy/plain bare ids that fail the ref grammar (no namespace
+          // separator, no file marker) still resolve by plain id scan.
+          const profiles = listStackProfiles(forgeRoot);
+          loadedProfile = profiles.find((p) => p.id === profileId);
+        }
       }
     } catch {
       // forge root not resolvable — catalog unavailable, resolvability undetermined
