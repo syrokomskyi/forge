@@ -300,8 +300,8 @@ export async function runScaffoldProject(
       if (t.includes(";") || t.includes("&") || t.includes("|") || t.includes("`") || t.includes("$") || t.includes(">") || t.includes("<") || t.includes("\n")) {
         return `shell metacharacter in argument "${t}"`;
       }
-      if (/^(git\+|https?:|file:|link:)/i.test(t)) {
-        return `non-registry dependency specifier "${t}" — git/url/file protocols can execute lifecycle code`;
+      if (/(git\+|https?:|file:|link:|github:|gitlab:|bitbucket:)/i.test(t)) {
+        return `non-registry dependency specifier "${t}" — git/url/file protocols (including in version position, e.g. pkg@git+https://…) can execute lifecycle code`;
       }
       if (!t.startsWith("-") && !REGISTRY_SPEC.test(t)) {
         return `argument "${t}" is not a registry dependency specifier`;
