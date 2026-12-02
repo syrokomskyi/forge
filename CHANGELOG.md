@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.14.1] — 2026-12-02
+
+### Fixed
+
+- `flow.digest`/`flow.push` attestation is bound to exact collector inputs instead of a whole-worktree `git status` proxy (RFC-0027). Repositories with large ignored output trees no longer fail digest persistence through the evidence worktree-surface bound, ignored output-only writes do not invalidate reviewed digests, and relevant `forge.yaml`/RFC-frontmatter changes still do.
+- `flow.digest` now reports `digestPersistence` explicitly and exits non-zero when a normal reviewed digest cannot be persisted; FLOW-PUSH-15 points the operator at that diagnostic instead of exposing only the downstream missing-record refusal.
+- The integration queue test fixture types its violation list explicitly, restoring a clean package typecheck for the standalone publish workflow.
+
 ## [10.14.0] — 2026-12-02
 
 ### Added
