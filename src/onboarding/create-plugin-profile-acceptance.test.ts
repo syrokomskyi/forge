@@ -94,7 +94,7 @@ describe("AC-9: astro-site profile contents", () => {
   });
 
   it("is strictest-TypeScript and vitest-wired", () => {
-    expect(file("tsconfig.json")).toContain("astro/tsconfigs/strictest");
+    expect(file("tsconfig.base.json")).toContain("astro/tsconfigs/strictest");
     expect(file("tests/example.test.ts")).toContain("vitest");
   });
 });
