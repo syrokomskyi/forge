@@ -2,7 +2,7 @@
    protections — the first live node registrations with evidence-cone behavior. */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { coreContractNodes, coreExecutors } from "../src/contract/core-nodes.ts";
@@ -117,9 +117,24 @@ describe("first real nodes — incremental scheduling demonstration", () => {
     expect(report.blockingPassed).toBe(false);
   });
 
-  it("the nodes pass live against the real forge monorepo tree", async () => {
+  // Monorepo-context test: the path arithmetic `packages/forge/test → root`
+  // only resolves to the monorepo in the source layout. In the standalone
+  // extract the flattened `test/` resolves `../../..` to the machine's
+  // superfolder — millions of files — and the zero-deps walker explodes the
+  // worker heap (observed: SIGABRT/OOM 8GB in extract verification). Guard
+  // on the monorepo marker; the extract layout legitimately skips.
+  const liveRoot = join(import.meta.dirname, "..", "..", "..");
+  // Structural guard on the path arithmetic itself — not on what the resolved
+  // root happens to contain: an extract clone living under a `packages/`
+  // superfolder would false-positive a marker-file check. The arithmetic is
+  // valid exactly when this file sits at <root>/packages/forge/test.
+  const isMonorepoLayout =
+    basename(import.meta.dirname) === "test" &&
+    basename(dirname(import.meta.dirname)) === "forge" &&
+    basename(dirname(dirname(import.meta.dirname))) === "packages";
+  it.skipIf(!isMonorepoLayout)("the nodes pass live against the real forge monorepo tree", async () => {
     const graph = setup();
-    const realRoot = join(import.meta.dirname, "..", "..", "..");
+    const realRoot = liveRoot;
     const report = await evaluateGraph({
       graph,
       store: createEvidenceStore(tmp()),
