@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.15.0] — 2026-12-03
+
+### Security
+
+- Closed every accepted residual from the RFC-0026 three-round adversarial review of the plugin-profile trust boundary. `scanFetchedCache` now applies the same marker validation as every cache read — malformed or key-inconsistent `.complete` markers render entries invisible. Offline cache hits re-prove peer compatibility against the running CLI from the cached `package.json` — a version compatible at fetch time is no longer silently served after the CLI moved. Exact version pins (`plugin/profile@x.y.z`) are enforced against locally resolved plugin versions — a pin mismatch refuses CREATE-PROFILE-03 instead of silently ignoring the operator's exact-bytes claim.
+- Profile content validation hardened further: the `packageManager` field is denied in profile-shipped `package.json` (corepack version selection is create-time execution input); pnpm-workspace `catalog`/`catalogs` values must be registry-only specifiers (a colon redirects dependency identity past CLI-token validation); dependency-spec version charsets are explicit semver grammar, excluding cmd.exe expansion characters (`%`/`!`) that are expansion-active inside batch-file shims on Windows; the post-extraction `plugin.tgz` exemption now names exactly the self-written archive path — a tarball-carried namesake symlink can no longer ride it into the cache.
+
+### Added
+
+- `hooks/extract-verify.sh` + `scripts/verify-extract.mjs` — extraction verification no longer silently skips: every cut and push now verifies the extracted standalone for real (install, every declared check script, changelog gate, git-identity scrubbed for CI parity). The absence of this hook is what let a lint error ride extraction into CI and burn forge@10.14.0 unpublished.
+- `forge-astro` and `forge-system` join the extraction pipeline (`extract.config.yaml` + standalone repos) — their next releases publish through the same provenance-carried path as forge and forge-typescript instead of manual publishes.
+
 ## [10.14.4] — 2026-12-02
 
 ### Fixed
