@@ -117,17 +117,17 @@ describe("first real nodes — incremental scheduling demonstration", () => {
     expect(report.blockingPassed).toBe(false);
   });
 
-  // Monorepo-context test: the path arithmetic `packages/forge/test → root`
-  // only resolves to the monorepo in the source layout. In the standalone
-  // extract the flattened `test/` resolves `../../..` to the machine's
+  // Monorepo-context test: the upward path arithmetic from this file only
+  // resolves to the monorepo root in the source layout. In the standalone
+  // extract the flattened tree lands the same arithmetic in the machine's
   // superfolder — millions of files — and the zero-deps walker explodes the
   // worker heap (observed: SIGABRT/OOM 8GB in extract verification). Guard
   // on the monorepo marker; the extract layout legitimately skips.
+  // The arithmetic legitimately resolves outside the package root — this
+  // probe is monorepo-context by purpose and the skipIf below fires before
+  // any access in the extracted layout.
+  // pkg-health-10: guarded monorepo-context probe — never executes in the extract
   const liveRoot = join(import.meta.dirname, "..", "..", "..");
-  // Structural guard on the path arithmetic itself — not on what the resolved
-  // root happens to contain: an extract clone living under a `packages/`
-  // superfolder would false-positive a marker-file check. The arithmetic is
-  // valid exactly when this file sits at <root>/packages/forge/test.
   // The discriminating monorepo property: the resolved root must be a pnpm
   // workspace root. A positional/basename check cannot work in general — an
   // extract clone at <super>/packages/forge/test mimics the monorepo chain
