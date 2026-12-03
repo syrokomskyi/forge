@@ -67,7 +67,18 @@ export async function startFixtureRegistry(
   for (const spec of specs) {
     const versions: Record<string, unknown> = {};
     for (const v of spec.versions) {
-      const { buf, integrity } = buildTarball(v.files);
+      // Fidelity: real npm plugin tarballs carry package.json with the same
+      // peerDependencies the packument advertises — the offline cache-hit
+      // peer re-verification (F-5 residual closure) reads exactly that file.
+      const files = { ...v.files };
+      if (!files["package.json"]) {
+        files["package.json"] = JSON.stringify({
+          name: spec.npmName,
+          version: v.version,
+          peerDependencies: { "@warpgogol/forge": v.forgePeerRange ?? ">=10.0.0" },
+        });
+      }
+      const { buf, integrity } = buildTarball(files);
       const key = `${spec.npmName.replace("/", "_")}-${v.version}.tgz`;
       tarballs.set(key, buf);
       versions[v.version] = {

@@ -371,7 +371,15 @@ export async function runCreate(
           const m = parseYamlFn(rfs(manifestPath, "utf8")) as { id?: string; registers?: { profiles?: string } };
           if (typeof m?.registers?.profiles === "string") {
             const owner = typeof m.id === "string" ? m.id : pluginEntry.replace(/^@warpgogol\//, "");
-            namespaces.push(scanNamespace(owner, `${pluginDir}/${m.registers.profiles.replace(/\/+$/, "")}`));
+            const scanned = scanNamespace(owner, `${pluginDir}/${m.registers.profiles.replace(/\/+$/, "")}`);
+            // F-8: exact-pin enforcement input — the installed plugin version.
+            try {
+              const pkg = JSON.parse(rfs(`${pluginDir}/package.json`, "utf8")) as { version?: string };
+              if (typeof pkg.version === "string") scanned.ownerVersion = pkg.version;
+            } catch {
+              // Unreadable version — pin enforcement fails closed at resolution.
+            }
+            namespaces.push(scanned);
           }
         }
       } catch {
@@ -433,7 +441,9 @@ export async function runCreate(
         return failRefusal(r.ruleId, msg);
       }
       if (fetchResult.profilesDir) {
-        namespaces.push(scanNamespace(resolution.pluginId, fetchResult.profilesDir));
+        const scanned = scanNamespace(resolution.pluginId, fetchResult.profilesDir);
+        scanned.ownerVersion = fetchResult.version;
+        namespaces.push(scanned);
       }
       resolution = resolveProfileRef(parsed.ref, namespaces);
       if (resolution.ok) {
@@ -442,6 +452,12 @@ export async function runCreate(
     }
 
     if (!resolution.ok) {
+      if ("pin" in resolution) {
+        return failRefusal(
+          "CREATE-PROFILE-03",
+          `Profile "${resolution.id}" pins exact version @${resolution.pin}, but the locally resolved plugin is ${resolution.installed ?? "unreadable"}. A version pin is an exact-bytes claim — install the pinned plugin version or drop the pin. [CREATE-PROFILE-03]`,
+        );
+      }
       if ("collisions" in resolution) {
         return failRefusal(
           "CREATE-PROFILE-02",

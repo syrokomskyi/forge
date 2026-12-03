@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-8 residual closure: exact version pins are enforced against locally resolved plugin versions — pin-mismatch refuses CREATE-PROFILE-03, never silently ignored.</item>
   <item>RFC-0026 wave 2a: namespaces, resolution order, ambiguity + removed-id refusals.</item>
 </CHANGE_SUMMARY>
 */
@@ -29,6 +30,8 @@ export interface ProfileNamespace {
   owner: string;
   /** Absolute directory the profiles were read from. */
   dir: string;
+  /** Installed plugin package version when known — exact-pin enforcement input (F-8). */
+  ownerVersion?: string;
   profiles: StackProfile[];
 }
 
@@ -48,6 +51,7 @@ export type ProfileResolution =
   | { ok: true; owner: string; profile: StackProfile }
   | { ok: false; ruleId: "CREATE-PROFILE-01"; kind: "unknown-profile"; id: string; removalReason: string | null }
   | { ok: false; ruleId: "CREATE-PROFILE-02"; kind: "ambiguous-bare-id"; id: string; collisions: string[] }
+  | { ok: false; ruleId: "CREATE-PROFILE-03"; kind: "pin-mismatch"; id: string; pin: string; installed: string | null }
   | { ok: false; needsFetch: true; pluginId: string; profileId: string; versionPin: string | null };
 
 /** Load every yaml profile in a namespace directory. Missing dir yields an empty namespace. */
@@ -93,6 +97,22 @@ export function resolveProfileRef(ref: ProfileRef, namespaces: ProfileNamespace[
     const ns = namespaces.find((n) => n.owner === ref.pluginId);
     if (!ns) {
       return { ok: false, needsFetch: true, pluginId: ref.pluginId, profileId: ref.profileId, versionPin: ref.versionPin };
+    }
+    // REVIEW-RFC-0026 F-8 residual closure: a version pin is never silently
+    // dropped when the plugin resolves locally. The pin is an exact-version
+    // claim about the bytes the operator asked for — an installed version
+    // differing from it (or an unreadable one, fail-closed) refuses.
+    if (ref.versionPin) {
+      if (!ns.ownerVersion || ns.ownerVersion !== ref.versionPin) {
+        return {
+          ok: false,
+          ruleId: "CREATE-PROFILE-03",
+          kind: "pin-mismatch",
+          id: `${ref.pluginId}/${ref.profileId}`,
+          pin: ref.versionPin,
+          installed: ns.ownerVersion ?? null,
+        };
+      }
     }
     const profile = ns.profiles.find((p) => p.id === ref.profileId);
     if (!profile) {
@@ -146,7 +166,16 @@ export function scanWorkspaceNamespaces(workspaceRoot: string, pluginEntries: st
       };
       if (typeof manifest?.registers?.profiles !== "string") continue;
       const owner = typeof manifest.id === "string" ? manifest.id : rawEntry.replace(/^@warpgogol\//, "");
-      namespaces.push(scanNamespace(owner, path.join(dir, manifest.registers.profiles.replace(/\/+$/, ""))));
+      const scanned = scanNamespace(owner, path.join(dir, manifest.registers.profiles.replace(/\/+$/, "")));
+      // F-8: record the installed plugin version for exact-pin enforcement —
+      // unreadable or absent stays undefined, which fails closed at resolution.
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { version?: string };
+        if (typeof pkg.version === "string") scanned.ownerVersion = pkg.version;
+      } catch {
+        // No readable version — pin enforcement fails closed at resolution time.
+      }
+      namespaces.push(scanned);
     } catch {
       // Unresolvable or malformed plugin — runtime resolution skips it.
     }

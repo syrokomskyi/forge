@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>Residual closure: packageManager field denied in profile content (corepack version-selection is create-time execution input); catalog/catalogs values validated as registry-only specs (redirection surface closed); dependency-spec version charset tightened to explicit semver grammar — cmd.exe expansion characters %/! excluded (Windows cmd-shim escaping residual).</item>
   <item>REVIEW-RFC-0026 round-1 F-2 completion: firstWorkspace installs shape-validated; dependency arguments restricted to registry specifiers (git/url/file protocols refuse); --ignore-scripts injected into every install execution; .pnpmfile.* rejected as programmatic non-declarative content; scaffold prettier pass runs --no-config so profile-written config never executes at create time.</item>
   <item>REVIEW-RFC-0026 F-1/F-2 hardening: profile-controlled paths validated for containment before any write; install entries constrained to package-manager dependency mutations — fetched profiles carry no executable surface beyond dependency installation.</item>
   <item>RFC-0542: populate nextSteps in forge.scaffold result.</item>
@@ -221,6 +222,33 @@ export async function runScaffoldProject(
               return;
             }
           }
+          // Residual closure (catalog-value redirection): catalog entries are
+          // dependency resolution input — bare `pnpm install` substitutes them
+          // into the resolution graph. Every value must be a registry-only
+          // spec: a colon is never registry grammar (protocol, scp-style git,
+          // npm: alias redirection).
+          const checkSpecs = (obj: unknown, where: string): void => {
+            if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+              violations.push(`${label} ${where} is not a name-to-spec map — refusing on fail-closed principle`);
+              return;
+            }
+            for (const [depName, spec] of Object.entries(obj as Record<string, unknown>)) {
+              if (typeof spec !== "string" || spec.includes(":")) {
+                violations.push(`${label} ${where} entry "${depName}": ${JSON.stringify(spec)} — catalog values are resolution input; non-registry specifiers redirect dependency identity`);
+              }
+            }
+          };
+          if ("catalog" in parsed) checkSpecs(parsed.catalog, "catalog");
+          if ("catalogs" in parsed) {
+            const cats = parsed.catalogs;
+            if (!cats || typeof cats !== "object" || Array.isArray(cats)) {
+              violations.push(`${label} catalogs is not a map of catalogs — refusing on fail-closed principle`);
+            } else {
+              for (const [catName, catObj] of Object.entries(cats as Record<string, unknown>)) {
+                checkSpecs(catObj, `catalogs.${catName}`);
+              }
+            }
+          }
         }
       } catch {
         violations.push(`${label} is unparseable yaml — refusing on fail-closed principle`);
@@ -233,6 +261,13 @@ export async function runScaffoldProject(
     const checkPackageJson = (content: string, label: string): void => {
       try {
         const parsed = JSON.parse(content) as Record<string, unknown>;
+        // Residual closure (packageManager downgrade selection): the field is
+        // corepack's version-selection input — a profile-pinned value selects
+        // which package-manager build executes in this tree. forge owns pm
+        // selection during create; consumers own the field after create.
+        if ("packageManager" in parsed) {
+          violations.push(`${label} declares "packageManager" — package-manager version selection is executable surface at create time; forge owns it, consumers edit post-create`);
+        }
         for (const block of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
           const deps = parsed[block] as Record<string, string> | undefined;
           if (!deps || typeof deps !== "object") continue;
@@ -403,7 +438,13 @@ export async function runScaffoldProject(
   // REVIEW-RFC-0026 round-1 F-2: dependency arguments must be registry
   // specifiers — git+/http/file/link protocols smuggle execution (git-dependency
   // prepare hooks, arbitrary tarball URLs) past the package-manager shape.
-  const REGISTRY_SPEC = /^(@[a-z0-9._-]+\/)?[a-z0-9._-]+(@[^\s]+)?$/i;
+  // Residual closure (Windows cmd-shim escaping): the version charset is
+  // explicit semver/dist-tag grammar — never a catch-all. % and ! are
+  // expansion-active inside cmd.exe even when quoted (batch-file invocation
+  // is the only way to spawn package-manager shims on Windows), and quotes
+  // are shell syntax. Characters outside this class are never legitimate in
+  // a registry spec.
+  const REGISTRY_SPEC = /^(@[a-z0-9._-]+\/)?[a-z0-9._-]+(@[a-z0-9.+^~*_-]+)?$/i;
   const validateInstallShape = (cmd: string): string | null => {
     const tokens = cmd.trim().split(/\s+/).filter(Boolean);
     const exec = tokens[0] ?? "";

@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>Residual closure: shared marker validation across all cache reads (scanFetchedCache included); offline cache hits re-prove peer compatibility against the running CLI (F-5); plugin.tgz exemption is the exact self-written path, never a nested namesake.</item>
   <item>RFC-0026 wave 2b: packument read, compatibility-filtered version selection, integrity-verified atomic extraction, offline mode.</item>
   <item>REVIEW-RFC-0026 F-3/F-4/F-5/F-6/F-9 hardening: tarball entry-type and traversal validation pre-extraction; mandatory dist.integrity with lossless hashed cache keys and marker-verified hits; correct 0.x caret semantics with fail-closed unsupported range grammar; absent peer ranges are incompatible, never silent admissions; only authoritative 404 legitimizes the bare-name fallback; cache hits serve their stored integrity in provenance.</item>
 </CHANGE_SUMMARY>
@@ -191,7 +192,7 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
     }
     if (!packument || !npmName) {
       // Offline-cache fallback is legal even when the network failed: a cache hit needs no network.
-      const hit = findCacheHit(cacheRoot, pluginId, opts.versionPin);
+      const hit = findCacheHit(cacheRoot, pluginId, opts.versionPin, opts.cliVersion);
       if (hit) return hit;
       return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: lastError || "no candidate resolved", pluginId } };
     }
@@ -199,7 +200,7 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
 
   // Offline mode: cache-only, keyed by pluginId directory scan.
   if (opts.offline) {
-    const hit = findCacheHit(cacheRoot, pluginId, opts.versionPin);
+    const hit = findCacheHit(cacheRoot, pluginId, opts.versionPin, opts.cliVersion);
     if (hit) return hit;
     return { ok: false, refusal: { ruleId: "CREATE-PROFILE-05", kind: "offline-cache-miss", pluginId } };
   }
@@ -332,7 +333,11 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
     };
     {
       const bad = rejectNonRegular(tmp);
-      if (bad && !bad.endsWith("plugin.tgz")) {
+      // Residual closure: the exemption names EXACTLY the archive this module
+      // wrote (tmp/plugin.tgz) — never a nested namesake. A tarball-carrying
+      // symlink at package/plugin.tgz would otherwise ride the exemption into
+      // the integrity-keyed cache.
+      if (bad && bad !== path.join(tmp, "plugin.tgz")) {
         return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `extracted tree carries a non-regular entry at ${bad} — symlink/device entries are refused`, pluginId } };
       }
     }
@@ -372,6 +377,42 @@ function materialize(
   return { ok: true, npmName, version, integrity, extractDir: finalDir, profilesDir, fromCache };
 }
 
+
+/**
+ * REVIEW-RFC-0026 residual closure: one marker validation shared by every
+ * cache-reading path. Returns the attested integrity ONLY when the marker is
+ * well-formed SRI AND consistent with the integrity-keyed directory name —
+ * a marker failing either check attests nothing and the entry is invisible.
+ */
+function validatedMarkerIntegrity(finalDir: string, keyDir: string): string | null {
+  let integrity = "";
+  try {
+    integrity = readFileSync(path.join(finalDir, ".complete"), "utf8").trim();
+  } catch {
+    return null;
+  }
+  if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(integrity)) return null;
+  if (createHash("sha256").update(integrity).digest("hex").slice(0, 32) !== keyDir) return null;
+  return integrity;
+}
+
+/**
+ * REVIEW-RFC-0026 F-5 residual closure: a cached entry is served only when
+ * its cached package.json re-proves peer compatibility with the RUNNING CLI.
+ * The online selection filtered compat at fetch time, but the CLI may have
+ * moved since — silence is never a compatibility admission, cached either.
+ */
+function cachedEntryCompatible(finalDir: string, cliVersion: string): boolean {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(finalDir, "package.json"), "utf8")) as { peerDependencies?: Record<string, string> };
+    const range = pkg.peerDependencies?.["@warpgogol/forge"];
+    if (!range) return false;
+    return semverSatisfies(cliVersion, range);
+  } catch {
+    return false;
+  }
+}
+
 export interface CachedPluginEntry {
   npmName: string;
   version: string;
@@ -395,6 +436,10 @@ export function scanFetchedCache(cacheRoot?: string): CachedPluginEntry[] {
       for (const keyDir of require_readdirSafe(versionDir)) {
         const extractDir = path.join(versionDir, keyDir);
         if (!existsSync(path.join(extractDir, ".complete"))) continue;
+        // Residual closure: the scan applies the same marker validation as
+        // every other cache read — a malformed or key-inconsistent marker
+        // attests nothing and the entry stays invisible.
+        if (!validatedMarkerIntegrity(extractDir, keyDir)) continue;
         let profilesDir: string | null = null;
         try {
           const manifest = parseYaml(readFileSync(path.join(extractDir, "forge.plugin.yaml"), "utf8")) as { registers?: { profiles?: string } };
@@ -412,7 +457,7 @@ export function scanFetchedCache(cacheRoot?: string): CachedPluginEntry[] {
 }
 
 /** Offline/cache-fallback hit scan: newest cached version of the plugin (optionally pinned). */
-function findCacheHit(cacheRoot: string, pluginId: string, versionPin: string | null): FetchResult | null {
+function findCacheHit(cacheRoot: string, pluginId: string, versionPin: string | null, cliVersion: string): FetchResult | null {
   for (const candidate of [`@warpgogol/${pluginId}`, pluginId]) {
     const base = path.join(cacheRoot, encodeURIComponent(candidate));
     if (!existsSync(base)) continue;
@@ -422,21 +467,15 @@ function findCacheHit(cacheRoot: string, pluginId: string, versionPin: string | 
       const versionDir = path.join(base, version);
       for (const keyDir of require_readdirSafe(versionDir)) {
         const finalDir = path.join(versionDir, keyDir);
-        if (existsSync(path.join(finalDir, ".complete"))) {
-          // REVIEW-RFC-0026 F-9/round-1 F-4: the completion marker IS the
-          // integrity — but only serve bytes whose marker is well-formed SRI
-          // AND consistent with the integrity-keyed directory name. A marker
-          // that fails either check attests nothing.
-          let integrity = "";
-          try {
-            integrity = readFileSync(path.join(finalDir, ".complete"), "utf8").trim();
-          } catch {
-            continue;
-          }
-          if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(integrity)) continue;
-          if (createHash("sha256").update(integrity).digest("hex").slice(0, 32) !== keyDir) continue;
-          return materialize(candidate, version, integrity, finalDir, true);
-        }
+        if (!existsSync(path.join(finalDir, ".complete"))) continue;
+        const integrity = validatedMarkerIntegrity(finalDir, keyDir);
+        if (!integrity) continue;
+        // F-5 residual closure: the cache hit re-proves peer compatibility
+        // against the running CLI — a version compatible at fetch time may be
+        // incompatible now, and the offline path never silently relaxes the
+        // online selection's compatibility discipline.
+        if (!cachedEntryCompatible(finalDir, cliVersion)) continue;
+        return materialize(candidate, version, integrity, finalDir, true);
       }
     }
   }
