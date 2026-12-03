@@ -93,7 +93,7 @@ release:
 `;
 
 const REAL_FORGE_ROOT = join(import.meta.dirname, "..", "..", "..");
-let FORGE_ROOT = FIXTURE_FORGE_ROOT;
+const FORGE_ROOT = FIXTURE_FORGE_ROOT;
 
 beforeAll(() => {
   mkdirSync(join(FIXTURE_FORGE_ROOT, "profiles"), { recursive: true });
