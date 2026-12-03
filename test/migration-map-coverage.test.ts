@@ -1,6 +1,6 @@
 /* RFC-1646 AC-5: the graph emits coverage proof mapping every v9 protection
    family in the migration map to node ids or recorded removals. */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -38,6 +38,11 @@ function graphWith(ids: string[]) {
   if (!loaded.ok) throw new Error("fixture graph failed to load");
   return loaded.graph;
 }
+
+// The two real-map proofs read docs/migration/ at the monorepo root — a
+// tree the extracted standalone never carries. Discriminate on the pnpm
+// workspace root marker rather than path shape (clone-position proof).
+const isMonorepoLayout = existsSync(join(__dirname, "..", "..", "..", "pnpm-workspace.yaml"));
 
 describe("migration-map coverage proof — AC-5", () => {
   it("complete when every entry is mapped to a live node or consciously removed", () => {
@@ -79,7 +84,7 @@ describe("migration-map coverage proof — AC-5", () => {
     expect(proof.complete).toBe(false);
   });
 
-  it("the real v10 migration map parses and every entry is consciously dispositioned", () => {
+  it.skipIf(!isMonorepoLayout)("the real v10 migration map parses and every entry is consciously dispositioned", () => {
     const realMapPath = join(__dirname, "..", "..", "..", "docs", "migration", "protection-migration-map.yaml");
     const entries = parseMigrationMap(realMapPath);
     expect(entries.length).toBeGreaterThanOrEqual(7);
@@ -97,7 +102,7 @@ describe("migration-map coverage proof — AC-5", () => {
     expect(proof.complete).toBe(true);
   });
 
-  it("WP-3 closure instrument: the real map's families are fully dispositioned — nothing pending, live claims resolve", () => {
+  it.skipIf(!isMonorepoLayout)("WP-3 closure instrument: the real map's families are fully dispositioned — nothing pending, live claims resolve", () => {
     const realMapPath = join(__dirname, "..", "..", "..", "docs", "migration", "protection-migration-map.yaml");
     const { families } = parseMigrationMapFull(realMapPath);
     expect(families.length).toBeGreaterThanOrEqual(37);

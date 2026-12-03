@@ -8,6 +8,7 @@ any consumer plugin takes. Zero core special-casing.
 <CHANGE_SUMMARY><item>WP-5: first-party e2e proof.</item></CHANGE_SUMMARY>
 */
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -16,8 +17,13 @@ import { loadPlugin } from "../src/sdk/loader.ts";
 
 const MONOREPO_ROOT = join(__dirname, "..", "..", "..");
 const PLUGIN_ENTRY = "packages/forge-typescript";
+// Monorepo-context suite: the assertions address sibling packages or
+// monorepo-root state that does not exist in the extracted standalone layout.
+// The discriminating property is the pnpm workspace root marker — positional
+// or basename checks fail for clones living under a packages/-shaped path.
+const isMonorepoLayout = existsSync(join(MONOREPO_ROOT, "pnpm-workspace.yaml"));
 
-describe("first-party plugin end-to-end (WP-5 proof-of-contract)", () => {
+describe.skipIf(!isMonorepoLayout)("first-party plugin end-to-end (WP-5 proof-of-contract)", () => {
   it("forge-typescript loads through the standard loader and executes commands", async () => {
     // Ensure dist is current — the plugin ships compiled output per RFC-1648.
     execFileSync("pnpm", ["exec", "tsc", "-p", "tsconfig.build.json"], {

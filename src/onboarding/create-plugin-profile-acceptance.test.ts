@@ -27,6 +27,13 @@ import type { ForgeRuntimeContext } from "../types.ts";
 const FORGE_ROOT = path.join(import.meta.dirname, "..", "..");
 const REPO_ROOT = path.join(FORGE_ROOT, "..", "..");
 
+// The AC-9/AC-6 suites read sibling plugin packages at REPO_ROOT — a tree
+// that exists only in the authoring monorepo. The discriminating property is
+// the pnpm workspace root marker: a clone sitting at a packages/-shaped path
+// (exactly how local extract mirrors are laid out) positionally mimics the
+// monorepo and would false-pass or throw at collection time.
+const isMonorepoLayout = existsSync(path.join(REPO_ROOT, "pnpm-workspace.yaml"));
+
 function createContext(root: string): ForgeRuntimeContext {
   const sink = (_msg: string, _details?: unknown): void => {};
   return {
@@ -52,9 +59,13 @@ function realPluginFiles(pkg: string, profileRel: string): Record<string, string
 // ---------------------------------------------------------------------------
 // AC-9: the astro-site profile content contract (static, offline)
 // ---------------------------------------------------------------------------
-describe("AC-9: astro-site profile contents", () => {
-  const profile = loadStackProfile(path.join(REPO_ROOT, "packages", "forge-astro", "profiles", "astro-site.yaml"));
-  const file = (p: string) => profile.workspace.files.find((f) => f.path === p)?.content ?? "";
+describe.skipIf(!isMonorepoLayout)("AC-9: astro-site profile contents", () => {
+  // Lazy: the sibling profile read must not execute at collection time —
+  // in the extracted standalone the path does not exist and a throw there
+  // would fail the whole file before any skip applies.
+  let cachedProfile: ReturnType<typeof loadStackProfile> | undefined;
+  const profile = () => (cachedProfile ??= loadStackProfile(path.join(REPO_ROOT, "packages", "forge-astro", "profiles", "astro-site.yaml")));
+  const file = (p: string) => profile().workspace.files.find((f) => f.path === p)?.content ?? "";
 
   it("scaffolds sitemap and mdx integrations in astro.config.ts", () => {
     const astro = file("astro.config.ts");
@@ -77,9 +88,9 @@ describe("AC-9: astro-site profile contents", () => {
   it("ships plain-CSS design tokens and no CSS framework", () => {
     const tokens = file("src/styles/tokens.css");
     expect(tokens).toContain("--color-");
-    const allContent = profile.workspace.files.map((f) => f.content).join("\n");
+    const allContent = profile().workspace.files.map((f) => f.content).join("\n");
     expect(allContent).not.toContain("tailwind");
-    const installLine = profile.install.join(" ");
+    const installLine = profile().install.join(" ");
     expect(installLine).not.toContain("tailwind");
   });
 
@@ -122,7 +133,7 @@ describe("AC-8: docs/reference/stack-profiles.md", () => {
 // ---------------------------------------------------------------------------
 // AC-6 + AC-4: typescript migration e2e through the fixture registry
 // ---------------------------------------------------------------------------
-describe("AC-6/AC-4: forge-typescript/typescript e2e", () => {
+describe.skipIf(!isMonorepoLayout)("AC-6/AC-4: forge-typescript/typescript e2e", () => {
   let registry: FixtureRegistry;
   let projectDir: string;
   let savedEnv: string | undefined;

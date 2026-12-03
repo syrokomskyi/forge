@@ -18,6 +18,7 @@ root pins the expected line set.</purpose>
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -122,15 +123,28 @@ describe("discoverReleaseLines", () => {
     expect(lines.map((l) => l.id).sort()).toEqual(["keep", "repo"]);
   });
 
-  it("the real monorepo root discovers repo plus its published package lines", async () => {
+  // Monorepo-context proof: the discovery target is the authoring monorepo
+  // root five levels up — in the extracted standalone that arithmetic lands
+  // above the clone and scans whatever superfolder the mirror lives in.
+  // Discriminate on the pnpm workspace root marker, not the path shape.
+  const isMonorepoLayout = existsSync(
+    join(dirname(fileURLToPath(import.meta.url)), "../../../../..", "pnpm-workspace.yaml"),
+  );
+  it.skipIf(!isMonorepoLayout)("the real monorepo root discovers repo plus its published package lines", async () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
     const { lines, diagnostics } = await discoverReleaseLines(root, ambientIo);
     expect(diagnostics.filter((d) => d.ruleId === "FLOW-VER-02")).toEqual([]);
     // v10 authoring monorepo (RFC-1649): a directory joins the release-line set
-    // when it carries extract.config.yaml — the publishability fact. Today that
-    // is packages/forge + packages/forge-typescript plus the repo line itself;
-    // the first-party plugin scaffolds (forge-astro, forge-repo-extract,
-    // forge-system) join when WP-5 makes them publishable.
-    expect(lines.map((l) => l.id).sort()).toEqual(["forge", "forge-typescript", "repo"]);
+    // when it carries extract.config.yaml — the publishability fact. WP-5 made
+    // the astro/system plugin lines publishable (both shipped 1.2.0 through
+    // the pipeline), so the set is the four package lines plus the repo line;
+    // forge-motion and forge-repo-extract join when they gain extract configs.
+    expect(lines.map((l) => l.id).sort()).toEqual([
+      "forge",
+      "forge-astro",
+      "forge-system",
+      "forge-typescript",
+      "repo",
+    ]);
   });
 });

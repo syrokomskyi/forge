@@ -8,10 +8,15 @@ Blocking and permanent — the structural guarantee that replaced FORGE-AUTONOMY
 */
 
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const MONOREPO_ROOT = join(import.meta.dirname, "..", "..", "..");
+// Monorepo-context suite: the assertions address sibling packages or
+// monorepo-root state that does not exist in the extracted standalone layout.
+// The discriminating property is the pnpm workspace root marker — positional
+// or basename checks fail for clones living under a packages/-shaped path.
+const isMonorepoLayout = existsSync(join(MONOREPO_ROOT, "pnpm-workspace.yaml"));
 const FORBIDDEN = /@warpgogol\/werkstatt-(engine|shared)/;
 
 function* walk(dir: string): Generator<string> {
@@ -26,7 +31,7 @@ function* walk(dir: string): Generator<string> {
   }
 }
 
-describe("no-werkstatt-deps (RFC-1649 AC-3)", () => {
+describe.skipIf(!isMonorepoLayout)("no-werkstatt-deps (RFC-1649 AC-3)", () => {
   it("no package source references werkstatt-engine or werkstatt-shared in code", () => {
     const offenders: string[] = [];
     const packagesDir = join(MONOREPO_ROOT, "packages");

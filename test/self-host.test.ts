@@ -15,8 +15,13 @@ import { describe, expect, it } from "vitest";
 
 const MONOREPO_ROOT = join(__dirname, "..", "..", "..");
 const HARNESS = join(MONOREPO_ROOT, ".forge-selfhost");
+// Monorepo-context suite: the assertions address sibling packages or
+// monorepo-root state that does not exist in the extracted standalone layout.
+// The discriminating property is the pnpm workspace root marker — positional
+// or basename checks fail for clones living under a packages/-shaped path.
+const isMonorepoLayout = existsSync(join(MONOREPO_ROOT, "pnpm-workspace.yaml"));
 
-describe("self-host dogfooding (WP-6)", () => {
+describe.skipIf(!isMonorepoLayout)("self-host dogfooding (WP-6)", () => {
   it("the pinned artifact exists and its CLI executes", () => {
     const cli = join(HARNESS, "node_modules", "@warpgogol", "forge", "dist", "bin", "cli.js");
     expect(existsSync(cli)).toBe(true);

@@ -7,10 +7,15 @@ RFC-1645 packages exist with independent semver lines and correct npm identities
 */
 
 import { describe, expect, it } from "vitest";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const MONOREPO_ROOT = join(import.meta.dirname, "..", "..", "..");
+// Monorepo-context suite: the assertions address sibling packages or
+// monorepo-root state that does not exist in the extracted standalone layout.
+// The discriminating property is the pnpm workspace root marker — positional
+// or basename checks fail for clones living under a packages/-shaped path.
+const isMonorepoLayout = existsSync(join(MONOREPO_ROOT, "pnpm-workspace.yaml"));
 
 const EXPECTED: Record<string, string> = {
   forge: "@warpgogol/forge",
@@ -18,10 +23,13 @@ const EXPECTED: Record<string, string> = {
   "forge-astro": "@warpgogol/forge-astro",
   "forge-repo-extract": "@warpgogol/forge-repo-extract",
   "forge-system": "@warpgogol/forge-system",
+  // B3 audio-intelligence package — incubating at 0.x without an extract
+  // config, but resident in the packages tree with its own semver line.
+  "forge-motion": "@warpgogol/forge-motion",
 };
 
-describe("monorepo-layout (RFC-1649 AC-2)", () => {
-  it("packages/ contains exactly the five RFC-1645 packages", () => {
+describe.skipIf(!isMonorepoLayout)("monorepo-layout (RFC-1649 AC-2)", () => {
+  it("packages/ contains exactly the resident package set", () => {
     const packagesDir = join(MONOREPO_ROOT, "packages");
     const actual = readdirSync(packagesDir)
       .filter((e) => statSync(join(packagesDir, e)).isDirectory())
