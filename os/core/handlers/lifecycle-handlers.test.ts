@@ -14,9 +14,9 @@
 </CHANGE_SUMMARY>
 */
 
-import { test, expect, beforeEach, afterEach } from "vitest";
+import { test, expect, beforeEach, afterEach, beforeAll, afterAll } from "vitest";
 import { join } from "node:path";
-import { writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../../src/types.ts";
 import { resolveActiveProfile } from "./profile-resolve.ts";
@@ -29,7 +29,84 @@ import { runReleasePrepare } from "./release-prepare.ts";
 import { runReleasePublish } from "./release-publish.ts";
 import { runDev } from "./dev.ts";
 
-const FORGE_ROOT = join(import.meta.dirname, "..", "..", "..");
+// RFC-0026 rewired the profile surface: godot-game was triaged out of the
+// v10 plugin homes, so these tests can no longer resolve it from the real
+// package profiles/. The lifecycle machinery itself is profile-generic —
+// the tests exercise it against a synthetic fixture forge root authored
+// below, carrying a godot-shaped fixture profile plus a copy of the real
+// forge-shell (the no-devServer/no-assets/no-release negative control).
+// Nothing here touches the production profile surface.
+const FIXTURE_FORGE_ROOT = join(
+  tmpdir(),
+  `forge-lifecycle-profile-root-${process.pid}-${Math.random().toString(36).slice(2)}`,
+);
+
+const GODOT_FIXTURE_PROFILE = `schema: forge/stack-profile@1
+id: godot-game
+displayName: Fixture Game (test double)
+detect:
+  anyOf:
+    - project.godot
+workspace:
+  dirs:
+    - Scenes
+  files:
+    - path: project.godot
+      content: "[application]"
+install: []
+artifacts:
+  - id: game
+    extensions:
+      - .tscn
+      - .cs
+    produce:
+      command: dotnet build
+      output: bin/Debug
+    validate:
+      command: godot --path . --headless --quit
+      outputFormat: plain
+    determinism:
+      hashable: true
+      inputs:
+        - Scenes/**/*.tscn
+        - Scripts/**/*.cs
+        - project.godot
+devServer:
+  command: godot --path . --editor
+  port: 6005
+assets:
+  dir: Assets
+  types:
+    - id: image
+      extensions:
+        - .png
+        - .jpg
+      referencePattern: '(?:res://)?(Assets/images/[^"\\s]+)'
+    - id: audio
+      extensions:
+        - .wav
+        - .mp3
+      referencePattern: '(?:res://)?(Assets/audio/[^"\\s]+)'
+release:
+  target: local
+  outputDir: dist/release
+`;
+
+const REAL_FORGE_ROOT = join(import.meta.dirname, "..", "..", "..");
+let FORGE_ROOT = FIXTURE_FORGE_ROOT;
+
+beforeAll(() => {
+  mkdirSync(join(FIXTURE_FORGE_ROOT, "profiles"), { recursive: true });
+  writeFileSync(join(FIXTURE_FORGE_ROOT, "profiles", "godot-game.yaml"), GODOT_FIXTURE_PROFILE);
+  writeFileSync(
+    join(FIXTURE_FORGE_ROOT, "profiles", "forge-shell.yaml"),
+    readFileSync(join(REAL_FORGE_ROOT, "profiles", "forge-shell.yaml"), "utf8"),
+  );
+});
+
+afterAll(() => {
+  rmSync(FIXTURE_FORGE_ROOT, { recursive: true, force: true });
+});
 
 function makeTempWorkspace(profileYaml?: string): string {
   const dir = join(
