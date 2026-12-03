@@ -259,11 +259,16 @@ describe("CX-r41-F1: the ignored-dir arm subset follows consult descent", () => 
 
   it("classifier: descent is admit-listed per argv, never flag-presence", () => {
     // `status` post-transform always carries `--ignored` — it descends
-    // unless the untracked walk is off entirely.
+    // unless the untracked walk is off entirely. RFC-1616 refinement
+    // (10.14.3, strace-verified Git 2.53): `--ignored=matching` reports the
+    // ignored directory itself and never opens its interior — even with
+    // `-uall` and interior files matching a second pattern — so the mode
+    // prunes the arm exactly like `no`; only traditional (or the unset
+    // mode, which the spawn transform never leaves bare) still descends.
     expect(consultDescendsIgnoredDirs(["status"])).toBe(true);
     expect(consultDescendsIgnoredDirs(["status", "-uall"])).toBe(true);
     expect(consultDescendsIgnoredDirs(["status", "--porcelain"])).toBe(true);
-    expect(consultDescendsIgnoredDirs(["status", "--ignored=matching"])).toBe(true);
+    expect(consultDescendsIgnoredDirs(["status", "--ignored=matching"])).toBe(false);
     expect(consultDescendsIgnoredDirs(["status", "-uno"])).toBe(false);
     expect(consultDescendsIgnoredDirs(["status", "--untracked-files=no"])).toBe(false);
     // CX-r42-F1: `-u`/`--untracked-files` are OPTARG — only attached
