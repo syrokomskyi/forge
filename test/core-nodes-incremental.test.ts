@@ -1,8 +1,8 @@
 /* RFC-1646 WP-3 validation: incremental scheduling demonstrated on real v9
    protections — the first live node registrations with evidence-cone behavior. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { coreContractNodes, coreExecutors } from "../src/contract/core-nodes.ts";
@@ -128,10 +128,12 @@ describe("first real nodes — incremental scheduling demonstration", () => {
   // root happens to contain: an extract clone living under a `packages/`
   // superfolder would false-positive a marker-file check. The arithmetic is
   // valid exactly when this file sits at <root>/packages/forge/test.
-  const isMonorepoLayout =
-    basename(import.meta.dirname) === "test" &&
-    basename(dirname(import.meta.dirname)) === "forge" &&
-    basename(dirname(dirname(import.meta.dirname))) === "packages";
+  // The discriminating monorepo property: the resolved root must be a pnpm
+  // workspace root. A positional/basename check cannot work in general — an
+  // extract clone at <super>/packages/forge/test mimics the monorepo chain
+  // exactly, while its arithmetic root (the superfolder) carries no workspace
+  // file and the scan target would be every standalone repo beneath it.
+  const isMonorepoLayout = existsSync(join(liveRoot, "pnpm-workspace.yaml"));
   it.skipIf(!isMonorepoLayout)("the nodes pass live against the real forge monorepo tree", async () => {
     const graph = setup();
     const realRoot = liveRoot;
