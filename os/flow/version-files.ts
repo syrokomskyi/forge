@@ -18,10 +18,13 @@ maps it to FLOW-CUT-11).</purpose>
 <CHANGE_SUMMARY>
   <item>RFC-1490: step 2 — verified textual version writes for flow.cut</item>
   <item>RFC-1490: step 2 — registry fix/port widening, FORGE_FLOW_COMMIT gitCommit helper, verified version-files writes</item>
+  <item>Plugin-manifest version sync: writeLineVersion moves a line's forge.plugin.yaml version scalar with the package version — the pipeline bump previously advanced package.json only, so every release shipped a manifest lying about its artifact's version.</item>
 </CHANGE_SUMMARY>
 */
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+
+import { parse as parseYaml } from "yaml";
 
 import type { WorkspaceIO } from "../../src/types.ts";
 
@@ -85,6 +88,50 @@ export async function writeLineVersion(
     throw new VersionWriteError(
       line.versionFile,
       `verified content differs — the replaced key was not the document's version field`,
+    );
+  }
+  await io.writeFile(file, after);
+  await syncPluginManifestVersion(worktree, line, nextVersion, io);
+}
+
+/**
+ * Plugin release lines ship `forge.plugin.yaml` inside the artifact, and the
+ * loader resolves dependencies by the manifest's version — a manifest left
+ * behind the package version is a published lie (the drift class the
+ * plugin-manifest-version-sync test exists for; every pipeline release
+ * before this sync shipped it). When the line's package carries the
+ * manifest, its top-level `version:` scalar moves with the package version
+ * in the same verified-write discipline; a manifest without the key fails
+ * closed. Non-plugin lines carry no manifest and skip silently.
+ */
+async function syncPluginManifestVersion(
+  worktree: string,
+  line: ReleaseLine,
+  nextVersion: string,
+  io: WorkspaceIO,
+): Promise<void> {
+  const manifestRel = join(dirname(line.versionFile ?? ""), "forge.plugin.yaml");
+  const file = join(worktree, manifestRel);
+  if (!(await io.exists(file))) return;
+  const before = await io.readFile(file);
+  const match = before.match(/^version:[^\n]*/m);
+  if (match === null || match.index === undefined) {
+    throw new VersionWriteError(manifestRel, "plugin manifest carries no top-level version key");
+  }
+  const after =
+    before.slice(0, match.index) + `version: ${nextVersion}` + before.slice(match.index + match[0].length);
+  const beforeDoc = parseYaml(before) as Record<string, unknown>;
+  let afterDoc: Record<string, unknown>;
+  try {
+    afterDoc = parseYaml(after) as Record<string, unknown>;
+  } catch {
+    throw new VersionWriteError(manifestRel, "post-write YAML failed to parse");
+  }
+  const expected = JSON.stringify({ ...beforeDoc, version: nextVersion });
+  if (JSON.stringify(afterDoc) !== expected) {
+    throw new VersionWriteError(
+      manifestRel,
+      `verified content differs — the replaced scalar was not the manifest's version field`,
     );
   }
   await io.writeFile(file, after);

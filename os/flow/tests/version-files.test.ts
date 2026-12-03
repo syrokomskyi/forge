@@ -94,6 +94,48 @@ describe("writeLineVersion", () => {
       writeLineVersion(dir, lineWith(null), "1.3.0", ambientIo),
     ).rejects.toBeInstanceOf(VersionWriteError);
   });
+
+  it("syncs a co-located forge.plugin.yaml version scalar with the package version", async () => {
+    const dir = await repo();
+    await mkdir(join(dir, "pkg"), { recursive: true });
+    await writeFile(join(dir, "pkg", "package.json"), '{\n  "name": "x",\n  "version": "1.2.0"\n}\n');
+    const manifest = "schema: forge:plugin-manifest/v1\nid: x\nversion: 1.2.0\ncapabilities:\n  filesystem: read\n";
+    await writeFile(join(dir, "pkg", "forge.plugin.yaml"), manifest);
+    await writeLineVersion(dir, lineWith("pkg/package.json"), "1.3.0", ambientIo);
+    const after = await ambientIo.readFile(join(dir, "pkg", "forge.plugin.yaml"));
+    expect(after).toBe(manifest.replace("version: 1.2.0", "version: 1.3.0"));
+  });
+
+  it("writes no manifest key ordering or sibling scalars — verified deep-equal", async () => {
+    const dir = await repo();
+    await mkdir(join(dir, "pkg"), { recursive: true });
+    await writeFile(join(dir, "pkg", "package.json"), '{ "name": "x", "version": "1.2.0" }\n');
+    await writeFile(
+      join(dir, "pkg", "forge.plugin.yaml"),
+      "id: x\nversion: 1.2.0\nnested:\n  version: keepme\n",
+    );
+    await writeLineVersion(dir, lineWith("pkg/package.json"), "1.3.0", ambientIo);
+    const after = await ambientIo.readFile(join(dir, "pkg", "forge.plugin.yaml"));
+    expect(after).toContain("version: 1.3.0");
+    expect(after).toContain("  version: keepme");
+  });
+
+  it("fails closed when the plugin manifest carries no top-level version key", async () => {
+    const dir = await repo();
+    await mkdir(join(dir, "pkg"), { recursive: true });
+    await writeFile(join(dir, "pkg", "package.json"), '{ "name": "x", "version": "1.2.0" }\n');
+    await writeFile(join(dir, "pkg", "forge.plugin.yaml"), "id: x\ncapabilities:\n  filesystem: read\n");
+    await expect(
+      writeLineVersion(dir, lineWith("pkg/package.json"), "1.3.0", ambientIo),
+    ).rejects.toBeInstanceOf(VersionWriteError);
+  });
+
+  it("non-plugin lines carry no manifest and skip the sync silently", async () => {
+    const dir = await repo();
+    await writeFile(join(dir, "package.json"), '{ "name": "x", "version": "1.2.0" }\n');
+    await writeLineVersion(dir, lineWith("package.json"), "1.3.0", ambientIo);
+    expect(await ambientIo.readFile(join(dir, "package.json"))).toContain('"version": "1.3.0"');
+  });
 });
 
 describe("writeSyncedForgeVersion", () => {
