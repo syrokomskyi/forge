@@ -217,7 +217,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
         generates: [],
         coverage: "operator",
         coverageNote: "session lifecycle — activated by the wave-4 switch-over RFC",
-        reads: ["forge.yaml", "forge.generated.yaml", ".git/**", "hooks/**"],
+        reads: ["forge.yaml", "forge.generated.yaml", ".git/**", "hooks/**", "docs/reviews/**"],
         cacheable: false,
         flags: {
           kind: {
@@ -312,7 +312,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
         generates: [],
         coverage: "operator",
         coverageNote: "session lifecycle — activated by the wave-4 switch-over RFC",
-        reads: ["forge.yaml", "forge.generated.yaml", ".git/**", "hooks/**"],
+        reads: ["forge.yaml", "forge.generated.yaml", ".git/**", "hooks/**", "docs/reviews/**"],
         cacheable: false,
         flags: {
           branch: {

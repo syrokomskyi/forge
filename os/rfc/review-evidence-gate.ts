@@ -42,9 +42,10 @@ export async function detectRfcImplementationIds(
 ): Promise<{ ids: string[]; unverifiable: boolean }> {
   const ids = new Set<string>();
   let unverifiable = false;
-  const log = await git.run(["log", "--format=%B%x00", `${base}..${head}`]);
+  const log = await git.run(["log", "--format=%B%x1e", `${base}..${head}`]);
   if (log === null) unverifiable = true;
-  for (const message of (log ?? "").split("\0")) {
+  for (const rawMessage of (log ?? "").split("\x1e")) {
+    const message = rawMessage.replace(/^\n+/, "");
     const subject = message.split("\n", 1)[0] ?? "";
     const implementationShaped = IMPLEMENT_SUBJECT.test(subject.trim()) || /^X-RFC:\s*RFC-\d{4}/im.test(message);
     if (!implementationShaped) continue;

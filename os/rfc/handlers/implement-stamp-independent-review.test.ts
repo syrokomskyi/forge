@@ -42,6 +42,7 @@ function fakeGit(files: Record<string, string>, diffSinceCandidate = "", diffDet
       }
       return null;
     },
+    runExit: async () => ({ code: 0, stdout: "" }),
   };
 }
 

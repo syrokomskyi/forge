@@ -137,7 +137,7 @@ async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   const pattern = idPattern(kind);
   let max = 0;
   for (const line of r.stdout.split("\n")) {
-    const match = line.trim().match(pattern);
+    const match = (line.trim().split("/").pop() ?? "").match(pattern);
     if (match) max = Math.max(max, parseInt(match[1]!, 10));
   }
   return max;

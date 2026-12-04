@@ -13,7 +13,7 @@ export function implementationSurface(path: string): boolean {
   // process artifacts. Unknown `.generated.*` files can carry contract
   // semantics and therefore remain implementation surface.
   if (/^docs\/rfcs\/(decision-log|dna-trace)\.generated\.(yaml|yml|json|md)$/.test(path)) return false;
-  if (/^docs\/rfcs\/verification\/.*\.generated\.yaml$/.test(path)) return false;
+  if (/^docs\/rfcs\/verification\/rfc-\d{4}\.generated\.yaml$/.test(path)) return false;
   if (/^docs\/(command-manifest|ecosystem)\.generated\.(yaml|yml|json)$/.test(path)) return false;
   return true;
 }

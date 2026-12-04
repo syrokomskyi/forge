@@ -397,14 +397,15 @@ async function rebasedImplementationUnchanged(
   const range = await git.run([
     "range-diff",
     "--no-color",
+    "--no-patch",
     `${oldBase.trim()}..${candidateSha}`,
     `${integrationBase}..HEAD`,
   ]);
   if (range === null) return null;
   for (const line of range.split("\n")) {
     if (line.trim() === "") continue;
-    if (/^\s*\d+:\s*[0-9a-f]+\s*=\s*\d+:/.test(line)) continue;
-    const extra = />\s*\d+:\s*([0-9a-f]{7,40})/.exec(line);
+    if (/^\s*\d+:\s*[0-9a-f]{7,40}\s+=\s+\d+:\s*[0-9a-f]{7,40}\s/.test(line)) continue;
+    const extra = /^\s*-:\s+-+\s+>\s+\d+:\s*([0-9a-f]{7,40})\s/.exec(line);
     if (extra && (await commitIsProcessOnly(git, extra[1]!, allowedRfcIds))) continue;
     return false;
   }
@@ -444,7 +445,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   if (typeof review.reviewerModel !== "string" || review.reviewerModel.trim() === "") failures.push("reviewer.model missing");
   if (typeof review.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(review.date)) failures.push("date missing or not YYYY-MM-DD");
   if (typeof review.diffRange !== "string" || review.diffRange.trim() === "") failures.push("diffRange missing");
-  if (!Array.isArray(review.filesReviewed) || review.filesReviewed.length === 0) failures.push("filesReviewed missing or empty");
+  if (!Array.isArray(review.filesReviewed) || review.filesReviewed.length === 0 || review.filesReviewed.some((f) => typeof f !== "string" || f.trim() === "")) failures.push("filesReviewed missing, empty, or blank");
   if (!Array.isArray(review.observations)) failures.push("observations missing");
   if (
     review.verdict !== "approved" &&
@@ -464,7 +465,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   }
   if (
     review.contractSemantics === "reviewed" &&
-    (!Array.isArray(review.contractImpactSurfaces) || review.contractImpactSurfaces.length === 0)
+    (!Array.isArray(review.contractImpactSurfaces) || review.contractImpactSurfaces.length === 0 || review.contractImpactSurfaces.some((f) => typeof f !== "string" || f.trim() === ""))
   ) failures.push("contractImpactSurfaces missing for reviewed semantics");
   if (typeof review.candidateSha !== "string" || !/^[0-9a-f]{40}$/i.test(review.candidateSha)) {
     failures.push("candidateSha missing or not a full commit id");
@@ -568,12 +569,7 @@ export async function evaluateIndependentReviewGate(input: {
   let unverifiable = false;
   const allowedRfcIds = new Set([input.rfcId, ...(latest.rfcIds ?? [])]);
   if (input.git.runExit === undefined) {
-    // Reduced test doubles may not expose exit-aware git; production verifier
-    // git always does. In that reduced seam keep the pre-existing raw path.
-    const raw = await rawImplementationUnchanged(input.git, latest.candidateSha, allowedRfcIds);
-    unchanged = raw.unchanged;
-    stalePaths = raw.stalePaths;
-    unverifiable = raw.unverifiable;
+    unverifiable = true;
   } else if (ancestry === null) {
     unverifiable = true;
   } else if (ancestry.code === 0) {

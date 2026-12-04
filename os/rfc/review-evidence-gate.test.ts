@@ -36,6 +36,13 @@ describe("detectRfcImplementationIds", () => {
     expect(res).toEqual({ ids: ["RFC-0028"], unverifiable: false });
   });
 
+
+  it("parses implement subjects in later terminator-framed git log records", async () => {
+    const log = "chore: review evidence\n\x1e\nimplement: RFC-0029 — review truth\n\x1e\n";
+    const res = await detectRfcImplementationIds(gitFor({ log, diff: "" }), "base", "HEAD");
+    expect(res.ids).toEqual(["RFC-0029"]);
+  });
+
   it("detects an RFC artifact changed together with implementation surfaces", async () => {
     const res = await detectRfcImplementationIds(
       gitFor({

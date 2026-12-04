@@ -253,7 +253,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
           origin: {
             kind: "string",
             description:
-              "<kind>:<ref> — operator | outbox | decision | scenario (default operator)",
+              "<kind>:<ref> — operator | outbox | decision | scenario | friction (default operator)",
           },
           reason: {
             kind: "string",

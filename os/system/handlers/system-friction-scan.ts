@@ -144,7 +144,8 @@ export async function runSystemFrictionScan(
       const productRoot = path.isAbsolute(folder) ? folder : path.resolve(map.root, folder);
       const tree = await verifierGit(productRoot, ["ls-tree", "-r", "--name-only", "develop", "docs/frictions/"]);
       if (tree.exitCode !== 0) {
-        diagnostics.push(diag("SYSTEM-FRICTION-04", "warning", `product '${product.id}' friction tree unreadable on develop — skipped`));
+        const severity = tree.exitCode === -1 ? "error" : "warning";
+        diagnostics.push(diag("SYSTEM-FRICTION-04", severity, `product '${product.id}' friction tree unreadable on develop — skipped`));
         continue;
       }
       for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("docs/frictions/") && !l.endsWith("/"))) {
