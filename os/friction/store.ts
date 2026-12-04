@@ -17,6 +17,7 @@ registry goes through this module.</purpose>
   <item>updateFriction operates on per-record files only — legacy-resident records refuse with a friction.migrate hint.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: wrong-extension friction evidence is validation-visible</item>
   <item>RFC-1590: per-record friction store — docs/frictions/F-NNNN.yaml
   layout, legacy-fallback loader, duplicate-id error, writeFriction and
   updateFriction mutation surface.</item>
@@ -122,9 +123,20 @@ export async function loadFrictionSources(root: string, io: WorkspaceIO): Promis
   const dirPath = join(root, FRICTION_DIR);
   if (await io.exists(dirPath)) {
     for (const entry of await io.readdir(dirPath)) {
-      if (!entry.isFile || !entry.name.endsWith(".yaml")) continue;
+      if (!entry.isFile) continue;
       const file = join(FRICTION_DIR, entry.name);
       const abs = join(root, file);
+      if (!entry.name.endsWith(".yaml")) {
+        dir.push({
+          id: null,
+          fileId: fileIdOf(entry.name),
+          raw: undefined,
+          parseError: `${file} is not a .yaml friction record — every file in ${FRICTION_DIR}/ is routing evidence and must use the contracted extension`,
+          source: "dir",
+          file,
+        });
+        continue;
+      }
       let raw: unknown;
       let parseError: string | undefined;
       try {

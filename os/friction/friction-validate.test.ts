@@ -13,6 +13,7 @@ pass (lazy creation).
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: wrong-extension friction evidence validation test</item>
   <item>RFC-1433: r2 review — absent required fields → FRICTION-01,
   non-ENOENT read failure, and honest entries count on schema failure.</item>
   <item>RFC-1460: recurring frictions escalate to mechanical measures — FRICTION-06/07/08, registry flips, session-retro escalation</item>
@@ -149,6 +150,15 @@ describe("friction.validate — FRICTION-01 (shape + id)", () => {
       (v) => v.rule === "FRICTION-01" && v.message.includes("Duplicate"),
     );
     expect(dup?.entry).toBe("F-0001");
+  });
+
+  test("wrong-extension evidence in docs/frictions fails instead of staying invisible", async () => {
+    await fs.mkdir(path.join(tmpDir, "docs/frictions"), { recursive: true });
+    await fs.writeFile(path.join(tmpDir, "docs/frictions/F-0001.yml"), "id: F-0001\n");
+    const result = await validate();
+    expect(result.exitCode).toBe(1);
+    const violation = result?.data?.violations.find((v) => v.rule === "FRICTION-01");
+    expect(violation?.message).toContain("not a .yaml friction record");
   });
 
   test("malformed id fails with FRICTION-01", async () => {

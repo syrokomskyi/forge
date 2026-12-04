@@ -18,6 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
   <item>RFC-1536: shared governance-id allocation surface (Q-2: RFC + ADR kinds)</item>
   <item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
   <item>RFC-1536: type forge flow and rfc io against forge's own WorkspaceIO
@@ -279,6 +280,7 @@ export async function reserveNextGovernanceId(
   worktreeMax: number,
   sessionBranch: string,
   originRef?: string,
+  materialize?: (id: number) => Promise<void>,
 ): Promise<GovernanceIdAllocation> {
   let allocation: GovernanceIdAllocation = {
     id: worktreeMax + 1,
@@ -351,6 +353,7 @@ export async function reserveNextGovernanceId(
         });
         await mkdir(join(common, "forge"), { recursive: true });
         await writeFile(file, yamlStringify({ reservations: kept }), "utf8");
+        if (materialize) await materialize(allocation.id);
       },
       io,
     );
@@ -376,6 +379,25 @@ export async function allocateNextAdrId(
   worktreeMax: number,
 ): Promise<GovernanceIdAllocation> {
   return allocateNextGovernanceId(io, workspaceRoot, "adr", worktreeMax);
+}
+
+export async function pruneReservationsMatching(
+  io: WorkspaceIO,
+  cwd: string,
+  predicate: (entry: ReservationEntry) => boolean,
+): Promise<void> {
+  const common = await commonGitDir(io, cwd);
+  const file = join(common, RESERVATIONS_RELATIVE);
+  const lock = join(common, RESERVATIONS_LOCK_RELATIVE);
+  await withFlowLock(
+    lock,
+    { waitMs: 5_000, staleMs: 30_000 },
+    async () => {
+      const kept = (await readReservations(common)).filter((entry) => !predicate(entry));
+      await writeFile(file, yamlStringify({ reservations: kept }), "utf8");
+    },
+    io,
+  );
 }
 
 /** Prune a session's own reservations — flow.integrate calls this once its

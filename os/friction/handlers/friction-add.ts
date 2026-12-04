@@ -19,6 +19,7 @@ and lastSeen is set — per-record files only.</purpose>
   <item>The reservation appends BEFORE the record writes — concurrent sibling-workspace adds see the claim on next-id scan.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fail closed when git friction id reservation is unavailable</item>
   <item>RFC-1590: friction.add — governance-reserved ids, write-time
   vocabulary gate (FRICTION-01..05 reuse), --recurrence-of counter path.</item>
   <item>RFC-1590: store append-only shared ledgers as one file per record</item>
@@ -35,6 +36,7 @@ import type {
 } from "../../../src/types.ts";
 
 import { reserveNextGovernanceId } from "../../rfc/next-id.ts";
+import { topLevel } from "../../flow/git.ts";
 import {
   LegacyRecordMutationError,
   defaultSession,
@@ -211,6 +213,12 @@ export async function runFrictionAdd(
     worktreeMax,
     session,
   );
+  if (allocation.warnings.length > 0 && (await topLevel(workspaceRoot, fs)) !== null) {
+    return refuse(
+      "FRICTION-ADD-01",
+      `friction id reservation failed closed: ${allocation.warnings.join("; ")}`,
+    );
+  }
   const id = `F-${String(allocation.id).padStart(4, "0")}`;
 
   const record: FrictionEntry = {

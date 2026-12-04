@@ -13,6 +13,7 @@ because a product cannot know the system's name.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: use atomic system task creation</item>
   <item>RFC-1510: implement RFC-1510 — product outbox for dependency-contract requests</item>
   <item>RFC-1510: close RFC-1510 review r1 findings — folder crash guard, ls-tree allowlist, OUTBOX-02 on develop</item>
   <item>RFC-1510: close RFC-1510 review r2 — declare OUTBOX-02 in scan rules, flat-scope test, readdir TOCTOU guard</item>
@@ -42,7 +43,7 @@ import {
 } from "../outbox-schema.ts";
 import { assertSystemRepository, edgeVerdict, loadSystemMap } from "../repo.ts";
 import { listTasks } from "../task-store.ts";
-import { createTask, writeTaskWithBrief } from "./system-task-create.ts";
+import { createTask } from "./system-task-create.ts";
 
 /** RFC-1541: a contract pin a consumer should bump, from the newest version set's W01 warnings. */
 export interface PinBumpProposal {
@@ -361,7 +362,6 @@ export async function runSystemOutboxScan(
               origin: { kind: "outbox", ref },
               reason: `outbox scan — ${parsed.why}`,
             });
-            await writeTaskWithBrief(root, io, task);
             proposal.taskId = task.id;
             existingByOrigin.set(ref, task.id);
             created.push(task.id);

@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: merge-aware freshness, archive relocation handling, stricter review consistency</item>
   <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
   <item>RFC-1454: deviation gate — committed-review index, RFC-IMP-15, deviations-section parser for V-49.</item>
   <item>RFC-1454: review deviations recorded in the RFC — IMP-15 gate, V-49 provenance, skill contract</item>
@@ -60,6 +61,7 @@ export interface CommittedReview {
   date?: string;
   observations?: unknown[];
   verdict?: string;
+  escalation?: string;
   diffRange?: string;
   filesReviewed?: string[];
   commitOrder?: number;
@@ -157,6 +159,7 @@ export async function collectCommittedReviews(
       date: fm && typeof fm["date"] === "string" ? fm["date"] : undefined,
       observations: fm && Array.isArray(fm["observations"]) ? (fm["observations"] as unknown[]) : undefined,
       verdict: fm && typeof fm["verdict"] === "string" ? fm["verdict"] : undefined,
+      escalation: fm && typeof fm["escalation"] === "string" ? fm["escalation"] : undefined,
       diffRange: fm && typeof fm["diffRange"] === "string" ? fm["diffRange"] : undefined,
       filesReviewed: fm && Array.isArray(fm["filesReviewed"])
         ? (fm["filesReviewed"] as unknown[]).filter((x): x is string => typeof x === "string")
@@ -359,23 +362,96 @@ async function certificationOnlyMutation(
   return before !== null && after !== null && rfcCertificationMutationOnly(before, after);
 }
 
-const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/)?rfc-(\d{4})-[^/]+\.md$/;
+const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-(\d{4})-[^/]+\.md$/;
+
+function certificationRfcId(path: string): string | null {
+  const match = RFC_CERTIFICATION_PATH.exec(path);
+  return match === null ? null : `RFC-${match[1]}`;
+}
 
 function certificationPathAllowed(path: string, allowedRfcIds: ReadonlySet<string>): boolean {
-  const match = RFC_CERTIFICATION_PATH.exec(path);
-  return match !== null && allowedRfcIds.has(`RFC-${match[1]}`);
+  const rfcId = certificationRfcId(path);
+  return (
+    rfcId !== null &&
+    allowedRfcIds.has(rfcId) &&
+    /^docs\/rfcs\/(?:archive\/implemented\/)?rfc-\d{4}-[^/]+\.md$/.test(path)
+  );
+}
+
+function implementedArchivePath(path: string): boolean {
+  return /^docs\/rfcs\/archive\/implemented\/rfc-\d{4}-[^/]+\.md$/.test(path);
+}
+
+interface NameStatusEntry {
+  status: string;
+  path: string;
+}
+
+function parseNameStatus(raw: string): NameStatusEntry[] {
+  if (raw.includes("\0")) {
+    const parts = raw.split("\0").filter((part) => part !== "");
+    const entries: NameStatusEntry[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) entries.push({ status: parts[i]!, path: parts[i + 1]! });
+    return entries;
+  }
+  return raw.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+    const tab = line.indexOf("\t");
+    return tab === -1
+      ? { status: "M", path: line }
+      : { status: line.slice(0, tab), path: line.slice(tab + 1) };
+  });
+}
+
+async function blockingImplementationEntries(
+  git: OriginGit,
+  beforeSpec: string,
+  afterSpec: string,
+  rawNameStatus: string,
+  allowedRfcIds: ReadonlySet<string>,
+): Promise<NameStatusEntry[]> {
+  const entries = parseNameStatus(rawNameStatus).filter((entry) => implementationSurface(entry.path));
+  const consumed = new Set<number>();
+  for (const [index, entry] of entries.entries()) {
+    if (entry.status !== "M" || !certificationPathAllowed(entry.path, allowedRfcIds)) continue;
+    if (await certificationOnlyMutation(git, `${beforeSpec}:${entry.path}`, `${afterSpec}:${entry.path}`)) consumed.add(index);
+  }
+  const byRfc = new Map<string, { add?: number; delete?: number; count: number }>();
+  for (const [index, entry] of entries.entries()) {
+    if (consumed.has(index) || (entry.status !== "A" && entry.status !== "D")) continue;
+    const rfcId = certificationRfcId(entry.path);
+    if (rfcId === null || !allowedRfcIds.has(rfcId)) continue;
+    const group = byRfc.get(rfcId) ?? { count: 0 };
+    group.count += 1;
+    if (entry.status === "A") group.add = index;
+    else group.delete = index;
+    byRfc.set(rfcId, group);
+  }
+  for (const group of byRfc.values()) {
+    if (group.count !== 2 || group.add === undefined || group.delete === undefined) continue;
+    const deleted = entries[group.delete]!;
+    const added = entries[group.add]!;
+    const before = await git.run(["show", `${beforeSpec}:${deleted.path}`]);
+    const after = await git.run(["show", `${afterSpec}:${added.path}`]);
+    const exactRelocation = implementedArchivePath(added.path) && before !== null && before === after;
+    const stampedArchiveMove =
+      implementedArchivePath(added.path) &&
+      before !== null &&
+      after !== null &&
+      rfcCertificationMutationOnly(before, after);
+    if (exactRelocation || stampedArchiveMove) {
+      consumed.add(group.delete);
+      consumed.add(group.add);
+    }
+  }
+  return entries.filter((_, index) => !consumed.has(index));
 }
 
 
 async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>): Promise<boolean> {
-  const files = await git.run(["diff", "--name-only", "--no-renames", `${sha}^`, sha]);
+  const files = await git.run(["diff", "--name-status", "--no-renames", "-z", `${sha}^`, sha]);
   if (files === null) return false;
-  for (const path of files.split("\n").map((p) => p.trim()).filter(Boolean)) {
-    if (!implementationSurface(path)) continue;
-    if (!certificationPathAllowed(path, allowedRfcIds)) return false;
-    if (!(await certificationOnlyMutation(git, `${sha}^:${path}`, `${sha}:${path}`))) return false;
-  }
-  return true;
+  const blocking = await blockingImplementationEntries(git, `${sha}^`, sha, files, allowedRfcIds);
+  return blocking.length === 0;
 }
 
 /**
@@ -394,12 +470,18 @@ async function rebasedImplementationUnchanged(
 ): Promise<boolean | null> {
   const oldBase = await git.run(["merge-base", candidateSha, integrationBase]);
   if (oldBase === null || oldBase.trim() === "") return null;
+  const oldRange = `${oldBase.trim()}..${candidateSha}`;
+  const newRange = `${integrationBase}..HEAD`;
+  const oldMerges = await git.run(["rev-list", "--merges", "--count", oldRange]);
+  const newMerges = await git.run(["rev-list", "--merges", "--count", newRange]);
+  if (oldMerges === null || newMerges === null) return null;
+  if (oldMerges.trim() !== "0" || newMerges.trim() !== "0") return false;
   const range = await git.run([
     "range-diff",
     "--no-color",
     "--no-patch",
-    `${oldBase.trim()}..${candidateSha}`,
-    `${integrationBase}..HEAD`,
+    oldRange,
+    newRange,
   ]);
   if (range === null) return null;
   for (const line of range.split("\n")) {
@@ -417,19 +499,10 @@ async function rawImplementationUnchanged(
   candidateSha: string,
   allowedRfcIds: ReadonlySet<string>,
 ): Promise<{ unchanged: boolean; stalePaths: string[]; unverifiable: boolean }> {
-  const sinceReview = await git.run(["diff", "--name-only", "--no-renames", `${candidateSha}..HEAD`]);
+  const sinceReview = await git.run(["diff", "--name-status", "--no-renames", "-z", `${candidateSha}..HEAD`]);
   if (sinceReview === null) return { unchanged: false, stalePaths: [], unverifiable: true };
-  const stalePaths = sinceReview
-    .split("\n")
-    .map((p) => p.trim())
-    .filter((p) => p !== "" && implementationSurface(p));
-  const blockingStalePaths: string[] = [];
-  for (const path of stalePaths) {
-    if (certificationPathAllowed(path, allowedRfcIds)) {
-      if (await certificationOnlyMutation(git, `${candidateSha}:${path}`, `HEAD:${path}`)) continue;
-    }
-    blockingStalePaths.push(path);
-  }
+  const blocking = await blockingImplementationEntries(git, candidateSha, "HEAD", sinceReview, allowedRfcIds);
+  const blockingStalePaths = blocking.map((entry) => entry.path);
   return { unchanged: blockingStalePaths.length === 0, stalePaths: blockingStalePaths, unverifiable: false };
 }
 
@@ -444,9 +517,15 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   if (review.reviewerSkill !== "fo-review") failures.push("reviewer.skill must be fo-review");
   if (typeof review.reviewerModel !== "string" || review.reviewerModel.trim() === "") failures.push("reviewer.model missing");
   if (typeof review.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(review.date)) failures.push("date missing or not YYYY-MM-DD");
-  if (typeof review.diffRange !== "string" || review.diffRange.trim() === "") failures.push("diffRange missing");
+  const fileDate = /^review-(\d{4}-\d{2}-\d{2})-\d{2}-\d{2}-.+\.md$/.exec(review.path.split("/").pop() ?? "")?.[1];
+  if (fileDate !== undefined && review.date !== undefined && fileDate !== review.date) failures.push("date inconsistent with review filename");
+  if (typeof review.diffRange !== "string" || !/^\S+\.\.\.HEAD$/.test(review.diffRange)) failures.push("diffRange missing or not <fixed-point>...HEAD");
   if (!Array.isArray(review.filesReviewed) || review.filesReviewed.length === 0 || review.filesReviewed.some((f) => typeof f !== "string" || f.trim() === "")) failures.push("filesReviewed missing, empty, or blank");
   if (!Array.isArray(review.observations)) failures.push("observations missing");
+  else if (review.observations.some((observation) => observation === null || (typeof observation === "string" && observation.trim() === "") || (typeof observation !== "string" && typeof observation !== "object"))) failures.push("observations contains malformed entries");
+  if (review.isolation !== undefined && !["subagent", "isolated-inline", "inline"].includes(review.isolation)) failures.push("isolation outside closed vocabulary");
+  if (review.isolationFallback !== undefined && !["no-subagent-primitive", "policy-forbids-dispatch"].includes(review.isolationFallback)) failures.push("isolationFallback outside closed vocabulary");
+  if (review.escalation !== "none" && review.escalation !== "operator") failures.push("escalation missing or outside closed vocabulary");
   if (
     review.verdict !== "approved" &&
     review.verdict !== "needs-revision" &&
@@ -457,9 +536,14 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && review.verdict === "needs-revision") ||
     (review.blockLevel === "hard-block" && review.verdict === "rejected");
   if (!consistent) failures.push("verdict inconsistent with blockLevel");
-  if (review.blockLevel === "warning" && (review.observations === undefined || review.observations.length === 0)) {
-    failures.push("warning verdict carries no tracked observations");
+  if ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && (review.observations === undefined || review.observations.length === 0)) {
+    failures.push(`${review.blockLevel} verdict carries no tracked observations`);
   }
+  if (review.blockLevel === "pass" && Array.isArray(review.observations) && review.observations.length > 0) {
+    failures.push("pass verdict carries observations");
+  }
+  if (review.blockLevel === "soft-block" && review.escalation !== "operator") failures.push("soft-block requires escalation: operator");
+  if (review.blockLevel !== "soft-block" && review.escalation === "operator") failures.push("operator escalation without soft-block");
   if (review.contractSemantics !== "none" && review.contractSemantics !== "reviewed") {
     failures.push("contractSemantics outside closed vocabulary");
   }
@@ -467,7 +551,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     review.contractSemantics === "reviewed" &&
     (!Array.isArray(review.contractImpactSurfaces) || review.contractImpactSurfaces.length === 0 || review.contractImpactSurfaces.some((f) => typeof f !== "string" || f.trim() === ""))
   ) failures.push("contractImpactSurfaces missing for reviewed semantics");
-  if (typeof review.candidateSha !== "string" || !/^[0-9a-f]{40}$/i.test(review.candidateSha)) {
+  if (typeof review.candidateSha !== "string" || !/^[0-9a-f]{40}$/.test(review.candidateSha)) {
     failures.push("candidateSha missing or not a full commit id");
   }
   return failures;

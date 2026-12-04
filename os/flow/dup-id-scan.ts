@@ -15,6 +15,7 @@ spawn.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: same-branch duplicate evidence and task-id backstop</item>
 </CHANGE_SUMMARY>
 */
 
@@ -37,7 +38,7 @@ export interface DupIdScanResult {
   complete: boolean;
 }
 
-const GOVERNANCE_DIRS = ["docs/rfcs", "docs/adrs", "docs/frictions"];
+const GOVERNANCE_DIRS = ["docs/rfcs", "docs/adrs", "docs/frictions", "queue/tasks"];
 
 /** Canonical id for a governance path — `rfc-1600-x.md` → `RFC-1600`, `F-0283.yaml` → `F-0283`. */
 function fileId(relPath: string): string | null {
@@ -45,7 +46,9 @@ function fileId(relPath: string): string | null {
   const m = /^(rfc|adr)-(\d{4})-/.exec(base);
   if (m) return `${m[1]!.toUpperCase()}-${m[2]}`;
   const f = /^F-(\d{4})[.-]/.exec(base);
-  return f ? `F-${f[1]}` : null;
+  if (f) return `F-${f[1]}`;
+  const t = /^T-(\d{4})\.yaml$/.exec(base);
+  return t ? `T-${t[1]}` : null;
 }
 
 /**
@@ -121,6 +124,17 @@ export async function scanDuplicateGovernanceIds(
       if (status.startsWith("R")) branchDeleted.add(paths[0]!);
       const id = fileId(newPath);
       if (id && status !== "M") branchAdds.push({ id, path: newPath });
+    }
+    const branchAddsById = new Map<string, string[]>();
+    for (const { id, path: newPath } of branchAdds) {
+      const paths = branchAddsById.get(id) ?? [];
+      paths.push(newPath);
+      branchAddsById.set(id, paths);
+    }
+    for (const [id, paths] of branchAddsById) {
+      if (paths.length > 1) {
+        violations.fileIds.push({ id, onBranch: paths.join(", "), onDevelop: "(same branch)" });
+      }
     }
     for (const { id, path: newPath } of branchAdds) {
       const developPath = developIds.get(id);

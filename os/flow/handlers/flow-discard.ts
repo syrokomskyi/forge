@@ -16,6 +16,7 @@ the registry entry and journals the operator's reason.</purpose>
   <item>Task-file preservation runs before teardown, owner.kind task only — a copy failure refuses the discard (FLOW-DIS-02).</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: prune governance reservations on discard</item>
   <item>RFC-1509: record task-file preservation decisions in flow handlers</item>
   <item>RFC-1509: close RFC-1509 review r1 findings — mark-failed escape, open-error refusal, dry-run coverage</item>
   <item>RFC-1509: record RFC-1509 preserve-before-teardown ordering in key decisions</item>
@@ -53,6 +54,7 @@ import {
 } from "../registry.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { preserveTaskFiles } from "../task-files.ts";
+import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -265,6 +267,8 @@ export async function discardFlowBranch(
       );
     }
   }
+
+  await pruneReservationsForSession(io, primary, branch);
 
   try {
     await updateRegistry(io, common, (r) => ({

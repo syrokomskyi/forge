@@ -233,7 +233,7 @@ describe("flow.integrate", () => {
     await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
     await writeFile(
       join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
-      `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# fixture review\n`,
+      `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# fixture review\n`,
     );
     await gitExec(session.worktree!, ["add", "docs/reviews"]);
     await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9028 independent evidence"]);
@@ -266,7 +266,7 @@ describe("flow.integrate", () => {
     await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
     await writeFile(
       join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
-      `---\nreviewId: REVIEW-CODE-2026-12-04-98\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9029\ncontractSemantics: none\n---\n\n# fixture review\n`,
+      `---\nreviewId: REVIEW-CODE-2026-12-04-98\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9029\ncontractSemantics: none\n---\n\n# fixture review\n`,
     );
     await gitExec(session.worktree!, ["add", "docs/reviews"]);
     await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9029 independent evidence"]);

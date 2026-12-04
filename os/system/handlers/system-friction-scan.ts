@@ -8,6 +8,7 @@ causes into work for the accountable product without cross-repo writes.</purpose
 <non-goals><item>No dispatch or product-side mutation.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0028: ownership-aware friction federation scan</item></CHANGE_SUMMARY>
+  <item>RFC-0028: reconcile cross-worktree reservation lifecycle</item>
 */
 
 import path from "node:path";
@@ -24,12 +25,13 @@ import type {
 } from "../../../src/types.ts";
 import { frictionEntrySchema, type FrictionEntry } from "../../friction/types.ts";
 import { commonGitDir } from "../../flow/registry.ts";
-import { readReservations } from "../../rfc/next-id.ts";
+import { branchExists, worktreeList } from "../../flow/git.ts";
+import { pruneReservationsMatching, readReservations, type ReservationEntry } from "../../rfc/next-id.ts";
 import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
-import { briefFilePath, listTasks, readBrief } from "../task-store.ts";
+import { briefFilePath, listTasks, taskFilePath } from "../task-store.ts";
 import { systemTaskSchema, type SystemTask } from "../task-schemas.ts";
-import { BRIEF_GOAL_PLACEHOLDER, createTask, writeTaskWithBrief } from "./system-task-create.ts";
+import { BRIEF_GOAL_PLACEHOLDER, createTask } from "./system-task-create.ts";
 
 export interface FrictionProposal {
   product: string;
@@ -53,6 +55,52 @@ interface FrictionCandidate {
   entry: FrictionEntry;
   targetKnown: boolean;
   existingTask: (Awaited<ReturnType<typeof listTasks>>["tasks"])[number] | null;
+}
+
+interface ReservedFrictionRoute {
+  key: string;
+  id: number;
+  taskId: string;
+  reservation: ReservationEntry;
+}
+
+function reservedFrictionRoute(entry: ReservationEntry): ReservedFrictionRoute | null {
+  if (entry.kind !== "system-task" || !entry.originRef?.startsWith("friction:")) return null;
+  return {
+    key: entry.originRef.slice("friction:".length),
+    id: entry.id,
+    taskId: `T-${String(entry.id).padStart(4, "0")}`,
+    reservation: entry,
+  };
+}
+
+function parseTaskContent(content: string, taskId: string, label: string): { task: SystemTask | null; error: string | null } {
+  let raw: unknown;
+  try {
+    raw = YAML.parse(content);
+  } catch (error) {
+    return { task: null, error: `${label} is not parseable YAML: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const parsed = systemTaskSchema.safeParse(raw);
+  if (!parsed.success) return { task: null, error: `${label} fails forge/system-task@1` };
+  if (parsed.data.id !== taskId) return { task: null, error: `${label} declares mismatched id ${parsed.data.id}` };
+  return { task: parsed.data, error: null };
+}
+
+async function readTaskFile(
+  taskRoot: string,
+  io: Parameters<typeof listTasks>[1],
+  taskId: string,
+): Promise<{ task: SystemTask | null; error: string | null }> {
+  const file = taskFilePath(taskRoot, taskId);
+  if (!(await io.exists(file))) return { task: null, error: null };
+  return parseTaskContent(await io.readFile(file), taskId, file);
+}
+
+async function briefNeedsRepair(root: string, io: Parameters<typeof listTasks>[1], taskId: string): Promise<boolean> {
+  const file = briefFilePath(root, taskId);
+  if (!(await io.exists(file))) return true;
+  return (await io.readFile(file)).includes(BRIEF_GOAL_PLACEHOLDER);
 }
 
 function diag(ruleId: string, severity: Diagnostic["severity"], message: string, fixHint?: string): Diagnostic {
@@ -292,61 +340,200 @@ export async function runSystemFrictionScan(
         const common = await commonGitDir(io, root);
         await mkdir(path.join(common, "forge"), { recursive: true });
         await withFlowLock(path.join(common, "forge/system-friction-scan.lock"), { waitMs: 5_000, staleMs: 30_000 }, async () => {
-          // Re-read inside the cross-worktree critical section: another linked
-          // checkout may have materialized the same friction origin after our
-          // unlocked candidate snapshot was taken.
           const refreshed = await listTasks(root, io);
+          diagnostics.push(...refreshed.diagnostics);
           const refreshedCommitted = await listDevelopTasks(root);
           diagnostics.push(...refreshedCommitted.diagnostics);
+          if (diagnostics.some((d) => d.severity === "error")) return;
           const localTaskIds = new Set(refreshed.tasks.map((task) => task.id));
           const refreshedById = new Map(refreshedCommitted.tasks.map((task) => [task.id, task] as const));
           for (const task of refreshed.tasks) refreshedById.set(task.id, task);
           refreshed.tasks = [...refreshedById.values()];
-          const reservedOrigins = new Map((await readReservations(common)).filter((r) => r.kind === "system-task" && r.originRef).map((r) => [r.originRef!.replace(/^friction:/, ""), `T-${String(r.id).padStart(4, "0")}`] as const));
           existing.clear();
+          const refreshedDuplicateRefs = new Set<string>();
           for (const task of refreshed.tasks) {
-            if (task.origin.kind === "friction" && task.origin.ref) existing.set(task.origin.ref, task);
+            if (task.origin.kind !== "friction" || !task.origin.ref) continue;
+            if (existing.has(task.origin.ref)) refreshedDuplicateRefs.add(task.origin.ref);
+            else existing.set(task.origin.ref, task);
           }
-      for (const candidate of candidates) {
-        if (!candidate.targetKnown) continue;
-        const { entry, source } = candidate;
-        const ref = `${source}:${entry.id}`;
-        if ((existing.get(ref) ?? null) === null && reservedOrigins.has(ref)) {
-          candidate.proposal.taskId = reservedOrigins.get(ref)!;
-        } else if ((existing.get(ref) ?? null) === null) {
-          try {
-            const { task } = await createTask(root, io, {
-              product: entry.owner!,
-              slug: entry.id.toLowerCase(),
-              title: `Resolve ${source}/${entry.id}: ${entry.signature}`,
-              kind: "change",
-              contracts: [],
-              origin: { kind: "friction", ref },
-              reason: `ownership-aware friction scan — ${entry.friction}`,
-            });
-            await writeTaskWithBrief(root, io, task, briefFor(task.id, entry.owner!, source, entry));
-            candidate.proposal.taskId = task.id;
-            existing.set(ref, task);
-            created.push(task.id);
-          } catch (error) {
+          for (const ref of refreshedDuplicateRefs) {
             diagnostics.push(diag(
-              "SYSTEM-FRICTION-09",
+              "SYSTEM-FRICTION-08",
               "error",
-              `task allocation for ${source}/${entry.id} failed closed: ${error instanceof Error ? error.message : String(error)}`,
-              "Repair the shared git reservation surface or wait for the allocation lock, then re-run system.friction.scan.",
+              `multiple routed queue tasks carry friction origin '${ref}'`,
+              "Retire duplicate tasks explicitly until at most one queue task represents the source friction.",
             ));
           }
-        } else {
-          const currentTask = existing.get(ref)!;
-          const brief = localTaskIds.has(currentTask.id) ? await readBrief(root, io, currentTask.id) : null;
-          if (localTaskIds.has(currentTask.id) && (brief === null || brief.content.includes(BRIEF_GOAL_PLACEHOLDER))) {
-            await io.writeFile(
-              briefFilePath(root, currentTask.id),
-              briefFor(currentTask.id, entry.owner!, source, entry),
-            );
+          const routes = new Map<string, ReservedFrictionRoute>();
+          const duplicateReservations = new Set<string>();
+          for (const reservation of await readReservations(common)) {
+            const route = reservedFrictionRoute(reservation);
+            if (route === null) continue;
+            if (routes.has(route.key)) duplicateReservations.add(route.key);
+            else routes.set(route.key, route);
           }
-        }
-      }
+          for (const ref of duplicateReservations) {
+            diagnostics.push(diag(
+              "SYSTEM-FRICTION-10",
+              "error",
+              `multiple shared reservations claim friction origin '${ref}'`,
+              "Prune the stale system-task reservations explicitly, then re-run system.friction.scan.",
+            ));
+          }
+          if (diagnostics.some((d) => d.severity === "error")) return;
+
+          const worktrees = await worktreeList(root, io);
+          type ScanAction =
+            | { type: "repair"; candidate: FrictionCandidate; task: SystemTask; taskRoot: string }
+            | { type: "materialize"; candidate: FrictionCandidate; route: ReservedFrictionRoute; taskRoot: string }
+            | { type: "create"; candidate: FrictionCandidate; staleRoute?: ReservedFrictionRoute };
+          const actions: ScanAction[] = [];
+          for (const candidate of candidates) {
+            if (!candidate.targetKnown) continue;
+            const { entry, source } = candidate;
+            const ref = `${source}:${entry.id}`;
+            const currentTask = existing.get(ref) ?? null;
+            if (currentTask !== null) {
+              candidate.proposal.taskId = currentTask.id;
+              if (localTaskIds.has(currentTask.id)) actions.push({ type: "repair", candidate, task: currentTask, taskRoot: root });
+              continue;
+            }
+            const route = routes.get(ref);
+            if (!route) {
+              actions.push({ type: "create", candidate });
+              continue;
+            }
+            candidate.proposal.taskId = route.taskId;
+            const session = route.reservation.session;
+            const ownerWorktree = session === null ? null : (worktrees.find((worktree) => worktree.branch === session)?.path ?? null);
+            const ownerBranchExists = session === null ? false : await branchExists(root, io, session);
+            let visibleTask: SystemTask | null = null;
+            let visibleRoot: string | null = null;
+            let committedOnly = false;
+            if (ownerWorktree !== null) {
+              const read = await readTaskFile(ownerWorktree, io, route.taskId);
+              if (read.error !== null) {
+                diagnostics.push(diag(
+                  "SYSTEM-FRICTION-10",
+                  "error",
+                  `reserved route ${route.taskId} for ${ref} is corrupted in ${ownerWorktree}: ${read.error}`,
+                  "Repair or discard the owning session checkout, then re-run system.friction.scan.",
+                ));
+                continue;
+              }
+              visibleTask = read.task;
+              visibleRoot = ownerWorktree;
+            } else if (ownerBranchExists && session !== null) {
+              const shown = await verifierGit(root, ["show", `refs/heads/${session}:queue/tasks/${route.taskId}.yaml`]);
+              if (shown.exitCode === 0) {
+                const read = parseTaskContent(shown.stdout, route.taskId, `${session}:queue/tasks/${route.taskId}.yaml`);
+                if (read.error !== null) {
+                  diagnostics.push(diag(
+                    "SYSTEM-FRICTION-10",
+                    "error",
+                    `reserved route ${route.taskId} for ${ref} is corrupted on ${session}: ${read.error}`,
+                    "Repair the owning branch or discard its reservation, then re-run system.friction.scan.",
+                  ));
+                  continue;
+                }
+                visibleTask = read.task;
+                committedOnly = true;
+              }
+            }
+            if (visibleTask !== null) {
+              if (visibleTask.origin.kind !== "friction" || visibleTask.origin.ref !== ref) {
+                diagnostics.push(diag(
+                  "SYSTEM-FRICTION-10",
+                  "error",
+                  `reserved route ${route.taskId} for ${ref} carries mismatched origin '${visibleTask.origin.kind}:${visibleTask.origin.ref ?? ""}'`,
+                  "Repair the task/reservation mismatch explicitly; the hub does not guess routing intent.",
+                ));
+                continue;
+              }
+              candidate.proposal.taskId = visibleTask.id;
+              if (!committedOnly && visibleRoot !== null) actions.push({ type: "repair", candidate, task: visibleTask, taskRoot: visibleRoot });
+              else {
+                const briefShown = session === null ? null : await verifierGit(root, ["show", `refs/heads/${session}:queue/briefs/${visibleTask.id}.md`]);
+                if (briefShown === null || briefShown.exitCode !== 0 || briefShown.stdout.includes(BRIEF_GOAL_PLACEHOLDER)) {
+                  diagnostics.push(diag(
+                    "SYSTEM-FRICTION-10",
+                    "error",
+                    `reserved route ${visibleTask.id} for ${ref} exists only on uncheckoutable branch '${session ?? "unknown"}' with a missing or scaffold brief`,
+                    "Check out the owning session and repair its brief, or integrate/discard that session before re-running the scan.",
+                  ));
+                }
+              }
+              continue;
+            }
+            if (ownerWorktree !== null) actions.push({ type: "materialize", candidate, route, taskRoot: ownerWorktree });
+            else actions.push({ type: "create", candidate, staleRoute: route });
+          }
+          if (diagnostics.some((d) => d.severity === "error")) return;
+
+          for (const action of actions) {
+            if (action.type === "repair") {
+              const { entry, source } = action.candidate;
+              if (await briefNeedsRepair(action.taskRoot, io, action.task.id)) {
+                await io.writeFile(
+                  briefFilePath(action.taskRoot, action.task.id),
+                  briefFor(action.task.id, entry.owner!, source, entry),
+                );
+              }
+              continue;
+            }
+            const { entry, source } = action.candidate;
+            const ref = `${source}:${entry.id}`;
+            try {
+              if (action.type === "materialize") {
+                const { task } = await createTask(action.taskRoot, io, {
+                  product: entry.owner!,
+                  slug: entry.id.toLowerCase(),
+                  title: `Resolve ${source}/${entry.id}: ${entry.signature}`,
+                  kind: "change",
+                  contracts: [],
+                  origin: { kind: "friction", ref },
+                  reason: `ownership-aware friction scan — ${entry.friction}`,
+                  briefContent: (taskId) => briefFor(taskId, entry.owner!, source, entry),
+                  reservedId: action.route.id,
+                });
+                action.candidate.proposal.taskId = task.id;
+                existing.set(ref, task);
+                created.push(task.id);
+                continue;
+              }
+              if (action.staleRoute) {
+                await pruneReservationsMatching(
+                  io,
+                  root,
+                  (reservation) =>
+                    reservation.kind === "system-task" &&
+                    reservation.id === action.staleRoute!.id &&
+                    reservation.originRef === action.staleRoute!.reservation.originRef,
+                );
+              }
+              const { task } = await createTask(root, io, {
+                product: entry.owner!,
+                slug: entry.id.toLowerCase(),
+                title: `Resolve ${source}/${entry.id}: ${entry.signature}`,
+                kind: "change",
+                contracts: [],
+                origin: { kind: "friction", ref },
+                reason: `ownership-aware friction scan — ${entry.friction}`,
+                briefContent: (taskId) => briefFor(taskId, entry.owner!, source, entry),
+              });
+              action.candidate.proposal.taskId = task.id;
+              existing.set(ref, task);
+              created.push(task.id);
+            } catch (error) {
+              diagnostics.push(diag(
+                "SYSTEM-FRICTION-09",
+                "error",
+                `task allocation for ${source}/${entry.id} failed closed: ${error instanceof Error ? error.message : String(error)}`,
+                "Repair the shared git reservation surface or wait for the allocation lock, then re-run system.friction.scan.",
+              ));
+              break;
+            }
+          }
         }, io);
       } catch (error) {
         diagnostics.push(diag(

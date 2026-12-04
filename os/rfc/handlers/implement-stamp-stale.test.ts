@@ -123,7 +123,7 @@ async function writeReviewEvidence(dir: string, candidateSha: string): Promise<v
   await fs.mkdir(reviewDir, { recursive: true });
   await fs.writeFile(
     path.join(reviewDir, "review-2026-12-04-12-00-packages-test.md"),
-    `---\nreviewId: REVIEW-CODE-2026-12-04-01\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${candidateSha}\nfilesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts\nrfcId: RFC-0100\ncontractSemantics: none\n---\n\n# fixture review\n`,
+    `---\nreviewId: REVIEW-CODE-2026-12-04-01\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${candidateSha}\nfilesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts\nrfcId: RFC-0100\ncontractSemantics: none\n---\n\n# fixture review\n`,
   );
   commitAll(dir, "review: RFC-0100 independent evidence");
 }

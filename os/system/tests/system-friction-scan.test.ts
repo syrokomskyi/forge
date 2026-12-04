@@ -6,11 +6,12 @@ frictions produce owner proposals, worktree-only records stay invisible,
 <non-goals><item>Friction schema vocabulary coverage lives in friction-add/validate tests.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0028: ownership-aware friction federation scan tests</item></CHANGE_SUMMARY>
+  <item>RFC-0028: cross-worktree reservation lifecycle tests</item>
 */
 
 // @vitest-environment node
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -66,6 +67,35 @@ async function commitFile(repo: string, rel: string, content: string): Promise<v
   await gitExec(repo, ["add", rel]);
   const res = await gitExec(repo, ["commit", "-m", `add ${rel}`]);
   if (res.exitCode !== 0) throw new Error(`fixture commit failed: ${res.stderr}`);
+}
+
+async function linkedHubWorktree(root: string): Promise<string> {
+  await gitExec(root, ["checkout", "-b", "auto/session-a"]);
+  const linked = `${root}-linked-b`;
+  const added = await gitExec(root, ["worktree", "add", linked, "-b", "auto/session-b"]);
+  if (added.exitCode !== 0) throw new Error(`worktree fixture failed: ${added.stderr}`);
+  return linked;
+}
+
+async function reservationFile(root: string): Promise<string> {
+  const res = await gitExec(root, ["rev-parse", "--git-common-dir"]);
+  if (res.exitCode !== 0) throw new Error(`git-common-dir failed: ${res.stderr}`);
+  return path.join(path.resolve(root, res.stdout.trim()), "forge", "rfc-reservations.yaml");
+}
+
+async function writeFrictionReservation(root: string, id: number, session: string): Promise<void> {
+  const file = await reservationFile(root);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    `reservations:
+  - kind: system-task
+    id: ${id}
+    session: ${session}
+    originRef: friction:beta:F-0031
+    at: 2026-12-04T00:00:00.000Z
+`,
+  );
 }
 
 describe("system.friction.scan", () => {
@@ -273,5 +303,70 @@ constraints: []
     expect(result.exitCode).toBe(0);
     expect(result.data!.created).toEqual([]);
     expect(result.data!.proposals[0]?.taskId).toBe("T-0001");
+  });
+
+  it("AC-1: a linked worktree dedupes a reserved task materialized in the owning worktree", async () => {
+    const { systemRoot, beta } = await fixture();
+    const linked = await linkedHubWorktree(systemRoot);
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    const first = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(first.exitCode).toBe(0);
+    expect(first.data!.created).toEqual(["T-0001"]);
+
+    const second = await runSystemFrictionScan(input({ create: true }), makeContext(linked));
+    expect(second.exitCode).toBe(0);
+    expect(second.data!.created).toEqual([]);
+    expect(second.data!.proposals[0]?.taskId).toBe("T-0001");
+    expect(second.data!.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  });
+
+  it("AC-4: a linked scan repairs a remote reserved task whose brief write was interrupted", async () => {
+    const { systemRoot, beta } = await fixture();
+    const linked = await linkedHubWorktree(systemRoot);
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0001.yaml"),
+      taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    await writeFrictionReservation(systemRoot, 1, "auto/session-a");
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(linked));
+    expect(result.exitCode).toBe(0);
+    expect(result.data!.created).toEqual([]);
+    const brief = await readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8");
+    expect(brief).toContain("beta/F-0031");
+    expect(brief).not.toContain("TODO: describe the task goal");
+  });
+
+  it("AC-4: a reservation-only interrupted creation is materialized in its owning linked worktree", async () => {
+    const { systemRoot, beta } = await fixture();
+    const linked = await linkedHubWorktree(systemRoot);
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await writeFrictionReservation(systemRoot, 1, "auto/session-a");
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(linked));
+    expect(result.exitCode).toBe(0);
+    expect(result.data!.created).toEqual(["T-0001"]);
+    expect(result.data!.proposals[0]?.taskId).toBe("T-0001");
+    const taskText = await readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8");
+    expect(taskText).toContain("beta:F-0031");
+    const brief = await readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8");
+    expect(brief).toContain("beta/F-0031");
+  });
+
+  it("AC-4: a reservation whose owning session was discarded is pruned and rerouted", async () => {
+    const { systemRoot, beta } = await fixture();
+    await gitExec(systemRoot, ["checkout", "-b", "auto/session-a"]);
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await writeFrictionReservation(systemRoot, 1, "auto/deleted-session");
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(0);
+    expect(result.data!.created).toEqual(["T-0001"]);
+    expect(result.data!.proposals[0]?.taskId).toBe("T-0001");
+    const reservations = await readFile(await reservationFile(systemRoot), "utf8");
+    expect(reservations).not.toContain("auto/deleted-session");
+    expect(reservations).toContain("id: 1");
   });
 });

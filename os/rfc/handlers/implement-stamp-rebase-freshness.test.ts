@@ -1,0 +1,138 @@
+/*
+<MODULE_CONTRACT>
+<purpose>Real-git RFC-IMP-17 freshness tests: equivalent linear patches survive
+the flow rebase comparison, while merge-containing candidate ranges fail closed
+because plain rebase linearizes merge-only semantic changes away.</purpose>
+<non-goals><item>No mocked review verdict matrix — implement-stamp-independent-review.test.ts owns that surface.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0029: real-git rebase and merge freshness tests</item></CHANGE_SUMMARY>
+*/
+
+// @vitest-environment node
+
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+import type { OriginGit } from "../verification-origin.ts";
+import { evaluateIndependentReviewGate } from "./implement-stamp-deviations.ts";
+
+function git(root: string, args: string[]): string {
+  return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+}
+
+function originGit(root: string): OriginGit {
+  return {
+    run: async (args) => {
+      try {
+        return git(root, args);
+      } catch {
+        return null;
+      }
+    },
+    runExit: async (args) => {
+      try {
+        return { code: 0, stdout: git(root, args) };
+      } catch (error) {
+        const failed = error as { status?: number; stdout?: string | Buffer };
+        return {
+          code: typeof failed.status === "number" ? failed.status : 1,
+          stdout: typeof failed.stdout === "string" ? failed.stdout : failed.stdout?.toString("utf8") ?? "",
+        };
+      }
+    },
+  };
+}
+
+async function write(root: string, rel: string, content: string): Promise<void> {
+  const abs = path.join(root, rel);
+  await mkdir(path.dirname(abs), { recursive: true });
+  await writeFile(abs, content);
+}
+
+function commitAll(root: string, message: string): string {
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-qm", message]);
+  return git(root, ["rev-parse", "HEAD"]).trim();
+}
+
+function reviewReport(candidateSha: string): string {
+  return `---
+reviewId: REVIEW-CODE-2026-12-04-90
+date: 2026-12-04
+reviewer:
+  skill: fo-review
+  isolation: subagent
+  model: test-model
+blockLevel: pass
+verdict: approved
+escalation: none
+observations: []
+diffRange: fixture...HEAD
+candidateSha: ${candidateSha}
+filesReviewed:
+  - implementation.txt
+rfcId: RFC-9002
+contractSemantics: none
+---
+
+# fixture review
+`;
+}
+
+async function writeReview(root: string, candidateSha: string): Promise<void> {
+  await write(
+    root,
+    "docs/reviews/code/packages-demo/review-2026-12-04-10-00-packages-demo.md",
+    reviewReport(candidateSha),
+  );
+}
+
+describe("RFC-IMP-17 real-git rebase freshness", () => {
+  it("accepts an equivalent linear patch after rebase but fails closed for a merge-containing reviewed range", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "forge-rebase-freshness-"));
+    git(root, ["init", "-q", "-b", "develop"]);
+    git(root, ["config", "user.email", "freshness@example.invalid"]);
+    git(root, ["config", "user.name", "freshness-test"]);
+    await write(root, "seed.txt", "seed\n");
+    commitAll(root, "base");
+
+    git(root, ["checkout", "-qb", "topic"]);
+    await write(root, "implementation.txt", "implementation v1\n");
+    const linearCandidate = commitAll(root, "implement: RFC-9002 linear patch");
+
+    git(root, ["checkout", "-qb", "side"]);
+    await write(root, "side.txt", "side\n");
+    commitAll(root, "side work");
+    git(root, ["checkout", "-q", "topic"]);
+    git(root, ["merge", "--no-ff", "--no-commit", "side"]);
+    await write(root, "implementation.txt", "merge-only semantic removal\n");
+    const mergeCandidate = commitAll(root, "merge side with semantic resolution");
+
+    git(root, ["checkout", "-q", "develop"]);
+    await write(root, "upstream.txt", "upstream\n");
+    const integrationBase = commitAll(root, "upstream develop work");
+    git(root, ["checkout", "-qb", "rebased-topic"]);
+    await write(root, "implementation.txt", "implementation v1\n");
+    commitAll(root, "implement: RFC-9002 linear patch");
+
+    await writeReview(root, linearCandidate);
+    commitAll(root, "review: independent evidence");
+    const gateInput = {
+      rfcId: "RFC-9002",
+      reviewsDir: "docs/reviews",
+      git: originGit(root),
+      integrationBase,
+    };
+    const linear = await evaluateIndependentReviewGate(gateInput);
+    expect(linear.errors, linear.errors.map((e) => e.message).join("\n")).toEqual([]);
+
+    await writeReview(root, mergeCandidate);
+    commitAll(root, "review: evidence retargeted to merge candidate");
+    const merged = await evaluateIndependentReviewGate(gateInput);
+    expect(merged.errors).toHaveLength(1);
+    expect(merged.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
+  });
+});

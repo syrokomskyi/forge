@@ -9,6 +9,7 @@ with a placeholder goal). Writes files only — the session commits.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: materialize task payloads inside the shared reservation critical section</item>
   <item>RFC-1509: step 3 — system.task.create handler</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
   <item>RFC-1510: implement RFC-1510 — product outbox for dependency-contract requests</item>
@@ -106,19 +107,15 @@ export async function createTask(
     origin: SystemTask["origin"];
     reason?: string;
     dryRun?: boolean;
+    briefContent?: string | ((taskId: string) => string);
+    reservedId?: number;
   },
 ): Promise<{ task: SystemTask; files: string[] }> {
   const worktreeMax = Number((await nextTaskId(root, io)).slice(2)) - 1;
   const session = (await currentBranch(root, io)) ?? "unknown";
-  const allocation = spec.dryRun === true
-    ? await allocateNextGovernanceId(io, root, "system-task", worktreeMax)
-    : await reserveNextGovernanceId(io, root, "system-task", worktreeMax, session, spec.origin.ref ? `${spec.origin.kind}:${spec.origin.ref}` : undefined);
-  if (spec.dryRun !== true && allocation.warnings.length > 0) {
-    throw new Error(`system task id reservation failed closed: ${allocation.warnings.join("; ")}`);
-  }
-  const buildReservedTask = async () => {
-    const id = `T-${String(allocation.id).padStart(4, "0")}`;
-    const task: SystemTask = {
+  const buildTask = (numericId: number): SystemTask => {
+    const id = `T-${String(numericId).padStart(4, "0")}`;
+    return {
       schema: "forge/system-task@1",
       id,
       title: spec.title,
@@ -144,30 +141,56 @@ export async function createTask(
         },
       ],
     };
-    // The shared reservation above is the atomic id claim. Payload writes are
-    // deliberately left to writeTaskWithBrief, whose brief-first ordering is
-    // the interrupted-write repair boundary.
-    return { id, task };
   };
-  return buildReservedTask().then(({ task }) => {
-    return {
-      task,
-      files: [taskFilePath(root, task.id), briefFilePath(root, task.id)].map((f) => f.replace(/\\/g, "/")),
-    };
-  });
+  const writePayload = async (task: SystemTask): Promise<void> => {
+    await writeTask(root, io, task);
+    const brief = briefFilePath(root, task.id);
+    await io.mkdir(path.dirname(brief));
+    await io.writeFile(brief, typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? briefScaffold(task.id, task.product));
+  };
+
+  let task: SystemTask | null = null;
+  if (spec.reservedId !== undefined) {
+    task = buildTask(spec.reservedId);
+    if (spec.dryRun !== true) await writePayload(task);
+  } else if (spec.dryRun === true) {
+    const allocation = await allocateNextGovernanceId(io, root, "system-task", worktreeMax);
+    task = buildTask(allocation.id);
+  } else {
+    const allocation = await reserveNextGovernanceId(
+      io,
+      root,
+      "system-task",
+      worktreeMax,
+      session,
+      spec.origin.ref ? `${spec.origin.kind}:${spec.origin.ref}` : undefined,
+      async (id) => {
+        task = buildTask(id);
+        await writePayload(task);
+      },
+    );
+    if (allocation.warnings.length > 0) {
+      throw new Error(`system task id reservation failed closed: ${allocation.warnings.join("; ")}`);
+    }
+  }
+  if (task === null) throw new Error("system task allocation produced no task");
+  return {
+    task,
+    files: [taskFilePath(root, task.id), briefFilePath(root, task.id)].map((f) => f.replace(/\\/g, "/")),
+  };
 }
 
-/** Write a task created by createTask plus its brief. The brief lands first so an interrupted write never leaves a task tombstone without repairable payload. */
+/** Write a task record before its brief so interruption leaves a visible, repairable route rather than an orphan brief. */
 export async function writeTaskWithBrief(
   root: string,
   io: WorkspaceIO,
   task: SystemTask,
   briefContent?: string,
 ): Promise<void> {
+  await writeTask(root, io, task);
   const brief = briefFilePath(root, task.id);
   await io.mkdir(path.dirname(brief));
   await io.writeFile(brief, briefContent ?? briefScaffold(task.id, task.product));
-  await writeTask(root, io, task);
 }
 
 export async function runSystemTaskCreate(
@@ -267,10 +290,6 @@ export async function runSystemTaskCreate(
         fixHint: "repair the shared git reservation surface or wait for the allocation lock, then retry",
       });
     }
-  }
-
-  if (task && !dryRun) {
-    await writeTaskWithBrief(root, io, task);
   }
 
   const errors = diagnostics.filter((d) => d.severity === "error").length;

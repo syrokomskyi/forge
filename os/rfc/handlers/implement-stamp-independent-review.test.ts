@@ -66,7 +66,7 @@ function report(opts: {
     ...(opts.fallback ? [`  isolationFallback: ${opts.fallback}`] : []),
     "  model: test-model",
     "date: 2026-12-04",
-    ...(opts.blockLevel === "warning" ? ["verdict: needs-revision", "observations:", "  - tracked warning"] : ["verdict: approved", "observations: []"]),
+    ...(opts.blockLevel === "warning" ? ["verdict: needs-revision", "escalation: none", "observations:", "  - tracked warning"] : ["verdict: approved", "escalation: none", "observations: []"]),
     "diffRange: base...HEAD",
     "filesReviewed:",
     "  - packages/forge/os/rfc/review-evidence-gate.ts",
@@ -444,6 +444,80 @@ describe("RFC-IMP-17 — independent review truth", () => {
           [`HEAD:${path}`]: after,
         },
         `${path}\n`,
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed");
+  });
+
+  it("a pure archive relocation of the reviewed RFC does not invalidate freshness", async () => {
+    const beforePath = "docs/rfcs/rfc-9002-demo.md";
+    const afterPath = "docs/rfcs/archive/implemented/rfc-9002-demo.md";
+    const content = `---\nstatus: implemented\nupdatedAt: 2026-12-05\nimplementedAt: 2026-12-05\n---\n\n## Acceptance criteria\n\n- [x] AC-1: same criterion\n`;
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+          [`0123456789abcdef0123456789abcdef01234567:${beforePath}`]: content,
+          [`HEAD:${afterPath}`]: content,
+        },
+        `D\0${beforePath}\0A\0${afterPath}\0`,
+      ),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("a combined stamp and implemented-archive move does not invalidate freshness", async () => {
+    const beforePath = "docs/rfcs/rfc-9002-demo.md";
+    const afterPath = "docs/rfcs/archive/implemented/rfc-9002-demo.md";
+    const before = `---\nstatus: accepted\nupdatedAt: 2026-12-04\nimplementedAt: \n---\n\n## Acceptance criteria\n\n- [ ] AC-1: same criterion\n`;
+    const after = `---\nstatus: implemented\nupdatedAt: 2026-12-05\nimplementedAt: 2026-12-05\n---\n\n## Acceptance criteria\n\n- [x] AC-1: same criterion\n`;
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+          [`0123456789abcdef0123456789abcdef01234567:${beforePath}`]: before,
+          [`HEAD:${afterPath}`]: after,
+        },
+        `D\0${beforePath}\0A\0${afterPath}\0`,
+      ),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("an archive relocation carrying semantic edits still invalidates freshness", async () => {
+    const beforePath = "docs/rfcs/rfc-9002-demo.md";
+    const afterPath = "docs/rfcs/archive/implemented/rfc-9002-demo.md";
+    const before = `---\nstatus: implemented\nupdatedAt: 2026-12-05\nimplementedAt: 2026-12-05\n---\n\n## Acceptance criteria\n\n- [x] AC-1: same criterion\n`;
+    const after = before.replace("same criterion", "changed semantic requirement");
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+          [`0123456789abcdef0123456789abcdef01234567:${beforePath}`]: before,
+          [`HEAD:${afterPath}`]: after,
+        },
+        `D\0${beforePath}\0A\0${afterPath}\0`,
       ),
     });
     expect(res.errors[0]!.message).toContain("implementation surface changed");
