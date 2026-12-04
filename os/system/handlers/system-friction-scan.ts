@@ -47,20 +47,28 @@ function diag(ruleId: string, severity: Diagnostic["severity"], message: string,
 }
 
 function briefFor(taskId: string, target: string, source: string, entry: FrictionEntry): string {
-  const clean = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const frontmatter = YAML.stringify({
+    schema: "forge/dispatch-brief@1",
+    task: taskId,
+    product: target,
+    goal: `Resolve upstream friction ${entry.id} discovered in ${source}: ${entry.signature}`,
+    acceptance: [
+      {
+        claim: `The root cause named by ${source}/${entry.id} is removed in ${target}, or the task report records an operator-visible decision explaining why the proposed measure is wrong.`,
+        check: "implementation diff plus focused validation evidence in the task report",
+      },
+      {
+        claim: "The resolution names the released version or integration commit downstream projects must adopt.",
+        check: "task report acceptance evidence",
+      },
+    ],
+    constraints: [
+      `Do not copy the friction record into ${target}; the source registry remains the evidence record.`,
+      "Implement the durable upstream fix, not a consumer-local workaround.",
+    ],
+  }).trimEnd();
   return `---
-schema: forge/dispatch-brief@1
-task: ${taskId}
-product: ${target}
-goal: "Resolve upstream friction ${entry.id} discovered in ${source}: ${clean(entry.signature)}"
-acceptance:
-  - claim: "The root cause named by ${source}/${entry.id} is removed in ${target}, or the task report records an operator-visible decision explaining why the proposed measure is wrong."
-    check: "implementation diff plus focused validation evidence in the task report"
-  - claim: "The resolution names the released version or integration commit downstream projects must adopt."
-    check: "task report acceptance evidence"
-constraints:
-  - "Do not copy the friction record into ${target}; the source registry remains the evidence record."
-  - "Implement the durable upstream fix, not a consumer-local workaround."
+${frontmatter}
 ---
 
 # ${taskId}: ${source}/${entry.id}

@@ -11,7 +11,8 @@ review verdict before flow.integrate may land it on develop.</purpose>
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 
-const IMPLEMENT_SUBJECT = /^implement:\s+(RFC-\d{4})\b/i;
+const IMPLEMENT_SUBJECT = /^implement(?:\([^)]*\))?!?:/i;
+const RFC_ID = /RFC-\d{4}/gi;
 const RFC_PATH = /^docs\/rfcs\/(?:archive\/)?rfc-(\d{4})-[^/]+\.md$/;
 
 export interface ReviewEvidenceFailure {
@@ -28,7 +29,10 @@ export interface IntegrationReviewEvidenceResult {
 
 function implementationSurface(path: string): boolean {
   if (path.startsWith("docs/") || path.startsWith(".agents/")) return false;
-  return /^(packages|apps|services|hooks|scripts|\.github)\//.test(path) || path === "forge.yaml";
+  // Repository-level prose is documentation; everything else is treated as
+  // implementation surface because consumer layouts are not limited to
+  // packages/apps/services (src/, bin/, infra/, migrations/, lockfiles, ...).
+  return !/^(README|CHANGELOG|LICENSE|SECURITY|CONTRIBUTING|AGENTS|CLAUDE)(\.[A-Za-z]+)?$/i.test(path);
 }
 
 /**
@@ -47,8 +51,8 @@ export async function detectRfcImplementationIds(
   const log = await git.run(["log", "--format=%s", `${base}..${head}`]);
   if (log === null) unverifiable = true;
   for (const subject of (log ?? "").split("\n")) {
-    const match = IMPLEMENT_SUBJECT.exec(subject.trim());
-    if (match) ids.add(`RFC-${match[1]!.slice(4)}`);
+    if (!IMPLEMENT_SUBJECT.test(subject.trim())) continue;
+    for (const match of subject.matchAll(RFC_ID)) ids.add(match[0]!.toUpperCase());
   }
 
   const diff = await git.run(["diff", "--name-only", base, head]);

@@ -133,6 +133,24 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
     });
     execFileSync("git", ["config", "user.name", "Test"], { cwd: workspaceRoot, timeout: 5000 });
     await writeFile(join(workspaceRoot, "docs", "rfcs", "rfc-0001-test.md"), RFC_BODY);
+    await writeFile(
+      join(workspaceRoot, "forge.yaml"),
+      'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n',
+    );
+    await mkdir(join(workspaceRoot, "docs", "reviews", "code", "packages-test"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(
+        workspaceRoot,
+        "docs",
+        "reviews",
+        "code",
+        "packages-test",
+        "review-2026-12-04-12-00-packages-test.md",
+      ),
+      '---\nreviewId: REVIEW-CODE-2026-12-04-01\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\nfilesReviewed: []\nrfcId: RFC-0001\ncontractSemantics: none\n---\n\n# fixture review\n',
+    );
     infoLog.length = 0;
   });
 
@@ -342,6 +360,24 @@ describe("STAMP-CHECK-01 — unresolvable evidence aborts before any write", () 
     mockRunProbe.mockResolvedValue({ probe: {}, ok: true, detail: "exists" });
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "real.test.ts"), "// test\n");
+    await writeFile(
+      join(workspaceRoot, "forge.yaml"),
+      'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n',
+    );
+    await mkdir(join(workspaceRoot, "docs", "reviews", "code", "packages-test"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(
+        workspaceRoot,
+        "docs",
+        "reviews",
+        "code",
+        "packages-test",
+        "review-2026-12-04-12-00-packages-test.md",
+      ),
+      '---\nreviewId: REVIEW-CODE-2026-12-04-02\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\nfilesReviewed: []\nrfcId: RFC-0002\ncontractSemantics: none\n---\n\n# fixture review\n',
+    );
   });
 
   afterEach(async () => {

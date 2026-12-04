@@ -43,6 +43,8 @@ export interface ReviewDeviation {
 export interface CommittedReview {
   path: string;
   reviewId: string;
+  /** True when the committed report cannot prove the required frontmatter contract. */
+  malformed?: boolean;
   rfcId?: string;
   rfcIds?: string[];
   isolation?: string;
@@ -107,15 +109,17 @@ export async function collectCommittedReviews(
     const content = contents[i] ?? null;
     if (content === null) continue;
     const fm = frontmatterOf(content);
-    if (!fm) continue;
-    const reviewId = typeof fm["reviewId"] === "string" ? fm["reviewId"] : "";
-    if (!reviewId) continue;
-    const reviewer = fm["reviewer"];
+    const reviewId =
+      fm && typeof fm["reviewId"] === "string" && fm["reviewId"].trim() !== ""
+        ? fm["reviewId"]
+        : `malformed:${path.split("/").pop() ?? path}`;
+    const reviewer = fm?.["reviewer"];
     reviews.push({
       path,
       reviewId,
-      rfcId: typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
-      rfcIds: Array.isArray(fm["rfcIds"])
+      malformed: fm === null || reviewId.startsWith("malformed:"),
+      rfcId: fm && typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
+      rfcIds: fm && Array.isArray(fm["rfcIds"])
         ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
         : undefined,
       isolation:
@@ -126,12 +130,12 @@ export async function collectCommittedReviews(
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolationFallback"] === "string"
           ? ((reviewer as Record<string, unknown>)["isolationFallback"] as string)
           : undefined,
-      blockLevel: typeof fm["blockLevel"] === "string" ? fm["blockLevel"] : undefined,
-      contractSemantics: typeof fm["contractSemantics"] === "string" ? fm["contractSemantics"] : undefined,
-      contractImpactSurfaces: Array.isArray(fm["contractImpactSurfaces"])
+      blockLevel: fm && typeof fm["blockLevel"] === "string" ? fm["blockLevel"] : undefined,
+      contractSemantics: fm && typeof fm["contractSemantics"] === "string" ? fm["contractSemantics"] : undefined,
+      contractImpactSurfaces: fm && Array.isArray(fm["contractImpactSurfaces"])
         ? (fm["contractImpactSurfaces"] as unknown[]).filter((x): x is string => typeof x === "string")
         : undefined,
-      deviations: deviationList(fm),
+      deviations: fm ? deviationList(fm) : [],
     });
   }
   return reviews;
@@ -186,7 +190,10 @@ export async function evaluateDeviationGate(
 
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
   const bound = reviews.filter(
-    (r) => r.rfcId === input.rfcId || r.deviations.some((d) => d.rfc === input.rfcId),
+    (r) =>
+      r.rfcId === input.rfcId ||
+      r.rfcIds?.includes(input.rfcId) ||
+      r.deviations.some((d) => d.rfc === input.rfcId),
   );
   if (bound.length === 0) return { errors };
 
@@ -195,7 +202,10 @@ export async function evaluateDeviationGate(
 
   for (const review of bound) {
     for (const dev of review.deviations) {
-      const applies = dev.rfc === input.rfcId || (dev.rfc === undefined && review.rfcId === input.rfcId);
+      const applies =
+        dev.rfc === input.rfcId ||
+        (dev.rfc === undefined &&
+          (review.rfcId === input.rfcId || review.rfcIds?.includes(input.rfcId) === true));
       if (!applies) continue;
       if (
         typeof dev.id !== "string" ||
@@ -244,9 +254,28 @@ export async function evaluateIndependentReviewGate(input: {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
   }
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
+  const malformedEvidence = reviews.filter((r) => r.malformed === true);
+  if (malformedEvidence.length > 0) {
+    return {
+      errors: [
+        {
+          rule: "RFC-IMP-17",
+          message:
+            `${input.rfcId}: committed review evidence contains malformed report(s): ` +
+            malformedEvidence.map((r) => r.path).join(", "),
+          fixHint: "repair or remove the malformed committed review report(s); corrupt evidence cannot grant a closable verdict",
+        },
+      ],
+    };
+  }
+  const reviewOrderKey = (path: string): string => {
+    const name = path.split("/").pop() ?? path;
+    const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})(?:-(\d{2}))?/.exec(name);
+    return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}:${path}` : `0000:${path}`;
+  };
   const bound = reviews
     .filter((r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId))
-    .sort((a, b) => b.path.localeCompare(a.path));
+    .sort((a, b) => reviewOrderKey(b.path).localeCompare(reviewOrderKey(a.path)));
   if (bound.length === 0) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed fo-review report carries rfcId: ${input.rfcId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
   }

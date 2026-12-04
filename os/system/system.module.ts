@@ -502,13 +502,15 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
         scope: "workspace",
         contract: "system",
         rules: [
+          { id: "SYSTEM-01", severity: "error" },
+          { id: "SYSTEM-MAP-01", severity: "error" },
           { id: "SYSTEM-FRICTION-01", severity: "error" },
           { id: "SYSTEM-FRICTION-02", severity: "error" },
           { id: "SYSTEM-FRICTION-04", severity: "warning" },
         ],
         mutatesState: true,
         idempotency: "rerun-safe",
-        reads: ["system/products.yaml", "system/products.local.yaml", "queue/tasks/**"],
+        reads: ["system/products.yaml", "system/products.local.yaml", "queue/tasks/**", "<product>/.git/**"],
         writes: ["queue/tasks/**", "queue/briefs/**"],
         flags: {
           create: { kind: "boolean", required: false, description: "Create missing proposed tasks." },

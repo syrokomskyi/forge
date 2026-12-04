@@ -199,6 +199,7 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
       "preflight",
       "rebase",
       "regeneration",
+      "review-evidence-gate",
       "repository-gate",
       "correctness-gate",
       "finalization",

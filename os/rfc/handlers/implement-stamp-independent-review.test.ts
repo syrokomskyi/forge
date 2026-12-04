@@ -185,6 +185,37 @@ describe("RFC-IMP-17 — independent review truth", () => {
     expect(res.errors).toEqual([]);
   });
 
+  it("orders by report timestamp rather than module-folder lexical order", async () => {
+    const res = await gate({
+      "docs/reviews/code/aaa/review-2026-12-04-11-00-aaa.md": report({
+        id: "REVIEW-NEW-BAD",
+        isolation: "subagent",
+        blockLevel: "hard-block",
+        semantics: "none",
+      }),
+      "docs/reviews/code/zzz/review-2026-12-04-12-00-zzz.md": report({
+        id: "REVIEW-NEWER-GOOD",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+      }),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("fails closed when any committed review evidence is malformed", async () => {
+    const res = await gate({
+      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-GOOD",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+      }),
+      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": "---\nreviewer: [broken\n---\n",
+    });
+    expect(res.errors[0]!.message).toContain("malformed");
+  });
+
   it("binds a batch review through rfcIds", async () => {
     const res = await gate({
       "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({

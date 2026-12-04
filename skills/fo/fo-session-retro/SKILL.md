@@ -590,10 +590,11 @@ Zero hits → append nothing; the report states «трений не было» i
 The same skill doubles as the harvest entry point. When the operator invokes it with a harvest phrase rather than a session-end phrase:
 
 1. Read the friction registry (`docs/frictions/F-NNNN.yaml` per-record files; the legacy `docs/frictions.yaml` only if still unmigrated); group `open` entries by category. `escalated` entries are the mechanical backlog — surface them as their own group keyed to the mechanism each `measure` names (RFC/ADR id, queue item, command token), not as new artifact proposals.
-2. Present the batch as proposed documents: per group, the prevention artifacts — RFC drafts (via the `fo-idea-create-rfc` friction fast-path), ADRs (accepted-decision fast-path), rules/doc fixes (direct instruction-layer edits).
-3. Writing happens only on «пиши» (or an explicit equivalent). Until then the batch is a proposal — plan confirmation is not an implementation command.
-4. On «пиши» execute each artifact, then flip the served entries `open → addressed` in their per-record files (`docs/frictions/F-NNNN.yaml` — a single-record edit, not a registry rewrite) with `artifacts` populated with the created paths/ids, and re-run `friction.validate`.
-5. Recurrence-flagged entries (step d) jump the queue — they appear in every retro report immediately without waiting for a harvest.
+2. Split the batch by ownership before proposing artifacts. Entries without `owner` (or whose owner is the current product) are local prevention work. Entries whose `owner` is another product must NOT become local RFCs/rules/workarounds; route them through the system hub (`system.friction.scan --create`) or report the missing hub/route as the blocker, while the source record remains evidence.
+3. Present the local batch as proposed documents: per group, the prevention artifacts — RFC drafts (via the `fo-idea-create-rfc` friction fast-path), ADRs (accepted-decision fast-path), rules/doc fixes (direct instruction-layer edits).
+4. Writing happens only on «пиши» (or an explicit equivalent). Until then the batch is a proposal — plan confirmation is not an implementation command.
+5. On «пиши» execute each local artifact, then flip the served entries `open → addressed` in their per-record files (`docs/frictions/F-NNNN.yaml` — a single-record edit, not a registry rewrite) with `artifacts` populated with the created paths/ids, and re-run `friction.validate`.
+6. Recurrence-flagged entries (step d) jump the queue — they appear in every retro report immediately without waiting for a harvest.
 
 **Instruction-layer write allow-list.** Under an explicit «пиши» harvest command only, this skill may directly edit: `AGENTS.md` files, `SKILL.md` files under `.agents/skills/` and `packages/forge/skills/` (canonical + synced copy together), `docs/authoring/*.md`, `.agents/operator-profile.md`, `.agents/memory/**`. Everything else — code, RFCs, ADRs — goes through the owning skills; a draft RFC is created via the `fo-idea-create-rfc` friction fast-path, never written directly.
 

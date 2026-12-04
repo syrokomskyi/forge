@@ -47,6 +47,27 @@ describe("detectRfcImplementationIds", () => {
     expect(res.ids).toEqual(["RFC-0028"]);
   });
 
+  it("detects every RFC id in a multi-RFC implement subject", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({ log: "implement: RFC-0028 RFC-0029 — federation and review truth\n", diff: "" }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual(["RFC-0028", "RFC-0029"]);
+  });
+
+  it("treats consumer src/ dependency and script surfaces as implementation", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({
+        log: "feat: implement contract\n",
+        diff: "docs/rfcs/rfc-0028-federate.md\nsrc/index.ts\npackage.json\n",
+      }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual(["RFC-0028"]);
+  });
+
   it("does not require review evidence for docs-only RFC authoring", async () => {
     const res = await detectRfcImplementationIds(
       gitFor({ log: "docs: draft RFC\n", diff: "docs/rfcs/rfc-0028-federate.md\ndocs/specs/live/system.md\n" }),

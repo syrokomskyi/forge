@@ -110,6 +110,19 @@ function makeContext(workspaceRoot: string) {
 const writeRfc = async (rfcDir: string, md: string) =>
   fs.writeFile(path.join(rfcDir, "rfc-0100-stale.md"), md);
 
+async function writeReviewEvidence(dir: string): Promise<void> {
+  await fs.writeFile(
+    path.join(dir, "forge.yaml"),
+    'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n',
+  );
+  const reviewDir = path.join(dir, "docs", "reviews", "code", "packages-test");
+  await fs.mkdir(reviewDir, { recursive: true });
+  await fs.writeFile(
+    path.join(reviewDir, "review-2026-12-04-12-00-packages-test.md"),
+    '---\nreviewId: REVIEW-CODE-2026-12-04-01\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\nfilesReviewed: []\nrfcId: RFC-0100\ncontractSemantics: none\n---\n\n# fixture review\n',
+  );
+}
+
 async function emitEnvelope(dir: string) {
   mockRunProbe.mockResolvedValue({ probe: PROBE, ok: true, detail: "exists" });
   const r = await runRfcVerificationEmit(
@@ -143,6 +156,7 @@ describe("rfc.implement.stamp — RFC-IMP-09 stale evidence gate (RFC-1271)", ()
     const { dir, rfcDir, cleanup } = await setupGitWorkspace();
     try {
       await writeRfc(rfcDir, RFC_MD("RFC-0100", [PROBE]));
+      await writeReviewEvidence(dir);
       await emitEnvelope(dir);
       const sha = commitAll(
         dir,
@@ -258,6 +272,7 @@ describe("rfc.implement.stamp — RFC-IMP-09 stale evidence gate (RFC-1271)", ()
     const { dir, rfcDir, cleanup } = await setupGitWorkspace();
     try {
       await writeRfc(rfcDir, RFC_MD("RFC-0100", [PROBE]));
+      await writeReviewEvidence(dir);
       await emitEnvelope(dir);
       const sha = commitAll(dir, "feat: implement RFC-0100\n\nX-RFC: RFC-0100");
 
