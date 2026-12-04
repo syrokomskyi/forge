@@ -125,6 +125,7 @@ export async function createTask(
     dependsOn?: string[];
     origin: SystemTask["origin"];
     reason?: string;
+    dryRun?: boolean;
   },
 ): Promise<{ task: SystemTask; files: string[] }> {
   return withTaskAllocationLock(root, async () => {
@@ -161,8 +162,10 @@ export async function createTask(
     // self-contained brief immediately afterwards.
     const brief = briefFilePath(root, id);
     await io.mkdir(path.dirname(brief));
-    await io.writeFile(brief, briefScaffold(id, spec.product));
-    await writeTask(root, io, task);
+    if (spec.dryRun !== true) {
+      await io.writeFile(brief, briefScaffold(id, spec.product));
+      await writeTask(root, io, task);
+    }
     return { id, task };
   }).then(({ id, task }) => {
     void id;
@@ -268,6 +271,7 @@ export async function runSystemTaskCreate(
       contracts,
       dependsOn,
       origin: origin!,
+      dryRun,
       ...(flagString(input, "reason") ? { reason: flagString(input, "reason")! } : {}),
     });
     task = created.task;
