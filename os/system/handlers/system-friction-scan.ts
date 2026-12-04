@@ -24,6 +24,7 @@ import type {
 } from "../../../src/types.ts";
 import { frictionEntrySchema, type FrictionEntry } from "../../friction/types.ts";
 import { commonGitDir } from "../../flow/registry.ts";
+import { readReservations } from "../../rfc/next-id.ts";
 import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
 import { briefFilePath, listTasks, readBrief } from "../task-store.ts";
@@ -248,6 +249,7 @@ export async function runSystemFrictionScan(
           // checkout may have materialized the same friction origin after our
           // unlocked candidate snapshot was taken.
           const refreshed = await listTasks(root, io);
+          const reservedOrigins = new Set((await readReservations(common)).filter((r) => r.kind === "system-task" && r.originRef).map((r) => r.originRef!.replace(/^friction:/, "")));
           existing.clear();
           for (const task of refreshed.tasks) {
             if (task.origin.kind === "friction" && task.origin.ref) existing.set(task.origin.ref, task);
@@ -256,7 +258,7 @@ export async function runSystemFrictionScan(
         if (!candidate.targetKnown) continue;
         const { entry, source } = candidate;
         const ref = `${source}:${entry.id}`;
-        if ((existing.get(ref) ?? null) === null) {
+        if ((existing.get(ref) ?? null) === null && !reservedOrigins.has(ref)) {
           try {
             const { task } = await createTask(root, io, {
               product: entry.owner!,

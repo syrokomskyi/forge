@@ -112,7 +112,7 @@ export async function createTask(
   const session = (await currentBranch(root, io)) ?? "unknown";
   const allocation = spec.dryRun === true
     ? await allocateNextGovernanceId(io, root, "system-task", worktreeMax)
-    : await reserveNextGovernanceId(io, root, "system-task", worktreeMax, session);
+    : await reserveNextGovernanceId(io, root, "system-task", worktreeMax, session, spec.origin.ref ? `${spec.origin.kind}:${spec.origin.ref}` : undefined);
   if (spec.dryRun !== true && allocation.warnings.length > 0) {
     throw new Error(`system task id reservation failed closed: ${allocation.warnings.join("; ")}`);
   }

@@ -126,7 +126,14 @@ export async function listTasks(
     if (!TASK_ID_RE.test(id)) continue;
     const { task, diagnostic } = await readTask(root, io, id);
     if (diagnostic) diagnostics.push(diagnostic);
-    if (task) tasks.push(task);
+    if (task && task.id !== id) {
+      diagnostics.push({
+        ruleId: "SYSTEM-TASK-01",
+        severity: "error",
+        message: `task filename ${entry.name} declares mismatched id ${task.id}`,
+        fixHint: "rename the file or correct its id so queue/tasks/<id>.yaml matches the YAML id",
+      });
+    } else if (task) tasks.push(task);
   }
   tasks.sort((a, b) => a.id.localeCompare(b.id));
   return { tasks, diagnostics };

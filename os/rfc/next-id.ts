@@ -54,6 +54,8 @@ export interface ReservationEntry {
   id: number;
   /** Branch name when reserved inside a session worktree, else cwd's branch. */
   session: string | null;
+  /** Optional logical routing key (for example friction:<product>:<id>). */
+  originRef?: string;
   at: string;
 }
 
@@ -253,6 +255,7 @@ export async function reserveNextGovernanceId(
   kind: GovernanceKind,
   worktreeMax: number,
   sessionBranch: string,
+  originRef?: string,
 ): Promise<GovernanceIdAllocation> {
   let allocation: GovernanceIdAllocation = {
     id: worktreeMax + 1,
@@ -311,6 +314,7 @@ export async function reserveNextGovernanceId(
           kind,
           id: allocation.id,
           session: sessionBranch,
+          ...(originRef ? { originRef } : {}),
           at: new Date().toISOString(),
         });
         await mkdir(join(common, "forge"), { recursive: true });
