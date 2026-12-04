@@ -119,7 +119,7 @@ export async function collectCommittedReviews(
     reviews.push({
       path,
       reviewId,
-      malformed: fm === null || reviewId.startsWith("malformed:"),
+      malformed: fm === null,
       rfcId: fm && typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
       rfcIds: fm && Array.isArray(fm["rfcIds"])
         ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
@@ -257,6 +257,10 @@ export async function evaluateIndependentReviewGate(input: {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
   }
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
+  const unparseable = reviews.filter((r) => r.malformed === true);
+  if (unparseable.length > 0) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence contains unparseable report(s): ${unparseable.map((r) => r.path).join(", ")}`, fixHint: "repair or remove the unparseable committed review report(s); corrupt evidence cannot grant a closable verdict" }] };
+  }
   const reviewOrderKey = (path: string): string => {
     const name = path.split("/").pop() ?? path;
     const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})(?:-(\d{2}))?/.exec(name);
