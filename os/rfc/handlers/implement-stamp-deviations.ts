@@ -525,7 +525,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   else if (review.observations.some((observation) => observation === null || (typeof observation === "string" && observation.trim() === "") || (typeof observation !== "string" && typeof observation !== "object"))) failures.push("observations contains malformed entries");
   if (review.isolation !== undefined && !["subagent", "isolated-inline", "inline"].includes(review.isolation)) failures.push("isolation outside closed vocabulary");
   if (review.isolationFallback !== undefined && !["no-subagent-primitive", "policy-forbids-dispatch"].includes(review.isolationFallback)) failures.push("isolationFallback outside closed vocabulary");
-  if (review.escalation !== "none" && review.escalation !== "operator") failures.push("escalation missing or outside closed vocabulary");
+  if (review.escalation !== undefined && review.escalation !== "none" && review.escalation !== "operator") failures.push("escalation outside closed vocabulary");
   if (
     review.verdict !== "approved" &&
     review.verdict !== "needs-revision" &&
