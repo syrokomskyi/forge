@@ -215,7 +215,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       }),
       "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": `---\nrfcId: ${RFC_ID}\nreviewer: [broken\n---\n`,
     });
-    expect(res.errors[0]!.message).toContain("malformed");
+    expect(res.errors[0]!.message).toContain("unparseable");
   });
 
   it("binds a batch review through rfcIds", async () => {
