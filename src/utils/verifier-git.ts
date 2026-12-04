@@ -1807,7 +1807,7 @@ const EVIDENCE_GIT_QUERIES: readonly EvidenceGitQuery[] = [
     forbid: ["--output", "--walk-reflogs", "-g", "--reflog", "--use-bitmap-index", "--test-bitmap"],
   },
   { prefix: ["merge-base"], forbid: ["--fork-point"] },
-  { prefix: ["range-diff"], forbid: ["--notes", "--show-notes", "--ext-diff", "--textconv"] },
+  { prefix: ["range-diff"], forbid: ["--output", "--notes", "--show-notes", "--ext-diff", "--textconv"] },
   // `--stdin`/`--exclude-existing` block on input the no-stdin evidence
   // spawn never supplies — the channel hangs to timeout (CX-101).
   { prefix: ["for-each-ref"], forbid: ["--stdin"] },

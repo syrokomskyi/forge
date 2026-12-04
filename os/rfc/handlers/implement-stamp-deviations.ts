@@ -427,7 +427,7 @@ export async function evaluateIndependentReviewGate(input: {
   const reviewOrderKey = (path: string): string => {
     const name = path.split("/").pop() ?? path;
     const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})(?:-(\d{2}))?/.exec(name);
-    return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}:${path}` : `0000:${path}`;
+    return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}` : "0000";
   };
   const boundUnordered = reviews.filter(
     (r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId),
