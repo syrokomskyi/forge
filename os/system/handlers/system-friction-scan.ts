@@ -28,6 +28,7 @@ import { readReservations } from "../../rfc/next-id.ts";
 import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
 import { briefFilePath, listTasks, readBrief } from "../task-store.ts";
+import { systemTaskSchema, type SystemTask } from "../task-schemas.ts";
 import { BRIEF_GOAL_PLACEHOLDER, createTask, writeTaskWithBrief } from "./system-task-create.ts";
 
 export interface FrictionProposal {
@@ -56,6 +57,47 @@ interface FrictionCandidate {
 
 function diag(ruleId: string, severity: Diagnostic["severity"], message: string, fixHint?: string): Diagnostic {
   return fixHint ? { ruleId, severity, message, fixHint } : { ruleId, severity, message };
+}
+
+async function listDevelopTasks(root: string): Promise<{ tasks: SystemTask[]; diagnostics: Diagnostic[] }> {
+  const diagnostics: Diagnostic[] = [];
+  const tasks: SystemTask[] = [];
+  const tree = await verifierGit(root, ["ls-tree", "-r", "--name-only", "develop", "queue/tasks/"]);
+  if (tree.exitCode !== 0) {
+    diagnostics.push(diag(
+      "SYSTEM-FRICTION-09",
+      "error",
+      "committed hub task queue on develop is unreadable — friction routing dedupe is unprovable",
+      "Repair the hub git evidence surface, then re-run system.friction.scan.",
+    ));
+    return { tasks, diagnostics };
+  }
+  for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.endsWith(".yaml"))) {
+    const id = rel.split("/").pop()!.replace(/\.yaml$/, "");
+    const shown = await verifierGit(root, ["show", `develop:${rel}`]);
+    if (shown.exitCode !== 0) {
+      diagnostics.push(diag("SYSTEM-FRICTION-09", "error", `committed task ${rel} cannot be read — routing dedupe is unprovable`));
+      continue;
+    }
+    let raw: unknown = null;
+    try {
+      raw = YAML.parse(shown.stdout);
+    } catch {
+      raw = null;
+    }
+    const parsed = systemTaskSchema.safeParse(raw);
+    if (!parsed.success || parsed.data.id !== id) {
+      diagnostics.push(diag(
+        "SYSTEM-FRICTION-09",
+        "error",
+        `committed task ${rel} is malformed or has a filename/id mismatch — routing dedupe is unprovable`,
+        "Repair the committed queue task so queue/tasks/<id>.yaml matches its schema-valid id.",
+      ));
+      continue;
+    }
+    tasks.push(parsed.data);
+  }
+  return { tasks, diagnostics };
 }
 
 function briefFor(taskId: string, target: string, source: string, entry: FrictionEntry): string {
@@ -120,9 +162,14 @@ export async function runSystemFrictionScan(
   if (map !== null) {
     const listed = await listTasks(root, io);
     diagnostics.push(...listed.diagnostics);
+    const committed = await listDevelopTasks(root);
+    diagnostics.push(...committed.diagnostics);
+    const byTaskId = new Map(committed.tasks.map((task) => [task.id, task] as const));
+    for (const task of listed.tasks) byTaskId.set(task.id, task);
+    const allTasks = [...byTaskId.values()];
     const existing = new Map<string, (typeof listed.tasks)[number]>();
     const duplicateRefs = new Set<string>();
-    for (const task of listed.tasks) {
+    for (const task of allTasks) {
       if (task.origin.kind !== "friction" || !task.origin.ref) continue;
       if (existing.has(task.origin.ref)) duplicateRefs.add(task.origin.ref);
       else existing.set(task.origin.ref, task);
@@ -249,7 +296,13 @@ export async function runSystemFrictionScan(
           // checkout may have materialized the same friction origin after our
           // unlocked candidate snapshot was taken.
           const refreshed = await listTasks(root, io);
-          const reservedOrigins = new Set((await readReservations(common)).filter((r) => r.kind === "system-task" && r.originRef).map((r) => r.originRef!.replace(/^friction:/, "")));
+          const refreshedCommitted = await listDevelopTasks(root);
+          diagnostics.push(...refreshedCommitted.diagnostics);
+          const localTaskIds = new Set(refreshed.tasks.map((task) => task.id));
+          const refreshedById = new Map(refreshedCommitted.tasks.map((task) => [task.id, task] as const));
+          for (const task of refreshed.tasks) refreshedById.set(task.id, task);
+          refreshed.tasks = [...refreshedById.values()];
+          const reservedOrigins = new Map((await readReservations(common)).filter((r) => r.kind === "system-task" && r.originRef).map((r) => [r.originRef!.replace(/^friction:/, ""), `T-${String(r.id).padStart(4, "0")}`] as const));
           existing.clear();
           for (const task of refreshed.tasks) {
             if (task.origin.kind === "friction" && task.origin.ref) existing.set(task.origin.ref, task);
@@ -258,7 +311,9 @@ export async function runSystemFrictionScan(
         if (!candidate.targetKnown) continue;
         const { entry, source } = candidate;
         const ref = `${source}:${entry.id}`;
-        if ((existing.get(ref) ?? null) === null && !reservedOrigins.has(ref)) {
+        if ((existing.get(ref) ?? null) === null && reservedOrigins.has(ref)) {
+          candidate.proposal.taskId = reservedOrigins.get(ref)!;
+        } else if ((existing.get(ref) ?? null) === null) {
           try {
             const { task } = await createTask(root, io, {
               product: entry.owner!,
@@ -283,8 +338,8 @@ export async function runSystemFrictionScan(
           }
         } else {
           const currentTask = existing.get(ref)!;
-          const brief = await readBrief(root, io, currentTask.id);
-          if (brief === null || brief.content.includes(BRIEF_GOAL_PLACEHOLDER)) {
+          const brief = localTaskIds.has(currentTask.id) ? await readBrief(root, io, currentTask.id) : null;
+          if (localTaskIds.has(currentTask.id) && (brief === null || brief.content.includes(BRIEF_GOAL_PLACEHOLDER))) {
             await io.writeFile(
               briefFilePath(root, currentTask.id),
               briefFor(currentTask.id, entry.owner!, source, entry),

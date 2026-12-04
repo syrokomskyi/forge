@@ -130,6 +130,16 @@ async function scanDirMax(dir: string, pattern: RegExp, io: WorkspaceIO): Promis
   return max;
 }
 
+async function scanDirIds(dir: string, pattern: RegExp, io: WorkspaceIO): Promise<Set<number>> {
+  const ids = new Set<number>();
+  if (!(await io.exists(dir))) return ids;
+  for (const file of await io.readdir(dir)) {
+    const match = file.name.match(pattern);
+    if (match) ids.add(parseInt(match[1]!, 10));
+  }
+  return ids;
+}
+
 /** Highest id of `kind` present on the develop tip — committed state even
  * when the primary working copy is stale. 0 when develop is absent. */
 async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO): Promise<number> {
@@ -143,6 +153,19 @@ async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO
     if (match) max = Math.max(max, parseInt(match[1]!, 10));
   }
   return max;
+}
+
+async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO): Promise<Set<number>> {
+  const ids = new Set<number>();
+  if (!(await listLocalBranches(cwd, io)).includes("develop")) return ids;
+  const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
+  if (r.exitCode !== 0) return ids;
+  const pattern = idPattern(kind);
+  for (const line of r.stdout.split("\n")) {
+    const match = (line.trim().split("/").pop() ?? "").match(pattern);
+    if (match) ids.add(parseInt(match[1]!, 10));
+  }
+  return ids;
 }
 
 export async function readReservations(commonGitDir: string): Promise<ReservationEntry[]> {
@@ -275,17 +298,22 @@ export async function reserveNextGovernanceId(
         const warnings: string[] = [];
         let primaryMax = 0;
         let developMax = 0;
+        const landedIds = new Set<number>();
         try {
           const repoRoot = await topLevel(cwd, io);
           const root = repoRoot ?? cwd;
           const primary = await primaryWorktree(io, root);
-          primaryMax = await scanDirMax(join(primary, KIND_DIR[kind]), idPattern(kind), io);
+          const primaryIds = await scanDirIds(join(primary, KIND_DIR[kind]), idPattern(kind), io);
+          for (const id of primaryIds) landedIds.add(id);
+          primaryMax = Math.max(0, ...primaryIds);
           const legacyRel = KIND_LEGACY_FILE[kind];
           if (legacyRel !== undefined) {
             primaryMax = Math.max(primaryMax, await legacyFileMax(join(primary, legacyRel)));
           }
+          const developIds = await scanDevelopIds(root, kind, io);
+          for (const id of developIds) landedIds.add(id);
           developMax = Math.max(
-            await scanDevelopMax(root, kind, io),
+            developIds.size === 0 ? 0 : Math.max(...developIds),
             await legacyFileMaxOnDevelop(root, kind, io),
           );
         } catch (error) {
@@ -298,7 +326,11 @@ export async function reserveNextGovernanceId(
         // only raises the next id (harmless), a consumed one does too but
         // is removable once its id is on a shared surface.
         const landedFloor = Math.max(primaryMax, developMax);
-        const kept = reservations.filter((e) => !(e.kind === kind && e.id <= landedFloor));
+        const kept = reservations.filter((e) => {
+          if (e.kind !== kind) return true;
+          if (kind === "system-task") return !landedIds.has(e.id);
+          return e.id > landedFloor;
+        });
         const reservationMax = kept
           .filter((e) => e.kind === kind)
           .reduce((max, e) => Math.max(max, e.id), 0);

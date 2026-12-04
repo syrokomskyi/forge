@@ -10,7 +10,7 @@ frictions produce owner proposals, worktree-only records stay invisible,
 
 // @vitest-environment node
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -257,5 +257,21 @@ constraints: []
     expect(result.exitCode).toBe(1);
     expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-08")).toBe(true);
     expect(result.data!.created).toEqual([]);
+  });
+
+  it("AC-1: a committed develop task dedupes routing even when absent from a stale worktree", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    const task = taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } });
+    await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), task);
+    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yaml"]);
+    await gitExec(systemRoot, ["commit", "-m", "task: route beta friction"]);
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+    await rm(path.join(systemRoot, "queue/tasks/T-0001.yaml"));
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(0);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.proposals[0]?.taskId).toBe("T-0001");
   });
 });
