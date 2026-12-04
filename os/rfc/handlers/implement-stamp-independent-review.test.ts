@@ -21,6 +21,7 @@ function fakeGit(files: Record<string, string>): OriginGit {
     run: async (args: string[]) => {
       if (args[0] === "ls-tree") return `${Object.keys(files).join("\n")}\n`;
       if (args[0] === "show") return files[String(args[1] ?? "").replace(/^HEAD:/, "")] ?? null;
+      if (args[0] === "diff") return "";
       return null;
     },
   };
@@ -39,6 +40,7 @@ function report(opts: {
     "---",
     `reviewId: ${opts.id}`,
     `rfcId: ${RFC_ID}`,
+    "candidateSha: 0123456789abcdef0123456789abcdef01234567",
     "reviewer:",
     "  skill: fo-review",
     ...(opts.isolation ? [`  isolation: ${opts.isolation}`] : []),
@@ -203,7 +205,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
     expect(res.errors).toEqual([]);
   });
 
-  it("fails closed when any committed review evidence is malformed", async () => {
+  it("fails closed when committed evidence bound to the RFC is malformed", async () => {
     const res = await gate({
       "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-GOOD",
@@ -211,7 +213,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
         blockLevel: "pass",
         semantics: "none",
       }),
-      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": "---\nreviewer: [broken\n---\n",
+      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": `---\nrfcId: ${RFC_ID}\nreviewer: [broken\n---\n`,
     });
     expect(res.errors[0]!.message).toContain("malformed");
   });

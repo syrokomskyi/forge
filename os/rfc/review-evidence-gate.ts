@@ -10,6 +10,7 @@ review verdict before flow.integrate may land it on develop.</purpose>
 
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
+import { implementationSurface } from "./implementation-surface.ts";
 
 const IMPLEMENT_SUBJECT = /^implement(?:\([^)]*\))?!?:/i;
 const RFC_ID = /RFC-\d{4}/gi;
@@ -27,15 +28,6 @@ export interface IntegrationReviewEvidenceResult {
   failures: ReviewEvidenceFailure[];
 }
 
-function implementationSurface(path: string): boolean {
-  // Governance evidence itself is not implementation. Behavioral docs,
-  // instructions, skills, hooks, configuration, source, dependencies, and
-  // consumer-specific layouts all count: false negatives are enforcement
-  // bypasses, while a docs-heavy false positive only asks for review.
-  if (/^docs\/(rfcs|reviews|sessions|metrics|audits)\//.test(path)) return false;
-  if (/\.generated\.(yaml|yml|json|md)$/.test(path)) return false;
-  return !/^(README|CHANGELOG|LICENSE|SECURITY|CONTRIBUTING)(\.[A-Za-z]+)?$/i.test(path);
-}
 
 /**
  * RFCs whose implementation the delta appears to carry. Positive signals:

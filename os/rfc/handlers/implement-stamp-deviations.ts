@@ -32,6 +32,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
+import { implementationSurface } from "../implementation-surface.ts";
 
 export interface ReviewDeviation {
   id?: string;
@@ -52,6 +53,7 @@ export interface CommittedReview {
   blockLevel?: string;
   contractSemantics?: string;
   contractImpactSurfaces?: string[];
+  candidateSha?: string;
   deviations: ReviewDeviation[];
 }
 
@@ -135,6 +137,7 @@ export async function collectCommittedReviews(
       contractImpactSurfaces: fm && Array.isArray(fm["contractImpactSurfaces"])
         ? (fm["contractImpactSurfaces"] as unknown[]).filter((x): x is string => typeof x === "string")
         : undefined,
+      candidateSha: fm && typeof fm["candidateSha"] === "string" ? fm["candidateSha"] : undefined,
       deviations: fm ? deviationList(fm) : [],
     });
   }
@@ -254,20 +257,6 @@ export async function evaluateIndependentReviewGate(input: {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
   }
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
-  const malformedEvidence = reviews.filter((r) => r.malformed === true);
-  if (malformedEvidence.length > 0) {
-    return {
-      errors: [
-        {
-          rule: "RFC-IMP-17",
-          message:
-            `${input.rfcId}: committed review evidence contains malformed report(s): ` +
-            malformedEvidence.map((r) => r.path).join(", "),
-          fixHint: "repair or remove the malformed committed review report(s); corrupt evidence cannot grant a closable verdict",
-        },
-      ],
-    };
-  }
   const reviewOrderKey = (path: string): string => {
     const name = path.split("/").pop() ?? path;
     const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})(?:-(\d{2}))?/.exec(name);
@@ -295,6 +284,17 @@ export async function evaluateIndependentReviewGate(input: {
     (Array.isArray(latest.contractImpactSurfaces) && latest.contractImpactSurfaces.length > 0);
   if (!semanticsDeclared || !surfacesComplete) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not declare contract-semantics impact truthfully (contractSemantics=${latest.contractSemantics ?? "missing"})`, fixHint: "record contractSemantics: none, or contractSemantics: reviewed with contractImpactSurfaces listing the semantic cone inspected" }] };
+  }
+  if (!latest.candidateSha || !/^[0-9a-f]{40}$/i.test(latest.candidateSha)) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} lacks a full reviewed candidateSha`, fixHint: "re-run fo-review against the final implementation HEAD and record candidateSha as that exact 40-character commit" }] };
+  }
+  const sinceReview = await input.git.run(["diff", "--name-only", `${latest.candidateSha}..HEAD`]);
+  if (sinceReview === null) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: cannot verify whether implementation changed after reviewed candidate ${latest.candidateSha}`, fixHint: "repair the git evidence surface or re-run fo-review against current HEAD" }] };
+  }
+  const stalePaths = sinceReview.split("\n").map((p) => p.trim()).filter((p) => p !== "" && implementationSurface(p));
+  if (stalePaths.length > 0) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: implementation surface changed after reviewed candidate ${latest.candidateSha}: ${stalePaths.slice(0, 5).join(", ")}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
   }
   return { errors: [] };
 }

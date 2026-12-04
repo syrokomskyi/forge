@@ -366,6 +366,7 @@ verdict: <approved | needs-revision | rejected>          # derived from blockLev
 escalation: <none | operator>                            # set when blockLevel = soft-block
 observations: []                                          # tracked warnings carried to T3
 diffRange: <fixed-point>...HEAD
+candidateSha: <full reviewed HEAD sha>  # mandatory freshness anchor
 filesReviewed:
   - <file path>
 rfcId: RFC-NNNN                    # required when the diff implements one RFC
@@ -385,6 +386,8 @@ designDeviations:                  # optional; omit or [] when none
 
 (…report body…)
 ```
+
+`candidateSha` is mandatory and must be the exact 40-character implementation HEAD the reviewer inspected before the report was committed. Any later implementation-surface change invalidates the review mechanically.
 
 `contractSemantics` is mandatory even when the answer is `none` — the reviewer must explicitly decide whether the diff changes contract semantics. Use `reviewed` only after inspecting the semantic impact cone and list the inspected surfaces in `contractImpactSurfaces`. Omit `contractImpactSurfaces` or write `[]` when the declaration is `none`.
 
