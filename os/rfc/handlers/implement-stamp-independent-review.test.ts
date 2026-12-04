@@ -21,7 +21,10 @@ function fakeGit(files: Record<string, string>, diffSinceCandidate = "", diffDet
   return {
     run: async (args: string[]) => {
       if (args[0] === "ls-tree") return `${Object.keys(files).join("\n")}\n`;
-      if (args[0] === "show") return files[String(args[1] ?? "").replace(/^HEAD:/, "")] ?? null;
+      if (args[0] === "show") {
+        const spec = String(args[1] ?? "");
+        return files[spec] ?? files[spec.replace(/^[^:]*:/, "")] ?? null;
+      }
       if (args[0] === "diff") {
         const separator = args.indexOf("--");
         if (separator !== -1) return diffDetails[args[separator + 1] ?? ""] ?? "";
@@ -51,6 +54,10 @@ function report(opts: {
     ...(opts.isolation ? [`  isolation: ${opts.isolation}`] : []),
     ...(opts.fallback ? [`  isolationFallback: ${opts.fallback}`] : []),
     "  model: test-model",
+    "verdict: approved",
+    "diffRange: base...HEAD",
+    "filesReviewed:",
+    "  - packages/forge/os/rfc/review-evidence-gate.ts",
     ...(opts.blockLevel ? [`blockLevel: ${opts.blockLevel}`] : []),
     ...(opts.semantics ? [`contractSemantics: ${opts.semantics}`] : []),
   ];
@@ -310,11 +317,11 @@ describe("RFC-IMP-17 — independent review truth", () => {
             semantics: "reviewed",
             surfaces: [path],
           }),
+          [`0123456789abcdef0123456789abcdef01234567:${path}`]: `---\nstatus: accepted\nupdatedAt: 2026-12-04\nimplementedAt: \n---\n\n## Acceptance criteria\n\n- [ ] AC-1: same criterion\n`,
+          [`HEAD:${path}`]: `---\nstatus: implemented\nupdatedAt: 2026-12-05\nimplementedAt: 2026-12-05\n---\n\n## Acceptance criteria\n\n- [x] AC-1: same criterion\n`,
         },
         `${path}\n`,
-        {
-          [path]: `diff --git a/${path} b/${path}\n@@ -1,4 +1,4 @@\n-status: accepted\n+status: implemented\n-updatedAt: 2026-12-04\n+updatedAt: 2026-12-05\n-implementedAt:\n+implementedAt: 2026-12-05\n-- [ ] AC-1: same criterion\n+- [x] AC-1: same criterion\n`,
-        },
+        {},
       ),
     });
     expect(res.errors).toEqual([]);
@@ -334,11 +341,11 @@ describe("RFC-IMP-17 — independent review truth", () => {
             semantics: "reviewed",
             surfaces: [path],
           }),
+          [`0123456789abcdef0123456789abcdef01234567:${path}`]: `---\nstatus: accepted\nupdatedAt: 2026-12-04\nimplementedAt: \n---\n\n## Acceptance criteria\n\n- [ ] AC-1: same criterion\n`,
+          [`HEAD:${path}`]: `---\nstatus: implemented\nupdatedAt: 2026-12-05\nimplementedAt: 2026-12-05\n---\n\n## Acceptance criteria\n\n- [x] AC-1: changed semantic requirement\n`,
         },
         `${path}\n`,
-        {
-          [path]: `diff --git a/${path} b/${path}\n@@ -1,2 +1,2 @@\n-status: accepted\n+status: implemented\n-- [ ] AC-1: old semantic requirement\n+- [x] AC-1: changed semantic requirement\n`,
-        },
+        {},
       ),
     });
     expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");

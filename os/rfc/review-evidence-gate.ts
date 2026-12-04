@@ -84,7 +84,7 @@ export async function evaluateIntegrationReviewEvidence(input: {
     });
   }
   for (const rfcId of detected.ids) {
-    const result = await evaluateIndependentReviewGate({ rfcId, git, reviewsDir: input.reviewsDir });
+    const result = await evaluateIndependentReviewGate({ rfcId, git, reviewsDir: input.reviewsDir, integrationBase: input.base });
     for (const error of result.errors) {
       failures.push({ rfcId, message: error.message, fixHint: error.fixHint });
     }

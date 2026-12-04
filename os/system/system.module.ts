@@ -510,6 +510,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
           { id: "SYSTEM-FRICTION-05", severity: "error" },
           { id: "SYSTEM-FRICTION-06", severity: "error" },
           { id: "SYSTEM-FRICTION-07", severity: "warning" },
+          { id: "SYSTEM-FRICTION-08", severity: "error" },
           { id: "SYSTEM-FRICTION-04", severity: "warning" },
         ],
         mutatesState: true,

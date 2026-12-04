@@ -117,8 +117,21 @@ export async function runSystemFrictionScan(
     const listed = await listTasks(root, io);
     diagnostics.push(...listed.diagnostics);
     const existing = new Map<string, (typeof listed.tasks)[number]>();
+    const duplicateRefs = new Set<string>();
     for (const task of listed.tasks) {
-      if (task.origin.kind === "friction" && task.origin.ref) existing.set(task.origin.ref, task);
+      if (task.origin.kind !== "friction" || !task.origin.ref) continue;
+      if (existing.has(task.origin.ref)) duplicateRefs.add(task.origin.ref);
+      else existing.set(task.origin.ref, task);
+    }
+    for (const ref of duplicateRefs) {
+      diagnostics.push(
+        diag(
+          "SYSTEM-FRICTION-08",
+          "error",
+          `multiple routed queue tasks carry friction origin '${ref}'`,
+          "Retire duplicate tasks explicitly until at most one queue task represents the source friction.",
+        ),
+      );
     }
 
     for (const product of map.products.products) {
@@ -134,7 +147,7 @@ export async function runSystemFrictionScan(
         diagnostics.push(diag("SYSTEM-FRICTION-04", "warning", `product '${product.id}' friction tree unreadable on develop — skipped`));
         continue;
       }
-      for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => /^docs\/frictions\/F-\d{4}.*\.yaml$/.test(l))) {
+      for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("docs/frictions/") && l.endsWith(".yaml"))) {
         const shown = await verifierGit(productRoot, ["show", `develop:${rel}`]);
         if (shown.exitCode !== 0) {
           diagnostics.push(

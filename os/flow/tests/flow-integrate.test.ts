@@ -237,6 +237,11 @@ describe("flow.integrate", () => {
     );
     await gitExec(session.worktree!, ["add", "docs/reviews"]);
     await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9028 independent evidence"]);
+    // Develop moves on an implementation-surface file after the review. The
+    // rebase must not falsify freshness when the reviewed branch patch itself
+    // is unchanged (RFC-0029 rebase-aware freshness).
+    await mkdir(join(repo, "packages/demo/src"), { recursive: true });
+    await commitIn(repo, "packages/demo/src/upstream.ts", "export const y = 2;\n");
 
     const data = await integrateFlowBranch(repo, ambientIo, {
       branch: session.branch!,

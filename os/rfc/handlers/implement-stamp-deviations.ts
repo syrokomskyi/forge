@@ -55,6 +55,11 @@ export interface CommittedReview {
   contractSemantics?: string;
   contractImpactSurfaces?: string[];
   candidateSha?: string;
+  reviewerSkill?: string;
+  verdict?: string;
+  diffRange?: string;
+  filesReviewed?: string[];
+  commitOrder?: number;
   deviations: ReviewDeviation[];
 }
 
@@ -110,8 +115,7 @@ export async function collectCommittedReviews(
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i]!;
     const content = contents[i] ?? null;
-    if (content === null) continue;
-    const fm = frontmatterOf(content);
+    const fm = content === null ? null : frontmatterOf(content);
     const reviewId =
       fm && typeof fm["reviewId"] === "string" && fm["reviewId"].trim() !== ""
         ? fm["reviewId"]
@@ -139,6 +143,15 @@ export async function collectCommittedReviews(
         ? (fm["contractImpactSurfaces"] as unknown[]).filter((x): x is string => typeof x === "string")
         : undefined,
       candidateSha: fm && typeof fm["candidateSha"] === "string" ? fm["candidateSha"] : undefined,
+      reviewerSkill:
+        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["skill"] === "string"
+          ? ((reviewer as Record<string, unknown>)["skill"] as string)
+          : undefined,
+      verdict: fm && typeof fm["verdict"] === "string" ? fm["verdict"] : undefined,
+      diffRange: fm && typeof fm["diffRange"] === "string" ? fm["diffRange"] : undefined,
+      filesReviewed: fm && Array.isArray(fm["filesReviewed"])
+        ? (fm["filesReviewed"] as unknown[]).filter((x): x is string => typeof x === "string")
+        : undefined,
       deviations: fm ? deviationList(fm) : [],
     });
   }
@@ -243,42 +256,152 @@ export async function evaluateDeviationGate(
 }
 
 
-function criterionKey(line: string): string | null {
-  const match = /^(\s*- )\[[ xX]\](\s+.*)$/.exec(line);
-  return match ? `${match[1]}[*]${match[2]}` : null;
+function certificationProjection(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let inFrontmatter = false;
+  let frontmatterDone = false;
+  let inAcceptance = false;
+  let inFence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!frontmatterDone && i === 0 && line === "---") {
+      inFrontmatter = true;
+      out.push(line);
+      continue;
+    }
+    if (inFrontmatter && line === "---") {
+      inFrontmatter = false;
+      frontmatterDone = true;
+      out.push(line);
+      continue;
+    }
+    if (/^##\s+/.test(line) && !/^## Acceptance criteria\s*$/.test(line)) inAcceptance = false;
+    if (/^## Acceptance criteria\s*$/.test(line)) inAcceptance = true;
+    if (inAcceptance && /^```/.test(line)) inFence = !inFence;
+    if (inFrontmatter && /^(status|implementedAt|updatedAt):/.test(line)) continue;
+    if (inAcceptance && !inFence) {
+      const checkbox = /^(\s*- )\[[ xX]\](\s+.*)$/.exec(line);
+      if (checkbox) {
+        out.push(`${checkbox[1]}[ ]${checkbox[2]}`);
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+function acceptanceCheckboxStates(text: string): string[] {
+  const states: string[] = [];
+  let inAcceptance = false;
+  let inFence = false;
+  for (const line of text.split("\n")) {
+    if (/^##\s+/.test(line) && !/^## Acceptance criteria\s*$/.test(line)) inAcceptance = false;
+    if (/^## Acceptance criteria\s*$/.test(line)) inAcceptance = true;
+    if (inAcceptance && /^```/.test(line)) inFence = !inFence;
+    if (!inAcceptance || inFence) continue;
+    const checkbox = /^\s*- \[([ xX])\]\s+/.exec(line);
+    if (checkbox) states.push(checkbox[1]!);
+  }
+  return states;
 }
 
 /**
  * The stamp ceremony itself mutates the RFC file after the reviewed candidate:
  * it flips evidenced checkboxes and writes status/implementedAt/updatedAt.
- * Those are certification metadata, not a semantic contract edit. Any other
- * RFC diff after candidateSha still invalidates freshness.
+ * Those are certification metadata, not semantic contract edits. The check is
+ * structural: metadata keys count only inside frontmatter, checkbox state is
+ * ignored only inside the Acceptance criteria section and outside fenced
+ * examples, and checkbox movement is directional (unchecked -> checked only).
  */
-export function rfcCertificationMutationOnly(diff: string): boolean {
-  const removed = new Map<string, number>();
-  const added = new Map<string, number>();
-  let sawMetadata = false;
-  const bump = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("+++") || line.startsWith("---")) continue;
-    if (!line.startsWith("+") && !line.startsWith("-")) continue;
-    const text = line.slice(1);
-    if (/^(status|implementedAt|updatedAt):/.test(text)) {
-      sawMetadata = true;
-      continue;
-    }
-    const key = criterionKey(text);
-    if (key === null) return false;
-    bump(line.startsWith("-") ? removed : added, key);
+export function rfcCertificationMutationOnly(before: string, after: string): boolean {
+  if (certificationProjection(before) !== certificationProjection(after)) return false;
+  const beforeStates = acceptanceCheckboxStates(before);
+  const afterStates = acceptanceCheckboxStates(after);
+  if (beforeStates.length !== afterStates.length) return false;
+  for (let i = 0; i < beforeStates.length; i++) {
+    if (beforeStates[i] === afterStates[i]) continue;
+    if (beforeStates[i] !== " " || afterStates[i]!.toLowerCase() !== "x") return false;
   }
-  if (removed.size !== added.size) return false;
-  for (const [key, count] of removed) {
-    if (added.get(key) !== count) return false;
-  }
-  return sawMetadata || removed.size > 0;
+  return before !== after;
+}
+
+async function certificationOnlyMutation(
+  git: OriginGit,
+  beforeSpec: string,
+  afterSpec: string,
+): Promise<boolean> {
+  const before = await git.run(["show", beforeSpec]);
+  const after = await git.run(["show", afterSpec]);
+  return before !== null && after !== null && rfcCertificationMutationOnly(before, after);
 }
 
 const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/)?rfc-\d{4}-[^/]+\.md$/;
+
+
+async function commitIsProcessOnly(git: OriginGit, sha: string): Promise<boolean> {
+  const files = await git.run(["diff", "--name-only", `${sha}^`, sha]);
+  if (files === null) return false;
+  for (const path of files.split("\n").map((p) => p.trim()).filter(Boolean)) {
+    if (!implementationSurface(path)) continue;
+    if (!RFC_CERTIFICATION_PATH.test(path)) return false;
+    if (!(await certificationOnlyMutation(git, `${sha}^:${path}`, `${sha}:${path}`))) return false;
+  }
+  return true;
+}
+
+/**
+ * Freshness after the normal flow rebase: compare the reviewed commit range
+ * with the rebased range using git range-diff. Upstream develop changes are
+ * outside both ranges and therefore do not falsify the review. Additional
+ * commits on the rebased side are allowed only when they touch no
+ * implementation surface (review evidence, generated indexes) or are the
+ * narrowly defined RFC certification mutation.
+ */
+async function rebasedImplementationUnchanged(
+  git: OriginGit,
+  candidateSha: string,
+  integrationBase: string,
+): Promise<boolean | null> {
+  const oldBase = await git.run(["merge-base", candidateSha, integrationBase]);
+  if (oldBase === null || oldBase.trim() === "") return null;
+  const range = await git.run([
+    "range-diff",
+    "--no-color",
+    `${oldBase.trim()}..${candidateSha}`,
+    `${integrationBase}..HEAD`,
+  ]);
+  if (range === null) return null;
+  for (const line of range.split("\n")) {
+    if (line.trim() === "") continue;
+    if (/^\s*\d+:\s*[0-9a-f]+\s*=\s*\d+:/.test(line)) continue;
+    const extra = />\s*\d+:\s*([0-9a-f]{7,40})/.exec(line);
+    if (extra && (await commitIsProcessOnly(git, extra[1]!))) continue;
+    return false;
+  }
+  return true;
+}
+
+async function rawImplementationUnchanged(
+  git: OriginGit,
+  candidateSha: string,
+): Promise<{ unchanged: boolean; stalePaths: string[]; unverifiable: boolean }> {
+  const sinceReview = await git.run(["diff", "--name-only", `${candidateSha}..HEAD`]);
+  if (sinceReview === null) return { unchanged: false, stalePaths: [], unverifiable: true };
+  const stalePaths = sinceReview
+    .split("\n")
+    .map((p) => p.trim())
+    .filter((p) => p !== "" && implementationSurface(p));
+  const blockingStalePaths: string[] = [];
+  for (const path of stalePaths) {
+    if (RFC_CERTIFICATION_PATH.test(path)) {
+      if (await certificationOnlyMutation(git, `${candidateSha}:${path}`, `HEAD:${path}`)) continue;
+    }
+    blockingStalePaths.push(path);
+  }
+  return { unchanged: blockingStalePaths.length === 0, stalePaths: blockingStalePaths, unverifiable: false };
+}
 
 /**
  * RFC-0029 / RFC-IMP-17 — implementation stamping may not rely on narrative
@@ -290,6 +413,8 @@ export async function evaluateIndependentReviewGate(input: {
   rfcId: string;
   git: OriginGit;
   reviewsDir: string | null;
+  /** Develop tip used by flow.integrate after rebase; omitted for stamp-time raw freshness. */
+  integrationBase?: string;
 }): Promise<{ errors: Array<{ rule: "RFC-IMP-17"; message: string; fixHint?: string }> }> {
   if (!input.reviewsDir) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
@@ -304,9 +429,25 @@ export async function evaluateIndependentReviewGate(input: {
     const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})(?:-(\d{2}))?/.exec(name);
     return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}:${path}` : `0000:${path}`;
   };
-  const bound = reviews
-    .filter((r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId))
-    .sort((a, b) => reviewOrderKey(b.path).localeCompare(reviewOrderKey(a.path)));
+  const boundUnordered = reviews.filter(
+    (r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId),
+  );
+  const revList = await input.git.run(["rev-list", "HEAD"]);
+  const commitOrder = new Map(
+    (revList ?? "").split("\n").map((sha, index) => [sha.trim(), index] as const),
+  );
+  for (const review of boundUnordered) {
+    const commit = await input.git.run(["log", "-1", "--format=%H", "HEAD", "--", review.path]);
+    review.commitOrder = commit === null ? undefined : commitOrder.get(commit.trim());
+  }
+  const bound = boundUnordered.sort((a, b) => {
+    const byName = reviewOrderKey(b.path).localeCompare(reviewOrderKey(a.path));
+    if (byName !== 0) return byName;
+    if (a.commitOrder !== undefined && b.commitOrder !== undefined && a.commitOrder !== b.commitOrder) {
+      return a.commitOrder - b.commitOrder;
+    }
+    return b.path.localeCompare(a.path);
+  });
   if (bound.length === 0) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed independent fo-review report carries rfcId: ${input.rfcId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
   }
@@ -327,24 +468,41 @@ export async function evaluateIndependentReviewGate(input: {
   if (!semanticsDeclared || !surfacesComplete) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not declare contract-semantics impact truthfully (contractSemantics=${latest.contractSemantics ?? "missing"})`, fixHint: "record contractSemantics: none, or contractSemantics: reviewed with contractImpactSurfaces listing the semantic cone inspected" }] };
   }
+  const reportShapeComplete =
+    latest.reviewerSkill === "fo-review" &&
+    typeof latest.diffRange === "string" && latest.diffRange.trim() !== "" &&
+    Array.isArray(latest.filesReviewed) &&
+    (latest.verdict === "approved" || latest.verdict === "needs-revision" || latest.verdict === "rejected");
+  const verdictConsistent =
+    (closable && latest.verdict === "approved") ||
+    (!closable && (latest.verdict === "needs-revision" || latest.verdict === "rejected"));
+  if (!reportShapeComplete || !verdictConsistent) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not satisfy the persisted fo-review report contract`, fixHint: "persist reviewer.skill, verdict consistent with blockLevel, diffRange, candidateSha and a non-empty filesReviewed list exactly as the fo-review contract requires" }] };
+  }
   if (!latest.candidateSha || !/^[0-9a-f]{40}$/i.test(latest.candidateSha)) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} lacks a full reviewed candidateSha`, fixHint: "re-run fo-review against the final implementation HEAD and record candidateSha as that exact 40-character commit" }] };
   }
-  const sinceReview = await input.git.run(["diff", "--name-only", `${latest.candidateSha}..HEAD`]);
-  if (sinceReview === null) {
+  const ancestry = input.git.runExit
+    ? await input.git.runExit(["merge-base", "--is-ancestor", latest.candidateSha, "HEAD"])
+    : null;
+  let unchanged = false;
+  let stalePaths: string[] = [];
+  let unverifiable = false;
+  if ((ancestry === null || ancestry.code === 0) || !input.integrationBase) {
+    const raw = await rawImplementationUnchanged(input.git, latest.candidateSha);
+    unchanged = raw.unchanged;
+    stalePaths = raw.stalePaths;
+    unverifiable = raw.unverifiable;
+  } else {
+    const rebased = await rebasedImplementationUnchanged(input.git, latest.candidateSha, input.integrationBase);
+    if (rebased === null) unverifiable = true;
+    else unchanged = rebased;
+  }
+  if (unverifiable) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: cannot verify whether implementation changed after reviewed candidate ${latest.candidateSha}`, fixHint: "repair the git evidence surface or re-run fo-review against current HEAD" }] };
   }
-  const stalePaths = sinceReview.split("\n").map((p) => p.trim()).filter((p) => p !== "" && implementationSurface(p));
-  const blockingStalePaths: string[] = [];
-  for (const path of stalePaths) {
-    if (RFC_CERTIFICATION_PATH.test(path)) {
-      const detail = await input.git.run(["diff", "--unified=0", `${latest.candidateSha}..HEAD`, "--", path]);
-      if (detail !== null && rfcCertificationMutationOnly(detail)) continue;
-    }
-    blockingStalePaths.push(path);
-  }
-  if (blockingStalePaths.length > 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: implementation surface changed after reviewed candidate ${latest.candidateSha}: ${blockingStalePaths.slice(0, 5).join(", ")}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
+  if (!unchanged) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: implementation surface changed after reviewed candidate ${latest.candidateSha}${stalePaths.length > 0 ? `: ${stalePaths.slice(0, 5).join(", ")}` : ""}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
   }
   return { errors: [] };
 }

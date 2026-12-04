@@ -32,6 +32,7 @@ import {
   writeTask,
 } from "../task-store.ts";
 import path from "node:path";
+import { mkdir as fsMkdir, rm as fsRm } from "node:fs/promises";
 
 export const BRIEF_GOAL_PLACEHOLDER = "TODO: describe the task goal";
 
@@ -86,6 +87,27 @@ ${BRIEF_GOAL_PLACEHOLDER}
 `;
 }
 
+async function withTaskAllocationLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
+  const lock = path.join(root, "queue", ".task-allocation.lock");
+  await fsMkdir(path.dirname(lock), { recursive: true });
+  let acquired = false;
+  for (let attempt = 0; attempt < 40 && !acquired; attempt++) {
+    try {
+      await fsMkdir(lock);
+      acquired = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  if (!acquired) throw new Error("system task allocation lock is held by another process");
+  try {
+    return await fn();
+  } finally {
+    await fsRm(lock, { recursive: true, force: true });
+  }
+}
+
 /**
  * Build a proposed-state task plus its brief-scaffold files — the same write
  * set system.task.create performs. Shared with system.outbox.scan --create
@@ -105,39 +127,50 @@ export async function createTask(
     reason?: string;
   },
 ): Promise<{ task: SystemTask; files: string[] }> {
-  const id = await nextTaskId(root, io);
-  const task: SystemTask = {
-    schema: "forge/system-task@1",
-    id,
-    title: spec.title,
-    product: spec.product,
-    slug: spec.slug,
-    kind: spec.kind,
-    state: "proposed",
-    origin: spec.origin,
-    contracts: spec.contracts,
-    dependsOn: spec.dependsOn ?? [],
-    brief: path.posix.join("queue/briefs", `${id}.md`),
-    briefSha256: null,
-    dispatch: null,
-    report: null,
-    integratedCommit: null,
-    history: [
-      {
-        at: new Date().toISOString(),
-        from: "none",
-        to: "proposed",
-        by: "operator",
-        ...(spec.reason ? { reason: spec.reason } : {}),
-      },
-    ],
-  };
-  // Reported file list uses forward slashes — consumers suffix-match the
-  // repo-relative tail (queue/briefs/T-….md) on every platform.
-  return {
-    task,
-    files: [taskFilePath(root, id), briefFilePath(root, id)].map((f) => f.replace(/\\/g, "/")),
-  };
+  return withTaskAllocationLock(root, async () => {
+    const id = await nextTaskId(root, io);
+    const task: SystemTask = {
+      schema: "forge/system-task@1",
+      id,
+      title: spec.title,
+      product: spec.product,
+      slug: spec.slug,
+      kind: spec.kind,
+      state: "proposed",
+      origin: spec.origin,
+      contracts: spec.contracts,
+      dependsOn: spec.dependsOn ?? [],
+      brief: path.posix.join("queue/briefs", `${id}.md`),
+      briefSha256: null,
+      dispatch: null,
+      report: null,
+      integratedCommit: null,
+      history: [
+        {
+          at: new Date().toISOString(),
+          from: "none",
+          to: "proposed",
+          by: "operator",
+          ...(spec.reason ? { reason: spec.reason } : {}),
+        },
+      ],
+    };
+    // Reserve the id atomically before returning: concurrent creators cannot
+    // observe the same highest T-NNNN. The scaffold brief lands first, then
+    // the task tombstone; writeTaskWithBrief may replace the scaffold with a
+    // self-contained brief immediately afterwards.
+    const brief = briefFilePath(root, id);
+    await io.mkdir(path.dirname(brief));
+    await io.writeFile(brief, briefScaffold(id, spec.product));
+    await writeTask(root, io, task);
+    return { id, task };
+  }).then(({ id, task }) => {
+    void id;
+    return {
+      task,
+      files: [taskFilePath(root, task.id), briefFilePath(root, task.id)].map((f) => f.replace(/\\/g, "/")),
+    };
+  });
 }
 
 /** Write a task created by createTask plus its brief. The brief lands first so an interrupted write never leaves a task tombstone without repairable payload. */
