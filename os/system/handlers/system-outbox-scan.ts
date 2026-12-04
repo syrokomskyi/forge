@@ -351,19 +351,28 @@ export async function runSystemOutboxScan(
           verdict !== "forbidden" &&
           !dryRun
         ) {
-          const { task } = await createTask(root, io, {
-            product: target,
-            slug: parsed.id.toLowerCase(),
-            title: `Serve ${parsed.id} for ${product.id}: ${parsed.contract}`,
-            kind: "change",
-            contracts: [parsed.contract],
-            origin: { kind: "outbox", ref },
-            reason: `outbox scan — ${parsed.why}`,
-          });
-          await writeTaskWithBrief(root, io, task);
-          proposal.taskId = task.id;
-          existingByOrigin.set(ref, task.id);
-          created.push(task.id);
+          try {
+            const { task } = await createTask(root, io, {
+              product: target,
+              slug: parsed.id.toLowerCase(),
+              title: `Serve ${parsed.id} for ${product.id}: ${parsed.contract}`,
+              kind: "change",
+              contracts: [parsed.contract],
+              origin: { kind: "outbox", ref },
+              reason: `outbox scan — ${parsed.why}`,
+            });
+            await writeTaskWithBrief(root, io, task);
+            proposal.taskId = task.id;
+            existingByOrigin.set(ref, task.id);
+            created.push(task.id);
+          } catch (error) {
+            diagnostics.push({
+              ruleId: "SYSTEM-OUTBOX-05",
+              severity: "error",
+              message: `task allocation for ${ref} failed closed: ${error instanceof Error ? error.message : String(error)}`,
+              fixHint: "Repair the shared git reservation surface or wait for the allocation lock, then re-run system.outbox.scan.",
+            });
+          }
         }
         proposals.push(proposal);
       }

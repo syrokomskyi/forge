@@ -71,6 +71,20 @@ describe("system.task.create", () => {
     expect(second.data?.task).toBe("T-0002");
   });
 
+  it("AC-1: concurrent creates in linked worktrees reserve distinct shared T-NNNN ids", async () => {
+    const root = await repoWithMap();
+    const { execFileSync } = await import("node:child_process");
+    const linked = `${root}-linked`;
+    execFileSync("git", ["worktree", "add", "-q", "-b", "task-allocation-side", linked], { cwd: root });
+    const [first, second] = await Promise.all([
+      runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root)),
+      runSystemTaskCreate(input({ ...CREATE_FLAGS, slug: "wire-alpha-two", title: "Wire alpha two" }), makeContext(linked)),
+    ]);
+    expect(first.exitCode).toBe(0);
+    expect(second.exitCode).toBe(0);
+    expect(new Set([first.data?.task, second.data?.task]).size).toBe(2);
+  });
+
   it("AC-1: create writes task file + brief scaffold under queue/", async () => {
     const root = await repoWithMap();
     const result = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root));

@@ -236,7 +236,7 @@ async function commitReviewEvidence(dir: string, rfcId: string, candidateSha: st
   await mkdir(reviewDir, { recursive: true });
   await writeFile(
     join(reviewDir, `review-2026-12-04-12-${String(fixtureReviewCounter % 60).padStart(2, "0")}-packages-test.md`),
-    `---\nreviewId: REVIEW-CODE-2026-12-04-FIXTURE-${fixtureReviewCounter}\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\ncandidateSha: ${candidateSha}\nfilesReviewed: []\nrfcId: ${rfcId}\ncontractSemantics: none\n---\n\n# fixture review\n`,
+    `---\nreviewId: REVIEW-CODE-2026-12-04-FIXTURE-${fixtureReviewCounter}\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${candidateSha}\nfilesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts\nrfcId: ${rfcId}\ncontractSemantics: none\n---\n\n# fixture review\n`,
   );
   execFileSync("git", ["add", "docs/reviews"], { cwd: dir, timeout: 5000 });
   execFileSync("git", ["commit", "-m", "review evidence"], { cwd: dir, timeout: 5000 });

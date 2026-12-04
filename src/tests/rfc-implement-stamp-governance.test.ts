@@ -141,9 +141,10 @@ reviewer:
   model: test
 blockLevel: pass
 verdict: approved
+observations: []
 diffRange: fixture...HEAD
 candidateSha: ${candidateSha}
-filesReviewed: []
+filesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts
 rfcId: ${rfcId}
 contractSemantics: none
 ---
@@ -184,7 +185,7 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
         "packages-test",
         "review-2026-12-04-12-00-packages-test.md",
       ),
-      '---\nreviewId: REVIEW-CODE-2026-12-04-01\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\nfilesReviewed: []\nrfcId: RFC-0001\ncontractSemantics: none\n---\n\n# fixture review\n',
+      '---\nreviewId: REVIEW-CODE-2026-12-04-01\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\nfilesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts\nrfcId: RFC-0001\ncontractSemantics: none\n---\n\n# fixture review\n',
     );
     infoLog.length = 0;
   });
@@ -417,7 +418,7 @@ describe("STAMP-CHECK-01 — unresolvable evidence aborts before any write", () 
         "packages-test",
         "review-2026-12-04-12-00-packages-test.md",
       ),
-      '---\nreviewId: REVIEW-CODE-2026-12-04-02\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\nfilesReviewed: []\nrfcId: RFC-0002\ncontractSemantics: none\n---\n\n# fixture review\n',
+      '---\nreviewId: REVIEW-CODE-2026-12-04-02\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\nfilesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts\nrfcId: RFC-0002\ncontractSemantics: none\n---\n\n# fixture review\n',
     );
   });
 

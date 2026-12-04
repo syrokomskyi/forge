@@ -779,7 +779,7 @@ async function evaluateStampEvidenceGates(opts: {
       reviewsDir =
         loadForgeConfig(opts.workspaceRoot).bindings?.paths?.reviewsDir ?? "docs/reviews";
     } catch {
-      // No readable forge.yaml → null reviewsDir → gate passes.
+      // No readable forge.yaml → null reviewsDir → RFC-IMP-17 refuses because independent evidence is unresolvable.
     }
     const deviations = await evaluateDeviationGate({
       rfcId: targetId,

@@ -23,6 +23,7 @@ Add os/correctness/gate (frozen set at --base, weakening diff incl. byte changes
 
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
@@ -40,6 +41,15 @@ export async function makeSystemRepo(files: Record<string, string> = {}): Promis
     await mkdir(path.dirname(abs), { recursive: true });
     await writeFile(abs, content);
   }
+  // A system hub is a git repository in reality. Task-id reservations live in
+  // the common git dir, so fixtures must carry that shape rather than a bare
+  // directory pretending to be a hub.
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["config", "user.email", "system-test@example.invalid"], { cwd: root });
+  execFileSync("git", ["config", "user.name", "system-test"], { cwd: root });
+  execFileSync("git", ["add", "."], { cwd: root });
+  execFileSync("git", ["commit", "-qm", "test system hub"], { cwd: root });
+  execFileSync("git", ["branch", "develop"], { cwd: root });
   return root;
 }
 

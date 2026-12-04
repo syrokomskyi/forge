@@ -233,7 +233,7 @@ describe("flow.integrate", () => {
     await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
     await writeFile(
       join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
-      `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# fixture review\n`,
+      `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# fixture review\n`,
     );
     await gitExec(session.worktree!, ["add", "docs/reviews"]);
     await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9028 independent evidence"]);
@@ -251,6 +251,40 @@ describe("flow.integrate", () => {
 
     expect(data.diagnostics).toEqual([]);
     expect(data.integrated).toBe(true);
+  }, 20_000);
+
+  it("refuses FLOW-INT-21 when a rebased branch adds implementation after the reviewed candidate", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "review-stale-rebase");
+    await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
+    await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9029-demo.md"), "---\nid: RFC-9029\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
+    await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9029-demo.md", "packages/demo/src/index.ts"]);
+    await gitExec(session.worktree!, ["commit", "-m", "implement: RFC-9029 — demo"]);
+    const implementationSha = (await gitExec(session.worktree!, ["rev-parse", "HEAD"])).stdout.trim();
+    await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
+    await writeFile(
+      join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
+      `---\nreviewId: REVIEW-CODE-2026-12-04-98\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9029\ncontractSemantics: none\n---\n\n# fixture review\n`,
+    );
+    await gitExec(session.worktree!, ["add", "docs/reviews"]);
+    await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9029 independent evidence"]);
+    await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 2;\n");
+    await gitExec(session.worktree!, ["add", "packages/demo/src/index.ts"]);
+    await gitExec(session.worktree!, ["commit", "-m", "fix: mutate implementation after review"]);
+    await mkdir(join(repo, "packages/demo/src"), { recursive: true });
+    await commitIn(repo, "packages/demo/src/upstream.ts", "export const y = 2;\n");
+
+    const data = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: false,
+      now: NOW,
+    });
+
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-21");
+    expect(data.diagnostics[0]?.message).toContain("implementation surface changed");
+    expect(data.integrated).toBe(false);
   }, 20_000);
 
   it("refuses FLOW-INT-05 when the primary gate fails though the branch's copy passes (AC-5)", async () => {

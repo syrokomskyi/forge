@@ -434,7 +434,7 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
             conditional: true,
           },
         ],
-        reads: ["docs/rfcs/**/*.md", "docs/rfcs/verification/*.generated.yaml"],
+        reads: ["docs/rfcs/**/*.md", "docs/rfcs/verification/*.generated.yaml", "docs/reviews/code/**/*.md"],
         cacheable: false,
         flags: {
           id: { kind: "string", description: "Target a single RFC by id (e.g. rfc-0330)." },
@@ -608,7 +608,7 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         description:
           "RFC-0476: the exclusive atomic path for accepted → implemented transitions. " +
           "Verifies preconditions (accepted status, checked+evidenced criteria, clean tree, " +
-          "reachable RFC-referencing commit, passing probe evidence, fresh evidence hashes — " +
+          "reachable RFC-referencing commit, passing probe evidence, fresh evidence hashes, and committed independent pass/warning fo-review evidence (RFC-IMP-17) — " +
           "RFC-IMP-09 stale-evidence gate from RFC-1271) then atomically sets " +
           "status: implemented, implementedAt, and updatedAt. For probe-bearing RFCs the " +
           "evidence envelope is re-emitted post-mutation so it binds the implemented-state " +
@@ -621,7 +621,7 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         mutatesState: true,
         writes: ["docs/rfcs/**/*.md", "docs/rfcs/verification/*.generated.yaml"],
         generates: [],
-        reads: ["docs/rfcs/**/*.md", "docs/rfcs/verification/*.generated.yaml"],
+        reads: ["docs/rfcs/**/*.md", "docs/rfcs/verification/*.generated.yaml", "docs/reviews/code/**/*.md"],
         cacheable: false,
         flags: {
           "waive-independent-verification": {

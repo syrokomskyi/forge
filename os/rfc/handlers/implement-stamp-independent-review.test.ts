@@ -13,17 +13,27 @@ import { describe, expect, it } from "vitest";
 
 import type { OriginGit } from "../verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./implement-stamp-deviations.ts";
+import { implementationSurface } from "../implementation-surface.ts";
 
 const RFC_ID = "RFC-9002";
 const REVIEWS_DIR = "docs/reviews";
 
 function fakeGit(files: Record<string, string>, diffSinceCandidate = "", diffDetails: Record<string, string> = {}): OriginGit {
+  const paths = Object.keys(files);
+  const commitFor = (path: string) => `${String(paths.indexOf(path) + 1).padStart(40, "0")}`;
   return {
     run: async (args: string[]) => {
-      if (args[0] === "ls-tree") return `${Object.keys(files).join("\n")}\n`;
+      if (args[0] === "ls-tree") return `${paths.join("\n")}\n`;
       if (args[0] === "show") {
         const spec = String(args[1] ?? "");
         return files[spec] ?? files[spec.replace(/^[^:]*:/, "")] ?? null;
+      }
+      if (args[0] === "rev-list") {
+        return `${paths.map((_, index) => commitFor(paths[paths.length - 1 - index]!)).join("\n")}\n`;
+      }
+      if (args[0] === "log") {
+        const path = String(args[args.length - 1] ?? "");
+        return paths.includes(path) ? `${commitFor(path)}\n` : null;
       }
       if (args[0] === "diff") {
         const separator = args.indexOf("--");
@@ -54,7 +64,8 @@ function report(opts: {
     ...(opts.isolation ? [`  isolation: ${opts.isolation}`] : []),
     ...(opts.fallback ? [`  isolationFallback: ${opts.fallback}`] : []),
     "  model: test-model",
-    "verdict: approved",
+    "date: 2026-12-04",
+    ...(opts.blockLevel === "warning" ? ["verdict: needs-revision", "observations:", "  - tracked warning"] : ["verdict: approved", "observations: []"]),
     "diffRange: base...HEAD",
     "filesReviewed:",
     "  - packages/forge/os/rfc/review-evidence-gate.ts",
@@ -349,5 +360,96 @@ describe("RFC-IMP-17 — independent review truth", () => {
       ),
     });
     expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
+  });
+
+  it("refuses a contradictory warning report that claims approval", async () => {
+    const warningApproved = report({
+      id: "REVIEW-1",
+      isolation: "subagent",
+      blockLevel: "warning",
+      semantics: "none",
+    }).replace("verdict: needs-revision", "verdict: approved");
+    const res = await gate({
+      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": warningApproved,
+    });
+    expect(res.errors[0]!.message).toContain("persisted fo-review report contract");
+  });
+
+  it("refuses a report that reviewed zero files", async () => {
+    const emptyFiles = report({
+      id: "REVIEW-1",
+      isolation: "subagent",
+      blockLevel: "pass",
+      semantics: "none",
+    }).replace("filesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts", "filesReviewed: []");
+    const res = await gate({
+      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": emptyFiles,
+    });
+    expect(res.errors[0]!.message).toContain("filesReviewed");
+  });
+
+  it("uses commit order before path order for same-minute reviews", async () => {
+    const res = await gate({
+      "docs/reviews/code/zzz/review-2026-12-04-10-00-zzz.md": report({
+        id: "REVIEW-OLDER-PASS",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+      }),
+      "docs/reviews/code/aaa/review-2026-12-04-10-00-aaa.md": report({
+        id: "REVIEW-NEWER-BLOCK",
+        isolation: "subagent",
+        blockLevel: "hard-block",
+        semantics: "none",
+      }),
+    });
+    expect(res.errors[0]!.message).toContain("REVIEW-NEWER-BLOCK");
+  });
+
+  it("fails closed when the reviewed candidate is not stamp ancestry", async () => {
+    const files = {
+      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-1",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+      }),
+    };
+    const base = fakeGit(files);
+    const git: OriginGit = {
+      ...base,
+      runExit: async () => ({ code: 1, stdout: "" }),
+    };
+    const res = await evaluateIndependentReviewGate({ rfcId: RFC_ID, git, reviewsDir: REVIEWS_DIR });
+    expect(res.errors[0]!.message).toContain("cannot verify");
+  });
+
+  it("certification mutations in an unrelated RFC still invalidate freshness", async () => {
+    const path = "docs/rfcs/rfc-9003-other.md";
+    const before = `---\nstatus: accepted\nupdatedAt: 2026-12-04\nimplementedAt: \n---\n\n## Acceptance criteria\n\n- [ ] AC-1: same criterion\n`;
+    const after = `---\nstatus: implemented\nupdatedAt: 2026-12-05\nimplementedAt: 2026-12-05\n---\n\n## Acceptance criteria\n\n- [x] AC-1: same criterion\n`;
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+          [`0123456789abcdef0123456789abcdef01234567:${path}`]: before,
+          [`HEAD:${path}`]: after,
+        },
+        `${path}\n`,
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed");
+  });
+
+  it("unknown generated files remain implementation surface while proven generated indexes do not", () => {
+    expect(implementationSurface("docs/rfcs/decision-log.generated.yaml")).toBe(false);
+    expect(implementationSurface("docs/custom/semantic.generated.yaml")).toBe(true);
   });
 });

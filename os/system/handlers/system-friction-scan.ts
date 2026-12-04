@@ -147,7 +147,7 @@ export async function runSystemFrictionScan(
         diagnostics.push(diag("SYSTEM-FRICTION-04", "warning", `product '${product.id}' friction tree unreadable on develop — skipped`));
         continue;
       }
-      for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("docs/frictions/") && l.endsWith(".yaml"))) {
+      for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("docs/frictions/") && !l.endsWith("/"))) {
         const shown = await verifierGit(productRoot, ["show", `develop:${rel}`]);
         if (shown.exitCode !== 0) {
           diagnostics.push(
@@ -241,19 +241,28 @@ export async function runSystemFrictionScan(
         const { entry, source } = candidate;
         const ref = `${source}:${entry.id}`;
         if (candidate.existingTask === null) {
-          const { task } = await createTask(root, io, {
-            product: entry.owner!,
-            slug: entry.id.toLowerCase(),
-            title: `Resolve ${source}/${entry.id}: ${entry.signature}`,
-            kind: "change",
-            contracts: [],
-            origin: { kind: "friction", ref },
-            reason: `ownership-aware friction scan — ${entry.friction}`,
-          });
-          await writeTaskWithBrief(root, io, task, briefFor(task.id, entry.owner!, source, entry));
-          candidate.proposal.taskId = task.id;
-          existing.set(ref, task);
-          created.push(task.id);
+          try {
+            const { task } = await createTask(root, io, {
+              product: entry.owner!,
+              slug: entry.id.toLowerCase(),
+              title: `Resolve ${source}/${entry.id}: ${entry.signature}`,
+              kind: "change",
+              contracts: [],
+              origin: { kind: "friction", ref },
+              reason: `ownership-aware friction scan — ${entry.friction}`,
+            });
+            await writeTaskWithBrief(root, io, task, briefFor(task.id, entry.owner!, source, entry));
+            candidate.proposal.taskId = task.id;
+            existing.set(ref, task);
+            created.push(task.id);
+          } catch (error) {
+            diagnostics.push(diag(
+              "SYSTEM-FRICTION-09",
+              "error",
+              `task allocation for ${source}/${entry.id} failed closed: ${error instanceof Error ? error.message : String(error)}`,
+              "Repair the shared git reservation surface or wait for the allocation lock, then re-run system.friction.scan.",
+            ));
+          }
         } else {
           const brief = await readBrief(root, io, candidate.existingTask.id);
           if (brief === null || brief.content.includes(BRIEF_GOAL_PLACEHOLDER)) {

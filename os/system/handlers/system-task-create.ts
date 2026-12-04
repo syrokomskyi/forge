@@ -24,6 +24,8 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
+import { allocateNextGovernanceId, reserveNextGovernanceId } from "../../rfc/next-id.ts";
+import { currentBranch } from "../../flow/git.ts";
 import { TASK_KINDS, type SystemTask } from "../task-schemas.ts";
 import {
   briefFilePath,
@@ -32,7 +34,6 @@ import {
   writeTask,
 } from "../task-store.ts";
 import path from "node:path";
-import { mkdir as fsMkdir, rm as fsRm } from "node:fs/promises";
 
 export const BRIEF_GOAL_PLACEHOLDER = "TODO: describe the task goal";
 
@@ -87,27 +88,6 @@ ${BRIEF_GOAL_PLACEHOLDER}
 `;
 }
 
-async function withTaskAllocationLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
-  const lock = path.join(root, "queue", ".task-allocation.lock");
-  await fsMkdir(path.dirname(lock), { recursive: true });
-  let acquired = false;
-  for (let attempt = 0; attempt < 40 && !acquired; attempt++) {
-    try {
-      await fsMkdir(lock);
-      acquired = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-  if (!acquired) throw new Error("system task allocation lock is held by another process");
-  try {
-    return await fn();
-  } finally {
-    await fsRm(lock, { recursive: true, force: true });
-  }
-}
-
 /**
  * Build a proposed-state task plus its brief-scaffold files — the same write
  * set system.task.create performs. Shared with system.outbox.scan --create
@@ -128,8 +108,16 @@ export async function createTask(
     dryRun?: boolean;
   },
 ): Promise<{ task: SystemTask; files: string[] }> {
-  return withTaskAllocationLock(root, async () => {
-    const id = await nextTaskId(root, io);
+  const worktreeMax = Number((await nextTaskId(root, io)).slice(2)) - 1;
+  const session = (await currentBranch(root, io)) ?? "unknown";
+  const allocation = spec.dryRun === true
+    ? await allocateNextGovernanceId(io, root, "system-task", worktreeMax)
+    : await reserveNextGovernanceId(io, root, "system-task", worktreeMax, session);
+  if (spec.dryRun !== true && allocation.warnings.length > 0) {
+    throw new Error(`system task id reservation failed closed: ${allocation.warnings.join("; ")}`);
+  }
+  const buildReservedTask = async () => {
+    const id = `T-${String(allocation.id).padStart(4, "0")}`;
     const task: SystemTask = {
       schema: "forge/system-task@1",
       id,
@@ -156,19 +144,12 @@ export async function createTask(
         },
       ],
     };
-    // Reserve the id atomically before returning: concurrent creators cannot
-    // observe the same highest T-NNNN. The scaffold brief lands first, then
-    // the task tombstone; writeTaskWithBrief may replace the scaffold with a
-    // self-contained brief immediately afterwards.
-    const brief = briefFilePath(root, id);
-    await io.mkdir(path.dirname(brief));
-    if (spec.dryRun !== true) {
-      await io.writeFile(brief, briefScaffold(id, spec.product));
-      await writeTask(root, io, task);
-    }
+    // The shared reservation above is the atomic id claim. Payload writes are
+    // deliberately left to writeTaskWithBrief, whose brief-first ordering is
+    // the interrupted-write repair boundary.
     return { id, task };
-  }).then(({ id, task }) => {
-    void id;
+  };
+  return buildReservedTask().then(({ task }) => {
     return {
       task,
       files: [taskFilePath(root, task.id), briefFilePath(root, task.id)].map((f) => f.replace(/\\/g, "/")),
@@ -263,20 +244,29 @@ export async function runSystemTaskCreate(
   let task: SystemTask | null = null;
   const files: string[] = [];
   if (diagnostics.every((d) => d.severity !== "error")) {
-    const created = await createTask(root, io, {
-      product: product!,
-      slug: slug!,
-      title: title!,
-      kind: kind as SystemTask["kind"],
-      contracts,
-      dependsOn,
-      origin: origin!,
-      dryRun,
-      ...(flagString(input, "reason") ? { reason: flagString(input, "reason")! } : {}),
-    });
-    task = created.task;
-    id = task.id;
-    files.push(...created.files);
+    try {
+      const created = await createTask(root, io, {
+        product: product!,
+        slug: slug!,
+        title: title!,
+        kind: kind as SystemTask["kind"],
+        contracts,
+        dependsOn,
+        origin: origin!,
+        dryRun,
+        ...(flagString(input, "reason") ? { reason: flagString(input, "reason")! } : {}),
+      });
+      task = created.task;
+      id = task.id;
+      files.push(...created.files);
+    } catch (error) {
+      diagnostics.push({
+        ruleId: "SYSTEM-TASK-01",
+        severity: "error",
+        message: `task allocation failed closed: ${error instanceof Error ? error.message : String(error)}`,
+        fixHint: "repair the shared git reservation surface or wait for the allocation lock, then retry",
+      });
+    }
   }
 
   if (task && !dryRun) {

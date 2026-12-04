@@ -9,7 +9,12 @@
  */
 export function implementationSurface(path: string): boolean {
   if (/^docs\/(reviews|sessions|metrics|audits)\//.test(path)) return false;
-  if (/\.generated\.(yaml|yml|json|md)$/.test(path)) return false;
+  // Only proven derived indexes/manifests and verification envelopes are
+  // process artifacts. Unknown `.generated.*` files can carry contract
+  // semantics and therefore remain implementation surface.
+  if (/^docs\/rfcs\/(decision-log|dna-trace)\.generated\.(yaml|yml|json|md)$/.test(path)) return false;
+  if (/^docs\/rfcs\/verification\/.*\.generated\.yaml$/.test(path)) return false;
+  if (/^docs\/(command-manifest|ecosystem)\.generated\.(yaml|yml|json)$/.test(path)) return false;
   return true;
 }
 

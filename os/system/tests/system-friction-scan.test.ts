@@ -231,4 +231,31 @@ constraints: []
     expect(brief?.content).not.toContain("TODO: describe the task goal");
     expect(brief?.content).toContain("beta/F-0031");
   });
+
+  it("AC-1: wrong-extension friction evidence fails closed instead of staying invisible", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yml", FRICTION("F-0031", "alpha"));
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-05")).toBe(true);
+    expect(result.data!.created).toEqual([]);
+  });
+
+  it("AC-1: duplicate routed tasks for one friction origin fail closed", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0001.yaml"),
+      taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0002.yaml"),
+      taskYaml({ id: "T-0002", product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-08")).toBe(true);
+    expect(result.data!.created).toEqual([]);
+  });
 });

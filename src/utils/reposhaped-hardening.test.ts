@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { repoShaped } from "./verifier-git.ts";
+import { isVerifierGitQuery, repoShaped } from "./verifier-git.ts";
 
 describe("repoShaped — evidence-lock contamination discrimination", () => {
   it("a .git husk carrying only the forge/ lock fragment is not repo-shaped", async () => {
@@ -60,5 +60,13 @@ describe("repoShaped — evidence-lock contamination discrimination", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe("verifier git range-diff admission", () => {
+  it("refuses output-writing range-diff options", () => {
+    expect(isVerifierGitQuery(["range-diff", "--output=/tmp/pwn", "a..b", "c..d"])).toBe(false);
+    expect(isVerifierGitQuery(["range-diff", "--no-color", "a..b", "c..d"])).toBe(true);
   });
 });

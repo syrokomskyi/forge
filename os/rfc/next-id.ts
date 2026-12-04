@@ -39,7 +39,7 @@ import { commonGitDir } from "../flow/registry.ts";
 import { primaryWorktree } from "../flow/worktree-path.ts";
 import { LEGACY_FRICTION_FILE } from "../friction/store.ts";
 
-export type GovernanceKind = "rfc" | "adr" | "friction";
+export type GovernanceKind = "rfc" | "adr" | "friction" | "system-task";
 
 export interface GovernanceIdAllocation {
   id: number;
@@ -65,12 +65,14 @@ const KIND_DIR: Record<GovernanceKind, string> = {
   adr: "docs/adrs",
   // RFC-1590: friction records are per-record files under docs/frictions/.
   friction: "docs/frictions",
+  "system-task": "queue/tasks",
 };
 
 const KIND_ID_PATTERN: Record<GovernanceKind, RegExp> = {
   rfc: /^rfc-(\d{4})/,
   adr: /^adr-(\d{4})/,
   friction: /^F-(\d{4})/,
+  "system-task": /^T-(\d{4})/,
 };
 
 function idPattern(kind: GovernanceKind): RegExp {
@@ -130,7 +132,7 @@ async function scanDirMax(dir: string, pattern: RegExp, io: WorkspaceIO): Promis
  * when the primary working copy is stale. 0 when develop is absent. */
 async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO): Promise<number> {
   if (!(await listLocalBranches(cwd, io)).includes("develop")) return 0;
-  const r = await git(cwd, io, ["ls-tree", "--name-only", "develop", "--", KIND_DIR[kind]]);
+  const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
   if (r.exitCode !== 0) return 0;
   const pattern = idPattern(kind);
   let max = 0;
