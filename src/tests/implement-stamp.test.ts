@@ -8,6 +8,7 @@ Unit tests for implement stamp covering rfc.implement.stamp. It also guards the 
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: migrate stamp fixtures to independent-review evidence</item>
   <item>RFC-1322: evidence annotation extraction takes the last occurrence — prose mentions no longer shadow the annotation</item>
   <item>RFC-1383: pins for the --check-criteria remedy hint, residual no-no-op, and N-of-M success output</item>
   <item>RFC-1483: self-sufficient implement stamp — default repair pass, ordered remediation checklist, --no-repair</item>
@@ -227,10 +228,28 @@ async function makeGitRepo(dir: string): Promise<void> {
   execFileSync("git", ["config", "user.name", "Test"], { cwd: dir, timeout: 5000 });
 }
 
+let fixtureReviewCounter = 0;
+
+async function commitReviewEvidence(dir: string, rfcId: string, candidateSha: string): Promise<void> {
+  fixtureReviewCounter += 1;
+  const reviewDir = join(dir, "docs", "reviews", "code", "packages-test");
+  await mkdir(reviewDir, { recursive: true });
+  await writeFile(
+    join(reviewDir, `review-2026-12-04-12-${String(fixtureReviewCounter % 60).padStart(2, "0")}-packages-test.md`),
+    `---\nreviewId: REVIEW-CODE-2026-12-04-FIXTURE-${fixtureReviewCounter}\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\ncandidateSha: ${candidateSha}\nfilesReviewed: []\nrfcId: ${rfcId}\ncontractSemantics: none\n---\n\n# fixture review\n`,
+  );
+  execFileSync("git", ["add", "docs/reviews"], { cwd: dir, timeout: 5000 });
+  execFileSync("git", ["commit", "-m", "review evidence"], { cwd: dir, timeout: 5000 });
+}
+
 async function commitAll(dir: string, message: string): Promise<string> {
   execFileSync("git", ["add", "-A"], { cwd: dir, timeout: 5000 });
   execFileSync("git", ["commit", "-m", message], { cwd: dir, timeout: 5000 });
-  return execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, timeout: 5000 }).toString().trim();
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, timeout: 5000 }).toString().trim();
+  const implementationShaped = /^\s*implement/im.test(message) || /^X-RFC:\s*RFC-\d{4}/im.test(message);
+  const rfcId = implementationShaped ? message.match(/RFC-\d{4}/i)?.[0]?.toUpperCase() : undefined;
+  if (rfcId) await commitReviewEvidence(dir, rfcId, sha);
+  return sha;
 }
 
 // ─── RFC-1322: --check-criteria fixtures ──────────────────────────────────────
@@ -343,6 +362,10 @@ describe("rfc.implement.stamp", () => {
   beforeEach(async () => {
     workspaceRoot = await mkdtemp(join(tmpdir(), "rfc-stamp-test-"));
     await mkdir(join(workspaceRoot, "docs", "rfcs"), { recursive: true });
+    await writeFile(
+      join(workspaceRoot, "forge.yaml"),
+      'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n',
+    );
     await makeGitRepo(workspaceRoot);
     mockRunProbe.mockClear();
   });
@@ -645,7 +668,8 @@ describe("rfc.implement.stamp", () => {
       "implement: RFC-0001 — the change\n\nX-RFC: RFC-0001",
     );
     await writeFile(join(workspaceRoot, "src.txt"), "evidence");
-    await commitAll(workspaceRoot, "docs: RFC-0001 evidence sweep");
+    const evidenceSweep = await commitAll(workspaceRoot, "docs: RFC-0001 evidence sweep");
+    await commitReviewEvidence(workspaceRoot, "RFC-0001", evidenceSweep);
 
     const result = await runRfcImplementStamp(
       makeInputAutoDetect("RFC-0001"),

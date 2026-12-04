@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
   <item>RFC-1454: deviation gate — committed-review index, RFC-IMP-15, deviations-section parser for V-49.</item>
   <item>RFC-1454: review deviations recorded in the RFC — IMP-15 gate, V-49 provenance, skill contract</item>
   <item>RFC-1483: self-sufficient implement stamp — default repair pass, ordered remediation checklist, --no-repair</item>
@@ -242,6 +243,43 @@ export async function evaluateDeviationGate(
 }
 
 
+function criterionKey(line: string): string | null {
+  const match = /^(\s*- )\[[ xX]\](\s+.*)$/.exec(line);
+  return match ? `${match[1]}[*]${match[2]}` : null;
+}
+
+/**
+ * The stamp ceremony itself mutates the RFC file after the reviewed candidate:
+ * it flips evidenced checkboxes and writes status/implementedAt/updatedAt.
+ * Those are certification metadata, not a semantic contract edit. Any other
+ * RFC diff after candidateSha still invalidates freshness.
+ */
+export function rfcCertificationMutationOnly(diff: string): boolean {
+  const removed = new Map<string, number>();
+  const added = new Map<string, number>();
+  let sawMetadata = false;
+  const bump = (map: Map<string, number>, key: string) => map.set(key, (map.get(key) ?? 0) + 1);
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (!line.startsWith("+") && !line.startsWith("-")) continue;
+    const text = line.slice(1);
+    if (/^(status|implementedAt|updatedAt):/.test(text)) {
+      sawMetadata = true;
+      continue;
+    }
+    const key = criterionKey(text);
+    if (key === null) return false;
+    bump(line.startsWith("-") ? removed : added, key);
+  }
+  if (removed.size !== added.size) return false;
+  for (const [key, count] of removed) {
+    if (added.get(key) !== count) return false;
+  }
+  return sawMetadata || removed.size > 0;
+}
+
+const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/)?rfc-\d{4}-[^/]+\.md$/;
+
 /**
  * RFC-0029 / RFC-IMP-17 — implementation stamping may not rely on narrative
  * review claims. The newest committed code review bound to the RFC must be an
@@ -270,7 +308,7 @@ export async function evaluateIndependentReviewGate(input: {
     .filter((r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId))
     .sort((a, b) => reviewOrderKey(b.path).localeCompare(reviewOrderKey(a.path)));
   if (bound.length === 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed fo-review report carries rfcId: ${input.rfcId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed independent fo-review report carries rfcId: ${input.rfcId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
   }
   const latest = bound[0]!;
   const independent = latest.isolation === "subagent" || latest.isolation === "isolated-inline";
@@ -297,8 +335,16 @@ export async function evaluateIndependentReviewGate(input: {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: cannot verify whether implementation changed after reviewed candidate ${latest.candidateSha}`, fixHint: "repair the git evidence surface or re-run fo-review against current HEAD" }] };
   }
   const stalePaths = sinceReview.split("\n").map((p) => p.trim()).filter((p) => p !== "" && implementationSurface(p));
-  if (stalePaths.length > 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: implementation surface changed after reviewed candidate ${latest.candidateSha}: ${stalePaths.slice(0, 5).join(", ")}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
+  const blockingStalePaths: string[] = [];
+  for (const path of stalePaths) {
+    if (RFC_CERTIFICATION_PATH.test(path)) {
+      const detail = await input.git.run(["diff", "--unified=0", `${latest.candidateSha}..HEAD`, "--", path]);
+      if (detail !== null && rfcCertificationMutationOnly(detail)) continue;
+    }
+    blockingStalePaths.push(path);
+  }
+  if (blockingStalePaths.length > 0) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: implementation surface changed after reviewed candidate ${latest.candidateSha}: ${blockingStalePaths.slice(0, 5).join(", ")}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
   }
   return { errors: [] };
 }

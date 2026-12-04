@@ -11,6 +11,7 @@ commit, new-tag detection versus origin, and FLOW-PUSH-01 without origin.</purpo
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: migrate digest integration fixture to independent-review evidence</item>
   <item>RFC-1491: step 3 — flow.digest risk digest with journal-attributed items, categories, digestId</item>
   <item>RFC-1498: step 4 — CI tag triggers and FLOW-11 in flow.digest
 
@@ -89,7 +90,10 @@ afterEach(async () => {
 async function repoWithOrigin(): Promise<{ repo: string; origin: string }> {
   const repo = await initRepo({ prefix: "flow-digest-" });
   dirs.push(repo);
-  await writeFile(join(repo, "forge.yaml"), 'schema: "forge/workspace@1"\n');
+  await writeFile(
+    join(repo, "forge.yaml"),
+    'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n',
+  );
   await gitExec(repo, ["add", "forge.yaml"]);
   await gitExec(repo, ["commit", "-m", "forge.yaml"]);
   await gitExec(repo, ["branch", "develop", "HEAD"]);
@@ -107,7 +111,7 @@ async function repoWithOrigin(): Promise<{ repo: string; origin: string }> {
   // declare it against the real origin or flow.digest refuses unanchored.
   await writeFile(
     join(repo, "forge.yaml"),
-    `schema: "forge/workspace@1"\npush:\n  expectedRemote: ${JSON.stringify(originUrl)}\n`,
+    `schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\npush:\n  expectedRemote: ${JSON.stringify(originUrl)}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n`,
   );
   await gitExec(repo, ["add", "forge.yaml"]);
   await gitExec(repo, ["commit", "-m", "anchor remote"]);
@@ -163,7 +167,7 @@ async function commitIn(
   file: string,
   content: string,
   trailer?: string,
-): Promise<void> {
+): Promise<string> {
   const { dirname } = await import("node:path");
   await mkdir(join(worktree, dirname(file)), { recursive: true });
   await writeFile(join(worktree, file), content);
@@ -172,6 +176,15 @@ async function commitIn(
   if (trailer !== undefined) args.push("-m", trailer);
   const r = await gitExec(worktree, args);
   if (r.exitCode !== 0) throw new Error(`commit failed: ${r.stderr}`);
+  return (await gitExec(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+}
+
+async function commitReviewEvidenceIn(worktree: string, rfcId: string, candidateSha: string): Promise<void> {
+  await commitIn(
+    worktree,
+    `docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md`,
+    `---\nreviewId: REVIEW-CODE-2026-12-04-DIGEST\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\ncandidateSha: ${candidateSha}\nfilesReviewed: []\nrfcId: ${rfcId}\ncontractSemantics: none\n---\n\n# fixture review\n`,
+  );
 }
 
 /** Commit on develop + push so the tail boundary advances past it. */
@@ -204,7 +217,8 @@ describe("flow.digest", () => {
       "docs/rfcs/rfc-9001-alpha.md",
       "---\nid: RFC-9001\nversionBump: minor\n---\n# A\n",
     );
-    await commitIn(a.worktree!, "a.txt", "a", "X-RFC: RFC-9001");
+    const implementationSha = await commitIn(a.worktree!, "a.txt", "a", "X-RFC: RFC-9001");
+    await commitReviewEvidenceIn(a.worktree!, "RFC-9001", implementationSha);
     await integrate(repo, a.branch!);
 
     const b = await openSession(repo, "beta");
@@ -213,7 +227,7 @@ describe("flow.digest", () => {
 
     const data = await collectDigest(repo, ambientIo, { fetch: false });
     expect(data.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
-    expect(data.develop.ahead).toBe(3); // A's two commits + B's one
+    expect(data.develop.ahead).toBe(4); // A's implementation + review commits + B's one
 
     const integrations = data.items.filter((i) => i.kind === "integration");
     expect(integrations).toHaveLength(2);

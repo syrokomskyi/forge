@@ -6,6 +6,7 @@ about contract-semantics scope.</purpose>
 <non-goals><item>RFC-IMP-15 deviation bookkeeping stays in implement-stamp-deviations.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0029: independent review stamp gate tests</item></CHANGE_SUMMARY>
+  <item>RFC-0029: freshness certification-mutation and semantic-invalidation tests</item>
 */
 
 import { describe, expect, it } from "vitest";
@@ -16,12 +17,16 @@ import { evaluateIndependentReviewGate } from "./implement-stamp-deviations.ts";
 const RFC_ID = "RFC-9002";
 const REVIEWS_DIR = "docs/reviews";
 
-function fakeGit(files: Record<string, string>, diffSinceCandidate = ""): OriginGit {
+function fakeGit(files: Record<string, string>, diffSinceCandidate = "", diffDetails: Record<string, string> = {}): OriginGit {
   return {
     run: async (args: string[]) => {
       if (args[0] === "ls-tree") return `${Object.keys(files).join("\n")}\n`;
       if (args[0] === "show") return files[String(args[1] ?? "").replace(/^HEAD:/, "")] ?? null;
-      if (args[0] === "diff") return diffSinceCandidate;
+      if (args[0] === "diff") {
+        const separator = args.indexOf("--");
+        if (separator !== -1) return diffDetails[args[separator + 1] ?? ""] ?? "";
+        return diffSinceCandidate;
+      }
       return null;
     },
   };
@@ -68,7 +73,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
   it("refuses when no committed review binds the RFC", async () => {
     const res = await gate({});
     expect(res.errors).toHaveLength(1);
-    expect(res.errors[0]!.message).toContain("no committed fo-review report");
+    expect(res.errors[0]!.message).toContain("no committed independent fo-review report");
   });
 
   it("refuses when reviewsDir is not bound", async () => {
@@ -285,6 +290,55 @@ describe("RFC-IMP-17 — independent review truth", () => {
           }),
         },
         "docs/rfcs/rfc-9002-demo.md\n",
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
+  });
+
+
+  it("stamp certification metadata in the RFC does not invalidate freshness", async () => {
+    const path = "docs/rfcs/rfc-9002-demo.md";
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "reviewed",
+            surfaces: [path],
+          }),
+        },
+        `${path}\n`,
+        {
+          [path]: `diff --git a/${path} b/${path}\n@@ -1,4 +1,4 @@\n-status: accepted\n+status: implemented\n-updatedAt: 2026-12-04\n+updatedAt: 2026-12-05\n-implementedAt:\n+implementedAt: 2026-12-05\n-- [ ] AC-1: same criterion\n+- [x] AC-1: same criterion\n`,
+        },
+      ),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("semantic RFC edits still invalidate freshness even when checkboxes were stamped", async () => {
+    const path = "docs/rfcs/rfc-9002-demo.md";
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "reviewed",
+            surfaces: [path],
+          }),
+        },
+        `${path}\n`,
+        {
+          [path]: `diff --git a/${path} b/${path}\n@@ -1,2 +1,2 @@\n-status: accepted\n+status: implemented\n-- [ ] AC-1: old semantic requirement\n+- [x] AC-1: changed semantic requirement\n`,
+        },
       ),
     });
     expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");

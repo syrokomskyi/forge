@@ -6,6 +6,7 @@ and fail-closed unverifiable git evidence.</purpose>
 <non-goals><item>Frontmatter verdict semantics are covered by implement-stamp-independent-review.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0029: integration review evidence gate tests</item></CHANGE_SUMMARY>
+  <item>RFC-0029: X-RFC trailer and prose-mention detection tests</item>
 */
 
 import { describe, expect, it } from "vitest";
@@ -56,6 +57,24 @@ describe("detectRfcImplementationIds", () => {
     expect(res.ids).toEqual(["RFC-0028", "RFC-0029"]);
   });
 
+  it("detects ordinary feat commits through an X-RFC trailer", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({ log: "feat: federate friction ownership\n\nX-RFC: RFC-0028\n", diff: "" }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual(["RFC-0028"]);
+  });
+
+  it("does not treat a prose RFC mention without implement shape or X-RFC trailer as implementation", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({ log: "docs: discuss RFC-0028 rollout\n", diff: "" }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual([]);
+  });
+
   it("treats consumer src/ dependency and script surfaces as implementation", async () => {
     const res = await detectRfcImplementationIds(
       gitFor({
@@ -99,6 +118,6 @@ describe("evaluateIntegrationReviewEvidence", () => {
     expect(res.required).toEqual(["RFC-0028"]);
     expect(res.failures).toHaveLength(1);
     expect(res.failures[0]!.rfcId).toBe("RFC-0028");
-    expect(res.failures[0]!.message).toContain("no committed fo-review report");
+    expect(res.failures[0]!.message).toContain("no committed independent fo-review report");
   });
 });
