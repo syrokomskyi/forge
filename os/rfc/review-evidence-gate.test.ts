@@ -1,0 +1,83 @@
+/*
+<MODULE_CONTRACT>
+<purpose>Tests for RFC-0029 integration review evidence detection: explicit
+implementation commits, RFC+implementation-surface inference, docs-only exemption,
+and fail-closed unverifiable git evidence.</purpose>
+<non-goals><item>Frontmatter verdict semantics are covered by implement-stamp-independent-review.test.ts.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0029: integration review evidence gate tests</item></CHANGE_SUMMARY>
+*/
+
+import { describe, expect, it } from "vitest";
+
+import type { OriginGit } from "./verification-origin.ts";
+import { detectRfcImplementationIds, evaluateIntegrationReviewEvidence } from "./review-evidence-gate.ts";
+
+function gitFor(opts: { log?: string | null; diff?: string | null; files?: Record<string, string> }): OriginGit {
+  return {
+    run: async (args: string[]) => {
+      if (args[0] === "log") return opts.log === undefined ? "" : opts.log;
+      if (args[0] === "diff") return opts.diff === undefined ? "" : opts.diff;
+      if (args[0] === "ls-tree") return `${Object.keys(opts.files ?? {}).join("\n")}\n`;
+      if (args[0] === "show") return opts.files?.[String(args[1] ?? "").replace(/^HEAD:/, "")] ?? null;
+      return null;
+    },
+  };
+}
+
+describe("detectRfcImplementationIds", () => {
+  it("detects explicit implement subjects", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({ log: "implement: RFC-0028 — federate frictions\nfix: unrelated\n", diff: "" }),
+      "base",
+      "HEAD",
+    );
+    expect(res).toEqual({ ids: ["RFC-0028"], unverifiable: false });
+  });
+
+  it("detects an RFC artifact changed together with implementation surfaces", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({
+        log: "feat: federate friction ownership\n",
+        diff: "docs/rfcs/rfc-0028-federate.md\npackages/forge/os/friction/types.ts\n",
+      }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual(["RFC-0028"]);
+  });
+
+  it("does not require review evidence for docs-only RFC authoring", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({ log: "docs: draft RFC\n", diff: "docs/rfcs/rfc-0028-federate.md\ndocs/specs/live/system.md\n" }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual([]);
+  });
+
+  it("fails closed when the branch delta cannot be read", async () => {
+    const res = await detectRfcImplementationIds(gitFor({ log: null, diff: null }), "base", "HEAD");
+    expect(res.unverifiable).toBe(true);
+  });
+});
+
+describe("evaluateIntegrationReviewEvidence", () => {
+  it("reports the independent-review failure for a detected RFC", async () => {
+    const res = await evaluateIntegrationReviewEvidence({
+      workspaceRoot: "/unused",
+      base: "base",
+      head: "HEAD",
+      reviewsDir: "docs/reviews",
+      git: gitFor({
+        log: "implement: RFC-0028 — federate frictions\n",
+        diff: "packages/forge/os/friction/types.ts\n",
+        files: {},
+      }),
+    });
+    expect(res.required).toEqual(["RFC-0028"]);
+    expect(res.failures).toHaveLength(1);
+    expect(res.failures[0]!.rfcId).toBe("RFC-0028");
+    expect(res.failures[0]!.message).toContain("no committed fo-review report");
+  });
+});

@@ -503,6 +503,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
         contract: "system",
         rules: [
           { id: "SYSTEM-FRICTION-01", severity: "error" },
+          { id: "SYSTEM-FRICTION-02", severity: "error" },
           { id: "SYSTEM-FRICTION-04", severity: "warning" },
         ],
         mutatesState: true,

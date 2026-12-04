@@ -83,7 +83,7 @@ export async function createForgeFrictionModule(): Promise<ForgeModule> {
           "surface (safe under concurrent session worktrees), validates " +
           "the record against the friction.validate vocabulary BEFORE " +
           "any file lands, and writes " +
-          `${FRICTION_DIR}/F-NNNN.yaml. --recurrence-of <F-NNNN> writes ` +
+          `${FRICTION_DIR}/F-NNNN.yaml. RFC-0028: --owner <product> records the accountable product for hub routing. --recurrence-of <F-NNNN> writes ` +
           "no new file — it increments recurrences and sets lastSeen on " +
           "the named per-record file.",
         scope: "workspace",

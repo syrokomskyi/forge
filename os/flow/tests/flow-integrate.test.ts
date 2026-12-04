@@ -192,6 +192,29 @@ describe("flow.integrate", () => {
     expect((details?.conflictedPaths as string[]).length).toBe(22);
   }, 20_000);
 
+  it("refuses FLOW-INT-21 when RFC implementation work lacks independent review evidence", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "review-gate");
+    await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
+    await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9028-demo.md"), "---\nid: RFC-9028\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
+    await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9028-demo.md", "packages/demo/src/index.ts"]);
+    await gitExec(session.worktree!, ["commit", "-m", "implement: RFC-9028 — demo"]);
+    const developSha = await sha(repo, "develop");
+
+    const data = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: false,
+      now: NOW,
+    });
+
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-21");
+    expect(data.diagnostics[0]?.message).toContain("independent");
+    expect(data.integrated).toBe(false);
+    expect(await sha(repo, "develop")).toBe(developSha);
+  }, 20_000);
+
   it("refuses FLOW-INT-05 when the primary gate fails though the branch's copy passes (AC-5)", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "gate");

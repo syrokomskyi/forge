@@ -44,8 +44,12 @@ export interface CommittedReview {
   path: string;
   reviewId: string;
   rfcId?: string;
+  rfcIds?: string[];
   isolation?: string;
+  isolationFallback?: string;
   blockLevel?: string;
+  contractSemantics?: string;
+  contractImpactSurfaces?: string[];
   deviations: ReviewDeviation[];
 }
 
@@ -111,11 +115,22 @@ export async function collectCommittedReviews(
       path,
       reviewId,
       rfcId: typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
+      rfcIds: Array.isArray(fm["rfcIds"])
+        ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
+        : undefined,
       isolation:
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolation"] === "string"
           ? ((reviewer as Record<string, unknown>)["isolation"] as string)
           : undefined,
+      isolationFallback:
+        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolationFallback"] === "string"
+          ? ((reviewer as Record<string, unknown>)["isolationFallback"] as string)
+          : undefined,
       blockLevel: typeof fm["blockLevel"] === "string" ? fm["blockLevel"] : undefined,
+      contractSemantics: typeof fm["contractSemantics"] === "string" ? fm["contractSemantics"] : undefined,
+      contractImpactSurfaces: Array.isArray(fm["contractImpactSurfaces"])
+        ? (fm["contractImpactSurfaces"] as unknown[]).filter((x): x is string => typeof x === "string")
+        : undefined,
       deviations: deviationList(fm),
     });
   }
@@ -229,15 +244,28 @@ export async function evaluateIndependentReviewGate(input: {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
   }
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
-  const bound = reviews.filter((r) => r.rfcId === input.rfcId).sort((a, b) => b.path.localeCompare(a.path));
+  const bound = reviews
+    .filter((r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId))
+    .sort((a, b) => b.path.localeCompare(a.path));
   if (bound.length === 0) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed fo-review report carries rfcId: ${input.rfcId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
   }
   const latest = bound[0]!;
   const independent = latest.isolation === "subagent" || latest.isolation === "isolated-inline";
+  const fallbackHonest =
+    latest.isolation !== "isolated-inline" ||
+    latest.isolationFallback === "no-subagent-primitive" ||
+    latest.isolationFallback === "policy-forbids-dispatch";
   const closable = latest.blockLevel === "pass" || latest.blockLevel === "warning";
-  if (!independent || !closable) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is not a closable independent verdict (isolation=${latest.isolation ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass or warning" }] };
+  if (!independent || !fallbackHonest || !closable) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is not a closable independent verdict (isolation=${latest.isolation ?? "missing"}, isolationFallback=${latest.isolationFallback ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass or warning" }] };
+  }
+  const semanticsDeclared = latest.contractSemantics === "none" || latest.contractSemantics === "reviewed";
+  const surfacesComplete =
+    latest.contractSemantics !== "reviewed" ||
+    (Array.isArray(latest.contractImpactSurfaces) && latest.contractImpactSurfaces.length > 0);
+  if (!semanticsDeclared || !surfacesComplete) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not declare contract-semantics impact truthfully (contractSemantics=${latest.contractSemantics ?? "missing"})`, fixHint: "record contractSemantics: none, or contractSemantics: reviewed with contractImpactSurfaces listing the semantic cone inspected" }] };
   }
   return { errors: [] };
 }

@@ -181,3 +181,28 @@ describe("friction.add — concurrent ids (AC-2)", () => {
     }
   }, 30_000);
 });
+
+
+describe("friction.add — owner routing (RFC-0028 AC-2)", () => {
+  test("--owner persists the accountable product id", async () => {
+    const result = await runFrictionAdd(
+      { argv: [], flags: { ...VALID_FLAGS, session: "s-1", owner: "forge" } },
+      ctx(tmpDir),
+    );
+    expect(result.exitCode).toBe(0);
+    const rec = YAML.parse(
+      await fs.readFile(path.join(tmpDir, FRICTION_DIR, "F-0001.yaml"), "utf8"),
+    );
+    expect(rec.owner).toBe("forge");
+  });
+
+  test("a non-kebab owner refuses before minting", async () => {
+    const result = await runFrictionAdd(
+      { argv: [], flags: { ...VALID_FLAGS, owner: "Forge_Core" } },
+      ctx(tmpDir),
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.data?.errors[0]?.ruleId).toBe("FRICTION-01");
+    expect(await recordFiles(tmpDir)).toEqual([]);
+  });
+});

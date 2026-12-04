@@ -70,7 +70,7 @@ In `independent` mode the reviewing pass executes in a **clean agent context** �
 
 **Never pass the executor's session narrative, self-assessment, or settled conclusions** — passing them defeats the isolation the mode exists for (veil-of-ignorance contract, shared with the falsified-routes blind-spot pass). The dispatched reviewer's prompt contains artifact paths and the rubric, not the executor's story.
 
-Where the platform exposes no subagent primitive (or policy forbids dispatch), run an `isolated-inline` pass instead: re-derive conclusions only from the artifacts, deliberately ignoring the session's accumulated narrative, and record the fallback. **Never claim `subagent` isolation that did not happen** — the persisted report's `reviewer.isolation` field records the mode actually used (`subagent` | `isolated-inline` | `inline`), so independence is auditable rather than asserted.
+Where the platform exposes no subagent primitive (or policy forbids dispatch), run an `isolated-inline` pass instead: re-derive conclusions only from the artifacts, deliberately ignoring the session's accumulated narrative, and record the fallback. **Never claim `subagent` isolation that did not happen** — the persisted report's `reviewer.isolation` field records the mode actually used (`subagent` | `isolated-inline` | `inline`), so independence is auditable rather than asserted. An `isolated-inline` report must also record `reviewer.isolationFallback` as `no-subagent-primitive` or `policy-forbids-dispatch`. Capacity pressure, rate limits, deadlines, and convenience are **not** valid fallbacks: park the item or wait for a clean reviewer instead.
 
 An executor that narrows the reviewer's inputs — passing a self-authored summary instead of artifact paths — commits a scope-narrowing violation, itself reportable as a `soft-block` on the review process.
 
@@ -359,6 +359,7 @@ date: YYYY-MM-DD
 reviewer:
   skill: fo-review
   isolation: <subagent | isolated-inline | inline>   # the isolation mode actually used
+  isolationFallback: <no-subagent-primitive | policy-forbids-dispatch>  # required when isolation=isolated-inline
   model: <AI model identifier>
 blockLevel: <pass | warning | soft-block | hard-block>  # blocking semantics
 verdict: <approved | needs-revision | rejected>          # derived from blockLevel
@@ -367,7 +368,12 @@ observations: []                                          # tracked warnings car
 diffRange: <fixed-point>...HEAD
 filesReviewed:
   - <file path>
-rfcId: RFC-NNNN                    # required when the diff implements an RFC
+rfcId: RFC-NNNN                    # required when the diff implements one RFC
+rfcIds:                            # optional when one independent review covers an RFC batch
+  - RFC-NNNN
+contractSemantics: <none | reviewed>  # explicit semantic-impact declaration, always required
+contractImpactSurfaces:            # required when contractSemantics=reviewed; omit or [] when none
+  - <producer/consumer/fixture/spec/copy/index/test path inspected>
 designDeviations:                  # optional; omit or [] when none
   - id: DEV-1                      # unique within the report
     rfc: RFC-NNNN                  # the RFC the deviation amends/fixes
@@ -379,6 +385,8 @@ designDeviations:                  # optional; omit or [] when none
 
 (…report body…)
 ```
+
+`contractSemantics` is mandatory even when the answer is `none` — the reviewer must explicitly decide whether the diff changes contract semantics. Use `reviewed` only after inspecting the semantic impact cone and list the inspected surfaces in `contractImpactSurfaces`. Omit `contractImpactSurfaces` or write `[]` when the declaration is `none`.
 
 The `reviewer.model` field must record the AI model identifier the skill is running on (e.g. `claude-sonnet-4-20250514`, `gpt-4o`). If the model cannot be determined, use `unknown`.
 

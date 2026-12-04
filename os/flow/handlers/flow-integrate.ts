@@ -99,6 +99,7 @@ import { clearDeferredRegen, consumeDeferredRegen } from "../../core/archive-reg
 import { preserveTaskFiles } from "../task-files.ts";
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
+import { loadForgeConfig } from "../../../src/config/forge-config.ts";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -1540,6 +1541,40 @@ async function integrateFlowBranchAttempt(
         );
       }
       postRebaseRegen = regen ?? undefined;
+    }
+
+    // (3c) RFC-0029: an RFC implementation may not land before independent
+    // review evidence closes. This is mechanical integration protection, not
+    // a substitute for the stamp-time RFC-IMP-17 gate.
+    if (entry.port === null) {
+      const { evaluateIntegrationReviewEvidence } = await import("../../rfc/review-evidence-gate.ts");
+      let reviewsDir: string | null = null;
+      try {
+        reviewsDir = loadForgeConfig(branchWorktree).bindings?.paths?.reviewsDir ?? null;
+      } catch {
+        reviewsDir = null;
+      }
+      const reviewEvidence = await measure(
+        "review-evidence-gate",
+        () =>
+          evaluateIntegrationReviewEvidence({
+            workspaceRoot: branchWorktree,
+            base: rebaseBase,
+            head: "HEAD",
+            reviewsDir,
+          }),
+        (result) => result.failures.length > 0,
+      );
+      if (reviewEvidence.failures.length > 0) {
+        const first = reviewEvidence.failures[0]!;
+        return refuse(
+          "FLOW-INT-21",
+          first.message,
+          first.fixHint ?? "commit a closable independent fo-review report for every implemented RFC, then re-run flow.integrate",
+          { branch, developBefore, rebased: true },
+          { requiredReviews: reviewEvidence.required, failures: reviewEvidence.failures },
+        );
+      }
     }
 
     // (4) integration gate — the primary's script, executed by the session

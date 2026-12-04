@@ -120,10 +120,25 @@ export async function runSystemFrictionScan(
         const shown = await verifierGit(productRoot, ["show", `develop:${rel}`]);
         if (shown.exitCode !== 0) continue;
         let entry: FrictionEntry | null = null;
+        let malformed = false;
         try {
           const parsed = frictionEntrySchema.safeParse(YAML.parse(shown.stdout));
           if (parsed.success) entry = parsed.data;
-        } catch { /* malformed entries are the product validator's domain */ }
+          else malformed = true;
+        } catch {
+          malformed = true;
+        }
+        if (malformed) {
+          diagnostics.push(
+            diag(
+              "SYSTEM-FRICTION-02",
+              "error",
+              `${product.id} ${rel} is not a schema-valid friction record on develop — routing cannot prove whether it is local or upstream`,
+              "Run friction.validate in the product repository and repair the committed record.",
+            ),
+          );
+          continue;
+        }
         if (!entry || !entry.owner || entry.owner === product.id) continue;
         if (entry.status !== "open" && entry.status !== "escalated") continue;
         const targetKnown = map.products.products.some((p) => p.id === entry.owner);

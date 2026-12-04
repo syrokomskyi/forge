@@ -91,7 +91,7 @@ Factories return `Promise<ForgeModule>`; `forgeCompassModule`, `forgeWerkstattMo
 | `createForgeExplorationModule` | `exploration.list`, `exploration.show`, `exploration.archive` |
 | `createForgeNotesModule` | `note.link.validate`, `note.frontmatter.validate`, `note.orphan.detect` |
 | `createForgeFlowModule` | `flow.open`, `flow.check`, `flow.integrate`, `flow.discard`, `flow.fix`, `flow.digest`, `flow.push`, `flow.cut`, `flow.hold`, `flow.unhold`, `flow.backmerge`, `flow.install`, `flow.status`, `flow.peers`, `flow.version`, `flow.publication.retire` |
-| `createForgeSystemModule` | `system.map.validate`, `system.outbox.scan`, `system.task.*`, `system.versionset.record`, `outbox.validate` |
+| `createForgeSystemModule` | `system.map.validate`, `system.outbox.scan`, `system.friction.scan`, `system.task.*`, `system.versionset.record`, `outbox.validate` |
 
 Internal modules loaded by the standalone CLI (session, context, trajectory, gate, conformance, correctness, codebase, and others) are not part of the package's public export surface — drive them through the `forge` CLI rather than imports.
 

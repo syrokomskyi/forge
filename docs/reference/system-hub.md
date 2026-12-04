@@ -67,6 +67,23 @@ It also scans the hub's **sibling directories** (the superfolder) and warns on:
 forge system.products.status [--json]
 ```
 
+### `system.friction.scan`
+
+Ownership-aware cross-product friction routing (RFC-0028). Product repositories keep their own friction records as evidence; the hub reads the committed `docs/frictions/F-NNNN.yaml` files from each registered product's `develop` branch and routes only records whose `owner` names another registered product.
+
+- Default mode is read-only and prints one proposal per routable `open` or `escalated` record.
+- `--create` materializes at most one `queue/tasks/T-NNNN.yaml` task per source friction, deduplicated by `origin: friction:<source-product>:<F-id>`.
+- The task targets the owning product, never the discovering product. The generated brief carries the source friction id, observed friction, proposed measure, and the rule that the source registry remains evidence.
+- Unknown owner products are `SYSTEM-FRICTION-01` errors; missing/unreadable product checkouts are `SYSTEM-FRICTION-04` warnings.
+- Records without `owner`, records owned by the discovering product, and `addressed` records remain local and create no task.
+
+```bash
+forge system.friction.scan [--json]
+forge system.friction.scan --create
+```
+
+This is intentionally not an automatic cross-repo write: the hub creates a normal queue proposal, and the usual `system.task.move` → `system.task.dispatch` → product implementation lifecycle owns execution.
+
 ### `friction.migrate --from <external frictions.yaml>`
 
 Ingests a legacy single-file `docs/frictions.yaml` registry from **outside** the workspace — the superfolder-level file lands inside the hub. Each record:
@@ -81,13 +98,19 @@ The source file is removed **last**, only when the run is clean. `--from` must p
 forge friction.migrate --from ../docs/frictions.yaml [--dry-run] [--level folder] [--session <id>]
 ```
 
-### `friction.add --level folder`
+### `friction.add --level folder` and `--owner <product>`
 
-Marks a new record as concerning the superfolder rather than the repo holding the registry. `repo` is the default and is omitted from the written record; any other value refuses (FRICTION-03).
+`--level folder` marks a new record as concerning the superfolder rather than the repo holding the registry. `repo` is the default and is omitted from the written record; any other value refuses (FRICTION-03).
+
+`--owner <product>` (RFC-0028) names the registered product accountable for removing the friction. Omit it when the recording repository owns the fix locally. Use it when the root cause belongs to shared machinery or another product — for example `--owner forge` for defects in Forge governance skills/commands. The value is kebab-case and is validated mechanically at write time; whether it names a registered product is verified by the hub's `system.friction.scan`.
 
 ```bash
 forge friction.add --category tooling --signature "…" --friction "…" \
   --measure "…" --level folder
+
+forge friction.add --category process --signature "integration before independent review" \
+  --friction "integration outpaced the delayed independent reviewer" \
+  --measure "RFC-0029 independent review evidence gate" --owner forge
 ```
 
 ## Bounded surfaces
@@ -100,5 +123,6 @@ forge friction.add --category tooling --signature "…" --friction "…" \
 | Field | Shape | Meaning |
 | --- | --- | --- |
 | `level` | `repo \| folder` (optional) | `folder` = the record concerns the superfolder, not this repo |
+| `owner` | kebab-case product id (optional) | Product accountable for the fix; absent means the recording repo |
 | `origin` | string (optional) | Source folder name an ingested record came from |
 | `migratedFrom` | `F-NNNN` (optional) | The id the record carried in its previous registry |

@@ -271,6 +271,8 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           "friction.validate) refuses before the rebase and the gate " +
           "(RFC-1528). Refusals: FLOW-INT-01..19 (FLOW-INT-19 duplicate " +
           "governance ids, RFC-1600). FLOW-INT-20 warns on primary dirt " +
+          "and FLOW-INT-21 refuses RFC implementation evidence without a " +
+          "closable independent review (RFC-0029). " +
           "with live-session attribution (RFC-1599). RFC-1531 remediation " +
           "flags: --reattach recreates a vanished worktree, --auto-clean " +
           "deletes closed-class disposable dirt, --autocommit sweeps the " +
@@ -298,6 +300,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "FLOW-INT-18", severity: "error" },
           { id: "FLOW-INT-19", severity: "error" },
           { id: "FLOW-INT-20", severity: "warning" },
+          { id: "FLOW-INT-21", severity: "error" },
           { id: "FLOW-07", severity: "error" },
           { id: "WT-GATE-01", severity: "error" },
         ],
