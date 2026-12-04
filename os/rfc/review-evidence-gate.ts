@@ -28,11 +28,13 @@ export interface IntegrationReviewEvidenceResult {
 }
 
 function implementationSurface(path: string): boolean {
-  if (path.startsWith("docs/") || path.startsWith(".agents/")) return false;
-  // Repository-level prose is documentation; everything else is treated as
-  // implementation surface because consumer layouts are not limited to
-  // packages/apps/services (src/, bin/, infra/, migrations/, lockfiles, ...).
-  return !/^(README|CHANGELOG|LICENSE|SECURITY|CONTRIBUTING|AGENTS|CLAUDE)(\.[A-Za-z]+)?$/i.test(path);
+  // Governance evidence itself is not implementation. Behavioral docs,
+  // instructions, skills, hooks, configuration, source, dependencies, and
+  // consumer-specific layouts all count: false negatives are enforcement
+  // bypasses, while a docs-heavy false positive only asks for review.
+  if (/^docs\/(rfcs|reviews|sessions|metrics|audits)\//.test(path)) return false;
+  if (/\.generated\.(yaml|yml|json|md)$/.test(path)) return false;
+  return !/^(README|CHANGELOG|LICENSE|SECURITY|CONTRIBUTING)(\.[A-Za-z]+)?$/i.test(path);
 }
 
 /**
@@ -48,11 +50,13 @@ export async function detectRfcImplementationIds(
 ): Promise<{ ids: string[]; unverifiable: boolean }> {
   const ids = new Set<string>();
   let unverifiable = false;
-  const log = await git.run(["log", "--format=%s", `${base}..${head}`]);
+  const log = await git.run(["log", "--format=%B%x00", `${base}..${head}`]);
   if (log === null) unverifiable = true;
-  for (const subject of (log ?? "").split("\n")) {
-    if (!IMPLEMENT_SUBJECT.test(subject.trim())) continue;
-    for (const match of subject.matchAll(RFC_ID)) ids.add(match[0]!.toUpperCase());
+  for (const message of (log ?? "").split("\0")) {
+    const subject = message.split("\n", 1)[0] ?? "";
+    const implementationShaped = IMPLEMENT_SUBJECT.test(subject.trim()) || /^X-RFC:\s*RFC-\d{4}/im.test(message);
+    if (!implementationShaped) continue;
+    for (const match of message.matchAll(RFC_ID)) ids.add(match[0]!.toUpperCase());
   }
 
   const diff = await git.run(["diff", "--name-only", base, head]);

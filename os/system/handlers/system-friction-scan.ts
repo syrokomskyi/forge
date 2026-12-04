@@ -126,7 +126,17 @@ export async function runSystemFrictionScan(
       }
       for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => /^docs\/frictions\/F-\d{4}.*\.yaml$/.test(l))) {
         const shown = await verifierGit(productRoot, ["show", `develop:${rel}`]);
-        if (shown.exitCode !== 0) continue;
+        if (shown.exitCode !== 0) {
+          diagnostics.push(
+            diag(
+              "SYSTEM-FRICTION-03",
+              "error",
+              `${product.id} ${rel} is committed on develop but could not be read — routing evidence is unprovable`,
+              "Repair the product git evidence surface, then re-run system.friction.scan.",
+            ),
+          );
+          continue;
+        }
         let entry: FrictionEntry | null = null;
         let malformed = false;
         try {

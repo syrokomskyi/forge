@@ -777,7 +777,7 @@ async function evaluateStampEvidenceGates(opts: {
     let reviewsDir: string | null = null;
     try {
       reviewsDir =
-        loadForgeConfig(opts.workspaceRoot).bindings?.paths?.reviewsDir ?? null;
+        loadForgeConfig(opts.workspaceRoot).bindings?.paths?.reviewsDir ?? "docs/reviews";
     } catch {
       // No readable forge.yaml → null reviewsDir → gate passes.
     }

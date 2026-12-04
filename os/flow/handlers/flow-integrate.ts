@@ -1550,7 +1550,7 @@ async function integrateFlowBranchAttempt(
       const { evaluateIntegrationReviewEvidence } = await import("../../rfc/review-evidence-gate.ts");
       let reviewsDir: string | null = null;
       try {
-        reviewsDir = loadForgeConfig(branchWorktree).bindings?.paths?.reviewsDir ?? null;
+        reviewsDir = loadForgeConfig(branchWorktree).bindings?.paths?.reviewsDir ?? "docs/reviews";
       } catch {
         reviewsDir = null;
       }

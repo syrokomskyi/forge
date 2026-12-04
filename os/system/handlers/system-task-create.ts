@@ -191,7 +191,7 @@ export async function runSystemTaskCreate(
     diagnostics.push({
       ruleId: "SYSTEM-TASK-01",
       severity: "error",
-      message: `--origin must start with operator|outbox|decision|scenario (e.g. friction:dialogue-steward:F-0031)`,
+      message: `--origin must start with operator|outbox|decision|scenario|friction (e.g. friction:dialogue-steward:F-0031)`,
       fixHint: "pass --origin <kind>:<ref> or omit it",
     });
   }

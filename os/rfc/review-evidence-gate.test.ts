@@ -70,7 +70,7 @@ describe("detectRfcImplementationIds", () => {
 
   it("does not require review evidence for docs-only RFC authoring", async () => {
     const res = await detectRfcImplementationIds(
-      gitFor({ log: "docs: draft RFC\n", diff: "docs/rfcs/rfc-0028-federate.md\ndocs/specs/live/system.md\n" }),
+      gitFor({ log: "docs: draft RFC\n", diff: "docs/rfcs/rfc-0028-federate.md\n" }),
       "base",
       "HEAD",
     );

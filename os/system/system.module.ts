@@ -506,6 +506,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
           { id: "SYSTEM-MAP-01", severity: "error" },
           { id: "SYSTEM-FRICTION-01", severity: "error" },
           { id: "SYSTEM-FRICTION-02", severity: "error" },
+          { id: "SYSTEM-FRICTION-03", severity: "error" },
           { id: "SYSTEM-FRICTION-04", severity: "warning" },
         ],
         mutatesState: true,
@@ -514,6 +515,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
         writes: ["queue/tasks/**", "queue/briefs/**"],
         flags: {
           create: { kind: "boolean", required: false, description: "Create missing proposed tasks." },
+          "dry-run": { kind: "boolean", required: false, description: "Plan only — write nothing." },
         },
         execute: runSystemFrictionScan,
       },
