@@ -87,6 +87,18 @@ Invoked as `fo-review --acceptance --rfc <RFC-id> --workspace <path>` by `fo-ide
 - **Isolation and model:** dispatch a fresh clean-context subagent per round; record `isolation` truthfully (`subagent | isolated-inline | inline`) and the model actually used. A different vendor model may be requested where the platform allows.
 - **Loop cap:** at most two fix rounds (round 0 verification, then rounds 1 and 2 after fixes). A third failing verdict parks the item for operator arbitration; disputed counterexamples go to the decision ledger, never resolved by the executor.
 
+## Contract-impact scope expansion
+
+When any reviewed file changes a contract, schema, wire format, persisted record, generated artifact contract, or semantic unit semantics, the review scope is **not** the runtime diff alone. The reviewer must additionally inspect the semantic impact cone:
+
+- producers and consumers of the changed contract;
+- semantic simulators and deterministic mocks;
+- generated fixtures and generated indexes;
+- owner-facing copy that explains the contract;
+- live/specification documents and conformance tests.
+
+The dispatcher must pass those artifacts (or their exact paths) to the independent reviewer. A review that approves a contract-semantics change while leaving a producer, fixture, owner-facing surface, live specification, or generated index teaching the old semantics is incomplete; record that as a `warning` or stronger finding. This obligation applies even when the runtime implementation itself is correct.
+
 ## Oracle review mode
 
 Invoked as a clean-context subagent by `fo-idea-implement` (and by correctness retrofit tasks) when a session adds or changes product correctness-manifest oracles. Input: the tree exported by `rfc.verify.workspace --manifest --candidate <sha>` — manifest, requirement documents, anchored code, oracle and support files, captures, and `MANIFEST-REVIEW-BUNDLE.md` with each oracle's sha256; plans, reviews, sessions, and narrative are stripped. Never the implementer's story.

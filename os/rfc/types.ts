@@ -852,6 +852,7 @@ export type RfcImplementStampRule =
   // RFC-1578: a promoted criterion has no `source: rfc-ac` entry in the
   // product correctness manifest (warning when no manifest is bound).
   | "RFC-IMP-16"
+  | "RFC-IMP-17"
   // RFC-1310: commit-time governance provenance — the implementation commit
   // must carry the X-RFC trailer or an injected CHANGE_SUMMARY item.
   | "STAMP-GOV-01"

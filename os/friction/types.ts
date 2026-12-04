@@ -68,6 +68,9 @@ export const frictionEntrySchema = z.object({
   // RFC-1639: "folder" marks records about the superfolder rather than the
   // repo holding the registry — metadata only, never a second namespace.
   level: z.enum(["repo", "folder"]).optional(),
+  // RFC-0028: the product id accountable for removing the friction. Absent
+  // means the repository holding the record owns the fix locally.
+  owner: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).optional(),
   // RFC-1639: provenance for `friction.migrate --from` ingests — the source
   // registry's dir basename and the record's old id there.
   origin: z.string().min(1).optional(),

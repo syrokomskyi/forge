@@ -36,6 +36,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
   const { runSystemTaskStatus } = await import("./handlers/system-task-status.ts");
   const { runOutboxValidate } = await import("./handlers/outbox-validate.ts");
   const { runSystemOutboxScan } = await import("./handlers/system-outbox-scan.ts");
+  const { runSystemFrictionScan } = await import("./handlers/system-friction-scan.ts");
   const { runSystemVersionSetRecord } = await import("./handlers/system-versionset-record.ts");
   return {
     name: "forge-system",
@@ -491,6 +492,27 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
         cacheable: false,
         flags: {},
         execute: runOutboxValidate,
+      },
+      {
+        name: "system.friction.scan",
+        description:
+          "Scan committed docs/frictions/F-NNNN.yaml files in every registered product (RFC-0028). " +
+          "Entries whose owner is another registered product become proposals; --create materializes " +
+          "one queue task per unique source friction with origin friction:<product>:<id>. Read-only without --create.",
+        scope: "workspace",
+        contract: "system",
+        rules: [
+          { id: "SYSTEM-FRICTION-01", severity: "error" },
+          { id: "SYSTEM-FRICTION-04", severity: "warning" },
+        ],
+        mutatesState: true,
+        idempotency: "rerun-safe",
+        reads: ["system/products.yaml", "system/products.local.yaml", "queue/tasks/**"],
+        writes: ["queue/tasks/**", "queue/briefs/**"],
+        flags: {
+          create: { kind: "boolean", required: false, description: "Create missing proposed tasks." },
+        },
+        execute: runSystemFrictionScan,
       },
       {
         name: "system.outbox.scan",

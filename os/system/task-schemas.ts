@@ -100,7 +100,7 @@ export const systemTaskSchema = z
     state: z.enum(TASK_STATES),
     origin: z
       .object({
-        kind: z.enum(["operator", "outbox", "decision", "scenario"]),
+        kind: z.enum(["operator", "outbox", "decision", "scenario", "friction"]),
         ref: z.string().nullable(),
       })
       .strict(),

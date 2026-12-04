@@ -44,6 +44,8 @@ export interface CommittedReview {
   path: string;
   reviewId: string;
   rfcId?: string;
+  isolation?: string;
+  blockLevel?: string;
   deviations: ReviewDeviation[];
 }
 
@@ -104,10 +106,16 @@ export async function collectCommittedReviews(
     if (!fm) continue;
     const reviewId = typeof fm["reviewId"] === "string" ? fm["reviewId"] : "";
     if (!reviewId) continue;
+    const reviewer = fm["reviewer"];
     reviews.push({
       path,
       reviewId,
       rfcId: typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
+      isolation:
+        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolation"] === "string"
+          ? ((reviewer as Record<string, unknown>)["isolation"] as string)
+          : undefined,
+      blockLevel: typeof fm["blockLevel"] === "string" ? fm["blockLevel"] : undefined,
       deviations: deviationList(fm),
     });
   }
@@ -203,4 +211,33 @@ export async function evaluateDeviationGate(
     }
   }
   return { errors };
+}
+
+
+/**
+ * RFC-0029 / RFC-IMP-17 — implementation stamping may not rely on narrative
+ * review claims. The newest committed code review bound to the RFC must be an
+ * independent pass/warning verdict; absent, inline, malformed, soft-block, or
+ * hard-block latest reports refuse the stamp.
+ */
+export async function evaluateIndependentReviewGate(input: {
+  rfcId: string;
+  git: OriginGit;
+  reviewsDir: string | null;
+}): Promise<{ errors: Array<{ rule: "RFC-IMP-17"; message: string; fixHint?: string }> }> {
+  if (!input.reviewsDir) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
+  }
+  const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
+  const bound = reviews.filter((r) => r.rfcId === input.rfcId).sort((a, b) => b.path.localeCompare(a.path));
+  if (bound.length === 0) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed fo-review report carries rfcId: ${input.rfcId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
+  }
+  const latest = bound[0]!;
+  const independent = latest.isolation === "subagent" || latest.isolation === "isolated-inline";
+  const closable = latest.blockLevel === "pass" || latest.blockLevel === "warning";
+  if (!independent || !closable) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is not a closable independent verdict (isolation=${latest.isolation ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass or warning" }] };
+  }
+  return { errors: [] };
 }

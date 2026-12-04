@@ -57,12 +57,12 @@ function flagList(input: ForgeCommandInput, name: string): string[] {
 /** `--origin` grammar: `<kind>` or `<kind>:<ref>` (ref may itself contain colons). */
 function parseOrigin(
   raw: string | null,
-): { kind: "operator" | "outbox" | "decision" | "scenario"; ref: string | null } | null {
+): { kind: "operator" | "outbox" | "decision" | "scenario" | "friction"; ref: string | null } | null {
   if (raw === null) return { kind: "operator", ref: null };
   const idx = raw.indexOf(":");
   const kind = idx === -1 ? raw : raw.slice(0, idx);
   const ref = idx === -1 ? null : raw.slice(idx + 1);
-  if (kind !== "operator" && kind !== "outbox" && kind !== "decision" && kind !== "scenario") {
+  if (kind !== "operator" && kind !== "outbox" && kind !== "decision" && kind !== "scenario" && kind !== "friction") {
     return null;
   }
   return { kind, ref: ref === "" ? null : ref };
@@ -191,7 +191,7 @@ export async function runSystemTaskCreate(
     diagnostics.push({
       ruleId: "SYSTEM-TASK-01",
       severity: "error",
-      message: `--origin must start with operator|outbox|decision|scenario (e.g. outbox:werkstatt:OB-0003)`,
+      message: `--origin must start with operator|outbox|decision|scenario (e.g. friction:dialogue-steward:F-0031)`,
       fixHint: "pass --origin <kind>:<ref> or omit it",
     });
   }

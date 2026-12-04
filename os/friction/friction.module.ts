@@ -156,6 +156,12 @@ export async function createForgeFrictionModule(): Promise<ForgeModule> {
             description:
               "Record level: repo (default — omitted) or folder (RFC-1639 — the record concerns the superfolder, not this repo).",
           },
+          owner: {
+            kind: "string",
+            required: false,
+            description:
+              "Owning product id (RFC-0028) — absent means this repository owns the fix locally.",
+          },
         },
         execute: runFrictionAdd,
       },

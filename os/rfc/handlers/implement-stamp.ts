@@ -80,7 +80,7 @@ import {
   stripFencedCodeBlocks,
 } from "./validate-rules.ts";
 import { parseEvidenceAnnotation } from "../evidence-annotation.ts";
-import { evaluateDeviationGate } from "./implement-stamp-deviations.ts";
+import { evaluateDeviationGate, evaluateIndependentReviewGate } from "./implement-stamp-deviations.ts";
 import { evaluatePromotesGate } from "./implement-stamp-promotes.ts";
 import { toIsoDate } from "./shared.ts";
 import {
@@ -790,6 +790,12 @@ async function evaluateStampEvidenceGates(opts: {
       reviewsDir,
     });
     violations.push(...deviations.errors);
+    const independentReview = await evaluateIndependentReviewGate({
+      rfcId: targetId,
+      git: createOriginGit(opts.workspaceRoot),
+      reviewsDir,
+    });
+    violations.push(...independentReview.errors);
   }
 
   // ── RFC-IMP-16: promoted criteria need correctness-manifest entries (RFC-1578) ──

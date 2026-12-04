@@ -150,6 +150,7 @@ export async function runFrictionAdd(
   const measureKind = flag(input, "measure-kind");
   const status = flag(input, "status") ?? "open";
   const level = flag(input, "level");
+  const owner = flag(input, "owner");
   const artifactsRaw = flag(input, "artifacts");
   const artifacts =
     artifactsRaw === undefined
@@ -194,6 +195,9 @@ export async function runFrictionAdd(
   if (level !== undefined && level !== "repo" && level !== "folder") {
     return refuse("FRICTION-03", `level "${level}" is outside the closed catalog (repo, folder)`);
   }
+  if (owner !== undefined && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(owner)) {
+    return refuse("FRICTION-01", `owner "${owner}" is not a kebab-case product id`);
+  }
 
   // ── reserve the id on the shared surface — allocate+append under one
   // lock so two concurrent adds can never pick the same id (AC-2).
@@ -218,6 +222,7 @@ export async function runFrictionAdd(
     signature,
     measure,
     ...(measureKind !== undefined ? { measureKind: measureKind as FrictionMeasureKind } : {}),
+    ...(owner !== undefined ? { owner } : {}),
     ...(level === "folder" ? { level: "folder" as const } : {}),
     artifacts,
     status: status as FrictionStatus,

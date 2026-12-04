@@ -561,6 +561,8 @@ Zero hits → append nothing; the report states «трений не было» i
 
 **Escapes carry a fixture.** A friction recording a gate escape — a defect that reached a rendered page, a deploy channel, or `develop` past all gates — is not complete until the known-bad case exists as a `docs/gate-probes/<contract>/<rule>/fixture.yaml` that fails for the right reason; the catching rule or probe follows it and is proven against it. The friction entry names the fixture path in `artifacts`. Recording the escape without the fixture is allowed only as an interim state — the fixture lands in the same session that found the defect.
 
+**Ownership classification is part of recording.** Before writing, decide which product owns the *fix*, not merely where the friction was observed. Absent `--owner` means the current repository. When the prevention belongs in shared Forge machinery use `--owner forge`; when another registered product owns the code or contract, pass that product id. Never encode ownership only in prose — `owner` is the field the system hub uses to turn project evidence into upstream work. The source record stays in the discovering repository as evidence.
+
 **d. Match against the friction registry.** The store is per-record files `docs/frictions/F-NNNN.yaml` (the legacy `docs/frictions.yaml` is still read until migrated — an absent registry is empty; a stale legacy file is removed once by `rtk pnpm exec forge friction.migrate`, an operator/one-time act, never a retro step). Read the files under `docs/frictions/` — never write them by hand: every write goes through `friction.add`, which reserves the id on the shared surface (safe under parallel retro worktrees) and validates before any file lands.
 
 - **No match** → record via the command:
