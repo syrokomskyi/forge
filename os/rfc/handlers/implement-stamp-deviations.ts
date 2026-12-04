@@ -368,7 +368,7 @@ function certificationPathAllowed(path: string, allowedRfcIds: ReadonlySet<strin
 
 
 async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>): Promise<boolean> {
-  const files = await git.run(["diff", "--name-only", `${sha}^`, sha]);
+  const files = await git.run(["diff", "--name-only", "--no-renames", `${sha}^`, sha]);
   if (files === null) return false;
   for (const path of files.split("\n").map((p) => p.trim()).filter(Boolean)) {
     if (!implementationSurface(path)) continue;
@@ -417,7 +417,7 @@ async function rawImplementationUnchanged(
   candidateSha: string,
   allowedRfcIds: ReadonlySet<string>,
 ): Promise<{ unchanged: boolean; stalePaths: string[]; unverifiable: boolean }> {
-  const sinceReview = await git.run(["diff", "--name-only", `${candidateSha}..HEAD`]);
+  const sinceReview = await git.run(["diff", "--name-only", "--no-renames", `${candidateSha}..HEAD`]);
   if (sinceReview === null) return { unchanged: false, stalePaths: [], unverifiable: true };
   const stalePaths = sinceReview
     .split("\n")
@@ -502,6 +502,9 @@ export async function evaluateIndependentReviewGate(input: {
   const boundUnordered = reviews.filter(
     (r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId),
   );
+  if (boundUnordered.some((r) => reviewOrderKey(r.path) === "0000")) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence has a nonconforming filename and cannot be ordered`, fixHint: "persist reviews as review-<YYYY-MM-DD>-<HH-mm>-<module>.md or remove/repair nonconforming evidence" }] };
+  }
   const revList = await input.git.run(["rev-list", "--topo-order", "HEAD"]);
   const commitOrder = new Map(
     (revList ?? "").split("\n").map((sha, index) => [sha.trim(), index] as const),

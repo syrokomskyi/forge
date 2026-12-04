@@ -11,6 +11,7 @@ causes into work for the accountable product without cross-repo writes.</purpose
 */
 
 import path from "node:path";
+import { mkdir } from "node:fs/promises";
 import YAML from "yaml";
 
 import { resolveIo } from "../../../src/utils/io.ts";
@@ -22,6 +23,8 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { frictionEntrySchema, type FrictionEntry } from "../../friction/types.ts";
+import { commonGitDir } from "../../flow/registry.ts";
+import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
 import { briefFilePath, listTasks, readBrief } from "../task-store.ts";
 import { BRIEF_GOAL_PLACEHOLDER, createTask, writeTaskWithBrief } from "./system-task-create.ts";
@@ -237,11 +240,23 @@ export async function runSystemFrictionScan(
 
     const evidenceErrors = diagnostics.some((d) => d.severity === "error");
     if (create && !dryRun && !evidenceErrors) {
+      try {
+        const common = await commonGitDir(io, root);
+        await mkdir(path.join(common, "forge"), { recursive: true });
+        await withFlowLock(path.join(common, "forge/system-friction-scan.lock"), { waitMs: 5_000, staleMs: 30_000 }, async () => {
+          // Re-read inside the cross-worktree critical section: another linked
+          // checkout may have materialized the same friction origin after our
+          // unlocked candidate snapshot was taken.
+          const refreshed = await listTasks(root, io);
+          existing.clear();
+          for (const task of refreshed.tasks) {
+            if (task.origin.kind === "friction" && task.origin.ref) existing.set(task.origin.ref, task);
+          }
       for (const candidate of candidates) {
         if (!candidate.targetKnown) continue;
         const { entry, source } = candidate;
         const ref = `${source}:${entry.id}`;
-        if (candidate.existingTask === null) {
+        if ((existing.get(ref) ?? null) === null) {
           try {
             const { task } = await createTask(root, io, {
               product: entry.owner!,
@@ -265,14 +280,24 @@ export async function runSystemFrictionScan(
             ));
           }
         } else {
-          const brief = await readBrief(root, io, candidate.existingTask.id);
+          const currentTask = existing.get(ref)!;
+          const brief = await readBrief(root, io, currentTask.id);
           if (brief === null || brief.content.includes(BRIEF_GOAL_PLACEHOLDER)) {
             await io.writeFile(
-              briefFilePath(root, candidate.existingTask.id),
-              briefFor(candidate.existingTask.id, entry.owner!, source, entry),
+              briefFilePath(root, currentTask.id),
+              briefFor(currentTask.id, entry.owner!, source, entry),
             );
           }
         }
+      }
+        }, io);
+      } catch (error) {
+        diagnostics.push(diag(
+          "SYSTEM-FRICTION-09",
+          "error",
+          `cross-worktree scan/create lock failed closed: ${error instanceof Error ? error.message : String(error)}`,
+          "Wait for the competing scan to finish or remove a proven-stale lock, then re-run system.friction.scan.",
+        ));
       }
     }
   }
