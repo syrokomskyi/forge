@@ -26,6 +26,7 @@ import {
   VALID_EDGES_YAML,
   VALID_PRODUCTS_YAML,
   VALID_SYSTEM_YAML,
+  taskYaml,
 } from "./helpers.ts";
 
 function input(flags: Record<string, boolean> = {}) {
@@ -142,6 +143,20 @@ describe("system.friction.scan", () => {
     expect(result.data!.created).toEqual([]);
   });
 
+  it("AC-1: evidence errors suppress the whole create batch rather than materializing a partial route set", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await commitFile(beta, "docs/frictions/F-0032.yaml", "id: F-0032\nowner: alpha\n");
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.proposals.map((p) => p.friction)).toEqual(["F-0031"]);
+    expect(result.data!.proposals[0]!.taskId).toBeNull();
+    expect(result.data!.created).toEqual([]);
+    const io = resolveIo(undefined);
+    const { tasks } = await listTasks(systemRoot, io);
+    expect(tasks).toEqual([]);
+  });
+
   it("AC-1: an unknown owner refuses routing and creates no task", async () => {
     const { systemRoot, beta } = await fixture();
     await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "missing-product"));
@@ -152,5 +167,68 @@ describe("system.friction.scan", () => {
     const io = resolveIo(undefined);
     const { tasks } = await listTasks(systemRoot, io);
     expect(tasks).toEqual([]);
+  });
+
+  it("AC-1: filename/id mismatch and duplicate ids fail closed", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0032", "alpha"));
+    const mismatch = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(mismatch.exitCode).toBe(1);
+    expect(mismatch.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-05")).toBe(true);
+    expect(mismatch.data!.created).toEqual([]);
+  });
+
+  it("AC-1: owner drift between source friction and routed task is an error", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0001.yaml"),
+      taskYaml({ product: "beta", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-06")).toBe(true);
+    expect(result.data!.created).toEqual([]);
+  });
+
+  it("AC-1: a terminal routed task surfaces as routing truth mismatch", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0001.yaml"),
+      taskYaml({ state: "failed", product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(0);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-07")).toBe(true);
+    expect(result.data!.created).toEqual([]);
+  });
+
+  it("AC-1: rescan repairs an interrupted scaffold brief instead of preserving it forever", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    const first = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(first.data!.created).toEqual(["T-0001"]);
+    const io = resolveIo(undefined);
+    await writeFile(
+      path.join(systemRoot, "queue/briefs/T-0001.md"),
+      `---
+schema: forge/dispatch-brief@1
+task: T-0001
+product: alpha
+goal: "TODO: describe the task goal"
+acceptance: []
+constraints: []
+---
+`,
+    );
+
+    const second = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(second.exitCode).toBe(0);
+    const brief = await readBrief(systemRoot, io, "T-0001");
+    expect(brief?.content).not.toContain("TODO: describe the task goal");
+    expect(brief?.content).toContain("beta/F-0031");
   });
 });

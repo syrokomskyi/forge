@@ -16,12 +16,12 @@ import { evaluateIndependentReviewGate } from "./implement-stamp-deviations.ts";
 const RFC_ID = "RFC-9002";
 const REVIEWS_DIR = "docs/reviews";
 
-function fakeGit(files: Record<string, string>): OriginGit {
+function fakeGit(files: Record<string, string>, diffSinceCandidate = ""): OriginGit {
   return {
     run: async (args: string[]) => {
       if (args[0] === "ls-tree") return `${Object.keys(files).join("\n")}\n`;
       if (args[0] === "show") return files[String(args[1] ?? "").replace(/^HEAD:/, "")] ?? null;
-      if (args[0] === "diff") return "";
+      if (args[0] === "diff") return diffSinceCandidate;
       return null;
     },
   };
@@ -229,5 +229,64 @@ describe("RFC-IMP-17 — independent review truth", () => {
       }),
     });
     expect(res.errors).toEqual([]);
+  });
+
+
+  it("refuses a positive review when implementation-surface files changed after candidateSha", async () => {
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+        },
+        "packages/forge/os/friction/types.ts\n",
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
+  });
+
+  it("review-only evidence commits after candidateSha do not invalidate freshness", async () => {
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+        },
+        "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md\n",
+      ),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("post-review RFC contract edits invalidate freshness even though docs-only authoring is not implementation", async () => {
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "reviewed",
+            surfaces: ["docs/rfcs/rfc-9002-demo.md"],
+          }),
+        },
+        "docs/rfcs/rfc-9002-demo.md\n",
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
   });
 });

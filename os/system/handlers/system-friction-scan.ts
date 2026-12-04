@@ -23,8 +23,8 @@ import type {
 } from "../../../src/types.ts";
 import { frictionEntrySchema, type FrictionEntry } from "../../friction/types.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
-import { briefFilePath, listTasks } from "../task-store.ts";
-import { createTask, writeTaskWithBrief } from "./system-task-create.ts";
+import { briefFilePath, listTasks, readBrief } from "../task-store.ts";
+import { BRIEF_GOAL_PLACEHOLDER, createTask, writeTaskWithBrief } from "./system-task-create.ts";
 
 export interface FrictionProposal {
   product: string;
@@ -40,6 +40,14 @@ export interface SystemFrictionScanResult {
   proposals: FrictionProposal[];
   created: string[];
   diagnostics: Diagnostic[];
+}
+
+interface FrictionCandidate {
+  proposal: FrictionProposal;
+  source: string;
+  entry: FrictionEntry;
+  targetKnown: boolean;
+  existingTask: (Awaited<ReturnType<typeof listTasks>>["tasks"])[number] | null;
 }
 
 function diag(ruleId: string, severity: Diagnostic["severity"], message: string, fixHint?: string): Diagnostic {
@@ -102,17 +110,19 @@ export async function runSystemFrictionScan(
   diagnostics.push(...loaded.diagnostics);
   const map = loaded.map;
   const proposals: FrictionProposal[] = [];
+  const candidates: FrictionCandidate[] = [];
   const created: string[] = [];
 
   if (map !== null) {
     const listed = await listTasks(root, io);
     diagnostics.push(...listed.diagnostics);
-    const existing = new Map<string, string>();
+    const existing = new Map<string, (typeof listed.tasks)[number]>();
     for (const task of listed.tasks) {
-      if (task.origin.kind === "friction" && task.origin.ref) existing.set(task.origin.ref, task.id);
+      if (task.origin.kind === "friction" && task.origin.ref) existing.set(task.origin.ref, task);
     }
 
     for (const product of map.products.products) {
+      const seenFrictionIds = new Set<string>();
       const folder = map.local?.folders?.[product.id];
       if (!folder) {
         diagnostics.push(diag("SYSTEM-FRICTION-04", "warning", `product '${product.id}' has no local folder — skipped`));
@@ -157,37 +167,89 @@ export async function runSystemFrictionScan(
           );
           continue;
         }
-        if (!entry || !entry.owner || entry.owner === product.id) continue;
+        if (!entry) continue;
+        const expectedRel = `docs/frictions/${entry.id}.yaml`;
+        if (rel !== expectedRel || seenFrictionIds.has(entry.id)) {
+          diagnostics.push(
+            diag(
+              "SYSTEM-FRICTION-05",
+              "error",
+              `${product.id} ${rel} has inconsistent or duplicate friction id '${entry.id}'`,
+              "Make each committed friction filename exactly docs/frictions/<id>.yaml and keep ids unique per product.",
+            ),
+          );
+          continue;
+        }
+        seenFrictionIds.add(entry.id);
+        if (!entry.owner || entry.owner === product.id) continue;
         if (entry.status !== "open" && entry.status !== "escalated") continue;
         const targetKnown = map.products.products.some((p) => p.id === entry.owner);
         const ref = `${product.id}:${entry.id}`;
+        const existingTask = existing.get(ref) ?? null;
         const proposal: FrictionProposal = {
           product: product.id,
           friction: entry.id,
           owner: entry.owner,
           status: entry.status,
           signature: entry.signature,
-          taskId: existing.get(ref) ?? null,
+          taskId: existingTask?.id ?? null,
         };
+        if (existingTask && existingTask.product !== entry.owner) {
+          diagnostics.push(
+            diag(
+              "SYSTEM-FRICTION-06",
+              "error",
+              `${product.id}/${entry.id} routes to '${entry.owner}' but existing task ${existingTask.id} targets '${existingTask.product}'`,
+              "Reconcile the wrong-owner task explicitly; do not create a second silent route.",
+            ),
+          );
+        } else if (existingTask && ["done", "failed", "cancelled"].includes(existingTask.state)) {
+          diagnostics.push(
+            diag(
+              "SYSTEM-FRICTION-07",
+              "warning",
+              `${product.id}/${entry.id} remains ${entry.status} but routed task ${existingTask.id} is terminal (${existingTask.state})`,
+              "Reconcile the source friction status or move the task back to ready with a reason.",
+            ),
+          );
+        }
         if (!targetKnown) {
           diagnostics.push(diag("SYSTEM-FRICTION-01", "error", `${product.id}/${entry.id} names unknown owner product '${entry.owner}'`, "Correct owner to a registered product id or remove it for a repo-local fix."));
-        } else if (create && proposal.taskId === null && !dryRun) {
+        }
+        candidates.push({ proposal, source: product.id, entry, targetKnown, existingTask });
+        proposals.push(proposal);
+      }
+    }
+
+    const evidenceErrors = diagnostics.some((d) => d.severity === "error");
+    if (create && !dryRun && !evidenceErrors) {
+      for (const candidate of candidates) {
+        if (!candidate.targetKnown) continue;
+        const { entry, source } = candidate;
+        const ref = `${source}:${entry.id}`;
+        if (candidate.existingTask === null) {
           const { task } = await createTask(root, io, {
-            product: entry.owner,
+            product: entry.owner!,
             slug: entry.id.toLowerCase(),
-            title: `Resolve ${product.id}/${entry.id}: ${entry.signature}`,
+            title: `Resolve ${source}/${entry.id}: ${entry.signature}`,
             kind: "change",
             contracts: [],
             origin: { kind: "friction", ref },
             reason: `ownership-aware friction scan — ${entry.friction}`,
           });
-          await writeTaskWithBrief(root, io, task);
-          await io.writeFile(briefFilePath(root, task.id), briefFor(task.id, entry.owner, product.id, entry));
-          proposal.taskId = task.id;
-          existing.set(ref, task.id);
+          await writeTaskWithBrief(root, io, task, briefFor(task.id, entry.owner!, source, entry));
+          candidate.proposal.taskId = task.id;
+          existing.set(ref, task);
           created.push(task.id);
+        } else {
+          const brief = await readBrief(root, io, candidate.existingTask.id);
+          if (brief === null || brief.content.includes(BRIEF_GOAL_PLACEHOLDER)) {
+            await io.writeFile(
+              briefFilePath(root, candidate.existingTask.id),
+              briefFor(candidate.existingTask.id, entry.owner!, source, entry),
+            );
+          }
         }
-        proposals.push(proposal);
       }
     }
   }

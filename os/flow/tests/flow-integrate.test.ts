@@ -45,7 +45,12 @@ afterEach(async () => {
 async function governedRepo(): Promise<string> {
   const dir = await initRepo({ prefix: "flow-int-" });
   dirs.push(dir);
-  await writeFile(join(dir, "forge.yaml"), 'schema: "forge/workspace@1"\n');
+  await writeFile(
+    join(dir, "forge.yaml"),
+    'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n',
+  );
+  await gitExec(dir, ["add", "forge.yaml"]);
+  await gitExec(dir, ["commit", "-m", "chore: bind review evidence path"]);
   await gitExec(dir, ["branch", "develop", "HEAD"]);
   await gitExec(dir, ["switch", "develop"]);
   return dir;
@@ -213,6 +218,34 @@ describe("flow.integrate", () => {
     expect(data.diagnostics[0]?.message).toContain("independent");
     expect(data.integrated).toBe(false);
     expect(await sha(repo, "develop")).toBe(developSha);
+  }, 20_000);
+
+  it("accepts RFC implementation work when committed independent review evidence is fresh", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "review-positive");
+    await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
+    await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9028-demo.md"), "---\nid: RFC-9028\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
+    await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9028-demo.md", "packages/demo/src/index.ts"]);
+    await gitExec(session.worktree!, ["commit", "-m", "implement: RFC-9028 — demo"]);
+    const implementationSha = (await gitExec(session.worktree!, ["rev-parse", "HEAD"])).stdout.trim();
+    await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
+    await writeFile(
+      join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
+      `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# fixture review\n`,
+    );
+    await gitExec(session.worktree!, ["add", "docs/reviews"]);
+    await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9028 independent evidence"]);
+
+    const data = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: false,
+      now: NOW,
+    });
+
+    expect(data.diagnostics).toEqual([]);
+    expect(data.integrated).toBe(true);
   }, 20_000);
 
   it("refuses FLOW-INT-05 when the primary gate fails though the branch's copy passes (AC-5)", async () => {

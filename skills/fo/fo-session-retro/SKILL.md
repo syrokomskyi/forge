@@ -573,10 +573,11 @@ Zero hits → append nothing; the report states «трений не было» i
     --signature "<normalized match phrase>" \
     --friction "<what slowed the session — one line>" \
     --measure "<proposed prevention + artifact type>" \
+    --owner <product-owning-the-fix> \
     --session <this session's id>
   ```
 
-  A refusal exits non-zero and writes no file — fix the named vocabulary field and re-run; never retry by editing a file.
+  Omit the `--owner` line only when the current repository itself owns the fix; never leave ownership implicit when another product owns it. A refusal exits non-zero and writes no file — fix the named vocabulary field and re-run; never retry by editing a file.
 
 - **Match on `open`** → `friction.add --recurrence-of <F-NNNN>` (increments `recurrences`, sets `lastSeen`, writes no new record); flag it in the report as a recurrence with its proposed documents («рецидив — мера ещё не применена»).
 - **Match on `addressed`** → the prevention failed → `friction.add --recurrence-of <F-NNNN>`, then set `status: escalated` on the record file: recurrences against an already-addressed entry mean the measure did not hold — leave `measure` untouched for review and NEVER append a second docs-rule measure to an entry that already has one — the entry's `measure` must name the mechanical obligation (RFC/ADR id, docs/queues item, repo path, or backticked command token). `escalated` is a holding state: the entry returns to `addressed` only when the mechanism lands, with `measureKind` and `artifacts` updated.

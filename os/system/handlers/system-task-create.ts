@@ -140,16 +140,17 @@ export async function createTask(
   };
 }
 
-/** Write a task created by createTask plus its brief scaffold. */
+/** Write a task created by createTask plus its brief. The brief lands first so an interrupted write never leaves a task tombstone without repairable payload. */
 export async function writeTaskWithBrief(
   root: string,
   io: WorkspaceIO,
   task: SystemTask,
+  briefContent?: string,
 ): Promise<void> {
-  await writeTask(root, io, task);
   const brief = briefFilePath(root, task.id);
   await io.mkdir(path.dirname(brief));
-  await io.writeFile(brief, briefScaffold(task.id, task.product));
+  await io.writeFile(brief, briefContent ?? briefScaffold(task.id, task.product));
+  await writeTask(root, io, task);
 }
 
 export async function runSystemTaskCreate(

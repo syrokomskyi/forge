@@ -259,6 +259,34 @@ async function stampWorkspace() {
   return dir;
 }
 
+async function commitReviewEvidence(dir: string, candidateSha: string): Promise<void> {
+  const reviewDir = join(dir, "docs", "reviews", "code", "packages-test");
+  await mkdir(reviewDir, { recursive: true });
+  await writeFile(
+    join(reviewDir, "review-2026-12-04-12-00-packages-test.md"),
+    `---
+reviewId: REVIEW-CODE-2026-12-04-03
+date: 2026-12-04
+reviewer:
+  skill: fo-review
+  isolation: subagent
+  model: test
+blockLevel: pass
+verdict: approved
+diffRange: fixture...HEAD
+candidateSha: ${candidateSha}
+filesReviewed: []
+rfcId: RFC-0100
+contractSemantics: none
+---
+
+# fixture review
+`,
+  );
+  git(dir, ["add", "docs/reviews", "forge.yaml"]);
+  git(dir, ["commit", "-qm", "review: RFC-0100 independent evidence"]);
+}
+
 const RFC_MD = `---
 id: RFC-0100
 title: "Stamp sync fixture"
@@ -304,6 +332,8 @@ describe("rfc.implement.stamp --sync (RFC-1306)", () => {
       expect(emitResult.exitCode).toBe(0);
       git(dir, ["add", "-A"]);
       git(dir, ["commit", "-qm", "feat: implement RFC-0100\n\nX-RFC: RFC-0100"]);
+      const implementationSha = git(dir, ["rev-parse", "HEAD"]);
+      await commitReviewEvidence(dir, implementationSha);
 
       const invoke = vi.fn(async (_name: string): Promise<ForgeInvokeResult> => okReport);
       const result = await runRfcImplementStamp(

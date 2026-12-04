@@ -1622,7 +1622,7 @@ export async function validateSingleRfc(
     if (entries.length > 0) {
       let reviewsDir: string | null = null;
       try {
-        reviewsDir = loadForgeConfig(workspaceRoot).bindings?.paths?.reviewsDir ?? null;
+        reviewsDir = loadForgeConfig(workspaceRoot).bindings?.paths?.reviewsDir ?? "docs/reviews";
       } catch {
         // forge.yaml unreadable → no committed-report index → entries dangle.
       }

@@ -10,7 +10,7 @@ review verdict before flow.integrate may land it on develop.</purpose>
 
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
-import { implementationSurface } from "./implementation-surface.ts";
+import { implementationSignalSurface } from "./implementation-surface.ts";
 
 const IMPLEMENT_SUBJECT = /^implement(?:\([^)]*\))?!?:/i;
 const RFC_ID = /RFC-\d{4}/gi;
@@ -59,7 +59,7 @@ export async function detectRfcImplementationIds(
     const match = RFC_PATH.exec(path);
     if (match) rfcIds.add(`RFC-${match[1]}`);
   }
-  if (rfcIds.size > 0 && paths.some(implementationSurface)) {
+  if (rfcIds.size > 0 && paths.some(implementationSignalSurface)) {
     for (const id of rfcIds) ids.add(id);
   }
   return { ids: [...ids].sort(), unverifiable };

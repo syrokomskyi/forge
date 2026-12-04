@@ -74,12 +74,14 @@ Ownership-aware cross-product friction routing (RFC-0028). Product repositories 
 - Default mode is read-only and prints one proposal per routable `open` or `escalated` record.
 - `--create` materializes at most one `queue/tasks/T-NNNN.yaml` task per source friction, deduplicated by `origin: friction:<source-product>:<F-id>`.
 - The task targets the owning product, never the discovering product. The generated brief carries the source friction id, observed friction, proposed measure, and the rule that the source registry remains evidence.
-- Unknown owner products are `SYSTEM-FRICTION-01` errors; missing/unreadable product checkouts are `SYSTEM-FRICTION-04` warnings.
+- Unknown owner products are `SYSTEM-FRICTION-01` errors; schema-invalid records are `SYSTEM-FRICTION-02`; committed records that cannot be read from git evidence are `SYSTEM-FRICTION-03`; missing/unreadable product checkouts are `SYSTEM-FRICTION-04` warnings.
+- Filename/id mismatches and duplicate ids are `SYSTEM-FRICTION-05` errors. Owner drift against an already routed task is `SYSTEM-FRICTION-06`; a terminal routed task beside a still-open source friction is `SYSTEM-FRICTION-07` until the two truth surfaces are reconciled.
+- `--create` is batch-atomic at the routing-evidence level: if any error diagnostic exists, no partial task batch is materialized. Re-runs repair an interrupted scaffold brief instead of treating task existence alone as proof of routing.
 - Records without `owner`, records owned by the discovering product, and `addressed` records remain local and create no task.
 
 ```bash
-forge system.friction.scan [--json]
-forge system.friction.scan --create
+forge system.friction.scan [--json] [--dry-run]
+forge system.friction.scan --create [--dry-run]
 ```
 
 This is intentionally not an automatic cross-repo write: the hub creates a normal queue proposal, and the usual `system.task.move` → `system.task.dispatch` → product implementation lifecycle owns execution.

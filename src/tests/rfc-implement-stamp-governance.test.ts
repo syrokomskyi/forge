@@ -120,6 +120,41 @@ async function commitAll(dir: string, message: string): Promise<string> {
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, timeout: 5000 }).toString().trim();
 }
 
+async function commitReviewEvidence(dir: string, rfcId: string, candidateSha: string): Promise<void> {
+  const reviewPath = join(
+    dir,
+    "docs",
+    "reviews",
+    "code",
+    "packages-test",
+    "review-2026-12-04-12-00-packages-test.md",
+  );
+  await mkdir(join(dir, "docs", "reviews", "code", "packages-test"), { recursive: true });
+  await writeFile(
+    reviewPath,
+    `---
+reviewId: REVIEW-CODE-2026-12-04-${rfcId.slice(-4)}
+date: 2026-12-04
+reviewer:
+  skill: fo-review
+  isolation: subagent
+  model: test
+blockLevel: pass
+verdict: approved
+diffRange: fixture...HEAD
+candidateSha: ${candidateSha}
+filesReviewed: []
+rfcId: ${rfcId}
+contractSemantics: none
+---
+
+# fixture review
+`,
+  );
+  execFileSync("git", ["add", "docs/reviews", "forge.yaml"], { cwd: dir, timeout: 5000 });
+  execFileSync("git", ["commit", "-m", `review: ${rfcId}`], { cwd: dir, timeout: 5000 });
+}
+
 describe("STAMP-GOV-01 — implementation provenance", () => {
   let workspaceRoot: string;
 
@@ -177,6 +212,7 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
 
   it("implementation commit carrying the X-RFC trailer passes", async () => {
     const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    await commitReviewEvidence(workspaceRoot, "RFC-0001", commit);
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit),
@@ -190,6 +226,7 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
 
   it("RFC-1321 AC-3: lowercase --id rfc-0001 satisfies an RFC-0001 subject", async () => {
     const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    await commitReviewEvidence(workspaceRoot, "RFC-0001", commit);
 
     const result = await runRfcImplementStamp(
       makeInput("rfc-0001", commit),
@@ -203,6 +240,7 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
 
   it("trailer is matched case-insensitively and by exact id", async () => {
     const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: rfc-0001");
+    await commitReviewEvidence(workspaceRoot, "RFC-0001", commit);
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit),
@@ -233,6 +271,7 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
       "/*\n<CHANGE_SUMMARY>\n  <item>RFC-0001: the implementation</item>\n</CHANGE_SUMMARY>\n*/\nexport const x = 1;\n",
     );
     const commit = await commitAll(workspaceRoot, "Implement RFC-0001");
+    await commitReviewEvidence(workspaceRoot, "RFC-0001", commit);
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit),
@@ -268,7 +307,8 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
     await commitAll(workspaceRoot, "implement: RFC-0001 the change");
     // …plus a follow-up commit that DOES carry the trailer.
     await writeFile(join(workspaceRoot, "src", "note.md"), "# note\n");
-    await commitAll(workspaceRoot, "docs: RFC-0001 notes\n\nX-RFC: RFC-0001");
+    const reviewCandidate = await commitAll(workspaceRoot, "docs: RFC-0001 notes\n\nX-RFC: RFC-0001");
+    await commitReviewEvidence(workspaceRoot, "RFC-0001", reviewCandidate);
 
     const result = await runRfcImplementStamp(
       makeInputAutoDetect("RFC-0001"),
@@ -278,11 +318,12 @@ describe("STAMP-GOV-01 — implementation provenance", () => {
     expect(result.exitCode).toBe(0);
     expect(result.data?.status).toBe("pass");
     const scanLine = infoLog.find((l) => l.includes("STAMP-GOV-01 scanning"));
-    expect(scanLine).toContain("2 commit(s)");
+    expect(scanLine).toContain("3 commit(s)");
   });
 
   it("dry-run prints the scanned commit set", async () => {
     const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    await commitReviewEvidence(workspaceRoot, "RFC-0001", commit);
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit, true),
@@ -390,6 +431,7 @@ describe("STAMP-CHECK-01 — unresolvable evidence aborts before any write", () 
     );
     await writeFile(rfcFile, body);
     const commit = await commitAll(workspaceRoot, "Implement RFC-0002\n\nX-RFC: RFC-0002");
+    await commitReviewEvidence(workspaceRoot, "RFC-0002", commit);
 
     const result = await runRfcImplementStamp(
       makeCheckInput("RFC-0002", commit),
@@ -415,6 +457,7 @@ describe("STAMP-CHECK-01 — unresolvable evidence aborts before any write", () 
     );
     await writeFile(rfcFile, body);
     const commit = await commitAll(workspaceRoot, "Implement RFC-0002\n\nX-RFC: RFC-0002");
+    await commitReviewEvidence(workspaceRoot, "RFC-0002", commit);
 
     const result = await runRfcImplementStamp(
       makeCheckInput("RFC-0002", commit),
@@ -434,6 +477,7 @@ describe("STAMP-CHECK-01 — unresolvable evidence aborts before any write", () 
     );
     await writeFile(rfcFile, body);
     const commit = await commitAll(workspaceRoot, "Implement RFC-0002\n\nX-RFC: RFC-0002");
+    await commitReviewEvidence(workspaceRoot, "RFC-0002", commit);
 
     const result = await runRfcImplementStamp(
       makeCheckInput("RFC-0002", commit),
@@ -453,6 +497,7 @@ describe("STAMP-CHECK-01 — unresolvable evidence aborts before any write", () 
     );
     await writeFile(rfcFile, body);
     const commit = await commitAll(workspaceRoot, "Implement RFC-0002\n\nX-RFC: RFC-0002");
+    await commitReviewEvidence(workspaceRoot, "RFC-0002", commit);
 
     const result = await runRfcImplementStamp(
       makeCheckInput("RFC-0002", commit),
