@@ -330,6 +330,23 @@ describe("verification-envelope owner provenance (RFC-0029)", () => {
     ]);
   });
 
+
+  it("a failing verification owner check refuses and grants no provenance", async () => {
+    const dir = await initRepo({ prefix: "regen-verification-fail-" });
+    dirs.push(dir);
+    const rel = "docs/rfcs/verification/rfc-0029.generated.yaml";
+    const owner = { path: rel, command: "rfc.verification.emit", flags: { id: "RFC-0029", check: true } };
+    const invoke: ForgeInvokeCommand = async () => ({ ok: false, exitCode: 1, summary: "diverged" });
+    const result = await regenerateAfterRebase({
+      branchWorktree: dir,
+      io: ambientIo,
+      invoke,
+      owners: [owner],
+    });
+    expect(result).toMatchObject({ refused: true });
+    expect(result).not.toHaveProperty("provenPaths");
+  });
+
   it("discovers each envelope and proves it through rfc.verification.emit --check", async () => {
     const dir = await initRepo({ prefix: "regen-verification-" });
     dirs.push(dir);
