@@ -6,6 +6,7 @@ and which are proven process or generated evidence.</purpose>
 <non-goals><item>No git access and no review-verdict judgment — callers own evidence reading and closure semantics.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: configured reviewsDir freshness classification</item>
   <item>RFC-0029: generated evidence provenance floor</item>
   <item>RFC-0029: implementation surface classifier for review freshness</item>
 </CHANGE_SUMMARY>
@@ -127,6 +128,27 @@ export function provenGeneratedEvidenceBlob(path: string, content: string): bool
   return false;
 }
 
+const DEFAULT_REVIEWS_DIR = "docs/reviews";
+
+function normalizedRelativeRoot(root: string | undefined): string | null {
+  const normalized = root?.replace(/\/+$/, "") ?? "";
+  if (normalized === "" || normalized.startsWith("/")) return null;
+  if (normalized.split("/").some((part) => part === "" || part === "." || part === "..")) return null;
+  return normalized;
+}
+
+/**
+ * Review reports are process evidence in both the conventional root and the
+ * repository's configured root. The exact root path itself is not evidence:
+ * a blob there is wrong topology and must remain implementation surface.
+ */
+export function reviewEvidenceSurface(path: string, reviewsDir?: string): boolean {
+  const roots = new Set([DEFAULT_REVIEWS_DIR]);
+  const configured = normalizedRelativeRoot(reviewsDir);
+  if (configured !== null) roots.add(configured);
+  return [...roots].some((root) => path.startsWith(`${root}/`));
+}
+
 /**
  * Paths whose post-review mutation invalidates the reviewed implementation
  * candidate. Review/session/metrics/audit evidence itself is process metadata.
@@ -136,8 +158,9 @@ export function provenGeneratedEvidenceBlob(path: string, content: string): bool
  * text, owner-facing documentation, skills, configuration, and source — can
  * carry contract semantics or behavioral meaning and therefore makes the prior review stale.
  */
-export function implementationSurface(path: string): boolean {
-  if (/^docs\/(reviews|sessions|metrics|audits)\//.test(path)) return false;
+export function implementationSurface(path: string, reviewsDir?: string): boolean {
+  if (reviewEvidenceSurface(path, reviewsDir)) return false;
+  if (/^docs\/(sessions|metrics|audits)\//.test(path)) return false;
   // Exact generated paths are exemption candidates only. Unknown or
   // wrong-extension `.generated.*` files can carry contract semantics and
   // therefore remain implementation surface.

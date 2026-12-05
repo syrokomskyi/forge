@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: configured reviewsDir freshness classification</item>
   <item>RFC-0029: noncanonical committed review evidence visibility</item>
   <item>RFC-0029: malformed designDeviations typed evidence visibility</item>
   <item>RFC-0029: strict typed malformed review evidence visibility</item>
@@ -37,7 +38,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
-import { generatedEvidenceSurface, implementationSurface, provenGeneratedEvidenceBlob } from "../implementation-surface.ts";
+import { generatedEvidenceSurface, implementationSurface, provenGeneratedEvidenceBlob, reviewEvidenceSurface } from "../implementation-surface.ts";
 import { byteHashHex, normalizeProbes } from "../verification-evidence.ts";
 import type { AcceptanceProbe } from "../types.ts";
 import { parseRfcFile } from "../frontmatter-io.ts";
@@ -612,8 +613,13 @@ async function blockingImplementationEntries(
   afterSpec: string,
   rawNameStatus: string,
   allowedRfcIds: ReadonlySet<string>,
+  reviewsDir?: string,
 ): Promise<NameStatusEntry[]> {
-  const entries = parseNameStatus(rawNameStatus).filter((entry) => implementationSurface(entry.path) || generatedEvidenceSurface(entry.path) || (/^docs\/reviews\//.test(entry.path) && entry.status !== "A"));
+  const entries = parseNameStatus(rawNameStatus).filter((entry) =>
+    implementationSurface(entry.path, reviewsDir) ||
+    generatedEvidenceSurface(entry.path) ||
+    (reviewEvidenceSurface(entry.path, reviewsDir) && entry.status !== "A")
+  );
   const consumed = new Set<number>();
   for (const [index, entry] of entries.entries()) {
     if (!generatedEvidenceSurface(entry.path)) continue;
@@ -674,14 +680,15 @@ async function commitBlockingImplementationEntries(
   git: OriginGit,
   sha: string,
   allowedRfcIds: ReadonlySet<string>,
+  reviewsDir?: string,
 ): Promise<NameStatusEntry[] | null> {
   const files = await git.run(["diff", "--name-status", "--no-renames", "-z", `${sha}^`, sha]);
   if (files === null) return null;
-  return blockingImplementationEntries(git, `${sha}^`, sha, files, allowedRfcIds);
+  return blockingImplementationEntries(git, `${sha}^`, sha, files, allowedRfcIds, reviewsDir);
 }
 
-async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>): Promise<boolean> {
-  const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds);
+async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>, reviewsDir?: string): Promise<boolean> {
+  const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds, reviewsDir);
   return blocking !== null && blocking.length === 0;
 }
 
@@ -698,6 +705,7 @@ async function rebasedImplementationUnchanged(
   candidateSha: string,
   integrationBase: string,
   allowedRfcIds: ReadonlySet<string>,
+  reviewsDir?: string,
 ): Promise<boolean | null> {
   const oldBase = await git.run(["merge-base", candidateSha, integrationBase]);
   if (oldBase === null || oldBase.trim() === "") return null;
@@ -719,7 +727,7 @@ async function rebasedImplementationUnchanged(
     if (line.trim() === "") continue;
     if (/^\s*\d+:\s*[0-9a-f]{7,40}\s+=\s+\d+:\s*[0-9a-f]{7,40}\s/.test(line)) continue;
     const extra = /^\s*-:\s+-+\s+>\s+\d+:\s*([0-9a-f]{7,40})\s/.exec(line);
-    if (extra && (await commitIsProcessOnly(git, extra[1]!, allowedRfcIds))) continue;
+    if (extra && (await commitIsProcessOnly(git, extra[1]!, allowedRfcIds, reviewsDir))) continue;
     return false;
   }
   return true;
@@ -729,6 +737,7 @@ async function rawImplementationUnchanged(
   git: OriginGit,
   candidateSha: string,
   allowedRfcIds: ReadonlySet<string>,
+  reviewsDir?: string,
 ): Promise<{ unchanged: boolean; stalePaths: string[]; unverifiable: boolean }> {
   const range = `${candidateSha}..HEAD`;
   const merges = await git.run(["rev-list", "--merges", "--count", range]);
@@ -738,7 +747,7 @@ async function rawImplementationUnchanged(
   if (commits === null) return { unchanged: false, stalePaths: [], unverifiable: true };
   const stalePaths = new Set<string>();
   for (const sha of commits.split("\n").map((line) => line.trim()).filter(Boolean)) {
-    const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds);
+    const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds, reviewsDir);
     if (blocking === null) return { unchanged: false, stalePaths: [], unverifiable: true };
     for (const entry of blocking) stalePaths.add(entry.path);
   }
@@ -912,12 +921,12 @@ export async function evaluateIndependentReviewGate(input: {
   } else if (ancestry === null) {
     unverifiable = true;
   } else if (ancestry.code === 0) {
-    const raw = await rawImplementationUnchanged(input.git, latest.candidateSha, allowedRfcIds);
+    const raw = await rawImplementationUnchanged(input.git, latest.candidateSha, allowedRfcIds, input.reviewsDir);
     unchanged = raw.unchanged;
     stalePaths = raw.stalePaths;
     unverifiable = raw.unverifiable;
   } else if (input.integrationBase) {
-    const rebased = await rebasedImplementationUnchanged(input.git, latest.candidateSha, input.integrationBase, allowedRfcIds);
+    const rebased = await rebasedImplementationUnchanged(input.git, latest.candidateSha, input.integrationBase, allowedRfcIds, input.reviewsDir);
     if (rebased === null) unverifiable = true;
     else unchanged = rebased;
   } else {

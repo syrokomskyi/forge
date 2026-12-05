@@ -591,6 +591,48 @@ acceptance: []
     expect(res.errors).toEqual([]);
   });
 
+  it("treats additive evidence in a configured reviewsDir as process metadata", async () => {
+    const customRoot = "docs/custom-reviews";
+    const reviewPath = `${customRoot}/code/packages-forge/review-2026-12-04-10-00-packages-forge.md`;
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: customRoot,
+      git: fakeGit(
+        {
+          [reviewPath]: report({
+            id: "REVIEW-CUSTOM-ROOT",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+        },
+        `A\0${reviewPath}\0`,
+      ),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("mutation of configured reviewsDir evidence invalidates freshness", async () => {
+    const customRoot = "docs/custom-reviews";
+    const reviewPath = `${customRoot}/code/packages-forge/review-2026-12-04-10-00-packages-forge.md`;
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: customRoot,
+      git: fakeGit(
+        {
+          [reviewPath]: report({
+            id: "REVIEW-CUSTOM-ROOT",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+        },
+        `M\0${reviewPath}\0`,
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed");
+  });
+
   it("post-review RFC contract edits invalidate freshness even though docs-only authoring is not implementation", async () => {
     const res = await evaluateIndependentReviewGate({
       rfcId: RFC_ID,
