@@ -8,6 +8,7 @@ Unit tests for acceptance probe kinds covering validateAcceptanceShape — test 
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: preserve real child-process exports beside the spawn mock</item>
   <item>RFC-1311: Compass header sweep — declares the acceptance suite's contract for test-file scaffold coverage.</item>
 </CHANGE_SUMMARY>
 */
@@ -27,7 +28,8 @@ const mockSpawn = vi.hoisted(() => {
   return vi.fn();
 });
 
-vi.mock("node:child_process", () => ({
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
   spawn: mockSpawn,
 }));
 
