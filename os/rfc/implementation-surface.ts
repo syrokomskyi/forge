@@ -111,9 +111,10 @@ export function reviewEvidenceSurface(path: string, reviewsDir?: string): boolea
 /**
  * Paths whose post-review mutation invalidates the reviewed implementation
  * candidate. Review/session/metrics/audit evidence itself is process metadata.
- * Exact generated artifact paths are exemption candidates; freshness callers
- * must still re-prove their bytes through provenGeneratedEvidenceBlob before
- * treating a mutation as non-semantic. Everything else — including the RFC
+ * Exact generated artifact paths are exemption candidates only. Freshness
+ * callers must recompute their semantic bytes or receive owner-witnessed
+ * regeneration evidence before treating a mutation as non-semantic;
+ * provenGeneratedEvidenceBlob alone is only a shape floor. Everything else — including the RFC
  * text, owner-facing documentation, skills, configuration, and source — can
  * carry contract semantics or behavioral meaning and therefore makes the prior review stale.
  */
