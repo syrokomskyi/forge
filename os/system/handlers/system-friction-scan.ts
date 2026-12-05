@@ -8,6 +8,7 @@ causes into work for the accountable product without cross-repo writes.</purpose
 <non-goals><item>No dispatch or product-side mutation.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: committed root topology fail-closed evidence</item>
   <item>RFC-0028: exact committed queue topology and owning-session-only mutation</item>
   <item>RFC-0028: ownership-aware friction federation scan</item>
   <item>RFC-0028: reconcile cross-worktree reservation lifecycle and fail-closed evidence</item>
@@ -137,9 +138,30 @@ function diag(ruleId: string, severity: Diagnostic["severity"], message: string,
   return fixHint ? { ruleId, severity, message, fixHint } : { ruleId, severity, message };
 }
 
+async function committedDirectoryState(root: string, rel: string): Promise<"absent" | "directory" | "noncanonical" | "unreadable"> {
+  const shown = await verifierGit(root, ["ls-tree", "develop", rel]);
+  if (shown.exitCode !== 0) return "unreadable";
+  const row = shown.stdout.split("\n").find((line) => line.trim() !== "");
+  if (row === undefined) return "absent";
+  const type = row.split(/\s+/, 3)[1];
+  return type === "tree" ? "directory" : "noncanonical";
+}
+
 async function listDevelopTasks(root: string): Promise<{ tasks: SystemTask[]; diagnostics: Diagnostic[] }> {
   const diagnostics: Diagnostic[] = [];
   const tasks: SystemTask[] = [];
+  for (const rel of ["queue/tasks", "queue/briefs"]) {
+    const state = await committedDirectoryState(root, rel);
+    if (state === "noncanonical" || state === "unreadable") {
+      diagnostics.push(diag(
+        "SYSTEM-FRICTION-09",
+        "error",
+        `committed ${rel} on develop is ${state === "unreadable" ? "unreadable" : "not a directory"} — routing dedupe is unprovable`,
+        "Repair the committed queue topology so queue/tasks and queue/briefs are directories, then re-run system.friction.scan.",
+      ));
+    }
+  }
+  if (diagnostics.some((d) => d.severity === "error")) return { tasks, diagnostics };
   const tree = await verifierGit(root, ["ls-tree", "-r", "--name-only", "develop", "queue/tasks/"]);
   if (tree.exitCode !== 0) {
     diagnostics.push(diag(
@@ -321,6 +343,16 @@ export async function runSystemFrictionScan(
           ));
           continue;
         }
+      }
+      const frictionRootState = await committedDirectoryState(productRoot, "docs/frictions");
+      if (frictionRootState === "noncanonical" || frictionRootState === "unreadable") {
+        diagnostics.push(diag(
+          "SYSTEM-FRICTION-05",
+          "error",
+          `${product.id} docs/frictions on develop is ${frictionRootState === "unreadable" ? "unreadable" : "not a directory"} — routing evidence is unprovable`,
+          "Repair the product committed friction topology so docs/frictions is a directory of per-record YAML files.",
+        ));
+        continue;
       }
       const tree = await verifierGit(productRoot, ["ls-tree", "-r", "--name-only", "develop", "docs/frictions/"]);
       if (tree.exitCode !== 0) {

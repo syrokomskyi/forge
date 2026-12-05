@@ -5,7 +5,7 @@ implementation commits, RFC+implementation-surface inference, docs-only exemptio
 and fail-closed unverifiable git evidence.</purpose>
 <non-goals><item>Frontmatter verdict semantics are covered by implement-stamp-independent-review.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0029: integration review evidence gate tests</item>  <item>RFC-0029: X-RFC trailer and prose-mention detection tests</item>
+<CHANGE_SUMMARY><item>RFC-0029: implemented-archive detection regression test</item>  <item>RFC-0029: integration review evidence gate tests</item>  <item>RFC-0029: X-RFC trailer and prose-mention detection tests</item>
 </CHANGE_SUMMARY>
 */
 
@@ -48,6 +48,18 @@ describe("detectRfcImplementationIds", () => {
       gitFor({
         log: "feat: federate friction ownership\n",
         diff: "docs/rfcs/rfc-0028-federate.md\npackages/forge/os/friction/types.ts\n",
+      }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual(["RFC-0028"]);
+  });
+
+  it("detects an implemented-archive RFC artifact changed with implementation surfaces", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({
+        log: "feat: federate friction ownership\n",
+        diff: "docs/rfcs/archive/implemented/rfc-0028-federate.md\npackages/forge/os/friction/types.ts\n",
       }),
       "base",
       "HEAD",

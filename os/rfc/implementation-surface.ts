@@ -36,6 +36,6 @@ export function implementationSurface(path: string): boolean {
  * still treats later RFC edits as semantic mutation.
  */
 export function implementationSignalSurface(path: string): boolean {
-  if (/^docs\/rfcs\/(?:archive\/)?rfc-\d{4}-[^/]+\.md$/.test(path)) return false;
+  if (/^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-\d{4}-[^/]+\.md$/.test(path)) return false;
   return implementationSurface(path);
 }

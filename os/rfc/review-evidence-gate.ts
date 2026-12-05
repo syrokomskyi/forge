@@ -6,6 +6,7 @@ review verdict before flow.integrate may land it on develop.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: detect implemented-archive RFC artifacts</item>
   <item>RFC-0029: integration review evidence gate</item>
   <item>RFC-0029: detect feat-shaped implementation commits</item>
 </CHANGE_SUMMARY>
@@ -17,7 +18,7 @@ import { implementationSignalSurface } from "./implementation-surface.ts";
 
 const IMPLEMENT_SUBJECT = /^(?:implement|feat)(?:\([^)]*\))?!?:/i;
 const RFC_ID = /RFC-\d{4}/gi;
-const RFC_PATH = /^docs\/rfcs\/(?:archive\/)?rfc-(\d{4})-[^/]+\.md$/;
+const RFC_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-(\d{4})-[^/]+\.md$/;
 
 export interface ReviewEvidenceFailure {
   rfcId: string | null;
