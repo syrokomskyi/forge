@@ -37,7 +37,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
-import { generatedEvidenceSurface, implementationSurface, provenGeneratedEvidenceBlob } from "../implementation-surface.ts";
+import { generatedEvidenceSurface, implementationSurface } from "../implementation-surface.ts";
 
 export interface ReviewDeviation {
   id?: string;
@@ -491,9 +491,10 @@ async function blockingImplementationEntries(
     if (!generatedEvidenceSurface(entry.path)) continue;
     const before = entry.status === "A" ? null : await git.run(["show", `${beforeSpec}:${entry.path}`]);
     const after = entry.status === "D" ? null : await git.run(["show", `${afterSpec}:${entry.path}`]);
-    const beforeProven = entry.status === "A" || (before !== null && after !== null && before === after && provenGeneratedEvidenceBlob(entry.path, before));
-    const afterProven = entry.status === "D" || (before !== null && after !== null && before === after && provenGeneratedEvidenceBlob(entry.path, after));
-    if (beforeProven && afterProven) consumed.add(index);
+    // Only a bit-for-bit no-op is freshness-neutral. Created, deleted, or
+    // content-mutated generated evidence remains blocking: schema markers and
+    // self-hashes are format knowledge, not proof of owner-command generation.
+    if (before !== null && after !== null && before === after) consumed.add(index);
   }
   for (const [index, entry] of entries.entries()) {
     if (consumed.has(index) || entry.status !== "M" || !certificationPathAllowed(entry.path, allowedRfcIds)) continue;
