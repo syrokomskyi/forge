@@ -293,8 +293,7 @@ export async function drainQueue(options: DrainOptions): Promise<DrainReport> {
       lease.heartbeat(); // per-unit boundary — fresh heartbeat each iteration
       const live = options.store
         .units()
-        .filter((u) => !isTerminal(u.state))
-        .sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.id.localeCompare(b.id));
+        .filter((u) => !isTerminal(u.state));
 
       if (live.length === 0) {
         store_checkpoint(options.store);
