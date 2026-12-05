@@ -18,6 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: canonical originRef grammar for reservation routing evidence</item>
   <item>RFC-0028: strict malformed reservation routing evidence</item>
   <item>RFC-0028: no-live-age-break reservation serialization with heartbeat and fencing assertions</item>
   <item>RFC-0028: atomic validated reservations, tombstones, and revalidated materialization</item>
@@ -189,6 +190,15 @@ async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   return ids;
 }
 
+const GENERIC_ORIGIN_REF_PATTERN = /^(?:operator|outbox|decision|scenario):[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._/-]*)*$/;
+const FRICTION_ORIGIN_REF_PATTERN = /^friction:[a-z0-9]+(?:-[a-z0-9]+)*:F-\d{4}$/;
+
+function originRefValid(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "string") return false;
+  return GENERIC_ORIGIN_REF_PATTERN.test(value) || FRICTION_ORIGIN_REF_PATTERN.test(value);
+}
+
 function reservationShapeValid(entry: unknown): entry is ReservationEntry {
   if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return false;
   const record = entry as Record<string, unknown>;
@@ -202,7 +212,7 @@ function reservationShapeValid(entry: unknown): entry is ReservationEntry {
     (typeof record["session"] === "string" || record["session"] === null) &&
     typeof record["at"] === "string" &&
     record["at"].trim() !== "" &&
-    (record["originRef"] === undefined || (typeof record["originRef"] === "string" && record["originRef"].trim() !== "")) &&
+    originRefValid(record["originRef"]) &&
     (record["state"] === undefined || record["state"] === "active" || record["state"] === "pruned")
   );
 }

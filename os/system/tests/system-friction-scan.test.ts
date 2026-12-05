@@ -666,6 +666,10 @@ describe("system.friction.scan", () => {
     await expect(readReservations(common)).rejects.toThrow("reservation schema");
     await writeFile(file, "reservations:\n  - kind: system-task\n    id: 1\n    session: auto/session-a\n    at: 2026-12-05T00:00:00.000Z\n    originRef: ''\n");
     await expect(readReservations(common)).rejects.toThrow("reservation schema");
+    await writeFile(file, "reservations:\n  - kind: system-task\n    id: 1\n    session: auto/session-a\n    at: 2026-12-05T00:00:00.000Z\n    originRef: 'friction:beta:F-0031 '\n");
+    await expect(readReservations(common)).rejects.toThrow("reservation schema");
+    await writeFile(file, "reservations:\n  - kind: system-task\n    id: 1\n    session: auto/session-a\n    at: 2026-12-05T00:00:00.000Z\n    originRef: friction:Beta:F-0031\n");
+    await expect(readReservations(common)).rejects.toThrow("reservation schema");
   });
 
   it("AC-4: reservation degradation refuses before any task payload materializes", async () => {
