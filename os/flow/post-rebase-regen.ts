@@ -18,6 +18,7 @@
     in-process validator fallback, never a refusal.</item>
 </non-goals>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: owner-check branch-changed verification envelopes as freshness provenance</item>
   <item>RFC-1619: forge/post-rebase-regen@1 provenance record — blob-sha output map + advisory write on every successful regen</item>
   <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
   <item>RFC-1622: preserve single manifest render during archive replay RFC-1622</item>
@@ -116,6 +117,8 @@ export interface PostRebaseRegenResult {
   ran: string[];
   /** repo-relative generated paths that changed and were committed */
   committed: string[];
+  /** Exact generated paths whose owner command ran successfully this integration. */
+  provenPaths: string[];
   /** sha of the regeneration commit; undefined when nothing changed */
   sha?: string;
 }
@@ -137,11 +140,42 @@ export interface PostRebaseOwner {
 export async function postRebaseOwners(
   branchWorktree: string,
   io: WorkspaceIO,
+  opts?: { verificationBase?: string },
 ): Promise<PostRebaseOwner[]> {
-  const owners: Array<{ path: string; command: string }> = [];
+  const owners: PostRebaseOwner[] = [];
   for (const [basename, command] of Object.entries(GENERATED_BASENAME_OWNERS)) {
     const path = `${GENERATED_DIR}/${basename}`;
     if (await io.exists(join(branchWorktree, path))) owners.push({ path, command });
+  }
+  // Verification envelopes are generated evidence too, but their owner needs
+  // the target RFC id. Run the owner in --check mode: a successful check is a
+  // fresh probe recomputation bound to the committed envelope, not trust in
+  // the envelope's self-declared generated marker or hashes.
+  if (opts?.verificationBase !== undefined) {
+    // Only envelopes changed by this branch need post-review freshness
+    // provenance. Checking every historical envelope on every integration
+    // would re-run the whole acceptance suite and still prove nothing about
+    // artifacts this branch did not touch. An unreadable diff yields no owner
+    // here, which leaves the mutation freshness-blocking (fail closed).
+    const changed = await git(branchWorktree, io, [
+      "diff",
+      "--name-only",
+      "--diff-filter=AM",
+      `${opts.verificationBase}...HEAD`,
+      "--",
+      "docs/rfcs/verification",
+    ]);
+    if (changed.exitCode === 0) {
+      for (const rel of changed.stdout.split("\n").map((line) => line.trim()).filter(Boolean).sort()) {
+        const match = /^docs\/rfcs\/verification\/rfc-(\d{4})\.generated\.yaml$/.exec(rel);
+        if (match === null || !(await io.exists(join(branchWorktree, rel)))) continue;
+        owners.push({
+          path: rel,
+          command: "rfc.verification.emit",
+          flags: { id: `RFC-${match[1]}`, check: true },
+        });
+      }
+    }
   }
   // archive-regen ordering contract: the ecosystem manifest hashes the other
   // generated artifacts, so its generator always runs last.
@@ -188,13 +222,14 @@ export async function regenerateAfterRebase(input: {
 }): Promise<PostRebaseRegenResult | PostRebaseRegenRefusal> {
   const { branchWorktree, io, invoke } = input;
   const ran: string[] = [];
+  const provenPaths = new Set<string>();
   let manifestDigest: string | undefined;
   const owners = input.owners.filter((o) => {
     if (!input.notRunnable?.has(o.command)) return true;
     input.onProgress?.(`post-rebase regeneration: ${o.command} not runnable here — skipped`);
     return false;
   });
-  if (owners.length === 0) return { ran, committed: [] };
+  if (owners.length === 0) return { ran, committed: [], provenPaths: [] };
 
   // Only paths the owner run changes are judged — pre-existing tolerated
   // state (untracked forge files) is not the generators' doing.
@@ -233,6 +268,7 @@ export async function regenerateAfterRebase(input: {
     }
     if (!result) throw new Error("post-rebase regeneration: empty owner chain");
     ran.push(o.command);
+    if (!o.path.includes("*")) provenPaths.add(o.path);
     if (
       o.command === "ecosystem.manifest.generate" &&
       result.data &&
@@ -315,7 +351,7 @@ export async function regenerateAfterRebase(input: {
         onProgress: input.onProgress,
       });
     }
-    return { ran, committed };
+    return { ran, committed, provenPaths: [...provenPaths].sort() };
   }
 
   const add = await git(branchWorktree, io, ["add", "--", ...committed]);
@@ -359,5 +395,5 @@ export async function regenerateAfterRebase(input: {
       onProgress: input.onProgress,
     });
   }
-  return { ran, committed, sha };
+  return { ran, committed, provenPaths: [...provenPaths].sort(), sha };
 }

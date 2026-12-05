@@ -8,6 +8,7 @@ result type for friction.validate.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: reject unknown friction record keys instead of stripping owner-routing evidence</item>
   <item>RFC-1433: r3 polish — measure min(1), consistent entries reporting
 
 F3-1: measure empty-string hole closed at shape level — absent or empty
@@ -79,7 +80,7 @@ export const frictionEntrySchema = z.object({
   status: z.enum(FRICTION_STATUSES),
   recurrences: z.number().int().min(0),
   lastSeen: z.string().regex(DATE_PATTERN),
-});
+}).strict();
 export type FrictionEntry = z.infer<typeof frictionEntrySchema>;
 
 export const frictionsRegistrySchema = z.array(frictionEntrySchema);

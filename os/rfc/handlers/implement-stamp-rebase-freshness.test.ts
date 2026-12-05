@@ -251,6 +251,7 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
       rfcId: "RFC-9002",
       reviewsDir: "docs/reviews",
       git: originGit(root),
+      provenGeneratedPaths: new Set(["docs/rfcs/verification/rfc-9002.generated.yaml"]),
     });
     expect(res.errors).toEqual([]);
   });

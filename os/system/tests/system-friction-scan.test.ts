@@ -195,6 +195,20 @@ describe("system.friction.scan", () => {
     expect(result.data!.created).toEqual([]);
   });
 
+  it("AC-1: a misspelled owner key is malformed evidence rather than an ownerless local friction", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(
+      beta,
+      "docs/frictions/F-0031.yaml",
+      FRICTION("F-0031", "alpha").replace("owner: alpha", "owenr: alpha"),
+    );
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-02")).toBe(true);
+    expect(result.data!.proposals).toEqual([]);
+    expect(result.data!.created).toEqual([]);
+  });
+
   it("AC-1: a present product checkout with unreadable committed evidence suppresses the whole create batch", async () => {
     const alpha = await makeProduct();
     const beta = await makeProduct();
@@ -213,6 +227,24 @@ describe("system.friction.scan", () => {
     const io = resolveIo(undefined);
     const { tasks } = await listTasks(systemRoot, io);
     expect(tasks).toEqual([]);
+  });
+
+  it("AC-1: an ordinary nonzero git failure in a present product checkout suppresses creation", async () => {
+    const alpha = await makeProduct();
+    const beta = await makeProduct();
+    await rm(path.join(beta, ".git"), { recursive: true, force: true });
+    await mkdir(path.join(beta, ".git"), { recursive: true });
+    const systemRoot = await makeSystemRepo({
+      "system/system.yaml": VALID_SYSTEM_YAML,
+      "system/products.yaml": VALID_PRODUCTS_YAML,
+      "system/edges.yaml": VALID_EDGES_YAML,
+      "system/products.local.yaml": localMapFor({ alpha, beta }),
+    });
+    await commitFile(alpha, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "beta"));
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-03" && d.severity === "error")).toBe(true);
+    expect(result.data!.created).toEqual([]);
   });
 
   it("AC-4: a genuinely missing product checkout remains a warning rather than committed-evidence corruption", async () => {

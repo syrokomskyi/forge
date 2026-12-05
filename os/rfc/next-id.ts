@@ -18,6 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: heartbeat and fencing assertions for reservation ledger writes</item>
   <item>RFC-0028: atomic validated reservations, tombstones, and revalidated materialization</item>
   <item>RFC-0028: roll back shared reservations when materialization fails</item>
   <item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
@@ -252,11 +253,12 @@ export async function appendReservation(
     await mkdir(join(common, "forge"), { recursive: true });
     await withFlowLock(
       lock,
-      { waitMs: 5_000, staleMs: 30_000 },
-      async () => {
+      { waitMs: 5_000, staleMs: 30_000, heartbeatMs: 5_000 },
+      async (lease) => {
         const existing = await readReservations(common);
         const kept = existing.filter((e) => !(e.kind === entry.kind && landedIds.has(e.id)));
         kept.push({ ...entry, at: new Date().toISOString() });
+        await lease.assertOwner();
         await writeReservations(file, kept);
       },
       io,
@@ -346,8 +348,8 @@ export async function reserveNextGovernanceId(
     await mkdir(join(common, "forge"), { recursive: true });
     await withFlowLock(
       lock,
-      { waitMs: 5_000, staleMs: 30_000 },
-      async () => {
+      { waitMs: 5_000, staleMs: 30_000, heartbeatMs: 5_000 },
+      async (lease) => {
         const warnings: string[] = [];
         let primaryMax = 0;
         let developMax = 0;
@@ -417,11 +419,28 @@ export async function reserveNextGovernanceId(
         });
         await mkdir(join(common, "forge"), { recursive: true });
         const reserved = kept[kept.length - 1]!;
+        // Fencing: a paused holder must not resume after an age-based
+        // takeover and write the same reservation into the sibling's lease.
+        await lease.assertOwner();
         await writeReservations(file, kept);
         if (materialize) {
           try {
+            // The ledger claim is already durable; still refuse to mint a
+            // payload if this lease was superseded while it was written.
+            await lease.assertOwner();
             await materialize(allocation.id);
           } catch (error) {
+            let rollbackOwned = true;
+            try {
+              await lease.assertOwner();
+            } catch {
+              rollbackOwned = false;
+            }
+            if (!rollbackOwned) {
+              throw new Error(
+                `materialization failed after reservation lock ownership was lost; leaving the reservation in place rather than clobbering a successor ledger: ${(error as Error).message}`,
+              );
+            }
             const rollback = kept.filter((entry) => entry !== reserved);
             try {
               await writeReservations(file, rollback);

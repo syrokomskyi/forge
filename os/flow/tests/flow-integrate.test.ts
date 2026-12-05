@@ -1329,6 +1329,42 @@ describe("FLOW-INT-19 — duplicate governance ids on the branch (RFC-1600)", ()
     expect(dups[0]?.onDevelop).toBe("docs/rfcs/rfc-1600-develop-side.md");
   }, 30_000);
 
+  it("refuses fail-closed when the develop-side task-id scan is incomplete", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "dup-task-scan-incomplete");
+    await mkdir(join(session.worktree!, "queue/tasks"), { recursive: true });
+    await commitIn(session.worktree!, "queue/tasks/T-0042.yaml", "id: T-0042\nside: branch\n");
+    await mkdir(join(repo, "queue/tasks"), { recursive: true });
+    await commitIn(repo, "queue/tasks/T-0042.yaml", "id: T-0042\nside: develop\n");
+
+    const io = {
+      ...ambientIo,
+      exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+        const governanceDirs = ["docs/rfcs", "docs/adrs", "docs/frictions", "queue/tasks"];
+        if (
+          command === "git" &&
+          args.includes("ls-tree") &&
+          args.includes("develop") &&
+          governanceDirs.every((dir) => args.includes(dir))
+        ) {
+          return { exitCode: 128, stdout: "", stderr: "injected develop ls-tree failure" };
+        }
+        return ambientIo.exec(command, args, opts);
+      },
+    };
+
+    const data = await integrateFlowBranch(repo, io, {
+      branch: session.branch!,
+      dryRun: false,
+      now: NOW,
+    });
+
+    expect(data.integrated).toBe(false);
+    const refusal = data.diagnostics.find((d) => d.ruleId === "FLOW-INT-19");
+    expect(refusal?.message).toContain("unreadable");
+    expect(refusal?.message).not.toContain("T-0042 (branch:");
+  }, 30_000);
+
   it("refuses a rule literal added on the branch while develop defines it elsewhere", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "dup-rule-id");

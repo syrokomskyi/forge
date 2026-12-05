@@ -24,6 +24,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import type { ForgeInvokeCommand } from "../../../src/types.ts";
 import {
+  postRebaseOwners,
   regenerateAfterRebase,
   regenRecordFileName,
   type PostRebaseRegenRecord,
@@ -312,4 +313,40 @@ describe("regenerateAfterRebase provenance record (RFC-1619)", () => {
     const rec = await readRecord(dir, "auto/session-260101-01-rec");
     expect(rec.schema).toBe("forge/post-rebase-regen@1");
   }, 30_000);
+});
+
+describe("verification-envelope owner provenance (RFC-0029)", () => {
+  it("discovers each envelope and proves it through rfc.verification.emit --check", async () => {
+    const dir = await initRepo({ prefix: "regen-verification-" });
+    dirs.push(dir);
+    const base = (await gitExec(dir, ["rev-parse", "HEAD"])).stdout.trim();
+    const rel = "docs/rfcs/verification/rfc-0029.generated.yaml";
+    await mkdir(join(dir, "docs/rfcs/verification"), { recursive: true });
+    await writeFile(join(dir, rel), "overall: pass\n");
+    await gitExec(dir, ["add", rel]);
+    await gitExec(dir, ["commit", "-m", "verification evidence"]);
+
+    const owners = await postRebaseOwners(dir, ambientIo, { verificationBase: base });
+    const owner = owners.find((o) => o.path === rel);
+    expect(owner).toEqual({
+      path: rel,
+      command: "rfc.verification.emit",
+      flags: { id: "RFC-0029", check: true },
+    });
+
+    const calls: Array<{ name: string; flags: unknown }> = [];
+    const invoke: ForgeInvokeCommand = async (name, flags) => {
+      calls.push({ name, flags });
+      return { ok: true, exitCode: 0 };
+    };
+    const result = await regenerateAfterRebase({
+      branchWorktree: dir,
+      io: ambientIo,
+      invoke,
+      owners: owner === undefined ? [] : [owner],
+    });
+    expect(result).not.toHaveProperty("refused");
+    expect(calls).toEqual([{ name: "rfc.verification.emit", flags: { id: "RFC-0029", check: true } }]);
+    expect(result).toMatchObject({ committed: [], provenPaths: [rel] });
+  });
 });

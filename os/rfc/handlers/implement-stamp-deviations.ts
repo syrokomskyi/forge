@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: require owner-run provenance for verification-envelope freshness</item>
   <item>RFC-0029: witnessed generated-manifest freshness provenance</item>
   <item>RFC-0029: configured reviewsDir freshness classification</item>
   <item>RFC-0029: noncanonical committed review evidence visibility</item>
@@ -39,9 +40,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
-import { generatedEvidenceSurface, implementationSurface, provenGeneratedEvidenceBlob, reviewEvidenceSurface } from "../implementation-surface.ts";
-import { byteHashHex, normalizeProbes } from "../verification-evidence.ts";
-import type { AcceptanceProbe } from "../types.ts";
+import { generatedEvidenceSurface, implementationSurface, reviewEvidenceSurface } from "../implementation-surface.ts";
 import { parseRfcFile } from "../frontmatter-io.ts";
 import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
 
@@ -444,34 +443,6 @@ async function certificationOnlyMutation(
   return before !== null && after !== null && rfcCertificationMutationOnly(before, after);
 }
 
-function rfcFrontmatter(markdown: string): Record<string, unknown> | null {
-  const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(markdown);
-  if (!match) return null;
-  try {
-    const parsed: unknown = yamlParse(match[1]!);
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function verificationEnvelopeRfcId(path: string): string | null {
-  const id = /^docs\/rfcs\/verification\/rfc-(\d{4})\.generated\.yaml$/.exec(path)?.[1];
-  return id === undefined ? null : `RFC-${id}`;
-}
-
-async function findRfcPathAt(git: OriginGit, treeSpec: string, rfcId: string): Promise<string | null> {
-  const listing = await git.run(["ls-tree", "-r", "--name-only", treeSpec, "--", "docs/rfcs"]);
-  if (listing === null) return null;
-  const numeric = rfcId.slice(4).toLowerCase();
-  const paths = listing.split("\n").map((line) => line.trim()).filter((line) =>
-    /^docs\/rfcs\/(?:archive\/implemented\/)?rfc-\d{4}-[^/]+\.md$/.test(line),
-  );
-  return paths.find((path) => path.split("/").pop()?.startsWith(`rfc-${numeric}-`) === true) ?? null;
-}
-
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
@@ -529,43 +500,6 @@ async function certificationRfcIndexCurrent(
   return actual.count === expectedEntries.length &&
     actual.entries.length === expectedEntries.length &&
     canonicalJson(actual.entries) === canonicalJson(expectedEntries);
-}
-
-/**
- * Prove the generated mutation the stamp ceremony itself owns: the verification
- * envelope may change after review only when its schema shape is intact, its
- * verdict is pass, and its rfcFileHash/acceptanceHash recompute exactly from
- * the post-stamp RFC bytes. This is regeneration-and-compare evidence, not
- * trust in a self-declared generated marker alone.
- */
-async function certificationVerificationEnvelopeCurrent(
-  git: OriginGit,
-  afterSpec: string,
-  path: string,
-  envelopeContent: string,
-  allowedRfcIds: ReadonlySet<string>,
-): Promise<boolean> {
-  const rfcId = verificationEnvelopeRfcId(path);
-  if (rfcId === null || !allowedRfcIds.has(rfcId)) return false;
-  if (!provenGeneratedEvidenceBlob(path, envelopeContent)) return false;
-  let envelope: Record<string, unknown>;
-  try {
-    const parsed: unknown = yamlParse(envelopeContent);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    envelope = parsed as Record<string, unknown>;
-  } catch {
-    return false;
-  }
-  if (envelope.overall !== "pass") return false;
-  const rfcPath = await findRfcPathAt(git, afterSpec, rfcId);
-  if (rfcPath === null) return false;
-  const rfcMarkdown = await git.run(["show", `${afterSpec}:${rfcPath}`]);
-  if (rfcMarkdown === null) return false;
-  const frontmatter = rfcFrontmatter(rfcMarkdown);
-  if (frontmatter === null || frontmatter.id !== rfcId) return false;
-  const acceptance = Array.isArray(frontmatter.acceptance) ? frontmatter.acceptance as AcceptanceProbe[] : [];
-  return envelope.rfcFileHash === byteHashHex(rfcMarkdown) &&
-    envelope.acceptanceHash === byteHashHex(normalizeProbes(acceptance));
 }
 
 const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-(\d{4})-[^/]+\.md$/;
@@ -631,17 +565,16 @@ async function blockingImplementationEntries(
     }
     const before = entry.status === "A" ? null : await git.run(["show", `${beforeSpec}:${entry.path}`]);
     const after = entry.status === "D" ? null : await git.run(["show", `${afterSpec}:${entry.path}`]);
-    // A bit-for-bit no-op is freshness-neutral. Verification-envelope and
-    // RFC-index additions/mutations are neutral only when their semantic
-    // payload recomputes exactly from the post-stamp tree; every other
-    // generated creation, deletion, or content mutation remains blocking
-    // because format markers alone do not prove owner-command generation.
+    // A bit-for-bit no-op is freshness-neutral. The RFC index is neutral
+    // only when its semantic entries recompute exactly from the post-stamp
+    // tree. Verification envelopes require owner-command provenance supplied
+    // by the caller (provenGeneratedPaths): matching hashes are evidence
+    // claims, not proof that any acceptance probe ran.
     if (before !== null && after !== null && before === after) {
       consumed.add(index);
     } else if (
       after !== null &&
-      (await certificationVerificationEnvelopeCurrent(git, afterSpec, entry.path, after, allowedRfcIds) ||
-        await certificationRfcIndexCurrent(git, afterSpec, entry.path, after).catch(() => false))
+      await certificationRfcIndexCurrent(git, afterSpec, entry.path, after).catch(() => false)
     ) {
       consumed.add(index);
     }

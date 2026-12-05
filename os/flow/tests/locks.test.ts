@@ -255,6 +255,24 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(lock.disposition).toBe("live");
   });
 
+  it("lease fencing rejects ownership after a takeover even when pid and timestamp collide", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "fencing.lock");
+    await withFlowLock(
+      lockPath,
+      { waitMs: 100, staleMs: 60_000 },
+      async (lease) => {
+        const held = JSON.parse(await readFile(lockPath, "utf8")) as { pid: number; at: string };
+        await writeFile(
+          lockPath,
+          JSON.stringify({ pid: held.pid, host: hostname(), at: held.at, token: "successor-token" }),
+        );
+        await expect(lease.assertOwner()).rejects.toThrow("lock ownership");
+      },
+      io,
+    );
+  });
+
   it("heartbeat renews a live holder instead of exposing it to age-based stale breaking", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "heartbeat.lock");

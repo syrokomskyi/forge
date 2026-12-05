@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: fail closed on incomplete duplicate-id evidence and pass exact owner-proven paths</item>
   <item>RFC-0029: owner-witnessed generated provenance in integration freshness</item>
   <item>RFC-0029: refuse merge-shaped integration branches before rebase linearization</item>
   <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
@@ -91,7 +92,6 @@ import {
   type DeltaGateSelection,
   type IntegrateGateMode,
 } from "../pre-lock.ts";
-import { GENERATED_BASENAME_OWNERS } from "../preflight.ts";
 import {
   postRebaseOwners,
   regenerateAfterRebase,
@@ -973,7 +973,7 @@ async function integrateFlowBranchAttempt(
     worktree: string,
     partial: { branch: string; developBefore: string; rebased: boolean; baseSha: string },
   ): Promise<PostRebaseRegenResult | FlowIntegrateData | null> => {
-    const owners = await postRebaseOwners(worktree, io);
+    const owners = await postRebaseOwners(worktree, io, { verificationBase: partial.baseSha });
     // RFC-1602: docs.archive defers its invalidated owner inventory into
     // .git/forge/deferred-regen.json — the fold sweeps it here so the
     // archive command returns in seconds. Deferred owners carry their
@@ -1482,6 +1482,14 @@ async function integrateFlowBranchAttempt(
     if (entry.port === null) {
       const { scanDuplicateGovernanceIds } = await import("../dup-id-scan.ts");
       const dups = await scanDuplicateGovernanceIds(primary, io, "develop", branch);
+      if (!dups.complete) {
+        return refuse(
+          "FLOW-INT-19",
+          `duplicate governance-id evidence is unreadable on ${branch} — refusing fail-closed instead of treating a partial scan as clean`,
+          "repair the git object/tree evidence for develop and the branch, then re-run flow.integrate",
+          { branch, developBefore },
+        );
+      }
       const duplicates = [...dups.fileIds, ...dups.ruleIds];
       if (duplicates.length > 0) {
         return refuse(
@@ -1583,11 +1591,7 @@ async function integrateFlowBranchAttempt(
       } catch {
         reviewsDir = null;
       }
-      const provenGeneratedPaths = new Set(
-        Object.entries(GENERATED_BASENAME_OWNERS)
-          .filter(([, command]) => postRebaseRegen?.ran.includes(command) === true)
-          .map(([basename]) => `docs/${basename}`),
-      );
+      const provenGeneratedPaths = new Set(postRebaseRegen?.provenPaths ?? []);
       const reviewEvidence = await measure(
         "review-evidence-gate",
         () =>
