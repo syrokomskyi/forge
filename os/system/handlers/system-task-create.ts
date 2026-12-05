@@ -154,17 +154,16 @@ export async function createTask(
       throw new Error(`brief payload ${task.id} already exists — creation never overwrites existing brief evidence`);
     }
     const content = typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? systemTaskBriefScaffold(task.id, task.product);
-    let taskWritten = false;
-    let briefWritten = false;
     try {
       await writeTask(root, io, task);
-      taskWritten = true;
       await io.mkdir(path.dirname(brief));
       await io.writeFile(brief, content);
-      briefWritten = true;
     } catch (error) {
-      if (briefWritten) await io.rm(brief);
-      if (taskWritten) await io.rm(taskFilePath(root, task.id));
+      // A write can persist partial bytes and still reject or be interrupted.
+      // Both paths were proven absent before creation, so any bytes now visible
+      // at either path belong to this failed attempt and must be compensated.
+      if (await io.exists(brief)) await io.rm(brief);
+      if (await io.exists(taskFile)) await io.rm(taskFile);
       throw error;
     }
   };

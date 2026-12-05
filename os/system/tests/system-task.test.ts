@@ -8,6 +8,7 @@ ready-checks (brief, dependencies, edges) and the version-set gate.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: partial-write compensation regression tests</item>
   <item>RFC-1509: step 5 — create/move acceptance tests</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
   <item>RFC-1511: accept recorded products map in verified gate, guard folders lookup and exec edges (RFC-1511 review r1)</item>
@@ -114,7 +115,10 @@ describe("system.task.create", () => {
     const failingIo = {
       ...baseIo,
       writeFile: async (file: string, content: string) => {
-        if (file.endsWith(".md")) throw new Error("injected brief write failure");
+        if (file.endsWith(".md")) {
+          await baseIo.writeFile(file, "partial brief bytes");
+          throw new Error("injected brief write failure");
+        }
         return baseIo.writeFile(file, content);
       },
     };
