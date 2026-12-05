@@ -533,6 +533,24 @@ describe("system.friction.scan", () => {
     await expect(readReservations(common)).rejects.toThrow("malformed YAML");
   });
 
+  it("AC-4: reservation degradation refuses before any task payload materializes", async () => {
+    const { systemRoot } = await fixture();
+    const file = await reservationFile(systemRoot);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "reservations: [\n");
+    const io = resolveIo(undefined);
+    await expect(createTask(systemRoot, io, {
+      product: "alpha",
+      slug: "f-0031",
+      title: "degraded reservation",
+      kind: "change",
+      contracts: [],
+      origin: { kind: "friction", ref: "beta:F-0031" },
+    })).rejects.toThrow("failed closed");
+    await expect(readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8")).rejects.toThrow();
+    await expect(readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8")).rejects.toThrow();
+  });
+
   it("AC-4: a reservation whose owning branch still exists is not pruned by absence of a visible payload", async () => {
     const { systemRoot, beta } = await fixture();
     await gitExec(systemRoot, ["checkout", "-b", "auto/session-c"]);
