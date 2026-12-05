@@ -177,11 +177,16 @@ export async function postRebaseOwners(
       }
     }
   }
-  // Ordering contract: ordinary generated artifacts first, the ecosystem
-  // manifest after them (it hashes those artifacts), and verification-envelope
-  // checks last so probes that read generated artifacts never observe a stale
-  // intermediate. A check writes nothing, so this does not circularly invalidate
-  // the ecosystem manifest.
+  return sortPostRebaseOwners(owners);
+}
+
+/** Ordering contract: ordinary generated artifacts first, the ecosystem
+ * manifest after them (it hashes those artifacts), and verification-envelope
+ * checks last so probes that read generated artifacts never observe a stale
+ * intermediate. A check writes nothing, so this does not circularly invalidate
+ * the ecosystem manifest. Deferred-owner folds must reapply this same order
+ * after appending owners. */
+export function sortPostRebaseOwners(owners: PostRebaseOwner[]): PostRebaseOwner[] {
   const rank = (owner: PostRebaseOwner): number =>
     owner.command === "rfc.verification.emit" ? 2 : owner.command === "ecosystem.manifest.generate" ? 1 : 0;
   return owners.sort((a, b) => rank(a) - rank(b));

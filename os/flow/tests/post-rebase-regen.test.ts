@@ -25,6 +25,7 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import type { ForgeInvokeCommand } from "../../../src/types.ts";
 import {
   postRebaseOwners,
+  sortPostRebaseOwners,
   regenerateAfterRebase,
   regenRecordFileName,
   type PostRebaseRegenRecord,
@@ -316,6 +317,19 @@ describe("regenerateAfterRebase provenance record (RFC-1619)", () => {
 });
 
 describe("verification-envelope owner provenance (RFC-0029)", () => {
+  it("orders verification checks after ordinary artifacts and the ecosystem manifest", () => {
+    const sorted = sortPostRebaseOwners([
+      { path: "docs/rfcs/verification/rfc-0029.generated.yaml", command: "rfc.verification.emit" },
+      { path: "docs/ecosystem.generated.yaml", command: "ecosystem.manifest.generate" },
+      { path: "docs/command-manifest.generated.yaml", command: "command.manifest.generate" },
+    ]);
+    expect(sorted.map((owner) => owner.command)).toEqual([
+      "command.manifest.generate",
+      "ecosystem.manifest.generate",
+      "rfc.verification.emit",
+    ]);
+  });
+
   it("discovers each envelope and proves it through rfc.verification.emit --check", async () => {
     const dir = await initRepo({ prefix: "regen-verification-" });
     dirs.push(dir);

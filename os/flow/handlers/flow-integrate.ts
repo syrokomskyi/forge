@@ -94,6 +94,7 @@ import {
 } from "../pre-lock.ts";
 import {
   postRebaseOwners,
+  sortPostRebaseOwners,
   regenerateAfterRebase,
   type PostRebaseRegenResult,
 } from "../post-rebase-regen.ts";
@@ -992,11 +993,7 @@ async function integrateFlowBranchAttempt(
           });
         }
       }
-      owners.sort(
-        (a, b) =>
-          Number(a.command === "ecosystem.manifest.generate") -
-          Number(b.command === "ecosystem.manifest.generate"),
-      );
+      sortPostRebaseOwners(owners);
     }
     if (owners.length === 0) return null;
     // RFC-1597 (F-0273): the kernel invoke port runs owner commands at the
