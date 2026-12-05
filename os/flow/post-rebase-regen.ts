@@ -238,13 +238,15 @@ export async function regenerateAfterRebase(input: {
   for (const o of owners) {
     // The built-in bare sync delegates these generators and then renders the
     // manifest. Preserve its other steps, but let the scheduled final owner
-    // render once. Unknown implementations and parameterized syncs stay whole.
+    // render once. Verification checks may be scheduled after the manifest,
+    // so test for the manifest owner anywhere instead of assuming it is last.
+    // Unknown implementations and parameterized syncs stay whole.
     const splitSync =
       o.command === "rfc.evidence.sync" &&
       Object.keys(o.flags ?? {}).length === 0 &&
       invoke.evidenceSyncStepsV1 === true &&
       invoke.manifestReceiptV1 === true &&
-      owners.at(-1)?.command === "ecosystem.manifest.generate";
+      owners.some((owner) => owner.command === "ecosystem.manifest.generate");
     const steps = splitSync
       ? EVIDENCE_SYNC_STEPS.filter((step) => step !== "ecosystem.manifest.generate")
       : [o.command];

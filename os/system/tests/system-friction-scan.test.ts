@@ -229,11 +229,17 @@ describe("system.friction.scan", () => {
     expect(tasks).toEqual([]);
   });
 
-  it("AC-1: an ordinary nonzero git failure in a present product checkout suppresses creation", async () => {
+  it("AC-1: an ordinary nonzero git failure in a valid product checkout suppresses creation", async () => {
     const alpha = await makeProduct();
     const beta = await makeProduct();
-    await rm(path.join(beta, ".git"), { recursive: true, force: true });
-    await mkdir(path.join(beta, ".git"), { recursive: true });
+    await commitFile(beta, "docs/frictions/F-0099.yaml", FRICTION("F-0099", "alpha"));
+    const treeish = await gitExec(beta, ["rev-parse", "develop:docs/frictions"]);
+    expect(treeish.exitCode).toBe(0);
+    const objectSha = treeish.stdout.trim();
+    // Keep the checkout and refs valid, but remove the loose tree object the
+    // friction evidence scan must read. This is an ordinary git object/read
+    // failure, not a wholesale missing `.git` directory.
+    await rm(path.join(beta, ".git", "objects", objectSha.slice(0, 2), objectSha.slice(2)), { force: true });
     const systemRoot = await makeSystemRepo({
       "system/system.yaml": VALID_SYSTEM_YAML,
       "system/products.yaml": VALID_PRODUCTS_YAML,

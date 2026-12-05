@@ -49,8 +49,14 @@ describe("scanDuplicateGovernanceIds", () => {
 
   it("marks evidence incomplete when develop git grep fails instead of treating it as no match", async () => {
     const root = await makeRepo();
+    execFileSync("git", ["checkout", "-q", "develop"], { cwd: root });
     await mkdir(path.join(root, "packages/x"), { recursive: true });
-    await writeFile(path.join(root, "packages/x/rule.ts"), "export const x = { id: \"FLOW-INT-25\" };\n");
+    await writeFile(path.join(root, "packages/x/existing.ts"), "export const x = { id: \"FLOW-INT-25\" };\n");
+    execFileSync("git", ["add", "."], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "develop rule"], { cwd: root });
+    execFileSync("git", ["checkout", "-q", "auto/test"], { cwd: root });
+    await mkdir(path.join(root, "packages/x"), { recursive: true });
+    await writeFile(path.join(root, "packages/x/rule.ts"), "export const y = { id: \"FLOW-INT-25\" };\n");
     execFileSync("git", ["add", "."], { cwd: root });
     execFileSync("git", ["commit", "-qm", "branch rule"], { cwd: root });
     const io = {
