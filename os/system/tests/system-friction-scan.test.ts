@@ -6,6 +6,7 @@ frictions produce owner proposals, worktree-only records stay invisible,
 <non-goals><item>Friction schema vocabulary coverage lives in friction-add/validate tests.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: complete routing-pair and non-destructive repair regression tests</item>
   <item>RFC-0028: ownership-aware friction federation scan tests</item>
   <item>RFC-0028: cross-worktree reservation lifecycle and malformed-evidence tests</item>
 </CHANGE_SUMMARY>
@@ -20,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { gitExec } from "../../flow/tests/helpers.ts";
 import { runSystemFrictionScan } from "../handlers/system-friction-scan.ts";
+import { systemTaskBriefScaffold } from "../handlers/system-task-create.ts";
 import { listTasks, readBrief } from "../task-store.ts";
 import {
   localMapFor,
@@ -49,6 +51,22 @@ status: ${status}
 recurrences: 0
 lastSeen: 2026-12-04
 ${owner ? `owner: ${owner}\n` : ""}`;
+
+function validBrief(id: string, product: string): string {
+  return `---
+schema: forge/dispatch-brief@1
+task: ${id}
+product: ${product}
+goal: Resolve the routed friction
+acceptance:
+  - claim: Routed work is reconciled
+    check: task report evidence
+constraints: []
+---
+
+# ${id}
+`;
+}
 
 async function fixture() {
   const alpha = await makeProduct();
@@ -232,6 +250,8 @@ describe("system.friction.scan", () => {
       path.join(systemRoot, "queue/tasks/T-0001.yaml"),
       taskYaml({ state: "failed", product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
     );
+    await mkdir(path.join(systemRoot, "queue/briefs"), { recursive: true });
+    await writeFile(path.join(systemRoot, "queue/briefs/T-0001.md"), validBrief("T-0001", "alpha"));
     const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
     expect(result.exitCode).toBe(0);
     expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-07")).toBe(true);
@@ -246,15 +266,7 @@ describe("system.friction.scan", () => {
     const io = resolveIo(undefined);
     await writeFile(
       path.join(systemRoot, "queue/briefs/T-0001.md"),
-      `---
-schema: forge/dispatch-brief@1
-task: T-0001
-product: alpha
-goal: "TODO: describe the task goal"
-acceptance: []
-constraints: []
----
-`,
+      systemTaskBriefScaffold("T-0001", "alpha"),
     );
 
     const second = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
@@ -297,7 +309,9 @@ constraints: []
     await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
     const task = taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } });
     await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), task);
-    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yaml"]);
+    await mkdir(path.join(systemRoot, "queue/briefs"), { recursive: true });
+    await writeFile(path.join(systemRoot, "queue/briefs/T-0001.md"), validBrief("T-0001", "alpha"));
+    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yaml", "queue/briefs/T-0001.md"]);
     await gitExec(systemRoot, ["commit", "-m", "task: route beta friction"]);
     await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
     await rm(path.join(systemRoot, "queue/tasks/T-0001.yaml"));
@@ -387,7 +401,7 @@ constraints: []
     expect(reservations).toContain("auto/session-c");
   });
 
-  it("AC-4: a schema-malformed brief is treated as interrupted evidence and repaired", async () => {
+  it("AC-4: a schema-malformed operator brief refuses destructive overwrite", async () => {
     const { systemRoot, beta } = await fixture();
     await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
     await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
@@ -402,10 +416,10 @@ constraints: []
     );
 
     const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("malformed"))).toBe(true);
     const brief = await readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8");
-    expect(brief).toContain("forge/dispatch-brief@1");
-    expect(brief).toContain("beta/F-0031");
+    expect(brief).toBe("---\nschema: forge/dispatch-brief@1\ntask: T-0001\n---\ntruncated\n");
   });
 
   it("AC-4: wrong-extension queue task evidence fails closed instead of staying invisible", async () => {
@@ -449,6 +463,45 @@ constraints: []
     expect(result.exitCode).toBe(1);
     expect(result.data!.created).toEqual([]);
     expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-09" && d.message.includes("not a canonical"))).toBe(true);
+  });
+
+
+  it("AC-4: a committed routed task without its committed brief refuses dedupe", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0001.yaml"),
+      taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yaml"]);
+    await gitExec(systemRoot, ["commit", "-m", "task: incomplete route"]);
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+    await rm(path.join(systemRoot, "queue/tasks/T-0001.yaml"));
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("complete schema-valid brief"))).toBe(true);
+  });
+
+
+  it("AC-4: read-only scan also surfaces an incomplete committed routing pair", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0001.yaml"),
+      taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yaml"]);
+    await gitExec(systemRoot, ["commit", "-m", "task: incomplete route"]);
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+    await rm(path.join(systemRoot, "queue/tasks/T-0001.yaml"));
+
+    const result = await runSystemFrictionScan(input(), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("complete schema-valid brief"))).toBe(true);
   });
 
 });

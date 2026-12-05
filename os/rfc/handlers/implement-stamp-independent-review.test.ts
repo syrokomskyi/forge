@@ -6,6 +6,7 @@ about contract-semantics scope.</purpose>
 <non-goals><item>RFC-IMP-15 deviation bookkeeping stays in implement-stamp-deviations.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0029: independent review stamp gate tests</item>  <item>RFC-0029: freshness certification-mutation and semantic-invalidation tests</item>
+  <item>RFC-0029: malformed typed binding regression test</item>
 </CHANGE_SUMMARY>
 */
 
@@ -534,4 +535,40 @@ describe("RFC-IMP-17 — independent review truth", () => {
     expect(implementationSurface("docs/rfcs/index.yaml")).toBe(false);
     expect(implementationSurface("docs/custom/semantic.generated.yaml")).toBe(true);
   });
+
+  it("fails closed when rfcIds is a blank array rather than a binding", async () => {
+    const blankBinding = report({
+      id: "REVIEW-BLANK-BINDING",
+      isolation: "subagent",
+      blockLevel: "hard-block",
+      semantics: "none",
+    }).replace(`rfcId: ${RFC_ID}`, "rfcIds:\n  - \"\"");
+    const res = await gate({
+      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": blankBinding,
+    });
+    expect(res.errors[0]!.message).toContain("unparseable or malformed report");
+  });
+
+  it("fails closed when a newer negative review has a malformed typed RFC binding", async () => {
+    // Construct the adversarial shape directly: the report intends binding
+    // through rfcIds, but supplies a scalar rather than the contracted array.
+    const malformedNewer = report({
+      id: "REVIEW-NEWER-BLOCK",
+      isolation: "subagent",
+      blockLevel: "hard-block",
+      semantics: "none",
+    }).replace(`rfcId: ${RFC_ID}`, "rfcIds: RFC-9002");
+    const res = await gate({
+      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-OLDER-PASS",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+      }),
+      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": malformedNewer,
+    });
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("unparseable or malformed report");
+  });
+
 });

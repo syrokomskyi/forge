@@ -32,9 +32,9 @@ import { branchExists, worktreeList } from "../../flow/git.ts";
 import { pruneReservationsMatching, readReservations, type ReservationEntry } from "../../rfc/next-id.ts";
 import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
-import { briefFilePath, listTasks, readBrief, taskFilePath } from "../task-store.ts";
+import { briefFilePath, listTasks, taskFilePath } from "../task-store.ts";
 import { dispatchBriefFrontmatterSchema, systemTaskSchema, type SystemTask } from "../task-schemas.ts";
-import { BRIEF_GOAL_PLACEHOLDER, createTask } from "./system-task-create.ts";
+import { BRIEF_GOAL_PLACEHOLDER, createTask, systemTaskBriefScaffold } from "./system-task-create.ts";
 
 export interface FrictionProposal {
   product: string;
@@ -100,14 +100,36 @@ async function readTaskFile(
   return parseTaskContent(await io.readFile(file), taskId, file);
 }
 
-async function briefNeedsRepair(root: string, io: Parameters<typeof listTasks>[1], task: SystemTask): Promise<boolean> {
+type BriefAssessment = "valid" | "scaffold" | "missing" | "malformed";
+
+function assessBriefContent(content: string | null, task: SystemTask): BriefAssessment {
+  if (content === null) return "missing";
+  if (content === systemTaskBriefScaffold(task.id, task.product)) return "scaffold";
+  if (content.includes(BRIEF_GOAL_PLACEHOLDER)) return "malformed";
+  const match = content.match(/^---\n([\s\S]*?)\n---\n?/);
+  if (!match) return "malformed";
+  let frontmatter: unknown;
+  try {
+    frontmatter = YAML.parse(match[1]!);
+  } catch {
+    return "malformed";
+  }
+  const parsed = dispatchBriefFrontmatterSchema.safeParse(frontmatter);
+  return parsed.success && parsed.data.task === task.id && parsed.data.product === task.product
+    ? "valid"
+    : "malformed";
+}
+
+async function assessBrief(root: string, io: Parameters<typeof listTasks>[1], task: SystemTask): Promise<BriefAssessment> {
   const file = briefFilePath(root, task.id);
-  if (!(await io.exists(file))) return true;
-  const loaded = await readBrief(root, io, task.id);
-  if (loaded === null || loaded.frontmatter === null) return true;
-  if (loaded.content.includes(BRIEF_GOAL_PLACEHOLDER)) return true;
-  const parsed = dispatchBriefFrontmatterSchema.safeParse(loaded.frontmatter);
-  return !parsed.success || parsed.data.task !== task.id || parsed.data.product !== task.product;
+  if (!(await io.exists(file))) return "missing";
+  return assessBriefContent(await io.readFile(file), task);
+}
+
+async function assessCommittedBrief(root: string, task: SystemTask): Promise<BriefAssessment | "unreadable"> {
+  const shown = await verifierGit(root, ["show", `develop:queue/briefs/${task.id}.md`]);
+  if (shown.exitCode !== 0) return "unreadable";
+  return assessBriefContent(shown.stdout, task);
 }
 
 function diag(ruleId: string, severity: Diagnostic["severity"], message: string, fixHint?: string): Diagnostic {
@@ -232,6 +254,8 @@ export async function runSystemFrictionScan(
     const byTaskId = new Map(committed.tasks.map((task) => [task.id, task] as const));
     for (const task of listed.tasks) byTaskId.set(task.id, task);
     const allTasks = [...byTaskId.values()];
+    const initialLocalTaskIds = new Set(listed.tasks.map((task) => task.id));
+    const initialCommittedTaskIds = new Set(committed.tasks.map((task) => task.id));
     const existing = new Map<string, (typeof listed.tasks)[number]>();
     const duplicateRefs = new Set<string>();
     for (const task of allTasks) {
@@ -258,8 +282,28 @@ export async function runSystemFrictionScan(
         continue;
       }
       const productRoot = path.isAbsolute(folder) ? folder : path.resolve(map.root, folder);
-      const legacyShown = await verifierGit(productRoot, ["show", `develop:${LEGACY_FRICTION_FILE}`]);
-      if (legacyShown.exitCode === 0) {
+      const legacyTree = await verifierGit(productRoot, ["ls-tree", "--name-only", "develop", "--", LEGACY_FRICTION_FILE]);
+      if (legacyTree.exitCode !== 0) {
+        diagnostics.push(diag(
+          "SYSTEM-FRICTION-03",
+          "error",
+          `${product.id} legacy friction evidence presence on develop cannot be proven`,
+          "Repair the product git evidence surface, then re-run system.friction.scan.",
+        ));
+        continue;
+      }
+      const legacyPresent = legacyTree.stdout.split("\n").map((line) => line.trim()).includes(LEGACY_FRICTION_FILE);
+      const legacyShown = legacyPresent ? await verifierGit(productRoot, ["show", `develop:${LEGACY_FRICTION_FILE}`]) : null;
+      if (legacyPresent && legacyShown !== null && legacyShown.exitCode !== 0) {
+        diagnostics.push(diag(
+          "SYSTEM-FRICTION-03",
+          "error",
+          `${product.id} committed legacy friction evidence exists on develop but cannot be read`,
+          "Repair the committed object or migrate the legacy registry explicitly; unreadable evidence is never treated as absent.",
+        ));
+        continue;
+      }
+      if (legacyShown !== null && legacyShown.exitCode === 0) {
         let rows: unknown = [];
         try {
           const parsed = YAML.parse(legacyShown.stdout) as unknown;
@@ -343,6 +387,28 @@ export async function runSystemFrictionScan(
           signature: entry.signature,
           taskId: existingTask?.id ?? null,
         };
+        if (existingTask && initialCommittedTaskIds.has(existingTask.id)) {
+          const committedBrief = await assessCommittedBrief(root, existingTask);
+          if (committedBrief !== "valid") {
+            diagnostics.push(diag(
+              "SYSTEM-FRICTION-10",
+              "error",
+              `routed task ${existingTask.id} for ${ref} is committed on develop without a complete schema-valid brief (${committedBrief})`,
+              "Repair and commit the task/brief pair explicitly; the scan does not treat a task file alone as complete routing evidence.",
+            ));
+          }
+        }
+        if (existingTask && initialLocalTaskIds.has(existingTask.id)) {
+          const localBrief = await assessBrief(root, io, existingTask);
+          if (localBrief !== "valid" && localBrief !== "scaffold" && localBrief !== "missing") {
+            diagnostics.push(diag(
+              "SYSTEM-FRICTION-10",
+              "error",
+              `routed task ${existingTask.id} for ${ref} has malformed local brief evidence (${localBrief})`,
+              "Repair the brief manually or restore the exact interrupted scaffold; schema-invalid operator content is never overwritten by the scan.",
+            ));
+          }
+        }
         if (existingTask && existingTask.product !== entry.owner) {
           diagnostics.push(
             diag(
@@ -375,13 +441,14 @@ export async function runSystemFrictionScan(
       try {
         const common = await commonGitDir(io, root);
         await mkdir(path.join(common, "forge"), { recursive: true });
-        await withFlowLock(path.join(common, "forge/system-friction-scan.lock"), { waitMs: 5_000, staleMs: 30_000 }, async () => {
+        await withFlowLock(path.join(common, "forge/system-friction-scan.lock"), { waitMs: 5_000, staleMs: 30_000, heartbeatMs: 5_000 }, async () => {
           const refreshed = await listTasks(root, io);
           diagnostics.push(...refreshed.diagnostics);
           const refreshedCommitted = await listDevelopTasks(root);
           diagnostics.push(...refreshedCommitted.diagnostics);
           if (diagnostics.some((d) => d.severity === "error")) return;
           const localTaskIds = new Set(refreshed.tasks.map((task) => task.id));
+          const committedTaskIds = new Set(refreshedCommitted.tasks.map((task) => task.id));
           const refreshedById = new Map(refreshedCommitted.tasks.map((task) => [task.id, task] as const));
           for (const task of refreshed.tasks) refreshedById.set(task.id, task);
           refreshed.tasks = [...refreshedById.values()];
@@ -431,7 +498,30 @@ export async function runSystemFrictionScan(
             const currentTask = existing.get(ref) ?? null;
             if (currentTask !== null) {
               candidate.proposal.taskId = currentTask.id;
-              if (localTaskIds.has(currentTask.id)) actions.push({ type: "repair", candidate, task: currentTask, taskRoot: root });
+              if (committedTaskIds.has(currentTask.id)) {
+                const committedBrief = await assessCommittedBrief(root, currentTask);
+                if (committedBrief !== "valid") {
+                  diagnostics.push(diag(
+                    "SYSTEM-FRICTION-10",
+                    "error",
+                    `routed task ${currentTask.id} for ${ref} is committed on develop without a complete schema-valid brief (${committedBrief})`,
+                    "Repair and commit the task/brief pair explicitly; the scan does not treat a task file alone as complete routing evidence.",
+                  ));
+                  continue;
+                }
+              }
+              if (localTaskIds.has(currentTask.id)) {
+                const localBrief = await assessBrief(root, io, currentTask);
+                if (localBrief === "scaffold" || localBrief === "missing") actions.push({ type: "repair", candidate, task: currentTask, taskRoot: root });
+                else if (localBrief !== "valid") {
+                  diagnostics.push(diag(
+                    "SYSTEM-FRICTION-10",
+                    "error",
+                    `routed task ${currentTask.id} for ${ref} has malformed or missing local brief evidence (${localBrief})`,
+                    "Repair the brief manually or restore the exact interrupted scaffold; schema-invalid operator content is never overwritten by the scan.",
+                  ));
+                }
+              }
               continue;
             }
             const route = routes.get(ref);
@@ -487,14 +577,27 @@ export async function runSystemFrictionScan(
                 continue;
               }
               candidate.proposal.taskId = visibleTask.id;
-              if (!committedOnly && visibleRoot !== null) actions.push({ type: "repair", candidate, task: visibleTask, taskRoot: visibleRoot });
-              else {
-                const briefShown = session === null ? null : await verifierGit(root, ["show", `refs/heads/${session}:queue/briefs/${visibleTask.id}.md`]);
-                if (briefShown === null || briefShown.exitCode !== 0 || briefShown.stdout.includes(BRIEF_GOAL_PLACEHOLDER)) {
+              if (!committedOnly && visibleRoot !== null) {
+                const visibleBrief = await assessBrief(visibleRoot, io, visibleTask);
+                if (visibleBrief === "scaffold" || visibleBrief === "missing") actions.push({ type: "repair", candidate, task: visibleTask, taskRoot: visibleRoot });
+                else if (visibleBrief !== "valid") {
                   diagnostics.push(diag(
                     "SYSTEM-FRICTION-10",
                     "error",
-                    `reserved route ${visibleTask.id} for ${ref} exists only on uncheckoutable branch '${session ?? "unknown"}' with a missing or scaffold brief`,
+                    `reserved route ${visibleTask.id} for ${ref} has malformed or missing brief evidence in the owning worktree (${visibleBrief})`,
+                    "Repair the brief manually or restore the exact interrupted scaffold; schema-invalid operator content is never overwritten by the scan.",
+                  ));
+                }
+              } else {
+                const briefShown = session === null ? null : await verifierGit(root, ["show", `refs/heads/${session}:queue/briefs/${visibleTask.id}.md`]);
+                const branchBrief = briefShown === null || briefShown.exitCode !== 0
+                  ? "unreadable"
+                  : assessBriefContent(briefShown.stdout, visibleTask);
+                if (branchBrief !== "valid") {
+                  diagnostics.push(diag(
+                    "SYSTEM-FRICTION-10",
+                    "error",
+                    `reserved route ${visibleTask.id} for ${ref} exists only on uncheckoutable branch '${session ?? "unknown"}' without a complete schema-valid brief (${branchBrief})`,
                     "Check out the owning session and repair its brief, or integrate/discard that session before re-running the scan.",
                   ));
                 }
@@ -519,11 +622,19 @@ export async function runSystemFrictionScan(
           for (const action of actions) {
             if (action.type === "repair") {
               const { entry, source } = action.candidate;
-              if (await briefNeedsRepair(action.taskRoot, io, action.task)) {
+              if (["scaffold", "missing"].includes(await assessBrief(action.taskRoot, io, action.task))) {
                 await io.writeFile(
                   briefFilePath(action.taskRoot, action.task.id),
                   briefFor(action.task.id, entry.owner!, source, entry),
                 );
+              } else {
+                diagnostics.push(diag(
+                  "SYSTEM-FRICTION-10",
+                  "error",
+                  `brief evidence for routed task ${action.task.id} changed before repair and is no longer provably interrupted evidence`,
+                  "Inspect and repair the brief manually; automatic repair never overwrites malformed operator content.",
+                ));
+                break;
               }
               continue;
             }

@@ -15,6 +15,7 @@ locks broken, always released in finally. Used for the short registry lock
   <item>Refused attempts render the holder via describeHeldLock — `stale` serves callers classifying a lock they never waited on.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: heartbeat renewal for live long-running evidence critical sections</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
   <item>RFC-1515: record rfc-1515 review r1 fixes, key decisions and corrected probe path</item>
   <item>RFC-1597: atomic cut preflight + covers-resume + worktree-bound owner regen (RFC-1597)</item>
@@ -55,6 +56,10 @@ export interface FlowLockOptions {
   /** RFC-1633: extra fields merged into the written lock payload (e.g.
    * `command` on evidence-consult.lock) — readers ignore unknown keys. */
   extraContent?: Record<string, unknown>;
+  /** RFC-0028: renew the holder timestamp while a legitimately long critical
+   * section is alive. Without this, age-based stale breaking can void mutual
+   * exclusion for a live holder performing expensive evidence reads. */
+  heartbeatMs?: number;
 }
 
 /** Thrown when the wait budget elapses while a live lock is held. */
@@ -274,9 +279,55 @@ export async function withFlowLock<T>(
     await sleep(Math.min(50, Math.max(1, deadline - now())));
   }
 
+  let heartbeat: NodeJS.Timeout | null = null;
+  let heartbeatInFlight: Promise<void> | null = null;
+  if (opts.heartbeatMs !== undefined && opts.heartbeatMs > 0) {
+    const writeHeartbeat = async (): Promise<void> => {
+      try {
+        // Open first, then verify and rewrite through the same handle. This
+        // ordering matters: if release/unlink or a stale-break takeover races
+        // the heartbeat, the handle still refers to the old inode and can
+        // never overwrite a newly created holder's lock file.
+        const handle = await open(lockPath, "r+");
+        try {
+          const raw = await handle.readFile("utf8");
+          const parsed = JSON.parse(raw) as { pid?: number; at?: string };
+          const current = heldPayload;
+          if (current === null || parsed.pid !== current.pid || parsed.at !== current.at) return;
+          const nextAt = new Date(now()).toISOString();
+          const next = {
+            pid: process.pid,
+            host: hostname(),
+            at: nextAt,
+            ...(ownBootId !== undefined ? { bootId: ownBootId } : {}),
+            ...(opts.extraContent ?? {}),
+          };
+          await handle.truncate(0);
+          await handle.write(JSON.stringify(next), 0, "utf8");
+          heldPayload = { pid: process.pid, at: nextAt };
+        } finally {
+          await handle.close();
+        }
+      } catch {
+        // Heartbeat loss is not itself proof that mutual exclusion is gone.
+        // The next tick retries; a genuinely stolen lock will fail the
+        // identity check and finally-release will not unlink it.
+      }
+    };
+    heartbeat = setInterval(() => {
+      if (heartbeatInFlight !== null) return;
+      heartbeatInFlight = writeHeartbeat().finally(() => {
+        heartbeatInFlight = null;
+      });
+    }, opts.heartbeatMs);
+    heartbeat.unref();
+  }
+
   try {
     return await fn();
   } finally {
+    if (heartbeat !== null) clearInterval(heartbeat);
+    if (heartbeatInFlight !== null) await heartbeatInFlight;
     // Release only the lock we hold: after a stale-break takeover the file
     // may carry a newer holder's payload — unlinking it would leave no
     // mutual exclusion at all.

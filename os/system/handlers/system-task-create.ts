@@ -72,7 +72,7 @@ function parseOrigin(
   return { kind, ref: ref === "" ? null : ref };
 }
 
-function briefScaffold(id: string, product: string): string {
+export function systemTaskBriefScaffold(id: string, product: string): string {
   return `---
 schema: forge/dispatch-brief@1
 task: ${id}
@@ -145,7 +145,7 @@ export async function createTask(
   };
   const writePayload = async (task: SystemTask): Promise<void> => {
     const brief = briefFilePath(root, task.id);
-    const content = typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? briefScaffold(task.id, task.product);
+    const content = typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? systemTaskBriefScaffold(task.id, task.product);
     let taskWritten = false;
     let briefWritten = false;
     try {

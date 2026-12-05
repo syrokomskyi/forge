@@ -10,6 +10,7 @@ now/sleep — no real waits.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: lock heartbeat regression test</item>
   <item>RFC-1504: step 1 — dead-holder lock tests</item>
   <item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
@@ -253,4 +254,25 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(lock.heldMs).toBeNull();
     expect(lock.disposition).toBe("live");
   });
+
+  it("heartbeat renews a live holder instead of exposing it to age-based stale breaking", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "heartbeat.lock");
+    let initialAt = "";
+    let renewedAt = "";
+    await withFlowLock(
+      lockPath,
+      { waitMs: 100, staleMs: 60, heartbeatMs: 10 },
+      async () => {
+        initialAt = (JSON.parse(await readFile(lockPath, "utf8")) as { at: string }).at;
+        await new Promise((resolve) => setTimeout(resolve, 45));
+        renewedAt = (JSON.parse(await readFile(lockPath, "utf8")) as { at: string }).at;
+      },
+      io,
+    );
+    expect(initialAt).not.toBe("");
+    expect(renewedAt).not.toBe(initialAt);
+    expect(Date.parse(renewedAt)).toBeGreaterThan(Date.parse(initialAt));
+  });
+
 });

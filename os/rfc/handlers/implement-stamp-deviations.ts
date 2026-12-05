@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: strict typed malformed review evidence visibility</item>
   <item>RFC-0029: merge-aware freshness, archive relocation handling, stricter review consistency</item>
   <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
   <item>RFC-1454: deviation gate — committed-review index, RFC-IMP-15, deviations-section parser for V-49.</item>
@@ -116,6 +117,28 @@ export async function collectCommittedReviews(
     contents = [];
     for (const spec of specs) contents.push(await git.run(["show", spec]));
   }
+  const malformedTypedField = (fm: Record<string, unknown> | null): boolean => {
+    if (fm === null) return false;
+    const stringArrayFieldMalformed = (key: string, requireNonEmpty = false): boolean => {
+      if (!(key in fm)) return false;
+      const value = fm[key];
+      return !Array.isArray(value) ||
+        (requireNonEmpty && value.length === 0) ||
+        value.some((entry) => typeof entry !== "string" || entry.trim() === "");
+    };
+    return (
+      ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || fm["rfcId"].trim() === "")) ||
+      stringArrayFieldMalformed("rfcIds", true) ||
+      stringArrayFieldMalformed("filesReviewed") ||
+      stringArrayFieldMalformed("contractImpactSurfaces") ||
+      ("observations" in fm && !Array.isArray(fm["observations"])) ||
+      ("candidateSha" in fm && typeof fm["candidateSha"] !== "string") ||
+      ("verdict" in fm && typeof fm["verdict"] !== "string") ||
+      ("blockLevel" in fm && typeof fm["blockLevel"] !== "string") ||
+      ("contractSemantics" in fm && typeof fm["contractSemantics"] !== "string") ||
+      ("reviewer" in fm && (typeof fm["reviewer"] !== "object" || fm["reviewer"] === null || Array.isArray(fm["reviewer"])))
+    );
+  };
   const reviews: CommittedReview[] = [];
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i]!;
@@ -129,7 +152,7 @@ export async function collectCommittedReviews(
     reviews.push({
       path,
       reviewId,
-      malformed: fm === null,
+      malformed: fm === null || malformedTypedField(fm),
       rfcId: fm && typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
       rfcIds: fm && Array.isArray(fm["rfcIds"])
         ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
@@ -592,7 +615,7 @@ export async function evaluateIndependentReviewGate(input: {
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
   const unparseable = reviews.filter((r) => r.malformed === true);
   if (unparseable.length > 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence contains unparseable report(s): ${unparseable.map((r) => r.path).join(", ")}`, fixHint: "repair or remove the unparseable committed review report(s); corrupt evidence cannot grant a closable verdict" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence contains unparseable or malformed report(s): ${unparseable.map((r) => r.path).join(", ")}`, fixHint: "repair or remove the malformed committed review report(s); corrupt or wrongly shaped evidence cannot grant a closable verdict" }] };
   }
   const reviewOrderKey = (path: string): string => {
     const name = path.split("/").pop() ?? path;
