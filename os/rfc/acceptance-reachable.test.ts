@@ -156,7 +156,18 @@ describe("reachable probe (RFC-1334)", () => {
     });
     const res = await probeReachableCommand({ workspaceRoot: root, command: "system.friction.scan" });
     expect(res.ok).toBe(true);
-    expect(res.detail).toContain("standalone-cli:packages/forge/os/system/system.module.ts");
+    expect(res.detail).toContain("standalone-cli:packages/forge/src/command-modules.ts");
+  });
+
+  it("rejects a genuine factory export when the loader does not include its result in the returned module list", async () => {
+    await repo({
+      "packages/forge/os/system/system.module.ts":
+        'export async function createForgeSystemModule() {\n  return { commands: [{ name: "system.friction.scan" }] };\n}\n',
+      "packages/forge/src/command-modules.ts":
+        'export async function loadForgeCommandModules() {\n  await import("../os/system/system.module.ts").then((m) => m.createForgeSystemModule());\n  return [];\n}\n',
+    });
+    const res = await probeReachableCommand({ workspaceRoot: root, command: "system.friction.scan" });
+    expect(res.ok).toBe(false);
   });
 
   it("rejects standalone evidence when the command-shaped object is dead code outside the exported module shape", async () => {

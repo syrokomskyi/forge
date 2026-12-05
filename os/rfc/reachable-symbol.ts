@@ -69,10 +69,10 @@ follow-up port commit.</item>
 </CHANGE_SUMMARY>
 */
 
+import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, normalize, sep } from "node:path";
-import type * as TypeScript from "typescript";
+import { promisify } from "node:util";
 import { parse as yamlParse } from "yaml";
 
 import { docMentionsInText, isMentionCandidate } from "../../src/reachability/command-mentions.ts";
@@ -463,199 +463,53 @@ export async function probeReachableSymbol(opts: {
   return { ok: true, detail: `imported by ${importers.slice(0, 3).join(", ")}` };
 }
 
-type TypeScriptApi = typeof TypeScript;
+const execFileAsync = promisify(execFile);
 
-let typescriptApiCache: TypeScriptApi | null | undefined;
-
-function typescriptApi(): TypeScriptApi | null {
-  if (typescriptApiCache !== undefined) return typescriptApiCache;
+/**
+ * Execute the real standalone loader in a fresh Node >=24 child process and
+ * inspect the real in-memory module list. The child process avoids both the
+ * parent module cache and loader side effects inside the validator process;
+ * unlike source-text matching, only a module object actually returned by
+ * loadForgeCommandModules() can satisfy the proof.
+ */
+async function standaloneRuntimeRegistrationProof(loaderPath: string, command: string): Promise<boolean> {
+  const script = `
+    import { pathToFileURL } from "node:url";
+    try {
+      const loader = await import(pathToFileURL(process.argv[1]).href);
+      if (typeof loader.loadForgeCommandModules !== "function") process.exit(2);
+      const modules = await loader.loadForgeCommandModules();
+      const found = Array.isArray(modules) && modules.some((moduleValue) =>
+        moduleValue !== null &&
+        typeof moduleValue === "object" &&
+        Array.isArray(moduleValue.commands) &&
+        moduleValue.commands.some((commandValue) =>
+          commandValue !== null &&
+          typeof commandValue === "object" &&
+          commandValue.name === process.argv[2]
+        )
+      );
+      process.stdout.write(JSON.stringify({ found }));
+    } catch {
+      process.exit(2);
+    }
+  `;
   try {
-    typescriptApiCache = createRequire(import.meta.url)("typescript") as TypeScriptApi;
+    const result = await execFileAsync(process.execPath, [
+      "--input-type=module",
+      "-e",
+      script,
+      loaderPath,
+      command,
+    ], { timeout: 10_000, maxBuffer: 1024 * 1024 });
+    try {
+      return (JSON.parse(result.stdout) as { found?: unknown }).found === true;
+    } catch {
+      return false;
+    }
   } catch {
-    typescriptApiCache = null;
+    return false;
   }
-  return typescriptApiCache;
-}
-
-function literalText(api: TypeScriptApi, node: TypeScriptNode): string | null {
-  return api.isStringLiteral(node) || api.isNoSubstitutionTemplateLiteral(node) ? node.text : null;
-}
-
-type TypeScriptNode = TypeScript.Node;
-
-function propertyNameText(api: TypeScriptApi, node: TypeScriptNode): string | null {
-  if (api.isIdentifier(node) || api.isStringLiteral(node) || api.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  return null;
-}
-
-function insideLoadForgeCommandModules(api: TypeScriptApi, node: TypeScriptNode): boolean {
-  let current = node.parent;
-  while (current !== undefined) {
-    if (api.isFunctionDeclaration(current) && current.name?.text === "loadForgeCommandModules") return true;
-    current = current.parent;
-  }
-  return false;
-}
-
-function propertyAccessOnParameter(api: TypeScriptApi, node: TypeScriptNode, parameter: string): string | null {
-  if (
-    api.isPropertyAccessExpression(node) &&
-    api.isIdentifier(node.expression) &&
-    node.expression.text === parameter
-  ) return node.name.text;
-  let found: string | null = null;
-  api.forEachChild(node, (child) => {
-    found ??= propertyAccessOnParameter(api, child, parameter);
-  });
-  return found;
-}
-
-function standaloneLoaderExportAccess(api: TypeScriptApi, loaderText: string, importRef: string): string | null {
-  const source = api.createSourceFile("command-modules.ts", loaderText, api.ScriptTarget.Latest, true, api.ScriptKind.TS);
-  let exportAccess: string | null = null;
-
-  const visit = (node: TypeScriptNode): void => {
-    if (
-      exportAccess === null &&
-      api.isCallExpression(node) &&
-      node.expression.kind === api.SyntaxKind.ImportKeyword &&
-      node.arguments.length === 1 &&
-      literalText(api, node.arguments[0]!) === importRef &&
-      insideLoadForgeCommandModules(api, node)
-    ) {
-      let current = node.parent;
-      while (current !== undefined && exportAccess === null) {
-        if (
-          api.isCallExpression(current) &&
-          api.isPropertyAccessExpression(current.expression) &&
-          current.expression.name.text === "then"
-        ) {
-          const callback = current.arguments[0];
-          if (callback !== undefined && api.isArrowFunction(callback)) {
-            const parameter = callback.parameters[0]?.name;
-            if (parameter !== undefined && api.isIdentifier(parameter)) {
-              exportAccess = propertyAccessOnParameter(api, callback.body, parameter.text);
-            }
-          }
-        }
-        current = current.parent;
-      }
-    }
-    api.forEachChild(node, visit);
-  };
-  visit(source);
-  return exportAccess;
-}
-
-function objectLiteralRegistersCommand(
-  api: TypeScriptApi,
-  objectLiteral: TypeScript.ObjectLiteralExpression,
-  command: string,
-): boolean {
-  for (const property of objectLiteral.properties) {
-    if (
-      !api.isPropertyAssignment(property) ||
-      propertyNameText(api, property.name) !== "commands" ||
-      !api.isArrayLiteralExpression(property.initializer)
-    ) continue;
-    for (const element of property.initializer.elements) {
-      if (!api.isObjectLiteralExpression(element)) continue;
-      for (const commandProperty of element.properties) {
-        if (
-          api.isPropertyAssignment(commandProperty) &&
-          propertyNameText(api, commandProperty.name) === "name" &&
-          literalText(api, commandProperty.initializer) === command
-        ) return true;
-      }
-    }
-  }
-  return false;
-}
-
-function nearestFunction(api: TypeScriptApi, node: TypeScriptNode): TypeScriptNode | undefined {
-  let current = node.parent;
-  while (current !== undefined) {
-    if (
-      api.isFunctionDeclaration(current) ||
-      api.isFunctionExpression(current) ||
-      api.isArrowFunction(current) ||
-      api.isMethodDeclaration(current)
-    ) return current;
-    current = current.parent;
-  }
-  return undefined;
-}
-
-function hasExportModifier(api: TypeScriptApi, node: TypeScriptNode): boolean {
-  if (!api.canHaveModifiers(node)) return false;
-  return api.getModifiers(node)?.some((modifier) => modifier.kind === api.SyntaxKind.ExportKeyword) === true;
-}
-
-function factoryReturnsRegisteredCommand(
-  api: TypeScriptApi,
-  factory: TypeScriptNode,
-  command: string,
-): boolean {
-  let found = false;
-  const visit = (node: TypeScriptNode): void => {
-    if (
-      !found &&
-      api.isReturnStatement(node) &&
-      node.expression !== undefined &&
-      api.isObjectLiteralExpression(node.expression) &&
-      nearestFunction(api, node) === factory &&
-      objectLiteralRegistersCommand(api, node.expression, command)
-    ) found = true;
-    api.forEachChild(node, visit);
-  };
-  api.forEachChild(factory, visit);
-  return found;
-}
-
-function exportedModuleShapeRegistersCommand(
-  api: TypeScriptApi,
-  moduleText: string,
-  exportName: string,
-  command: string,
-): boolean {
-  const source = api.createSourceFile("module.ts", moduleText, api.ScriptTarget.Latest, true, api.ScriptKind.TS);
-  for (const statement of source.statements) {
-    if (
-      api.isFunctionDeclaration(statement) &&
-      statement.name?.text === exportName &&
-      hasExportModifier(api, statement) &&
-      factoryReturnsRegisteredCommand(api, statement, command)
-    ) return true;
-    if (api.isVariableStatement(statement) && hasExportModifier(api, statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (!api.isIdentifier(declaration.name) || declaration.name.text !== exportName || declaration.initializer === undefined) continue;
-        if (
-          api.isObjectLiteralExpression(declaration.initializer) &&
-          objectLiteralRegistersCommand(api, declaration.initializer, command)
-        ) return true;
-        if (
-          (api.isArrowFunction(declaration.initializer) || api.isFunctionExpression(declaration.initializer)) &&
-          factoryReturnsRegisteredCommand(api, declaration.initializer, command)
-        ) return true;
-      }
-    }
-  }
-  return false;
-}
-
-/** Standalone CLI registration proof: the loader must import the module inside
- * loadForgeCommandModules and use a concrete exported member, and that exact
- * export must return or expose a commands[] object carrying the command name. */
-function standaloneCliRegistrationProof(input: {
-  loaderText: string;
-  moduleText: string;
-  importRef: string;
-  command: string;
-}): boolean {
-  const api = typescriptApi();
-  if (api === null) return false;
-  const exportName = standaloneLoaderExportAccess(api, input.loaderText, input.importRef);
-  return exportName !== null && exportedModuleShapeRegistersCommand(api, input.moduleText, exportName, input.command);
 }
 
 export async function probeReachableCommand(opts: {
@@ -671,26 +525,10 @@ export async function probeReachableCommand(opts: {
     // that layout keep the historical fail-closed manifest requirement.
     const loaderPath = join(opts.workspaceRoot, "packages/forge/src/command-modules.ts");
     if (existsSync(loaderPath)) {
-      const loader = stripComments(readFileSync(loaderPath, "utf8"));
-      const tracked = await gitLsFiles(opts.workspaceRoot);
-      for (const rel of tracked) {
-        if (!/^packages\/forge\/os\/.+\.module\.ts$/.test(rel)) continue;
-        let text: string;
-        try {
-          text = readFileSync(join(opts.workspaceRoot, rel), "utf8");
-        } catch {
-          continue;
-        }
-        const importRef = `../${rel.replace(/^packages\/forge\//, "")}`;
-        if (standaloneCliRegistrationProof({
-          loaderText: loader,
-          moduleText: stripComments(text),
-          importRef,
-          command: opts.command,
-        })) {
-          return { ok: true, detail: `standalone-cli:${rel}` };
-        }
+      if (await standaloneRuntimeRegistrationProof(loaderPath, opts.command)) {
+        return { ok: true, detail: "standalone-cli:packages/forge/src/command-modules.ts" };
       }
+      return { ok: false, detail: "command not returned by standalone loadForgeCommandModules()" };
     }
     return { ok: false, detail: "command manifest not found" };
   }
