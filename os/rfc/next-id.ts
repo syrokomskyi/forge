@@ -253,7 +253,7 @@ export async function appendReservation(
     await mkdir(join(common, "forge"), { recursive: true });
     await withFlowLock(
       lock,
-      { waitMs: 5_000, staleMs: 30_000, heartbeatMs: 5_000 },
+      { waitMs: 5_000, staleMs: Number.POSITIVE_INFINITY, heartbeatMs: 5_000 },
       async (lease) => {
         const existing = await readReservations(common);
         const kept = existing.filter((e) => !(e.kind === entry.kind && landedIds.has(e.id)));
@@ -348,7 +348,7 @@ export async function reserveNextGovernanceId(
     await mkdir(join(common, "forge"), { recursive: true });
     await withFlowLock(
       lock,
-      { waitMs: 5_000, staleMs: 30_000, heartbeatMs: 5_000 },
+      { waitMs: 5_000, staleMs: Number.POSITIVE_INFINITY, heartbeatMs: 5_000 },
       async (lease) => {
         const warnings: string[] = [];
         let primaryMax = 0;
@@ -419,8 +419,11 @@ export async function reserveNextGovernanceId(
         });
         await mkdir(join(common, "forge"), { recursive: true });
         const reserved = kept[kept.length - 1]!;
-        // Fencing: a paused holder must not resume after an age-based
-        // takeover and write the same reservation into the sibling's lease.
+        // Fencing: reservation locks never age-break a live holder (dead
+        // holders are still broken by pid/boot liveness), and ownership is
+        // revalidated before writing the ledger. Fail-closed timeout is safer
+        // than letting a paused live allocator race a successor.
+
         await lease.assertOwner();
         await writeReservations(file, kept);
         if (materialize) {

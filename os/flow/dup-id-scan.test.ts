@@ -46,4 +46,22 @@ describe("scanDuplicateGovernanceIds", () => {
       expect.objectContaining({ id: "F-0001", onDevelop: "(same branch)" }),
     ]);
   });
+
+  it("marks evidence incomplete when develop git grep fails instead of treating it as no match", async () => {
+    const root = await makeRepo();
+    await mkdir(path.join(root, "packages/x"), { recursive: true });
+    await writeFile(path.join(root, "packages/x/rule.ts"), "export const x = { id: \"FLOW-INT-25\" };\n");
+    execFileSync("git", ["add", "."], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "branch rule"], { cwd: root });
+    const io = {
+      ...ambientIo,
+      exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+        if (command === "git" && args.includes("grep")) return { exitCode: 128, stdout: "", stderr: "injected" };
+        return ambientIo.exec(command, args, opts);
+      },
+    };
+    const result = await scanDuplicateGovernanceIds(root, io, "develop", "HEAD");
+    expect(result.complete).toBe(false);
+  });
+
 });

@@ -326,7 +326,11 @@ describe("verification-envelope owner provenance (RFC-0029)", () => {
     await gitExec(dir, ["add", rel]);
     await gitExec(dir, ["commit", "-m", "verification evidence"]);
 
+    await writeFile(join(dir, "docs/ecosystem.generated.yaml"), "generated: true\n");
     const owners = await postRebaseOwners(dir, ambientIo, { verificationBase: base });
+    expect(owners.map((o) => o.command).indexOf("ecosystem.manifest.generate")).toBeLessThan(
+      owners.map((o) => o.command).indexOf("rfc.verification.emit"),
+    );
     const owner = owners.find((o) => o.path === rel);
     expect(owner).toEqual({
       path: rel,

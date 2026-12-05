@@ -15,6 +15,7 @@ spawn.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fail closed on develop grep read errors distinct from no-match</item>
   <item>RFC-0028: same-branch duplicate evidence and task-id backstop</item>
 </CHANGE_SUMMARY>
 */
@@ -177,7 +178,11 @@ export async function scanDuplicateGovernanceIds(
         `id[[:space:]]*[:=][[:space:]]*["']?${literal}`,
         base,
       ]);
-      if (carriers.exitCode !== 0) continue; // absent on develop → not a dup
+      if (carriers.exitCode === 1) continue; // git-grep no-match → absent on develop
+      if (carriers.exitCode !== 0) {
+        violations.complete = false;
+        continue;
+      }
       for (const hit of carriers.stdout
         .split("\n")
         .map((l) => l.trim())

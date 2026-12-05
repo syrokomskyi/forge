@@ -177,13 +177,14 @@ export async function postRebaseOwners(
       }
     }
   }
-  // archive-regen ordering contract: the ecosystem manifest hashes the other
-  // generated artifacts, so its generator always runs last.
-  return owners.sort(
-    (a, b) =>
-      Number(a.command === "ecosystem.manifest.generate") -
-      Number(b.command === "ecosystem.manifest.generate"),
-  );
+  // Ordering contract: ordinary generated artifacts first, the ecosystem
+  // manifest after them (it hashes those artifacts), and verification-envelope
+  // checks last so probes that read generated artifacts never observe a stale
+  // intermediate. A check writes nothing, so this does not circularly invalidate
+  // the ecosystem manifest.
+  const rank = (owner: PostRebaseOwner): number =>
+    owner.command === "rfc.verification.emit" ? 2 : owner.command === "ecosystem.manifest.generate" ? 1 : 0;
+  return owners.sort((a, b) => rank(a) - rank(b));
 }
 
 /** Porcelain line → path→status map (rename targets resolved to the new path). */
