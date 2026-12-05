@@ -12,6 +12,7 @@ The gate is a fake hooks/integration-gate.sh recording lock state and env
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: owner regeneration precedes witnessed review freshness</item>
   <item>RFC-1589: run the integration gate outside the integration lock</item>
   <item>RFC-1592: probe-or-retire ratchet for blocking check rules
 
@@ -198,8 +199,8 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     expect(data.phaseTimings?.map((entry) => entry.phase)).toEqual([
       "preflight",
       "rebase",
-      "review-evidence-gate",
       "regeneration",
+      "review-evidence-gate",
       "repository-gate",
       "correctness-gate",
       "finalization",
