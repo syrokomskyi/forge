@@ -12,6 +12,7 @@ a JSON evidence envelope to docs/rfcs/verification/<slug>.generated.yaml.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: targeted verification checks fail closed when no probe proof can exist</item>
   <item>RFC-1516: bind evidence reuse to the oldest replayed result and harden committed-envelope reads for rfc-1516</item>
   <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
 
@@ -804,6 +805,17 @@ export async function runRfcVerificationEmit(
     if (r.skippedEntry) skipped.push(r.skippedEntry);
     if (r.checkEntry) checked.push(r.checkEntry);
     if (r.diagnostic) diagnostics.push(r.diagnostic);
+  }
+  // --check is evidence proof, not a vacuous selection query: an explicitly
+  // targeted RFC that is absent, unreadable, or probe-less cannot produce a
+  // matching envelope simply because no probe ran.
+  if (checkOnly && targetId && !checked.some((entry) => entry.rfcId.toLowerCase() === targetId.toLowerCase())) {
+    const targetSkipped = skipped.some((entry) => entry.rfcId.toLowerCase() === targetId.toLowerCase());
+    checked.push({
+      rfcId: targetId,
+      match: false,
+      mismatches: [targetSkipped ? "target-has-no-probes" : "target-missing-or-unreadable"],
+    });
   }
 
   // RFC-1320: a blocking diagnostic (EVIDENCE-FRESH-01/03) means the run

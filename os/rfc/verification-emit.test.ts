@@ -176,6 +176,47 @@ describe("rfc.verification.emit — baseline emission", () => {
   });
 });
 
+
+describe("rfc.verification.emit --check — target proof existence", () => {
+  test("an explicitly targeted missing RFC is a divergence, not vacuous proof", async () => {
+    const { workspaceRoot, cleanup } = await setupWorkspace({ rfcs: [] });
+    try {
+      const result = await runRfcVerificationEmit(
+        { flags: { id: "RFC-0999", check: true } } as unknown as ForgeCommandInput,
+        makeContext(workspaceRoot) as unknown as ForgeRuntimeContext,
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.data!.check?.[0]).toMatchObject({
+        rfcId: "RFC-0999",
+        match: false,
+        mismatches: ["target-missing-or-unreadable"],
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("an explicitly targeted probe-less RFC is a divergence, not vacuous proof", async () => {
+    const { workspaceRoot, cleanup } = await setupWorkspace({
+      rfcs: [{ id: "RFC-0100", status: "implemented", probes: [] }],
+    });
+    try {
+      const result = await runRfcVerificationEmit(
+        { flags: { id: "RFC-0100", check: true } } as unknown as ForgeCommandInput,
+        makeContext(workspaceRoot) as unknown as ForgeRuntimeContext,
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.data!.check?.[0]).toMatchObject({
+        rfcId: "RFC-0100",
+        match: false,
+        mismatches: ["target-has-no-probes"],
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 describe("rfc.verification.emit — sweep delta report", () => {
   test("reports recovered (fail→pass) and regressed (pass→fail) transitions", async () => {
     const { workspaceRoot, cleanup } = await setupWorkspace({
