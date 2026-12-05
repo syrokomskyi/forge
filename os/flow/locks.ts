@@ -30,7 +30,7 @@ locks broken, always released in finally. Used for the short registry lock
 
 import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
-import { link, rename, rm, writeFile } from "node:fs/promises";
+import { open, rename, rm, writeFile } from "node:fs/promises";
 
 import { claimLockBreak, currentBootId, holderIsDead } from "../core/lock-holder.ts";
 
@@ -159,22 +159,17 @@ const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
 async function tryAcquire(lockPath: string, content: LockFileContent): Promise<boolean> {
-  // Write the complete payload beside the lock first, then publish it with a
-  // hard-link creation. link(2) is atomic and refuses an existing destination,
-  // giving compare-and-create semantics without ever exposing a truncated or
-  // partially written payload at the lock path itself.
-  const tmp = `${lockPath}.create.${process.pid}.${randomUUID()}`;
-  await writeFile(tmp, JSON.stringify(content));
   try {
+    const handle = await open(lockPath, "wx");
     try {
-      await link(tmp, lockPath);
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-      throw error;
+      await handle.writeFile(JSON.stringify(content));
+    } finally {
+      await handle.close();
     }
-  } finally {
-    await rm(tmp, { force: true });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
   }
 }
 
