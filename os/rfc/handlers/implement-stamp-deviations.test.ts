@@ -12,6 +12,7 @@ reports, null reviewsDir, and fenced-example immunity.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: malformed typed review deviation regression test</item>
   <item>RFC-1454: RFC-IMP-15 deviation gate unit tests.</item>
   <item>RFC-1454: review deviations recorded in the RFC — IMP-15 gate, V-49 provenance, skill contract</item>
   <item>RFC-1513: batched committed-review reads evidence (AC-2, AC-3)</item>
@@ -120,6 +121,32 @@ describe("RFC-IMP-15 — amend deviations must land in ## Deviations", () => {
     const res = await gate({ "docs/reviews/code/r1.md": multi }, "# RFC-9001\n");
     expect(res.errors).toHaveLength(1);
   });
+
+  it("a malformed typed review cannot grant amend-deviation closure", async () => {
+    const malformedBinding = `---
+reviewId: REVIEW-1
+rfcIds: ${RFC_ID}
+designDeviations:
+  - id: DEV-1
+    rfc: ${RFC_ID}
+    resolution: amend
+---
+
+# review
+`;
+    const res = await gate(
+      { "docs/reviews/code/r1.md": malformedBinding },
+      `# RFC-9001
+
+## Deviations
+
+- DEV-1 (review REVIEW-1): recorded.
+`,
+    );
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("malformed committed evidence");
+  });
+
 });
 
 describe("RFC-1513 — batched committed-review reads (AC-2/AC-3)", () => {

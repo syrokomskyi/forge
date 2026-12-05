@@ -253,6 +253,14 @@ export async function evaluateDeviationGate(
   const recorded = new Set(entries.map((e) => `${e.id}::${e.reviewId}`));
 
   for (const review of bound) {
+    if (review.malformed === true) {
+      errors.push({
+        rule: "RFC-IMP-15",
+        message: `${input.rfcId}: review ${review.reviewId} (${review.path}) is malformed committed evidence — it cannot grant design-deviation closure`,
+        fixHint: `repair the malformed frontmatter in ${review.path}; corrupt evidence grants nothing`,
+      });
+      continue;
+    }
     for (const dev of review.deviations) {
       const applies =
         dev.rfc === input.rfcId ||
