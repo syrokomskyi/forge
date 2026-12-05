@@ -474,7 +474,7 @@ export async function probeReachableCommand(opts: {
     // that layout keep the historical fail-closed manifest requirement.
     const loaderPath = join(opts.workspaceRoot, "packages/forge/src/command-modules.ts");
     if (existsSync(loaderPath)) {
-      const loader = readFileSync(loaderPath, "utf8");
+      const loader = stripComments(readFileSync(loaderPath, "utf8"));
       const tracked = await gitLsFiles(opts.workspaceRoot);
       for (const rel of tracked) {
         if (!/^packages\/forge\/os\/.+\.module\.ts$/.test(rel)) continue;
@@ -485,9 +485,11 @@ export async function probeReachableCommand(opts: {
           continue;
         }
         const commandPattern = new RegExp(`name:\\s*["']${opts.command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
-        if (!commandPattern.test(text)) continue;
+        if (!commandPattern.test(stripComments(text))) continue;
         const importRef = `../${rel.replace(/^packages\/forge\//, "")}`;
-        if (loader.includes(`"${importRef}"`) || loader.includes(`'${importRef}'`)) {
+        const escapedImportRef = importRef.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const dynamicImport = new RegExp(`\\bimport\\s*\\(\\s*["']${escapedImportRef}["']\\s*\\)`);
+        if (dynamicImport.test(loader)) {
           return { ok: true, detail: `standalone-cli:${rel}` };
         }
       }
