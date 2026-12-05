@@ -1537,38 +1537,7 @@ async function integrateFlowBranchAttempt(
       autoResolveDeferred = rebased.autoResolveDeferred;
     }
 
-    // (3b) RFC-1574: post-rebase regeneration — derived manifests depend on
-    // develop + branch, so they are regenerated on the rebased tree and the
-    // change is committed before the gate judges it (F-0168).
-    let postRebaseRegen: PostRebaseRegenResult | undefined;
-    if (entry.port === null) {
-      const regen = await measure(
-        "regeneration",
-        () =>
-          regenManifests(branchWorktree, {
-            branch,
-            developBefore,
-            rebased: true,
-            baseSha: rebaseBase,
-          }),
-        (result) => result !== null && "diagnostics" in result,
-      );
-      if (regen !== null && "diagnostics" in regen) return regen;
-      if (
-        manifestValidationDeferred &&
-        (regen === null || !regen.ran.includes("ecosystem.manifest.generate"))
-      ) {
-        return refuse(
-          "FLOW-INT-12",
-          "the deferred ecosystem manifest owner was unavailable after rebase",
-          "restore the manifest owner and re-run flow.integrate",
-          { branch, developBefore, rebased: true },
-        );
-      }
-      postRebaseRegen = regen ?? undefined;
-    }
-
-    // (3c) RFC-0029: an RFC implementation may not land before independent
+    // (3b) RFC-0029: an RFC implementation may not land before independent
     // review evidence closes. This is mechanical integration protection, not
     // a substitute for the stamp-time RFC-IMP-17 gate.
     if (entry.port === null) {
@@ -1600,6 +1569,37 @@ async function integrateFlowBranchAttempt(
           { requiredReviews: reviewEvidence.required, failures: reviewEvidence.failures },
         );
       }
+    }
+
+    // (3c) RFC-1574: post-rebase regeneration — derived manifests depend on
+    // develop + branch, so they are regenerated on the rebased tree and the
+    // change is committed before the gate judges it (F-0168).
+    let postRebaseRegen: PostRebaseRegenResult | undefined;
+    if (entry.port === null) {
+      const regen = await measure(
+        "regeneration",
+        () =>
+          regenManifests(branchWorktree, {
+            branch,
+            developBefore,
+            rebased: true,
+            baseSha: rebaseBase,
+          }),
+        (result) => result !== null && "diagnostics" in result,
+      );
+      if (regen !== null && "diagnostics" in regen) return regen;
+      if (
+        manifestValidationDeferred &&
+        (regen === null || !regen.ran.includes("ecosystem.manifest.generate"))
+      ) {
+        return refuse(
+          "FLOW-INT-12",
+          "the deferred ecosystem manifest owner was unavailable after rebase",
+          "restore the manifest owner and re-run flow.integrate",
+          { branch, developBefore, rebased: true },
+        );
+      }
+      postRebaseRegen = regen ?? undefined;
     }
 
     // (4) integration gate — the primary's script, executed by the session

@@ -198,8 +198,8 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     expect(data.phaseTimings?.map((entry) => entry.phase)).toEqual([
       "preflight",
       "rebase",
-      "regeneration",
       "review-evidence-gate",
+      "regeneration",
       "repository-gate",
       "correctness-gate",
       "finalization",
