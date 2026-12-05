@@ -470,13 +470,6 @@ async function findRfcPathAt(git: OriginGit, treeSpec: string, rfcId: string): P
   return paths.find((path) => path.split("/").pop()?.startsWith(`rfc-${numeric}-`) === true) ?? null;
 }
 
-/**
- * Prove the one generated mutation the stamp ceremony itself owns: the
- * verification envelope may change after review only when its schema shape is
- * intact, its verdict is pass, and its rfcFileHash/acceptanceHash recompute
- * exactly from the post-stamp RFC bytes. This is regeneration-and-compare
- * evidence, not trust in a self-declared generated marker alone.
- */
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
@@ -536,6 +529,13 @@ async function certificationRfcIndexCurrent(
     canonicalJson(actual.entries) === canonicalJson(expectedEntries);
 }
 
+/**
+ * Prove the generated mutation the stamp ceremony itself owns: the verification
+ * envelope may change after review only when its schema shape is intact, its
+ * verdict is pass, and its rfcFileHash/acceptanceHash recompute exactly from
+ * the post-stamp RFC bytes. This is regeneration-and-compare evidence, not
+ * trust in a self-declared generated marker alone.
+ */
 async function certificationVerificationEnvelopeCurrent(
   git: OriginGit,
   afterSpec: string,
@@ -619,11 +619,11 @@ async function blockingImplementationEntries(
     if (!generatedEvidenceSurface(entry.path)) continue;
     const before = entry.status === "A" ? null : await git.run(["show", `${beforeSpec}:${entry.path}`]);
     const after = entry.status === "D" ? null : await git.run(["show", `${afterSpec}:${entry.path}`]);
-    // A bit-for-bit no-op is freshness-neutral. A verification-envelope
-    // addition/mutation is neutral only when it recomputes exactly from the
-    // post-stamp RFC bytes; every other generated creation, deletion, or
-    // content mutation remains blocking because format markers alone do not
-    // prove owner-command generation.
+    // A bit-for-bit no-op is freshness-neutral. Verification-envelope and
+    // RFC-index additions/mutations are neutral only when their semantic
+    // payload recomputes exactly from the post-stamp tree; every other
+    // generated creation, deletion, or content mutation remains blocking
+    // because format markers alone do not prove owner-command generation.
     if (before !== null && after !== null && before === after) {
       consumed.add(index);
     } else if (
