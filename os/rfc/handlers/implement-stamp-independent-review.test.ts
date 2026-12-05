@@ -573,6 +573,31 @@ acceptance: []
     expect(res.errors[0]!.message).toContain("implementation surface changed");
   });
 
+  it("a newer unbound modern review is explicitly out of scope for this RFC binding", async () => {
+    const boundPath = "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md";
+    const unboundPath = "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md";
+    const unbound = report({
+      id: "REVIEW-UNBOUND",
+      isolation: "subagent",
+      blockLevel: "pass",
+      semantics: "none",
+    }).replace(`rfcId: ${RFC_ID}\n`, "");
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit({
+        [boundPath]: report({
+          id: "REVIEW-BOUND",
+          isolation: "subagent",
+          blockLevel: "pass",
+          semantics: "none",
+        }),
+        [unboundPath]: unbound,
+      }),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
   it("review-only evidence commits after candidateSha do not invalidate freshness", async () => {
     const res = await evaluateIndependentReviewGate({
       rfcId: RFC_ID,

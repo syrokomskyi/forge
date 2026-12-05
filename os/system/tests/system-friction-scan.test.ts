@@ -19,7 +19,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { resolveIo } from "../../../src/utils/io.ts";
+import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
 import { gitExec } from "../../flow/tests/helpers.ts";
 import { materializeReservedGovernanceId, readReservations } from "../../rfc/next-id.ts";
 import { runSystemFrictionScan } from "../handlers/system-friction-scan.ts";
@@ -442,6 +442,38 @@ describe("system.friction.scan", () => {
     expect(result.exitCode).toBe(1);
     expect(result.data!.created).toEqual([]);
     expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("incomplete brief evidence"))).toBe(true);
+  });
+
+  it("AC-4: a stale-takeover successor token fences the paused holder before ledger or payload writes", async () => {
+    const { systemRoot, beta } = await fixture();
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    const lockPath = path.join(systemRoot, ".git", "forge", "rfc-reservations.lock");
+    let stolen = false;
+    const io = {
+      ...ambientIo,
+      readdir: async (dir: string) => {
+        const entries = await ambientIo.readdir(dir);
+        if (!stolen && dir === path.join(systemRoot, "queue/tasks") && await ambientIo.exists(lockPath)) {
+          const held = JSON.parse(await ambientIo.readFile(lockPath)) as Record<string, unknown>;
+          await ambientIo.writeFile(lockPath, JSON.stringify({ ...held, token: "successor-token" }));
+          stolen = true;
+        }
+        return entries;
+      },
+    };
+
+    const first = await runSystemFrictionScan(input({ create: true }), { ...makeContext(systemRoot), io });
+    expect(first.exitCode).toBe(1);
+    expect(first.data!.created).toEqual([]);
+    expect((await listTasks(systemRoot, resolveIo(undefined))).tasks).toEqual([]);
+
+    // The successor's release makes the lock path available again; the first
+    // holder must not have consumed T-0001 or materialized its payload.
+    await rm(lockPath, { force: true });
+    const second = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(second.exitCode).toBe(0);
+    expect(second.data!.created).toEqual(["T-0001"]);
   });
 
   it("AC-4: a foreign scan refuses reservation materialization in a live owner worktree", async () => {
