@@ -146,7 +146,7 @@ export interface FlowIntegrateData {
   /** RFC-1598: autoResolved paths resolved by take-theirs on an uncheckable
    * side — correctness defers to the post-rebase regen fold. */
   autoResolveDeferred?: string[];
-  /** RFC-1574: post-rebase regeneration of derived manifests (step 3b). */
+  /** RFC-1574: post-rebase regeneration of derived manifests (step 3c). */
   postRebaseRegen?: PostRebaseRegenResult;
   /** RFC-1538: which checkout's build ran the integration gate. */
   gateEngine?: "session" | "primary";
