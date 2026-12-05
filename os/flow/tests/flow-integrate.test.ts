@@ -315,6 +315,39 @@ contractSemantics: none
     expect(data.postRebaseRegen?.ran).toContain("ecosystem.manifest.generate");
   }, 20_000);
 
+  it("refuses post-review generated-manifest churn when no integration owner run witnesses it", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "review-generated-unwitnessed");
+    await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
+    await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9031-demo.md"), "---\nid: RFC-9031\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
+    await writeFile(join(session.worktree!, "docs/ecosystem.generated.yaml"), "meta:\n  deterministic: true\n");
+    await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9031-demo.md", "packages/demo/src/index.ts", "docs/ecosystem.generated.yaml"]);
+    await gitExec(session.worktree!, ["commit", "-m", "implement: RFC-9031 — demo"]);
+    const implementationSha = (await gitExec(session.worktree!, ["rev-parse", "HEAD"])).stdout.trim();
+    await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
+    await writeFile(
+      join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
+      `---\nreviewId: REVIEW-CODE-2026-12-04-96\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9031\ncontractSemantics: none\n---\n\n# fixture review\n`,
+    );
+    await gitExec(session.worktree!, ["add", "docs/reviews"]);
+    await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9031 independent evidence"]);
+    await writeFile(join(session.worktree!, "docs/ecosystem.generated.yaml"), "meta:\n  deterministic: true\npostReview: churn\n");
+    await gitExec(session.worktree!, ["add", "docs/ecosystem.generated.yaml"]);
+    await gitExec(session.worktree!, ["commit", "-m", "chore: mutate ecosystem manifest after review"]);
+
+    const data = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: false,
+      now: NOW,
+    });
+
+    expect(data.integrated).toBe(false);
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-21");
+    expect(data.diagnostics[0]?.message).toContain("docs/ecosystem.generated.yaml");
+  }, 20_000);
+
   it("refuses FLOW-INT-21 when a rebased branch adds implementation after the reviewed candidate", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "review-stale-rebase");
