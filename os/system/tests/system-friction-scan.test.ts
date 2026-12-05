@@ -481,6 +481,26 @@ describe("system.friction.scan", () => {
     expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("diverges"))).toBe(true);
   });
 
+  it("AC-4: local task state may advance ahead of develop and drives terminal-state reconciliation", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await mkdir(path.join(systemRoot, "queue/briefs"), { recursive: true });
+    const taskSpec = { state: "ready" as const, product: "alpha", origin: { kind: "friction" as const, ref: "beta:F-0031" } };
+    await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), taskYaml(taskSpec));
+    await writeFile(path.join(systemRoot, "queue/briefs/T-0001.md"), validBrief("T-0001", "alpha"));
+    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yaml", "queue/briefs/T-0001.md"]);
+    await gitExec(systemRoot, ["commit", "-m", "task: route beta friction"]);
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+    await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), taskYaml({ ...taskSpec, state: "done" }));
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(0);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("diverges"))).toBe(false);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-07")).toBe(true);
+  });
+
   it("AC-4: manual duplicate creation of the same friction origin fails inside the shared claim critical section", async () => {
     const { systemRoot } = await fixture();
     const io = resolveIo(undefined);

@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: structural standalone command-registration probe fixtures</item>
   <item>RFC-1334: tests for AC-1..AC-5.</item>
   <item>RFC-1334: step 4 — reachable acceptance probe (symbol and command modes) and V-45</item>
   <item>RFC-1351: step 1 — doc-mention edge tests (AC-4): AGENTS.md mention, frozen-tree exclusion, forge verb, CI workflow</item>
@@ -148,12 +149,25 @@ describe("reachable probe (RFC-1334)", () => {
 
   it("proves standalone Forge CLI command registration when no generated manifest exists", async () => {
     await repo({
-      "packages/forge/os/system/system.module.ts": 'export const cmd = { name: "system.friction.scan" };\n',
-      "packages/forge/src/command-modules.ts": 'await import("../os/system/system.module.ts");\n',
+      "packages/forge/os/system/system.module.ts":
+        'export async function createForgeSystemModule() {\n  return { commands: [{ name: "system.friction.scan" }] };\n}\n',
+      "packages/forge/src/command-modules.ts":
+        'export async function loadForgeCommandModules() {\n  return [await import("../os/system/system.module.ts").then((m) => m.createForgeSystemModule())];\n}\n',
     });
     const res = await probeReachableCommand({ workspaceRoot: root, command: "system.friction.scan" });
     expect(res.ok).toBe(true);
     expect(res.detail).toContain("standalone-cli:packages/forge/os/system/system.module.ts");
+  });
+
+  it("rejects standalone evidence when the command-shaped object is dead code outside the exported module shape", async () => {
+    await repo({
+      "packages/forge/os/system/system.module.ts":
+        'export const cmd = { commands: [{ name: "system.friction.scan" }] };\nexport async function createForgeSystemModule() {\n  return { commands: [] };\n}\n',
+      "packages/forge/src/command-modules.ts":
+        'export async function loadForgeCommandModules() {\n  return [await import("../os/system/system.module.ts").then((m) => m.createForgeSystemModule())];\n}\n',
+    });
+    const res = await probeReachableCommand({ workspaceRoot: root, command: "system.friction.scan" });
+    expect(res.ok).toBe(false);
   });
 
   it("rejects standalone command evidence when the declaration or loader import is only commented", async () => {
