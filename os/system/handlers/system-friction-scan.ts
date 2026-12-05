@@ -126,8 +126,18 @@ async function listDevelopTasks(root: string): Promise<{ tasks: SystemTask[]; di
     ));
     return { tasks, diagnostics };
   }
-  for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.endsWith(".yaml"))) {
-    const id = rel.split("/").pop()!.replace(/\.yaml$/, "");
+  for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.endsWith("/"))) {
+    const name = rel.split("/").pop()!;
+    if (!name.endsWith(".yaml")) {
+      diagnostics.push(diag(
+        "SYSTEM-FRICTION-09",
+        "error",
+        `committed task evidence ${rel} is not a canonical T-NNNN.yaml file — routing dedupe is unprovable`,
+        "Rename or remove non-canonical committed queue task evidence so queue/tasks/<id>.yaml is the only task record shape.",
+      ));
+      continue;
+    }
+    const id = name.slice(0, -".yaml".length);
     const shown = await verifierGit(root, ["show", `develop:${rel}`]);
     if (shown.exitCode !== 0) {
       diagnostics.push(diag("SYSTEM-FRICTION-09", "error", `committed task ${rel} cannot be read — routing dedupe is unprovable`));

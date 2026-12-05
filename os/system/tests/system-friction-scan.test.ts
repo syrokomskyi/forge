@@ -5,7 +5,9 @@ frictions produce owner proposals, worktree-only records stay invisible,
 --create deduplicates by friction origin, and unknown owners refuse routing.</purpose>
 <non-goals><item>Friction schema vocabulary coverage lives in friction-add/validate tests.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0028: ownership-aware friction federation scan tests</item>  <item>RFC-0028: cross-worktree reservation lifecycle tests</item>
+<CHANGE_SUMMARY>
+  <item>RFC-0028: ownership-aware friction federation scan tests</item>
+  <item>RFC-0028: cross-worktree reservation lifecycle and malformed-evidence tests</item>
 </CHANGE_SUMMARY>
 */
 
@@ -431,6 +433,22 @@ constraints: []
     expect(result.exitCode).toBe(1);
     expect(result.data!.created).toEqual([]);
     expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-05" && d.message.includes("legacy"))).toBe(true);
+  });
+
+
+  it("AC-1: wrong-extension committed hub task evidence fails closed instead of disappearing", async () => {
+    const { systemRoot } = await fixture();
+    const wrong = path.join(systemRoot, "queue/tasks/T-0001.yml");
+    await mkdir(path.dirname(wrong), { recursive: true });
+    await writeFile(wrong, "id: T-0001\n");
+    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yml"]);
+    await gitExec(systemRoot, ["commit", "-m", "test: wrong task evidence extension"]);
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-09" && d.message.includes("not a canonical"))).toBe(true);
   });
 
 });
