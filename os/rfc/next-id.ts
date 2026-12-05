@@ -151,7 +151,9 @@ async function scanDirIds(dir: string, pattern: RegExp, io: WorkspaceIO): Promis
 async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO): Promise<number> {
   if (!(await listLocalBranches(cwd, io)).includes("develop")) return 0;
   const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
-  if (r.exitCode !== 0) return 0;
+  if (r.exitCode !== 0) {
+    throw new Error(`develop ${kind} evidence tree is unreadable: ${r.stderr.trim() || `git ls-tree exited ${r.exitCode}`}`);
+  }
   const pattern = idPattern(kind);
   let max = 0;
   for (const line of r.stdout.split("\n")) {
@@ -165,7 +167,9 @@ async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   const ids = new Set<number>();
   if (!(await listLocalBranches(cwd, io)).includes("develop")) return ids;
   const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
-  if (r.exitCode !== 0) return ids;
+  if (r.exitCode !== 0) {
+    throw new Error(`develop ${kind} evidence tree is unreadable: ${r.stderr.trim() || `git ls-tree exited ${r.exitCode}`}`);
+  }
   const pattern = idPattern(kind);
   for (const line of r.stdout.split("\n")) {
     const match = (line.trim().split("/").pop() ?? "").match(pattern);

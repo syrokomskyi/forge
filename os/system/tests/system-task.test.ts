@@ -86,6 +86,28 @@ describe("system.task.create", () => {
     expect(new Set([first.data?.task, second.data?.task]).size).toBe(2);
   });
 
+  it("AC-1: unreadable develop task evidence refuses before allocation or payload writes", async () => {
+    const root = await repoWithMap();
+    const baseIo = resolveIo(undefined);
+    const failingIo = {
+      ...baseIo,
+      exec: async (command: string, args: string[], opts?: Parameters<typeof baseIo.exec>[2]) => {
+        if (command === "git" && args.includes("ls-tree") && args.includes("develop") && args.includes("queue/tasks")) {
+          return { exitCode: 128, stdout: "", stderr: "injected develop tree read failure" };
+        }
+        return baseIo.exec(command, args, opts);
+      },
+    };
+    const result = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), {
+      ...makeContext(root),
+      io: failingIo,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.data?.diagnostics[0]?.message).toContain("develop system-task evidence tree is unreadable");
+    expect(await baseIo.exists(`${root}/queue/tasks/T-0001.yaml`)).toBe(false);
+    expect(await baseIo.exists(`${root}/queue/briefs/T-0001.md`)).toBe(false);
+  });
+
   it("AC-1: an injected brief-write failure rolls back payload and reservation so the id is reusable", async () => {
     const root = await repoWithMap();
     const baseIo = resolveIo(undefined);

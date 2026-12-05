@@ -146,6 +146,13 @@ export async function createTask(
   };
   const writePayload = async (task: SystemTask): Promise<void> => {
     const brief = briefFilePath(root, task.id);
+    const taskFile = taskFilePath(root, task.id);
+    if (await io.exists(taskFile)) {
+      throw new Error(`task payload ${task.id} already exists — creation never overwrites existing task evidence`);
+    }
+    if (await io.exists(brief)) {
+      throw new Error(`brief payload ${task.id} already exists — creation never overwrites existing brief evidence`);
+    }
     const content = typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? systemTaskBriefScaffold(task.id, task.product);
     let taskWritten = false;
     let briefWritten = false;

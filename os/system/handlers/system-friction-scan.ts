@@ -334,12 +334,21 @@ export async function runSystemFrictionScan(
         continue;
       }
       const productRoot = path.isAbsolute(folder) ? folder : path.resolve(map.root, folder);
+      let checkoutPresent = false;
+      try {
+        checkoutPresent = (await io.stat(productRoot)).isDirectory;
+      } catch {
+        checkoutPresent = false;
+      }
+      if (!checkoutPresent) {
+        diagnostics.push(diag("SYSTEM-FRICTION-04", "warning", `product '${product.id}' local checkout is unavailable — skipped`));
+        continue;
+      }
       const legacyTree = await verifierGit(productRoot, ["ls-tree", "--name-only", "develop", "--", LEGACY_FRICTION_FILE]);
       if (legacyTree.exitCode !== 0) {
-        const severity = legacyTree.exitCode === -1 ? "error" : "warning";
         diagnostics.push(diag(
-          severity === "error" ? "SYSTEM-FRICTION-03" : "SYSTEM-FRICTION-04",
-          severity,
+          "SYSTEM-FRICTION-03",
+          "error",
           `${product.id} product friction evidence tree is unreadable — skipped`,
           "Repair the product checkout/git evidence surface, then re-run system.friction.scan.",
         ));
@@ -386,8 +395,12 @@ export async function runSystemFrictionScan(
       }
       const tree = await verifierGit(productRoot, ["ls-tree", "-r", "--name-only", "develop", "docs/frictions/"]);
       if (tree.exitCode !== 0) {
-        const severity = tree.exitCode === -1 ? "error" : "warning";
-        diagnostics.push(diag("SYSTEM-FRICTION-04", severity, `product '${product.id}' friction tree unreadable on develop — skipped`));
+        diagnostics.push(diag(
+          "SYSTEM-FRICTION-03",
+          "error",
+          `product '${product.id}' friction tree unreadable on develop — skipped`,
+          "Repair the product committed git evidence surface; a present checkout is never treated as an unavailable product.",
+        ));
         continue;
       }
       for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("docs/frictions/") && !l.endsWith("/"))) {

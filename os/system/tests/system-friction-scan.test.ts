@@ -195,6 +195,39 @@ describe("system.friction.scan", () => {
     expect(result.data!.created).toEqual([]);
   });
 
+  it("AC-1: a present product checkout with unreadable committed evidence suppresses the whole create batch", async () => {
+    const alpha = await makeProduct();
+    const beta = await makeProduct();
+    await rm(path.join(beta, ".git"), { recursive: true, force: true });
+    const systemRoot = await makeSystemRepo({
+      "system/system.yaml": VALID_SYSTEM_YAML,
+      "system/products.yaml": VALID_PRODUCTS_YAML,
+      "system/edges.yaml": VALID_EDGES_YAML,
+      "system/products.local.yaml": localMapFor({ alpha, beta }),
+    });
+    await commitFile(alpha, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "beta"));
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-03" && d.severity === "error")).toBe(true);
+    expect(result.data!.created).toEqual([]);
+    const io = resolveIo(undefined);
+    const { tasks } = await listTasks(systemRoot, io);
+    expect(tasks).toEqual([]);
+  });
+
+  it("AC-4: a genuinely missing product checkout remains a warning rather than committed-evidence corruption", async () => {
+    const systemRoot = await makeSystemRepo({
+      "system/system.yaml": VALID_SYSTEM_YAML,
+      "system/products.yaml": VALID_PRODUCTS_YAML,
+      "system/edges.yaml": VALID_EDGES_YAML,
+      "system/products.local.yaml": localMapFor({ alpha: "./missing-alpha", beta: "./missing-beta" }),
+    });
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(0);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-04" && d.severity === "warning")).toBe(true);
+    expect(result.data!.created).toEqual([]);
+  });
+
   it("AC-1: evidence errors suppress the whole create batch rather than materializing a partial route set", async () => {
     const { systemRoot, beta } = await fixture();
     await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
