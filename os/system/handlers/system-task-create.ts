@@ -114,7 +114,7 @@ export async function createTask(
   },
 ): Promise<{ task: SystemTask; files: string[] }> {
   const worktreeMax = Number((await nextTaskId(root, io)).slice(2)) - 1;
-  const session = (await currentBranch(root, io)) ?? "unknown";
+  const session = await currentBranch(root, io);
   const buildTask = (numericId: number): SystemTask => {
     const id = `T-${String(numericId).padStart(4, "0")}`;
     return {

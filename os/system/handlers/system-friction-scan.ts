@@ -249,6 +249,35 @@ Treat the measure as evidence-backed intent, not as a blind implementation order
 `;
 }
 
+function taskIdentityDiverges(committed: SystemTask, local: SystemTask): boolean {
+  return committed.id !== local.id ||
+    committed.product !== local.product ||
+    committed.origin.kind !== local.origin.kind ||
+    committed.origin.ref !== local.origin.ref;
+}
+
+function mergeTaskEvidence(
+  committed: SystemTask[],
+  local: SystemTask[],
+  diagnostics: Diagnostic[],
+): Map<string, SystemTask> {
+  const committedById = new Map(committed.map((task) => [task.id, task] as const));
+  const merged = new Map(committedById);
+  for (const task of local) {
+    const base = committedById.get(task.id);
+    if (base !== undefined && taskIdentityDiverges(base, task)) {
+      diagnostics.push(diag(
+        "SYSTEM-FRICTION-10",
+        "error",
+        `queue task ${task.id} diverges between committed and local evidence (product/origin identity mismatch)`,
+        "Reconcile the same-id task explicitly; the scan never lets local bytes silently shadow committed routing evidence.",
+      ));
+    }
+    merged.set(task.id, task);
+  }
+  return merged;
+}
+
 export async function runSystemFrictionScan(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -275,8 +304,7 @@ export async function runSystemFrictionScan(
     diagnostics.push(...listed.diagnostics);
     const committed = await listDevelopTasks(root);
     diagnostics.push(...committed.diagnostics);
-    const byTaskId = new Map(committed.tasks.map((task) => [task.id, task] as const));
-    for (const task of listed.tasks) byTaskId.set(task.id, task);
+    const byTaskId = mergeTaskEvidence(committed.tasks, listed.tasks, diagnostics);
     const allTasks = [...byTaskId.values()];
     const initialLocalTaskIds = new Set(listed.tasks.map((task) => task.id));
     const initialCommittedTaskIds = new Set(committed.tasks.map((task) => task.id));
@@ -434,7 +462,14 @@ export async function runSystemFrictionScan(
         }
         if (existingTask && initialLocalTaskIds.has(existingTask.id)) {
           const localBrief = await assessBrief(root, io, existingTask);
-          if (localBrief !== "valid" && localBrief !== "scaffold" && localBrief !== "missing") {
+          if (localBrief === "scaffold" || localBrief === "missing") {
+            diagnostics.push(diag(
+              "SYSTEM-FRICTION-10",
+              "warning",
+              `routed task ${existingTask.id} for ${ref} has incomplete local brief evidence (${localBrief})`,
+              "Complete or reconcile the task/brief pair; read-only scans surface partial routing evidence rather than treating it as complete.",
+            ));
+          } else if (localBrief !== "valid") {
             diagnostics.push(diag(
               "SYSTEM-FRICTION-10",
               "error",
@@ -483,8 +518,7 @@ export async function runSystemFrictionScan(
           if (diagnostics.some((d) => d.severity === "error")) return;
           const localTaskIds = new Set(refreshed.tasks.map((task) => task.id));
           const committedTaskIds = new Set(refreshedCommitted.tasks.map((task) => task.id));
-          const refreshedById = new Map(refreshedCommitted.tasks.map((task) => [task.id, task] as const));
-          for (const task of refreshed.tasks) refreshedById.set(task.id, task);
+          const refreshedById = mergeTaskEvidence(refreshedCommitted.tasks, refreshed.tasks, diagnostics);
           refreshed.tasks = [...refreshedById.values()];
           existing.clear();
           const refreshedDuplicateRefs = new Set<string>();

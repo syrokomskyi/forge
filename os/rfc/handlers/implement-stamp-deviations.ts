@@ -134,8 +134,8 @@ export async function collectCommittedReviews(
         value.some((entry) => typeof entry !== "string" || entry.trim() === "");
     };
     return (
-      ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || fm["rfcId"].trim() === "")) ||
-      stringArrayFieldMalformed("rfcIds", true) ||
+      ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || !/^RFC-\d{4}$/.test(fm["rfcId"].trim()))) ||
+      ("rfcIds" in fm && (!Array.isArray(fm["rfcIds"]) || (fm["rfcIds"] as unknown[]).length === 0 || (fm["rfcIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^RFC-\d{4}$/.test(entry.trim())))) ||
       stringArrayFieldMalformed("filesReviewed") ||
       stringArrayFieldMalformed("contractImpactSurfaces") ||
       ("observations" in fm && !Array.isArray(fm["observations"])) ||
@@ -485,14 +485,14 @@ async function blockingImplementationEntries(
   rawNameStatus: string,
   allowedRfcIds: ReadonlySet<string>,
 ): Promise<NameStatusEntry[]> {
-  const entries = parseNameStatus(rawNameStatus).filter((entry) => implementationSurface(entry.path) || generatedEvidenceSurface(entry.path));
+  const entries = parseNameStatus(rawNameStatus).filter((entry) => implementationSurface(entry.path) || generatedEvidenceSurface(entry.path) || (/^docs\/reviews\//.test(entry.path) && entry.status !== "A"));
   const consumed = new Set<number>();
   for (const [index, entry] of entries.entries()) {
     if (!generatedEvidenceSurface(entry.path)) continue;
     const before = entry.status === "A" ? null : await git.run(["show", `${beforeSpec}:${entry.path}`]);
     const after = entry.status === "D" ? null : await git.run(["show", `${afterSpec}:${entry.path}`]);
-    const beforeProven = entry.status === "A" || (before !== null && provenGeneratedEvidenceBlob(entry.path, before));
-    const afterProven = entry.status === "D" || (after !== null && provenGeneratedEvidenceBlob(entry.path, after));
+    const beforeProven = entry.status === "A" || (before !== null && after !== null && before === after && provenGeneratedEvidenceBlob(entry.path, before));
+    const afterProven = entry.status === "D" || (before !== null && after !== null && before === after && provenGeneratedEvidenceBlob(entry.path, after));
     if (beforeProven && afterProven) consumed.add(index);
   }
   for (const [index, entry] of entries.entries()) {
@@ -697,7 +697,7 @@ export async function evaluateIndependentReviewGate(input: {
   const commitOrder = new Map(
     (revList ?? "").split("\n").map((sha, index) => [sha.trim(), index] as const),
   );
-  for (const review of modernBound) {
+  for (const review of boundUnordered) {
     const commit = await input.git.run(["log", "-1", "--format=%H", "HEAD", "--", review.path]);
     review.commitOrder = commit === null ? undefined : commitOrder.get(commit.trim());
   }
@@ -727,6 +727,15 @@ export async function evaluateIndependentReviewGate(input: {
   }
   if (orderingUnverifiable) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: same-minute committed reviews cannot be ordered by commit evidence`, fixHint: "commit the deciding independent review in a later commit or use distinct minute-precision review filenames; ambiguous newest evidence cannot close the gate" }] };
+  }
+  const newerLegacy = boundUnordered.find((review) =>
+    review.legacy === true &&
+    review.commitOrder !== undefined &&
+    bound[0]!.commitOrder !== undefined &&
+    review.commitOrder < bound[0]!.commitOrder
+  );
+  if (newerLegacy !== undefined || boundUnordered.some((review) => review.legacy === true && review.commitOrder === undefined)) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest committed review evidence is a pre-contract legacy artifact or cannot be ordered against it; legacy evidence is non-closing`, fixHint: "commit a fresh modern independent fo-review report newer than the legacy artifact" }] };
   }
   const latest = bound[0]!;
   const independent = latest.isolation === "subagent" || latest.isolation === "isolated-inline";

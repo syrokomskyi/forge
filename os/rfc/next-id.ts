@@ -195,8 +195,9 @@ export async function readReservations(commonGitDir: string): Promise<Reservatio
   let raw: string;
   try {
     raw = await readFile(file, "utf8");
-  } catch {
-    return [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error(`shared governance reservation ledger is unreadable: ${(error as Error).message}`);
   }
   let parsed: unknown;
   try {
@@ -321,7 +322,7 @@ export async function reserveNextGovernanceId(
   cwd: string,
   kind: GovernanceKind,
   worktreeMax: number,
-  sessionBranch: string,
+  sessionBranch: string | null,
   originRef?: string,
   materialize?: (id: number) => Promise<void>,
   retireMatching?: (entry: ReservationEntry) => boolean,
@@ -367,6 +368,10 @@ export async function reserveNextGovernanceId(
             `shared surfaces unreadable — falling back to worktree scan: ${(error as Error).message}`,
           );
         }
+        if (warnings.length > 0) {
+          allocation = { id: worktreeMax + 1, source: "worktree", warnings };
+          return;
+        }
         const readBack = await readReservations(common);
         const reservations = retireMatching === undefined
           ? readBack
@@ -382,6 +387,10 @@ export async function reserveNextGovernanceId(
           if (kind === "system-task") return !landedIds.has(e.id);
           return e.id > landedFloor;
         });
+        if (originRef !== undefined && kept.some((e) => reservationIsActive(e) && e.kind === kind && e.originRef === originRef)) {
+          allocation = { id: worktreeMax + 1, source: "worktree", warnings: [`shared reservation ledger already carries an active ${kind} claim for ${originRef}`] };
+          return;
+        }
         const reservationMax = kept
           .filter((e) => e.kind === kind)
           .reduce((max, e) => Math.max(max, e.id), 0);

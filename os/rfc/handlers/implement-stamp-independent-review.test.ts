@@ -136,10 +136,31 @@ diffRange: base..HEAD
 # historical review
 `;
     const res = await gate({
+      "docs/reviews/code/profiles/review-2026-12-02-16-rfc-9002.md": legacy,
+      "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md": valid,
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("a newer legacy report is non-closing even when an older modern pass exists", async () => {
+    const valid = report({ id: "REVIEW-PASS", isolation: "subagent", blockLevel: "pass", semantics: "none" });
+    const legacy = `---
+rfcId: ${RFC_ID}
+candidateSha: c2166218
+round: 0
+isolation: subagent
+reviewerModel: subagent_explore
+verdict: findings
+diffRange: base..HEAD
+---
+
+# historical review
+`;
+    const res = await gate({
       "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md": valid,
       "docs/reviews/code/profiles/review-2026-12-02-16-rfc-9002.md": legacy,
     });
-    expect(res.errors).toEqual([]);
+    expect(res.errors[0]!.message).toContain("legacy artifact");
   });
 
   it("legacy reports alone never satisfy the independent review requirement", async () => {
@@ -359,7 +380,7 @@ diffRange: base..HEAD
     expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
   });
 
-  it("schema-proven generated index commits after candidateSha do not invalidate freshness", async () => {
+  it("generated index mutations after candidateSha invalidate freshness unless bit-for-bit unchanged", async () => {
     const path = "docs/rfcs/index.yaml";
     const before = "command: rfc.index.generate\ncount: 1\nentries:\n  - id: RFC-9002\n";
     const after = "command: rfc.index.generate\ncount: 2\nentries:\n  - id: RFC-9002\n  - id: RFC-9003\n";
@@ -380,7 +401,7 @@ diffRange: base..HEAD
         `${path}\n`,
       ),
     });
-    expect(res.errors).toEqual([]);
+    expect(res.errors[0]!.message).toContain("implementation surface changed");
   });
 
   it("schema-invalid bytes at a generated index path still invalidate freshness", async () => {
@@ -419,7 +440,7 @@ diffRange: base..HEAD
             semantics: "none",
           }),
         },
-        "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md\n",
+        "A\0docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md\0",
       ),
     });
     expect(res.errors).toEqual([]);
