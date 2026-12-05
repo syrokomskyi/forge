@@ -13,6 +13,7 @@ dispatch's product side is limited to opening the task branch and writing
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: declare outbox task reservation surfaces</item>
   <item>RFC-0028: declare friction scan rules and shared reservation surfaces</item>
   <item>RFC-1541: version-set@2 contracts with validator and pin-drift scenario checks</item>
   <item>RFC-1616: close RFC-1616 r13 trust-boundary counterexamples</item>
@@ -227,6 +228,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
           "system/products.yaml",
           "system/edges.yaml",
           "queue/tasks/",
+          ".git/forge/rfc-reservations.yaml",
         ],
         cacheable: false,
         flags: {
@@ -560,7 +562,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
         ],
         mutatesState: true,
         idempotency: "rerun-safe",
-        writes: ["queue/tasks/", "queue/briefs/"],
+        writes: ["queue/tasks/", "queue/briefs/", ".git/forge/rfc-reservations.yaml", ".git/forge/rfc-reservations.lock"],
         generates: [],
         coverage: "operator",
         coverageNote:
@@ -573,6 +575,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
           "system/products.local.yaml",
           "queue/tasks/",
           "<product>/.git/**",
+          ".git/forge/rfc-reservations.yaml",
         ],
         cacheable: false,
         flags: {
