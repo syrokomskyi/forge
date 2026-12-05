@@ -6,6 +6,7 @@ review verdict before flow.integrate may land it on develop.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: witnessed generated-manifest freshness provenance</item>
   <item>RFC-0029: detect implemented-archive RFC artifacts</item>
   <item>RFC-0029: integration review evidence gate</item>
   <item>RFC-0029: detect feat-shaped implementation commits</item>
@@ -77,6 +78,8 @@ export async function evaluateIntegrationReviewEvidence(input: {
   head: string;
   reviewsDir: string | null;
   git?: OriginGit;
+  /** Generated artifact paths re-rendered by this integration's owner commands. */
+  provenGeneratedPaths?: ReadonlySet<string>;
 }): Promise<IntegrationReviewEvidenceResult> {
   const git = input.git ?? createOriginGit(input.workspaceRoot);
   const detected = await detectRfcImplementationIds(git, input.base, input.head);
@@ -89,7 +92,13 @@ export async function evaluateIntegrationReviewEvidence(input: {
     });
   }
   for (const rfcId of detected.ids) {
-    const result = await evaluateIndependentReviewGate({ rfcId, git, reviewsDir: input.reviewsDir, integrationBase: input.base });
+    const result = await evaluateIndependentReviewGate({
+      rfcId,
+      git,
+      reviewsDir: input.reviewsDir,
+      integrationBase: input.base,
+      ...(input.provenGeneratedPaths !== undefined ? { provenGeneratedPaths: input.provenGeneratedPaths } : {}),
+    });
     for (const error of result.errors) {
       failures.push({ rfcId, message: error.message, fixHint: error.fixHint });
     }

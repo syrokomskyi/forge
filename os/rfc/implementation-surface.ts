@@ -8,13 +8,12 @@ and which are proven process or generated evidence.</purpose>
 <CHANGE_SUMMARY>
   <item>RFC-0029: configured reviewsDir freshness classification</item>
   <item>RFC-0029: generated evidence provenance floor</item>
+  <item>RFC-0029: command/ecosystem manifests require witnessed owner regeneration, not self-hash trust</item>
   <item>RFC-0029: implementation surface classifier for review freshness</item>
 </CHANGE_SUMMARY>
 */
 
-import { createHash } from "node:crypto";
-
-import { parse as yamlParse, stringify as yamlStringify } from "yaml";
+import { parse as yamlParse } from "yaml";
 
 export function generatedEvidenceSurface(path: string): boolean {
   if (/^docs\/rfcs\/(decision-log\.generated\.(yaml|md)|dna-trace\.generated\.yaml)$/.test(path)) return true;
@@ -52,45 +51,12 @@ function verificationEnvelopeProof(record: Record<string, unknown>): boolean {
     Array.isArray(record.probes);
 }
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-function commandManifestProof(record: Record<string, unknown>): boolean {
-  const meta = record.meta;
-  if (meta === null || typeof meta !== "object" || Array.isArray(meta)) return false;
-  const metaRecord = meta as Record<string, unknown>;
-  if (metaRecord.schemaVersion !== 1 || metaRecord.deterministic !== true || metaRecord.generatedAt !== null) return false;
-  if (typeof metaRecord.contentHash !== "string" || !/^[0-9a-f]{64}$/.test(metaRecord.contentHash)) return false;
-  if (!Array.isArray(record.commands)) return false;
-  const copy = JSON.parse(JSON.stringify(record)) as Record<string, unknown>;
-  delete (copy.meta as Record<string, unknown>).contentHash;
-  return sha256(yamlStringify(copy)) === metaRecord.contentHash;
-}
-
-function ecosystemManifestProof(record: Record<string, unknown>): boolean {
-  const meta = record.meta;
-  if (meta === null || typeof meta !== "object" || Array.isArray(meta)) return false;
-  const metaRecord = meta as Record<string, unknown>;
-  if (metaRecord.schemaVersion !== 3 || metaRecord.deterministic !== true || metaRecord.generatedAt !== null) return false;
-  if (typeof metaRecord.contentHash !== "string" || !/^[0-9a-f]{64}$/.test(metaRecord.contentHash)) return false;
-  const ownership = Array.isArray(record.generatedOwnership) ? record.generatedOwnership : [];
-  if (!ownership.some((entry) => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return false;
-    const row = entry as Record<string, unknown>;
-    return row.path === "docs/ecosystem.generated.yaml" && row.command === "ecosystem.manifest.generate";
-  })) return false;
-  const copy = JSON.parse(JSON.stringify(record)) as Record<string, unknown>;
-  (copy.meta as Record<string, unknown>).contentHash = "";
-  return sha256(JSON.stringify(copy)) === metaRecord.contentHash;
-}
-
 /**
- * Mechanical provenance floor for the narrow generated-evidence exemptions.
- * Exact fixed generated artifacts must carry their owner marker/schema and,
- * where their format defines a deterministic self-hash, that hash must verify.
- * A hand-written or schema-mutated file at the same path remains implementation
- * surface and therefore invalidates review freshness.
+ * Mechanical shape floor for narrow generated-evidence exemptions. Exact
+ * generated artifacts must carry their owner marker/schema. This is not
+ * provenance by itself: command and ecosystem manifests deliberately have no
+ * self-certifying exemption here; only a current owner-command regeneration
+ * witnessed by flow.integrate may make those post-review mutations neutral.
  */
 export function provenGeneratedEvidenceBlob(path: string, content: string): boolean {
   if (!generatedEvidenceSurface(path)) return false;
@@ -117,14 +83,7 @@ export function provenGeneratedEvidenceBlob(path: string, content: string): bool
     const pathId = /^docs\/rfcs\/verification\/rfc-(\d{4})\.generated\.yaml$/.exec(path)?.[1];
     return record !== null && verificationEnvelopeProof(record) && record.rfcId === `RFC-${pathId}`;
   }
-  if (path === "docs/command-manifest.generated.yaml") {
-    const record = yamlRecord(content);
-    return generatedCommentProof(content, "command.manifest.generate") && record !== null && commandManifestProof(record);
-  }
-  if (path === "docs/ecosystem.generated.yaml") {
-    const record = yamlRecord(content);
-    return record !== null && ecosystemManifestProof(record);
-  }
+  if (path === "docs/command-manifest.generated.yaml" || path === "docs/ecosystem.generated.yaml") return false;
   return false;
 }
 

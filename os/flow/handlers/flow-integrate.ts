@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: owner-witnessed generated provenance in integration freshness</item>
   <item>RFC-0029: refuse merge-shaped integration branches before rebase linearization</item>
   <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
   <item>RFC-1622: record RFC-1622 integration phase timings</item>
@@ -90,6 +91,7 @@ import {
   type DeltaGateSelection,
   type IntegrateGateMode,
 } from "../pre-lock.ts";
+import { GENERATED_BASENAME_OWNERS } from "../preflight.ts";
 import {
   postRebaseOwners,
   regenerateAfterRebase,
@@ -1537,43 +1539,10 @@ async function integrateFlowBranchAttempt(
       autoResolveDeferred = rebased.autoResolveDeferred;
     }
 
-    // (3b) RFC-0029: an RFC implementation may not land before independent
-    // review evidence closes. This is mechanical integration protection, not
-    // a substitute for the stamp-time RFC-IMP-17 gate.
-    if (entry.port === null) {
-      const { evaluateIntegrationReviewEvidence } = await import("../../rfc/review-evidence-gate.ts");
-      let reviewsDir: string | null = null;
-      try {
-        reviewsDir = loadForgeConfig(branchWorktree).bindings?.paths?.reviewsDir ?? "docs/reviews";
-      } catch {
-        reviewsDir = null;
-      }
-      const reviewEvidence = await measure(
-        "review-evidence-gate",
-        () =>
-          evaluateIntegrationReviewEvidence({
-            workspaceRoot: branchWorktree,
-            base: rebaseBase,
-            head: "HEAD",
-            reviewsDir,
-          }),
-        (result) => result.failures.length > 0,
-      );
-      if (reviewEvidence.failures.length > 0) {
-        const first = reviewEvidence.failures[0]!;
-        return refuse(
-          "FLOW-INT-21",
-          first.message,
-          first.fixHint ?? "commit a closable independent fo-review report for every implemented RFC, then re-run flow.integrate",
-          { branch, developBefore, rebased: true },
-          { requiredReviews: reviewEvidence.required, failures: reviewEvidence.failures },
-        );
-      }
-    }
-
-    // (3c) RFC-1574: post-rebase regeneration — derived manifests depend on
-    // develop + branch, so they are regenerated on the rebased tree and the
-    // change is committed before the gate judges it (F-0168).
+    // (3b) RFC-1574/RFC-0029: regenerate derived manifests immediately after
+    // the rebase. Owner execution is the only evidence that can prove a
+    // generated artifact mutation; the review-freshness gate therefore runs
+    // after this step and receives exactly the paths re-rendered here.
     let postRebaseRegen: PostRebaseRegenResult | undefined;
     if (entry.port === null) {
       const regen = await measure(
@@ -1600,6 +1569,47 @@ async function integrateFlowBranchAttempt(
         );
       }
       postRebaseRegen = regen ?? undefined;
+    }
+
+    // (3c) RFC-0029: an RFC implementation may not land before independent
+    // review evidence closes. Generated artifacts are freshness-neutral only
+    // for paths the owner commands in step (3b) actually re-rendered; a
+    // self-consistent content hash in the file is not provenance.
+    if (entry.port === null) {
+      const { evaluateIntegrationReviewEvidence } = await import("../../rfc/review-evidence-gate.ts");
+      let reviewsDir: string | null = null;
+      try {
+        reviewsDir = loadForgeConfig(branchWorktree).bindings?.paths?.reviewsDir ?? "docs/reviews";
+      } catch {
+        reviewsDir = null;
+      }
+      const provenGeneratedPaths = new Set(
+        Object.entries(GENERATED_BASENAME_OWNERS)
+          .filter(([, command]) => postRebaseRegen?.ran.includes(command) === true)
+          .map(([basename]) => `docs/${basename}`),
+      );
+      const reviewEvidence = await measure(
+        "review-evidence-gate",
+        () =>
+          evaluateIntegrationReviewEvidence({
+            workspaceRoot: branchWorktree,
+            base: rebaseBase,
+            head: "HEAD",
+            reviewsDir,
+            provenGeneratedPaths,
+          }),
+        (result) => result.failures.length > 0,
+      );
+      if (reviewEvidence.failures.length > 0) {
+        const first = reviewEvidence.failures[0]!;
+        return refuse(
+          "FLOW-INT-21",
+          first.message,
+          first.fixHint ?? "commit a closable independent fo-review report for every implemented RFC, then re-run flow.integrate",
+          { branch, developBefore, rebased: true },
+          { requiredReviews: reviewEvidence.required, failures: reviewEvidence.failures },
+        );
+      }
     }
 
     // (4) integration gate — the primary's script, executed by the session

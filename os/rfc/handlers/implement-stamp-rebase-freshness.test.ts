@@ -5,16 +5,18 @@ the flow rebase comparison, while merge-containing candidate ranges fail closed
 because plain rebase linearizes merge-only semantic changes away.</purpose>
 <non-goals><item>No mocked review verdict matrix — implement-stamp-independent-review.test.ts owns that surface.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0029: real-git noncanonical review evidence visibility regression test</item>  <item>RFC-0029: real-git rebase and merge freshness tests</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0029: witnessed generated-manifest provenance regression tests</item>  <item>RFC-0029: real-git noncanonical review evidence visibility regression test</item>  <item>RFC-0029: real-git rebase and merge freshness tests</item></CHANGE_SUMMARY>
 */
 
 // @vitest-environment node
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { stringify as yamlStringify } from "yaml";
 
 import type { OriginGit } from "../verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./implement-stamp-deviations.ts";
@@ -179,6 +181,42 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
     expect(res.errors).toHaveLength(1);
     expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
     expect(res.errors[0]!.message).toContain("implementation.txt");
+  });
+
+
+  it("rejects self-certified command/ecosystem manifest mutations unless owner regeneration is witnessed", async () => {
+    for (const generatedPath of ["docs/ecosystem.generated.yaml", "docs/command-manifest.generated.yaml"]) {
+      const root = await mkdtemp(path.join(os.tmpdir(), "forge-generated-provenance-"));
+      git(root, ["init", "-q", "-b", "develop"]);
+      git(root, ["config", "user.email", "freshness@example.invalid"]);
+      git(root, ["config", "user.name", "freshness-test"]);
+      await write(root, "implementation.txt", "implementation v1\n");
+      const candidate = commitAll(root, "implement: RFC-9002 candidate");
+      await writeReview(root, candidate);
+      commitAll(root, "review: independent evidence");
+
+      const forged: Record<string, unknown> = {
+        meta: { schemaVersion: generatedPath.includes("ecosystem") ? 3 : 1, deterministic: true, generatedAt: null, contentHash: "" },
+        generatedOwnership: [{ path: generatedPath, command: generatedPath.includes("ecosystem") ? "ecosystem.manifest.generate" : "command.manifest.generate" }],
+        commands: generatedPath.includes("command-manifest") ? [{ name: "forged.edge" }] : [],
+      };
+      const copy = JSON.parse(JSON.stringify(forged)) as Record<string, unknown>;
+      const canonicalization = generatedPath.includes("ecosystem") ? JSON.stringify(copy) : yamlStringify(copy);
+      (forged.meta as Record<string, unknown>).contentHash = createHash("sha256").update(canonicalization).digest("hex");
+      await write(root, generatedPath, yamlStringify(forged));
+      commitAll(root, "chore: mutate generated manifest after review");
+
+      const input = { rfcId: "RFC-9002", reviewsDir: "docs/reviews", git: originGit(root) };
+      const unproven = await evaluateIndependentReviewGate(input);
+      expect(unproven.errors).toHaveLength(1);
+      expect(unproven.errors[0]!.message).toContain(generatedPath);
+
+      const witnessed = await evaluateIndependentReviewGate({
+        ...input,
+        provenGeneratedPaths: new Set([generatedPath]),
+      });
+      expect(witnessed.errors).toEqual([]);
+    }
   });
 
   it("accepts a real stamp-shaped certification commit with regeneration-proven generated evidence", async () => {

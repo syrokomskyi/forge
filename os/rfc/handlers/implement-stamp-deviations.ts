@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: witnessed generated-manifest freshness provenance</item>
   <item>RFC-0029: configured reviewsDir freshness classification</item>
   <item>RFC-0029: noncanonical committed review evidence visibility</item>
   <item>RFC-0029: malformed designDeviations typed evidence visibility</item>
@@ -614,6 +615,7 @@ async function blockingImplementationEntries(
   rawNameStatus: string,
   allowedRfcIds: ReadonlySet<string>,
   reviewsDir?: string,
+  provenGeneratedPaths?: ReadonlySet<string>,
 ): Promise<NameStatusEntry[]> {
   const entries = parseNameStatus(rawNameStatus).filter((entry) =>
     implementationSurface(entry.path, reviewsDir) ||
@@ -623,6 +625,10 @@ async function blockingImplementationEntries(
   const consumed = new Set<number>();
   for (const [index, entry] of entries.entries()) {
     if (!generatedEvidenceSurface(entry.path)) continue;
+    if (provenGeneratedPaths?.has(entry.path)) {
+      consumed.add(index);
+      continue;
+    }
     const before = entry.status === "A" ? null : await git.run(["show", `${beforeSpec}:${entry.path}`]);
     const after = entry.status === "D" ? null : await git.run(["show", `${afterSpec}:${entry.path}`]);
     // A bit-for-bit no-op is freshness-neutral. Verification-envelope and
@@ -681,14 +687,15 @@ async function commitBlockingImplementationEntries(
   sha: string,
   allowedRfcIds: ReadonlySet<string>,
   reviewsDir?: string,
+  provenGeneratedPaths?: ReadonlySet<string>,
 ): Promise<NameStatusEntry[] | null> {
   const files = await git.run(["diff", "--name-status", "--no-renames", "-z", `${sha}^`, sha]);
   if (files === null) return null;
-  return blockingImplementationEntries(git, `${sha}^`, sha, files, allowedRfcIds, reviewsDir);
+  return blockingImplementationEntries(git, `${sha}^`, sha, files, allowedRfcIds, reviewsDir, provenGeneratedPaths);
 }
 
-async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>, reviewsDir?: string): Promise<boolean> {
-  const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds, reviewsDir);
+async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>, reviewsDir?: string, provenGeneratedPaths?: ReadonlySet<string>): Promise<boolean> {
+  const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds, reviewsDir, provenGeneratedPaths);
   return blocking !== null && blocking.length === 0;
 }
 
@@ -706,6 +713,7 @@ async function rebasedImplementationUnchanged(
   integrationBase: string,
   allowedRfcIds: ReadonlySet<string>,
   reviewsDir?: string,
+  provenGeneratedPaths?: ReadonlySet<string>,
 ): Promise<boolean | null> {
   const oldBase = await git.run(["merge-base", candidateSha, integrationBase]);
   if (oldBase === null || oldBase.trim() === "") return null;
@@ -727,7 +735,7 @@ async function rebasedImplementationUnchanged(
     if (line.trim() === "") continue;
     if (/^\s*\d+:\s*[0-9a-f]{7,40}\s+=\s+\d+:\s*[0-9a-f]{7,40}\s/.test(line)) continue;
     const extra = /^\s*-:\s+-+\s+>\s+\d+:\s*([0-9a-f]{7,40})\s/.exec(line);
-    if (extra && (await commitIsProcessOnly(git, extra[1]!, allowedRfcIds, reviewsDir))) continue;
+    if (extra && (await commitIsProcessOnly(git, extra[1]!, allowedRfcIds, reviewsDir, provenGeneratedPaths))) continue;
     return false;
   }
   return true;
@@ -738,6 +746,7 @@ async function rawImplementationUnchanged(
   candidateSha: string,
   allowedRfcIds: ReadonlySet<string>,
   reviewsDir?: string,
+  provenGeneratedPaths?: ReadonlySet<string>,
 ): Promise<{ unchanged: boolean; stalePaths: string[]; unverifiable: boolean }> {
   const range = `${candidateSha}..HEAD`;
   const merges = await git.run(["rev-list", "--merges", "--count", range]);
@@ -747,7 +756,7 @@ async function rawImplementationUnchanged(
   if (commits === null) return { unchanged: false, stalePaths: [], unverifiable: true };
   const stalePaths = new Set<string>();
   for (const sha of commits.split("\n").map((line) => line.trim()).filter(Boolean)) {
-    const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds, reviewsDir);
+    const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds, reviewsDir, provenGeneratedPaths);
     if (blocking === null) return { unchanged: false, stalePaths: [], unverifiable: true };
     for (const entry of blocking) stalePaths.add(entry.path);
   }
@@ -817,6 +826,8 @@ export async function evaluateIndependentReviewGate(input: {
   reviewsDir: string | null;
   /** Develop tip used by flow.integrate after rebase; omitted for stamp-time raw freshness. */
   integrationBase?: string;
+  /** Generated artifact paths re-rendered by the current integration owner run. */
+  provenGeneratedPaths?: ReadonlySet<string>;
 }): Promise<{ errors: Array<{ rule: "RFC-IMP-17"; message: string; fixHint?: string }> }> {
   if (!input.reviewsDir) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
@@ -921,12 +932,12 @@ export async function evaluateIndependentReviewGate(input: {
   } else if (ancestry === null) {
     unverifiable = true;
   } else if (ancestry.code === 0) {
-    const raw = await rawImplementationUnchanged(input.git, latest.candidateSha, allowedRfcIds, input.reviewsDir);
+    const raw = await rawImplementationUnchanged(input.git, latest.candidateSha, allowedRfcIds, input.reviewsDir, input.provenGeneratedPaths);
     unchanged = raw.unchanged;
     stalePaths = raw.stalePaths;
     unverifiable = raw.unverifiable;
   } else if (input.integrationBase) {
-    const rebased = await rebasedImplementationUnchanged(input.git, latest.candidateSha, input.integrationBase, allowedRfcIds, input.reviewsDir);
+    const rebased = await rebasedImplementationUnchanged(input.git, latest.candidateSha, input.integrationBase, allowedRfcIds, input.reviewsDir, input.provenGeneratedPaths);
     if (rebased === null) unverifiable = true;
     else unchanged = rebased;
   } else {

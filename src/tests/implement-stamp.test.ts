@@ -8,6 +8,7 @@ Unit tests for implement stamp covering rfc.implement.stamp. It also guards the 
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: end-to-end absent-review stamp regression test</item>
   <item>RFC-0029: migrate stamp fixtures to independent-review evidence</item>
   <item>RFC-1322: evidence annotation extraction takes the last occurrence — prose mentions no longer shadow the annotation</item>
   <item>RFC-1383: pins for the --check-criteria remedy hint, residual no-no-op, and N-of-M success output</item>
@@ -466,6 +467,24 @@ describe("rfc.implement.stamp", () => {
     expect(result.data?.data?.criteriaChecked).toBe(3);
     expect(result.data?.data?.criteriaTotal).toBe(3);
     expect(infos.some((m) => m === "  criteria checked: 3 of 3")).toBe(true);
+  });
+
+  it("rejects implementation stamping end to end when independent review evidence is absent (RFC-IMP-17)", async () => {
+    const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
+    await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
+    const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+
+    const result = await runRfcImplementStamp(
+      makeInput("RFC-0001", commit),
+      makeContext(workspaceRoot),
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(result.data?.status).toBe("fail");
+    const violation = result.data?.violations.find((v) => v.rule === "RFC-IMP-17");
+    expect(violation).toBeDefined();
+    expect(violation?.message).toContain("no committed independent fo-review report");
+    expect(await readFile(rfcFile, "utf8")).toContain("status: accepted");
   });
 
   it("rejects an RFC file with uncommitted changes (RFC-IMP-04)", async () => {
