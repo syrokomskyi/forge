@@ -242,14 +242,25 @@ async function commitReviewEvidence(dir: string, rfcId: string, candidateSha: st
   execFileSync("git", ["commit", "-m", "review evidence"], { cwd: dir, timeout: 5000 });
 }
 
-async function commitAll(dir: string, message: string): Promise<string> {
+async function commitAll(
+  dir: string,
+  message: string,
+  opts: { reviewEvidence?: boolean } = {},
+): Promise<string> {
   execFileSync("git", ["add", "-A"], { cwd: dir, timeout: 5000 });
   execFileSync("git", ["commit", "-m", message], { cwd: dir, timeout: 5000 });
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, timeout: 5000 }).toString().trim();
   const implementationShaped = /^\s*implement/im.test(message) || /^X-RFC:\s*RFC-\d{4}/im.test(message);
   const rfcId = implementationShaped ? message.match(/RFC-\d{4}/i)?.[0]?.toUpperCase() : undefined;
-  if (rfcId) await commitReviewEvidence(dir, rfcId, sha);
+  if (rfcId && opts.reviewEvidence === true) await commitReviewEvidence(dir, rfcId, sha);
   return sha;
+}
+
+/** Explicit fixture helper: implementation-shaped commits in this suite are
+ * intended to carry committed independent-review evidence. Tests that probe
+ * the absence or invalidity of that evidence must call commitAll directly. */
+async function commitImplementationAll(dir: string, message: string): Promise<string> {
+  return commitAll(dir, message, { reviewEvidence: true });
 }
 
 // ─── RFC-1322: --check-criteria fixtures ──────────────────────────────────────
@@ -377,7 +388,7 @@ describe("rfc.implement.stamp", () => {
   it("rejects an RFC not in accepted status (RFC-IMP-01)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "draft", true));
-    const commit = await commitAll(workspaceRoot, "Initial commit RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Initial commit RFC-0001");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit),
@@ -393,7 +404,7 @@ describe("rfc.implement.stamp", () => {
   it("rejects unchecked criteria under --no-repair (RFC-IMP-02)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", false));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001");
 
     // RFC-1483: a bare run self-repairs — the IMP-02 blocking branch only
     // exists behind --no-repair now.
@@ -421,7 +432,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -439,7 +450,7 @@ describe("rfc.implement.stamp", () => {
   it("RFC-1383 AC-2: success output reports N of M criteria checked", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
 
     const infos: string[] = [];
     const capturing: ForgeLogger = { ...noopLogger, info: (m) => infos.push(m) };
@@ -460,7 +471,7 @@ describe("rfc.implement.stamp", () => {
   it("rejects an RFC file with uncommitted changes (RFC-IMP-04)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001");
 
     // Make an uncommitted edit to the RFC file itself
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true) + "\nextra\n");
@@ -479,7 +490,7 @@ describe("rfc.implement.stamp", () => {
   it("ignores uncommitted changes in unrelated files (multi-agent)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
 
     // Create uncommitted files from other agents — must NOT block stamping
     await writeFile(join(workspaceRoot, "dirty.txt"), "dirty");
@@ -499,12 +510,12 @@ describe("rfc.implement.stamp", () => {
   it("rejects a commit that does not reference the RFC (RFC-IMP-03)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    await commitAll(workspaceRoot, "Add RFC-0001");
+    await commitImplementationAll(workspaceRoot, "Add RFC-0001");
 
     // Make a separate commit that doesn't reference the RFC
     await mkdir(join(workspaceRoot, "src"), { recursive: true });
     await writeFile(join(workspaceRoot, "src", "change.ts"), "// unrelated\n");
-    const unrelatedCommit = await commitAll(workspaceRoot, "Some unrelated change");
+    const unrelatedCommit = await commitImplementationAll(workspaceRoot, "Some unrelated change");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", unrelatedCommit),
@@ -520,7 +531,7 @@ describe("rfc.implement.stamp", () => {
   it("rejects a non-existent RFC (RFC-IMP-01)", async () => {
     // Need at least one file to commit
     await writeFile(join(workspaceRoot, "README.md"), "# test");
-    const commit = await commitAll(workspaceRoot, "Initial commit");
+    const commit = await commitImplementationAll(workspaceRoot, "Initial commit");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-9999", commit),
@@ -535,7 +546,7 @@ describe("rfc.implement.stamp", () => {
   it("passes in dry-run mode for a valid accepted RFC", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit, true),
@@ -557,7 +568,7 @@ describe("rfc.implement.stamp", () => {
   it("atomically stamps a valid accepted RFC to implemented", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit),
@@ -582,7 +593,7 @@ describe("rfc.implement.stamp", () => {
   it("auto-detects the implementation commit when --implementation-commit is omitted (RFC-0756)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
 
     const result = await runRfcImplementStamp(
       makeInputAutoDetect("RFC-0001"),
@@ -602,9 +613,9 @@ describe("rfc.implement.stamp", () => {
   it("lists multiple candidate commits when auto-detect finds more than one (RFC-0756)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    await commitAll(workspaceRoot, "Implement RFC-0001 step 1");
+    await commitImplementationAll(workspaceRoot, "Implement RFC-0001 step 1");
     await writeFile(join(workspaceRoot, "src.txt"), "step 2");
-    await commitAll(workspaceRoot, "Implement RFC-0001 step 2");
+    await commitImplementationAll(workspaceRoot, "Implement RFC-0001 step 2");
 
     const result = await runRfcImplementStamp(
       makeInputAutoDetect("RFC-0001"),
@@ -622,7 +633,7 @@ describe("rfc.implement.stamp", () => {
   it("errors with a clear message when no commit references the RFC (RFC-0756)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    await commitAll(workspaceRoot, "Initial commit without RFC ref");
+    await commitImplementationAll(workspaceRoot, "Initial commit without RFC ref");
 
     const result = await runRfcImplementStamp(
       makeInputAutoDetect("RFC-0001"),
@@ -640,9 +651,9 @@ describe("rfc.implement.stamp", () => {
   it("explicit --implementation-commit overrides auto-detect when multiple commits exist (RFC-0756)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    await commitAll(workspaceRoot, "Implement RFC-0001 step 1");
+    await commitImplementationAll(workspaceRoot, "Implement RFC-0001 step 1");
     await writeFile(join(workspaceRoot, "src.txt"), "step 2");
-    const secondCommit = await commitAll(
+    const secondCommit = await commitImplementationAll(
       workspaceRoot,
       "Implement RFC-0001 step 2\n\nX-RFC: RFC-0001",
     );
@@ -661,14 +672,14 @@ describe("rfc.implement.stamp", () => {
   it("auto-selects the sole implement/feat-prefixed commit among multiple candidates", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    await commitAll(workspaceRoot, "docs: audit RFC-0001");
+    await commitImplementationAll(workspaceRoot, "docs: audit RFC-0001");
     await writeFile(join(workspaceRoot, "src.txt"), "impl");
     const implCommit = await commitAll(
       workspaceRoot,
       "implement: RFC-0001 — the change\n\nX-RFC: RFC-0001",
     );
     await writeFile(join(workspaceRoot, "src.txt"), "evidence");
-    const evidenceSweep = await commitAll(workspaceRoot, "docs: RFC-0001 evidence sweep");
+    const evidenceSweep = await commitImplementationAll(workspaceRoot, "docs: RFC-0001 evidence sweep");
     await commitReviewEvidence(workspaceRoot, "RFC-0001", evidenceSweep);
 
     const result = await runRfcImplementStamp(
@@ -684,9 +695,9 @@ describe("rfc.implement.stamp", () => {
   it("still blocks with annotated candidates when several implement-prefixed commits exist", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    await commitAll(workspaceRoot, "implement: RFC-0001 step 1");
+    await commitImplementationAll(workspaceRoot, "implement: RFC-0001 step 1");
     await writeFile(join(workspaceRoot, "src.txt"), "step 2");
-    await commitAll(workspaceRoot, "implement: RFC-0001 step 2");
+    await commitImplementationAll(workspaceRoot, "implement: RFC-0001 step 2");
 
     const result = await runRfcImplementStamp(
       makeInputAutoDetect("RFC-0001"),
@@ -707,7 +718,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(depFile, RFC_BODY("RFC-0001", "accepted", true));
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0002-main.md");
     await writeFile(rfcFile, RFC_BODY_WITH_DEPS("RFC-0002", "accepted", true, ["RFC-0001"]));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0002");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0002");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0002", commit),
@@ -725,7 +736,7 @@ describe("rfc.implement.stamp", () => {
   it("blocks stamping when a dependsOn RFC does not exist (RFC-IMP-07)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0002-main.md");
     await writeFile(rfcFile, RFC_BODY_WITH_DEPS("RFC-0002", "accepted", true, ["RFC-9999"]));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0002");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0002");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0002", commit),
@@ -745,7 +756,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(depFile, RFC_BODY("RFC-0001", "implemented", true));
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0002-main.md");
     await writeFile(rfcFile, RFC_BODY_WITH_DEPS("RFC-0002", "accepted", true, ["RFC-0001"]));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0002\n\nX-RFC: RFC-0002");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0002\n\nX-RFC: RFC-0002");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0002", commit),
@@ -761,7 +772,7 @@ describe("rfc.implement.stamp", () => {
   it("passes when dependsOn is absent (RFC-IMP-07)", async () => {
     const rfcFile = join(workspaceRoot, "docs", "rfcs", "rfc-0001-test-rfc.md");
     await writeFile(rfcFile, RFC_BODY("RFC-0001", "accepted", true));
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0001\n\nX-RFC: RFC-0001");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0001", commit),
@@ -784,7 +795,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -819,7 +830,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -853,7 +864,7 @@ describe("rfc.implement.stamp", () => {
       makeContext(workspaceRoot),
     );
     expect(emitResult.exitCode).toBe(0);
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
     mockRunProbe.mockClear();
 
     const result = await runRfcImplementStamp(
@@ -875,7 +886,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit, true),
@@ -913,14 +924,14 @@ describe("rfc.implement.stamp", () => {
       makeContext(workspaceRoot),
     );
     expect(emitResult.exitCode).toBe(0);
-    await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     // Committed body edit after emission → the envelope's rfcFileHash is now
     // stale. Without the flag the stamp would fail IMP-09; with it, the
     // emit-if-needed pass refreshes the envelope first. The commit still
     // carries the X-RFC trailer — it is the --implementation-commit target.
     await writeFile(rfcFile, RFC_BODY_FLAGGED("RFC-0101") + "\nPost-emission body edit.\n");
-    const commit = await commitAll(workspaceRoot, "chore: post-emit edit\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "chore: post-emit edit\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -942,7 +953,7 @@ describe("rfc.implement.stamp", () => {
     await mkdir(join(workspaceRoot, "src"), { recursive: true });
     await writeFile(rfcFile, RFC_BODY_FLAGGED("RFC-0101").replace(/- \[ \]/g, "- [x]"));
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -976,7 +987,7 @@ describe("rfc.implement.stamp", () => {
     const env = yamlParse(await readFile(envPath, "utf-8")) as Record<string, unknown>;
     delete env["probes"];
     await writeFile(envPath, `${yamlStringify(env)}\n`);
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -1000,7 +1011,7 @@ describe("rfc.implement.stamp", () => {
     // `file: src` names a real directory. Neither may certify a criterion.
     await writeFile(rfcFile, RFC_BODY_FLAGGED("RFC-0101", { ac1: "test:", ac2: "file: src" }));
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -1030,7 +1041,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -1051,7 +1062,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "..", "outside.ts"), "// outside\n");
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -1083,7 +1094,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInputWithCriteriaFlag("RFC-0101", commit),
@@ -1104,7 +1115,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const invoke = vi.fn(async () => ({ exitCode: 0, ok: true, summary: "resync ok" }));
     const input = makeInputWithCriteriaFlag("RFC-0101", commit);
@@ -1131,7 +1142,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     // No --check-criteria flag — the repair machinery is the default path.
     const result = await runRfcImplementStamp(
@@ -1159,7 +1170,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0101", commit, true),
@@ -1184,7 +1195,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(rfcFile, RFC_BODY_FLAGGED("RFC-0101"));
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     // Commit WITHOUT the X-RFC trailer → STAMP-GOV-01 fires.
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101");
     // Uncommitted edit to the RFC file itself → RFC-IMP-04 fires.
     await writeFile(rfcFile, RFC_BODY_FLAGGED("RFC-0101") + "\n<!-- dirty -->\n");
 
@@ -1221,7 +1232,7 @@ describe("rfc.implement.stamp", () => {
       RFC_BODY_FLAGGED("RFC-0101", { ac1: "test: src/definitely-missing.test.ts" }),
     );
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0101", commit),
@@ -1245,7 +1256,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const blocked = await runRfcImplementStamp(
       makeInputNoRepair("RFC-0101", commit),
@@ -1277,7 +1288,7 @@ describe("rfc.implement.stamp", () => {
     await writeFile(join(workspaceRoot, "src", "index.ts"), "export {};\n");
     await writeFile(join(workspaceRoot, "src", "x.test.ts"), "// test\n");
     await writeFile(join(workspaceRoot, "src", "foo.ts"), "// foo\n");
-    const commit = await commitAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
+    const commit = await commitImplementationAll(workspaceRoot, "Implement RFC-0101\n\nX-RFC: RFC-0101");
 
     const result = await runRfcImplementStamp(
       makeInput("RFC-0101", commit),

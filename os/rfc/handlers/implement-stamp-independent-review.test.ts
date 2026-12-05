@@ -686,6 +686,34 @@ diffRange: base..HEAD
     expect(provenGeneratedEvidenceBlob("docs/rfcs/index.yaml", "handWritten: true\n")).toBe(false);
   });
 
+  it("fails closed when a mixed rfcIds array carries a non-RFC binding", async () => {
+    const malformed = report({
+      id: "REVIEW-MIXED-BINDING",
+      isolation: "subagent",
+      blockLevel: "pass",
+      semantics: "none",
+    }).replace(`rfcId: ${RFC_ID}`, `rfcIds:
+  - ${RFC_ID}
+  - not-an-rfc`);
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md": malformed,
+    });
+    expect(res.errors[0]!.message).toContain("unparseable or malformed report");
+  });
+
+  it("in-place modification of review evidence invalidates freshness", async () => {
+    const reviewPath = "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md";
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        { [reviewPath]: report({ id: "REVIEW-1", isolation: "subagent", blockLevel: "pass", semantics: "none" }) },
+        `M ${reviewPath} `,
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed");
+  });
+
   it("fails closed when rfcIds is a blank array rather than a binding", async () => {
     const blankBinding = report({
       id: "REVIEW-BLANK-BINDING",

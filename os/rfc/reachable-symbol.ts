@@ -484,9 +484,10 @@ export async function probeReachableCommand(opts: {
         } catch {
           continue;
         }
-        if (!text.includes(`name: "${opts.command}"`)) continue;
-        const moduleRef = rel.replace(/^packages\/forge\//, "");
-        if (loader.includes(moduleRef) || loader.includes(rel.split("/").pop() ?? "")) {
+        const commandPattern = new RegExp(`name:\\s*["']${opts.command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
+        if (!commandPattern.test(text)) continue;
+        const importRef = `../${rel.replace(/^packages\/forge\//, "")}`;
+        if (loader.includes(`"${importRef}"`) || loader.includes(`'${importRef}'`)) {
           return { ok: true, detail: `standalone-cli:${rel}` };
         }
       }

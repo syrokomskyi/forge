@@ -102,6 +102,18 @@ describe("sharedVitestConfigForTestFiles", () => {
   });
 });
 
+describe("planProbeSegments — execution-contour split", () => {
+  test("same-bound probes in different Vitest config contours do not share one evidence run", () => {
+    const probes = [testProbe("packages/a/x.test.ts"), testProbe("packages/b/y.test.ts"), testProbe("packages/a/z.test.ts")];
+    const contour = (file: string) => file.startsWith("packages/a/") ? "a-config" : "b-config";
+    expect(planProbeSegments(probes, 120_000, contour)).toEqual([
+      { start: 0, members: [0], boundMs: 120_000, contour: "a-config" },
+      { start: 1, members: [1], boundMs: 120_000, contour: "b-config" },
+      { start: 2, members: [2], boundMs: 120_000, contour: "a-config" },
+    ]);
+  });
+});
+
 describe("attributeProbeResult — AC-2/AC-3 per-slice attribution", () => {
   const report = {
     testResults: [

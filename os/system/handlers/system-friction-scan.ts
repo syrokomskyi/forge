@@ -336,11 +336,12 @@ export async function runSystemFrictionScan(
       const productRoot = path.isAbsolute(folder) ? folder : path.resolve(map.root, folder);
       const legacyTree = await verifierGit(productRoot, ["ls-tree", "--name-only", "develop", "--", LEGACY_FRICTION_FILE]);
       if (legacyTree.exitCode !== 0) {
+        const severity = legacyTree.exitCode === -1 ? "error" : "warning";
         diagnostics.push(diag(
-          "SYSTEM-FRICTION-03",
-          "error",
-          `${product.id} legacy friction evidence presence on develop cannot be proven`,
-          "Repair the product git evidence surface, then re-run system.friction.scan.",
+          severity === "error" ? "SYSTEM-FRICTION-03" : "SYSTEM-FRICTION-04",
+          severity,
+          `${product.id} product friction evidence tree is unreadable — skipped`,
+          "Repair the product checkout/git evidence surface, then re-run system.friction.scan.",
         ));
         continue;
       }

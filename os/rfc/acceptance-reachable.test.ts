@@ -156,6 +156,15 @@ describe("reachable probe (RFC-1334)", () => {
     expect(res.detail).toContain("standalone-cli:packages/forge/os/system/system.module.ts");
   });
 
+  it("rejects standalone command evidence when only a comment or basename mentions registration", async () => {
+    await repo({
+      "packages/forge/os/system/system.module.ts": '// name: "system.friction.scan"\nexport const unrelated = true;\n',
+      "packages/forge/src/command-modules.ts": '// system.module.ts is mentioned but never imported\n',
+    });
+    const res = await probeReachableCommand({ workspaceRoot: root, command: "system.friction.scan" });
+    expect(res.ok).toBe(false);
+  });
+
   it("passes a command probe whose only edge is a doc run mention (RFC-1351 AC-4)", async () => {
     await repo({
       "docs/command-manifest.generated.yaml":

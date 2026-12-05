@@ -105,7 +105,7 @@ async function reservationFile(root: string): Promise<string> {
   return path.join(path.resolve(root, res.stdout.trim()), "forge", "rfc-reservations.yaml");
 }
 
-async function writeFrictionReservation(root: string, id: number, session: string): Promise<void> {
+async function writeFrictionReservation(root: string, id: number, session: string | null): Promise<void> {
   const file = await reservationFile(root);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(
@@ -463,6 +463,67 @@ describe("system.friction.scan", () => {
     await expect(readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8")).rejects.toThrow();
   });
 
+  it("AC-4: same-id committed/local task identity drift is reconciliation evidence, not an overwrite", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await mkdir(path.join(systemRoot, "queue/briefs"), { recursive: true });
+    await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }));
+    await writeFile(path.join(systemRoot, "queue/briefs/T-0001.md"), validBrief("T-0001", "alpha"));
+    await gitExec(systemRoot, ["add", "queue/tasks/T-0001.yaml", "queue/briefs/T-0001.md"]);
+    await gitExec(systemRoot, ["commit", "-m", "task: route beta friction"]);
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+    await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), taskYaml({ product: "alpha", origin: { kind: "operator", ref: null } }));
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("diverges"))).toBe(true);
+  });
+
+  it("AC-4: manual duplicate creation of the same friction origin fails inside the shared claim critical section", async () => {
+    const { systemRoot } = await fixture();
+    const io = resolveIo(undefined);
+    const spec = {
+      product: "alpha",
+      slug: "f-0031",
+      title: "route beta friction",
+      kind: "change" as const,
+      contracts: [],
+      origin: { kind: "friction" as const, ref: "beta:F-0031" },
+    };
+    const first = await createTask(systemRoot, io, spec);
+    expect(first.task.id).toBe("T-0001");
+    await expect(createTask(systemRoot, io, spec)).rejects.toThrow("already carries an active");
+    await expect(readFile(path.join(systemRoot, "queue/tasks/T-0002.yaml"), "utf8")).rejects.toThrow();
+  });
+
+  it("AC-4: detached task creation preserves session null instead of inventing an unknown branch", async () => {
+    const { systemRoot } = await fixture();
+    await gitExec(systemRoot, ["checkout", "--detach", "HEAD"]);
+    const io = resolveIo(undefined);
+    const created = await createTask(systemRoot, io, {
+      product: "alpha",
+      slug: "f-0031",
+      title: "detached route",
+      kind: "change",
+      contracts: [],
+      origin: { kind: "friction", ref: "beta:F-0031" },
+    });
+    expect(created.task.id).toBe("T-0001");
+    const reservations = await readFile(await reservationFile(systemRoot), "utf8");
+    expect(reservations).toContain("session: null");
+    expect(reservations).not.toContain("session: unknown");
+  });
+
+  it("AC-4: an unreadable shared reservation ledger fails closed instead of reading as empty", async () => {
+    const { systemRoot } = await fixture();
+    const file = await reservationFile(systemRoot);
+    await mkdir(file, { recursive: true });
+    const common = path.dirname(path.dirname(file));
+    await expect(readReservations(common)).rejects.toThrow("unreadable");
+  });
+
   it("AC-4: a malformed shared reservation ledger fails closed instead of reading as empty", async () => {
     const { systemRoot } = await fixture();
     const file = await reservationFile(systemRoot);
@@ -571,6 +632,18 @@ describe("system.friction.scan", () => {
     expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("complete schema-valid brief"))).toBe(true);
   });
 
+
+  it("AC-4: read-only scan surfaces incomplete local brief evidence", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await mkdir(path.join(systemRoot, "queue/briefs"), { recursive: true });
+    await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }));
+    await writeFile(path.join(systemRoot, "queue/briefs/T-0001.md"), systemTaskBriefScaffold("T-0001", "alpha"));
+
+    const result = await runSystemFrictionScan(input(), makeContext(systemRoot));
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.severity === "warning" && d.message.includes("incomplete local brief"))).toBe(true);
+  });
 
   it("AC-4: read-only scan also surfaces an incomplete committed routing pair", async () => {
     const { systemRoot, beta } = await fixture();

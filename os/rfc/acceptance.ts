@@ -50,7 +50,7 @@ import type {
 } from "./types.ts";
 import { RFC_DIR, RFC_PROBE_BINDING_CUTOFF, RFC_EXPECTATION_SOURCES } from "./types.ts";
 import { listRfcFiles, readAndParseRfc, readRfcFrontmatter } from "./frontmatter-io.ts";
-import { planProbeSegments, resolveVitestEntry, runBatchedTestSegment, vitestProjectSpawnShape } from "./probe-batch.ts";
+import { nearestVitestConfig, planProbeSegments, resolveVitestEntry, runBatchedTestSegment, vitestProjectSpawnShape } from "./probe-batch.ts";
 import { evaluateAcceptanceCriteria, computeProbeCoverage } from "./handlers/validate-rules.ts";
 
 // Ambient default for helper fns without a context param — handlers override
@@ -599,7 +599,7 @@ export async function runProbeSet(
   const runOne = async (p: AcceptanceProbe): Promise<ProbeResult> =>
     runProbe(p, workspaceRoot, commandRegistry, forgeRoot, outcomeSession);
 
-  const segments = noBatch ? [] : planProbeSegments(probes, RUN_PROBE_TIMEOUT_MS);
+  const segments = noBatch ? [] : planProbeSegments(probes, RUN_PROBE_TIMEOUT_MS, (file) => nearestVitestConfig(workspaceRoot, file) ?? "<workspace-default>");
   const segmentByStart = new Map(segments.map((s) => [s.start, s]));
   const covered = new Set<number>();
 

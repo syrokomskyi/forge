@@ -54,6 +54,8 @@ export interface ProbeSegment {
   members: number[];
   /** Shared effective timeout bound for the segment. */
   boundMs: number;
+  /** Optional execution-contour discriminator supplied by the caller. */
+  contour?: string;
 }
 
 /**
@@ -65,6 +67,7 @@ export interface ProbeSegment {
 export function planProbeSegments(
   probes: AcceptanceProbe[],
   defaultBoundMs: number,
+  contourKey?: (file: string) => string,
 ): ProbeSegment[] {
   const segments: ProbeSegment[] = [];
   let open: ProbeSegment | undefined;
@@ -76,10 +79,11 @@ export function planProbeSegments(
     }
     if (!isBatchableTest(p)) continue; // non-barrier non-test — span, no split
     const bound = p.timeoutMs ?? defaultBoundMs;
-    if (open && open.boundMs === bound) {
+    const contour = contourKey?.(p.file) ?? "";
+    if (open && open.boundMs === bound && (open.contour ?? "") === contour) {
       open.members.push(i);
     } else {
-      open = { start: i, members: [i], boundMs: bound };
+      open = { start: i, members: [i], boundMs: bound, ...(contourKey ? { contour } : {}) };
       segments.push(open);
     }
   }
@@ -112,7 +116,7 @@ export interface BatchSpawnOutcome {
 
 const VITEST_CONFIG_NAMES = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs"];
 
-function nearestVitestConfig(workspaceRoot: string, testFile: string): string | null {
+export function nearestVitestConfig(workspaceRoot: string, testFile: string): string | null {
   const root = path.resolve(workspaceRoot);
   let dir = path.dirname(path.resolve(root, testFile));
   while (dir === root || dir.startsWith(`${root}${path.sep}`)) {
@@ -128,7 +132,7 @@ function nearestVitestConfig(workspaceRoot: string, testFile: string): string | 
 
 /** Vitest project configuration is package-local in the v10 monorepo topology.
  * A batch may use one shared nearest config only when every file resolves to
- * the same package contour; mixed/missing contours keep Vitest defaults. */
+ * the same package contour; callers split mixed contours into separate batches. */
 export function sharedVitestConfigForTestFiles(workspaceRoot: string, files: string[]): string | null {
   const resolved = files.map((file) => nearestVitestConfig(workspaceRoot, file));
   if (resolved.some((config) => config === null)) return null;

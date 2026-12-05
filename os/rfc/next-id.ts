@@ -227,8 +227,10 @@ export function reservationIsActive(entry: ReservationEntry): boolean {
 
 /**
  * Append a reservation under a lock, pruning entries whose id already landed
- * in `landedIds` (consumed — the draft is on disk/on develop). A lost-prune
- * race is harmless: stale entries only raise the next id, never collide.
+ * in `landedIds` (consumed — the draft is on disk/on develop). System-task
+ * entries carrying an originRef are retained until explicit session pruning so
+ * the ledger critical section can reject duplicate logical routing claims.
+ * A lost-prune race is harmless: stale entries only raise the next id, never collide.
  */
 export async function appendReservation(
   io: WorkspaceIO,
@@ -384,7 +386,7 @@ export async function reserveNextGovernanceId(
         const landedFloor = Math.max(primaryMax, developMax);
         const kept = reservations.filter((e) => {
           if (e.kind !== kind) return true;
-          if (kind === "system-task") return !landedIds.has(e.id);
+          if (kind === "system-task") return e.originRef !== undefined || !landedIds.has(e.id);
           return e.id > landedFloor;
         });
         if (originRef !== undefined && kept.some((e) => reservationIsActive(e) && e.kind === kind && e.originRef === originRef)) {
