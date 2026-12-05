@@ -15,6 +15,7 @@ locks broken, always released in finally. Used for the short registry lock
   <item>Refused attempts render the holder via describeHeldLock — `stale` serves callers classifying a lock they never waited on.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: token-aware stale-lock break claims</item>
   <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations; heartbeat timestamps are non-identity metadata</item>
   <item>RFC-0028: heartbeat renewal for live long-running evidence critical sections</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
@@ -200,6 +201,7 @@ async function readHolder(
       pid: parsed["pid"],
       host: typeof parsed["host"] === "string" ? parsed["host"] : undefined,
       at: typeof parsed["at"] === "string" ? parsed["at"] : "",
+      token: typeof parsed["token"] === "string" ? parsed["token"] : undefined,
       bootId: typeof parsed["bootId"] === "string" ? parsed["bootId"] : undefined,
       command: typeof parsed["command"] === "string" ? parsed["command"] : undefined,
     };

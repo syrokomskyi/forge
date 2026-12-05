@@ -24,7 +24,7 @@ import { spawnSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { currentBootId, holderIsDead } from "../../core/lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead } from "../../core/lock-holder.ts";
 import { describeHeldLock, withFlowLock, LockTimeoutError } from "../locks.ts";
 
 const dirs: string[] = [];
@@ -271,6 +271,20 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
       },
       io,
     );
+  });
+
+
+  it("stale-lock break claims compare the fencing token as well as pid and timestamp", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "token-break-claim.lock");
+    const at = new Date().toISOString();
+    await writeFile(lockPath, JSON.stringify({ pid: 424242, host: HOST, at, token: "successor-token" }));
+    const refused = await claimLockBreak(lockPath, { pid: 424242, at, token: "observed-token" });
+    expect(refused).toBeNull();
+    expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: "successor-token" });
+
+    const claimed = await claimLockBreak(lockPath, { pid: 424242, at, token: "successor-token" });
+    expect(claimed).not.toBeNull();
   });
 
   it("lease ownership survives a heartbeat timestamp renewal with the same token", async () => {

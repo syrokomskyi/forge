@@ -11,6 +11,7 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: token-aware stale-lock break claims</item>
   <item>RFC-1504: step 2 — holderIsDead + currentBootId</item>
   <item>RFC-1504: steps 2-3 — holderIsDead, boot-id payload, dead-holder break in withFlowLock</item>
   <item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
@@ -25,6 +26,7 @@ export interface LockHolder {
   pid: number;
   host?: string;
   at?: string;
+  token?: string;
   bootId?: string;
 }
 
@@ -60,7 +62,7 @@ export function holderIsDead(lock: LockHolder, bootId: string | undefined = curr
 
 /**
  * Atomically claim the right to remove a stale/dead lock file: re-read the
- * file, verify it still carries the `expected` holder (same pid and at), and
+ * file, verify it still carries the `expected` holder (same pid, at, and fencing token when present), and
  * rename it to a unique tombstone path. Returns the tombstone path for the
  * caller to unlink, or null when the lock changed hands in between — in
  * that case a fresh holder stands and the file must not be touched.
@@ -69,7 +71,7 @@ export function holderIsDead(lock: LockHolder, bootId: string | undefined = curr
  */
 export async function claimLockBreak(
   lockPath: string,
-  expected: { pid: number; at: string } | null,
+  expected: { pid: number; at: string; token?: string } | null,
 ): Promise<string | null> {
   const tombPath = `${lockPath}.tomb.${process.pid}.${Date.now()}`;
   try {
@@ -78,7 +80,8 @@ export async function claimLockBreak(
       const at = typeof current["at"] === "string" ? current["at"]
         : typeof current["acquiredAt"] === "string" ? current["acquiredAt"]
         : "";
-      if (current["pid"] !== expected.pid || at !== expected.at) return null;
+      const token = typeof current["token"] === "string" ? current["token"] : undefined;
+      if (current["pid"] !== expected.pid || at !== expected.at || token !== expected.token) return null;
     }
     await rename(lockPath, tombPath);
     return tombPath;
