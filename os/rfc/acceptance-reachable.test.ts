@@ -146,6 +146,16 @@ describe("reachable probe (RFC-1334)", () => {
     );
   });
 
+  it("proves standalone Forge CLI command registration when no generated manifest exists", async () => {
+    await repo({
+      "packages/forge/os/system/system.module.ts": 'export const cmd = { name: "system.friction.scan" };\n',
+      "packages/forge/src/command-modules.ts": 'await import("../os/system/system.module.ts");\n',
+    });
+    const res = await probeReachableCommand({ workspaceRoot: root, command: "system.friction.scan" });
+    expect(res.ok).toBe(true);
+    expect(res.detail).toContain("standalone-cli:packages/forge/os/system/system.module.ts");
+  });
+
   it("passes a command probe whose only edge is a doc run mention (RFC-1351 AC-4)", async () => {
     await repo({
       "docs/command-manifest.generated.yaml":

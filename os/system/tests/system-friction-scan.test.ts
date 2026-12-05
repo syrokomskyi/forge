@@ -5,8 +5,8 @@ frictions produce owner proposals, worktree-only records stay invisible,
 --create deduplicates by friction origin, and unknown owners refuse routing.</purpose>
 <non-goals><item>Friction schema vocabulary coverage lives in friction-add/validate tests.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0028: ownership-aware friction federation scan tests</item></CHANGE_SUMMARY>
-  <item>RFC-0028: cross-worktree reservation lifecycle tests</item>
+<CHANGE_SUMMARY><item>RFC-0028: ownership-aware friction federation scan tests</item>  <item>RFC-0028: cross-worktree reservation lifecycle tests</item>
+</CHANGE_SUMMARY>
 */
 
 // @vitest-environment node
@@ -369,4 +369,68 @@ constraints: []
     expect(reservations).not.toContain("auto/deleted-session");
     expect(reservations).toContain("id: 1");
   });
+
+  it("AC-4: a reservation whose owning branch still exists is not pruned by absence of a visible payload", async () => {
+    const { systemRoot, beta } = await fixture();
+    await gitExec(systemRoot, ["checkout", "-b", "auto/session-c"]);
+    await gitExec(systemRoot, ["checkout", "-"]);
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await writeFrictionReservation(systemRoot, 1, "auto/session-c");
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10")).toBe(true);
+    const reservations = await readFile(await reservationFile(systemRoot), "utf8");
+    expect(reservations).toContain("auto/session-c");
+  });
+
+  it("AC-4: a schema-malformed brief is treated as interrupted evidence and repaired", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await mkdir(path.join(systemRoot, "queue/briefs"), { recursive: true });
+    await writeFile(
+      path.join(systemRoot, "queue/tasks/T-0001.yaml"),
+      taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    await writeFile(
+      path.join(systemRoot, "queue/briefs/T-0001.md"),
+      "---\nschema: forge/dispatch-brief@1\ntask: T-0001\n---\ntruncated\n",
+    );
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(0);
+    const brief = await readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8");
+    expect(brief).toContain("forge/dispatch-brief@1");
+    expect(brief).toContain("beta/F-0031");
+  });
+
+  it("AC-4: wrong-extension queue task evidence fails closed instead of staying invisible", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await mkdir(path.join(systemRoot, "queue/tasks"), { recursive: true });
+    await writeFile(path.join(systemRoot, "queue/tasks/T-0001.yml"), "id: T-0001\n");
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-TASK-01")).toBe(true);
+  });
+
+
+  it("AC-4: a legacy committed friction registry fails closed instead of hiding owner routing", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(
+      beta,
+      "docs/frictions.yaml",
+      `frictions:\n  - id: F-0031\n    owner: alpha\n    status: open\n`,
+    );
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-05" && d.message.includes("legacy"))).toBe(true);
+  });
+
 });

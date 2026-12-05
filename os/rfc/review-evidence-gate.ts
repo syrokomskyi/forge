@@ -5,14 +5,17 @@ implementation work in a branch delta and evaluates the committed independent
 review verdict before flow.integrate may land it on develop.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0029: integration review evidence gate</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY>
+  <item>RFC-0029: integration review evidence gate</item>
+  <item>RFC-0029: detect feat-shaped implementation commits</item>
+</CHANGE_SUMMARY>
 */
 
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 import { implementationSignalSurface } from "./implementation-surface.ts";
 
-const IMPLEMENT_SUBJECT = /^implement(?:\([^)]*\))?!?:/i;
+const IMPLEMENT_SUBJECT = /^(?:implement|feat)(?:\([^)]*\))?!?:/i;
 const RFC_ID = /RFC-\d{4}/gi;
 const RFC_PATH = /^docs\/rfcs\/(?:archive\/)?rfc-(\d{4})-[^/]+\.md$/;
 

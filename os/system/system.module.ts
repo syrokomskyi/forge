@@ -13,6 +13,7 @@ dispatch's product side is limited to opening the task branch and writing
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: declare friction scan rules and shared reservation surfaces</item>
   <item>RFC-1541: version-set@2 contracts with validator and pin-drift scenario checks</item>
   <item>RFC-1616: close RFC-1616 r13 trust-boundary counterexamples</item>
   <item>RFC-1616: declare subprocess env inputs and drop pull_request trigger</item>
@@ -215,7 +216,7 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
         ],
         mutatesState: true,
         idempotency: "not-idempotent",
-        writes: ["queue/tasks/", "queue/briefs/"],
+        writes: ["queue/tasks/", "queue/briefs/", ".git/forge/rfc-reservations.yaml", ".git/forge/rfc-reservations.lock"],
         generates: [],
         coverage: "operator",
         coverageNote:
@@ -512,14 +513,15 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
           { id: "SYSTEM-FRICTION-07", severity: "warning" },
           { id: "SYSTEM-FRICTION-08", severity: "error" },
           { id: "SYSTEM-FRICTION-09", severity: "error" },
+          { id: "SYSTEM-FRICTION-10", severity: "error" },
           { id: "SYSTEM-FRICTION-04", severity: "warning" },
         ],
         mutatesState: false,
         mutatingFlags: ["create"],
         execOnReadOnly: true,
         idempotency: "rerun-safe",
-        reads: ["forge.yaml", "system/system.yaml", "system/products.yaml", "system/products.local.yaml", "system/edges.yaml", "queue/tasks/**", "queue/briefs/**", "<product>/.git/**"],
-        writes: ["queue/tasks/**", "queue/briefs/**"],
+        reads: ["forge.yaml", "system/system.yaml", "system/products.yaml", "system/products.local.yaml", "system/edges.yaml", "queue/tasks/**", "queue/briefs/**", "<product>/.git/**", ".git/forge/rfc-reservations.yaml"],
+        writes: ["queue/tasks/**", "queue/briefs/**", ".git/forge/rfc-reservations.yaml", ".git/forge/system-friction-scan.lock"],
         flags: {
           create: { kind: "boolean", required: false, description: "Create missing proposed tasks." },
           "dry-run": { kind: "boolean", required: false, description: "Plan only — write nothing." },

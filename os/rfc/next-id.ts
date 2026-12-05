@@ -18,6 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: roll back shared reservations when materialization fails</item>
   <item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
   <item>RFC-1536: shared governance-id allocation surface (Q-2: RFC + ADR kinds)</item>
   <item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
@@ -352,14 +353,29 @@ export async function reserveNextGovernanceId(
           at: new Date().toISOString(),
         });
         await mkdir(join(common, "forge"), { recursive: true });
+        const reserved = kept[kept.length - 1]!;
         await writeFile(file, yamlStringify({ reservations: kept }), "utf8");
-        if (materialize) await materialize(allocation.id);
+        if (materialize) {
+          try {
+            await materialize(allocation.id);
+          } catch (error) {
+            const rollback = kept.filter((entry) => entry !== reserved);
+            try {
+              await writeFile(file, yamlStringify({ reservations: rollback }), "utf8");
+            } catch (rollbackError) {
+              throw new Error(
+                `materialization failed and reservation rollback failed: ${(error as Error).message}; rollback: ${(rollbackError as Error).message}`,
+              );
+            }
+            throw error;
+          }
+        }
       },
       io,
     );
   } catch (error) {
     allocation.warnings.push(
-      `reservation store unavailable — unreserved allocation: ${(error as Error).message}`,
+      `reservation or materialization failed closed — no allocation consumed: ${(error as Error).message}`,
     );
   }
   return allocation;

@@ -447,11 +447,19 @@ async function blockingImplementationEntries(
 }
 
 
-async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>): Promise<boolean> {
+async function commitBlockingImplementationEntries(
+  git: OriginGit,
+  sha: string,
+  allowedRfcIds: ReadonlySet<string>,
+): Promise<NameStatusEntry[] | null> {
   const files = await git.run(["diff", "--name-status", "--no-renames", "-z", `${sha}^`, sha]);
-  if (files === null) return false;
-  const blocking = await blockingImplementationEntries(git, `${sha}^`, sha, files, allowedRfcIds);
-  return blocking.length === 0;
+  if (files === null) return null;
+  return blockingImplementationEntries(git, `${sha}^`, sha, files, allowedRfcIds);
+}
+
+async function commitIsProcessOnly(git: OriginGit, sha: string, allowedRfcIds: ReadonlySet<string>): Promise<boolean> {
+  const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds);
+  return blocking !== null && blocking.length === 0;
 }
 
 /**
@@ -499,11 +507,19 @@ async function rawImplementationUnchanged(
   candidateSha: string,
   allowedRfcIds: ReadonlySet<string>,
 ): Promise<{ unchanged: boolean; stalePaths: string[]; unverifiable: boolean }> {
-  const sinceReview = await git.run(["diff", "--name-status", "--no-renames", "-z", `${candidateSha}..HEAD`]);
-  if (sinceReview === null) return { unchanged: false, stalePaths: [], unverifiable: true };
-  const blocking = await blockingImplementationEntries(git, candidateSha, "HEAD", sinceReview, allowedRfcIds);
-  const blockingStalePaths = blocking.map((entry) => entry.path);
-  return { unchanged: blockingStalePaths.length === 0, stalePaths: blockingStalePaths, unverifiable: false };
+  const range = `${candidateSha}..HEAD`;
+  const merges = await git.run(["rev-list", "--merges", "--count", range]);
+  if (merges === null) return { unchanged: false, stalePaths: [], unverifiable: true };
+  if (merges.trim() !== "0") return { unchanged: false, stalePaths: [], unverifiable: false };
+  const commits = await git.run(["rev-list", "--reverse", range]);
+  if (commits === null) return { unchanged: false, stalePaths: [], unverifiable: true };
+  const stalePaths = new Set<string>();
+  for (const sha of commits.split("\n").map((line) => line.trim()).filter(Boolean)) {
+    const blocking = await commitBlockingImplementationEntries(git, sha, allowedRfcIds);
+    if (blocking === null) return { unchanged: false, stalePaths: [], unverifiable: true };
+    for (const entry of blocking) stalePaths.add(entry.path);
+  }
+  return { unchanged: stalePaths.size === 0, stalePaths: [...stalePaths], unverifiable: false };
 }
 
 /**

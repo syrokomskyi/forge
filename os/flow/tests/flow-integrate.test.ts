@@ -287,6 +287,27 @@ describe("flow.integrate", () => {
     expect(data.integrated).toBe(false);
   }, 20_000);
 
+  it("refuses FLOW-INT-21 before rebase when the integration branch contains a merge commit", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "merge-topology");
+    await commitIn(session.worktree!, "implementation.txt", "implementation\n");
+    await gitExec(session.worktree!, ["checkout", "-b", "merge-side"]);
+    await commitIn(session.worktree!, "side.txt", "side\n");
+    await gitExec(session.worktree!, ["checkout", session.branch!]);
+    const merged = await gitExec(session.worktree!, ["merge", "--no-ff", "merge-side", "-m", "merge side"]);
+    expect(merged.exitCode).toBe(0);
+
+    const data = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: false,
+      now: NOW,
+    });
+
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-21");
+    expect(data.diagnostics[0]?.message).toContain("merge commits");
+    expect(data.integrated).toBe(false);
+  }, 20_000);
+
   it("refuses FLOW-INT-05 when the primary gate fails though the branch's copy passes (AC-5)", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "gate");

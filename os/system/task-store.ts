@@ -10,6 +10,7 @@ adapter.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fail closed on non-canonical queue task evidence filenames</item>
   <item>RFC-1509: step 2 — task store (read/write/list/next-id, brief IO)</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
   <item>RFC-1509: close RFC-1509 review r1 findings — mark-failed escape, open-error refusal, dry-run coverage</item>
@@ -121,9 +122,28 @@ export async function listTasks(
   if (!(await io.exists(dir))) return { tasks, diagnostics };
   const entries = await io.readdir(dir);
   for (const entry of entries) {
-    if (!entry.isFile || !entry.name.endsWith(".yaml")) continue;
+    if (!entry.isFile) continue;
+    if (!entry.name.endsWith(".yaml")) {
+      if (/^T-/i.test(entry.name) || /\.ya?ml$/i.test(entry.name)) {
+        diagnostics.push({
+          ruleId: "SYSTEM-TASK-01",
+          severity: "error",
+          message: `queue task evidence ${entry.name} is not a canonical T-NNNN.yaml file`,
+          fixHint: "rename or remove non-canonical task evidence so queue/tasks/<id>.yaml is the only task record shape",
+        });
+      }
+      continue;
+    }
     const id = entry.name.slice(0, -".yaml".length);
-    if (!TASK_ID_RE.test(id)) continue;
+    if (!TASK_ID_RE.test(id)) {
+      diagnostics.push({
+        ruleId: "SYSTEM-TASK-01",
+        severity: "error",
+        message: `queue task filename ${entry.name} does not match T-NNNN.yaml`,
+        fixHint: "rename the file to queue/tasks/<id>.yaml or remove it if it is not task evidence",
+      });
+      continue;
+    }
     const { task, diagnostic } = await readTask(root, io, id);
     if (diagnostic) diagnostics.push(diagnostic);
     if (task && task.id !== id) {

@@ -58,7 +58,7 @@ function fileId(relPath: string): string | null {
  * recur legitimately — counting them refused this scan's own first live run
  * on documentation alone (F-0286).
  */
-const RULE_LITERAL = /\bid\s*[:=]\s*["']?(V-\d+|RFC-IMP-\d+|FLOW-(?:INT|CUT|OPEN|GUARD)-\d+)\b/g;
+const RULE_LITERAL = /\bid\s*[:=]\s*["']?(V-\d+|RFC-IMP-\d+|FLOW-(?:INT|CUT|OPEN|GUARD)-\d+|SYSTEM-FRICTION-\d+)\b/g;
 
 /**
  * Generated projections (validator inventory, command manifest, …) mirror a

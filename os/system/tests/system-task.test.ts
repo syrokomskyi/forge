@@ -20,6 +20,7 @@ ready-checks (brief, dependencies, edges) and the version-set gate.</purpose>
 import { describe, expect, it } from "vitest";
 
 import { runSystemTaskCreate } from "../handlers/system-task-create.ts";
+import { resolveIo } from "../../../src/utils/io.ts";
 import { runSystemTaskMove } from "../handlers/system-task-move.ts";
 import { readTask } from "../task-store.ts";
 import {
@@ -83,6 +84,29 @@ describe("system.task.create", () => {
     expect(first.exitCode).toBe(0);
     expect(second.exitCode).toBe(0);
     expect(new Set([first.data?.task, second.data?.task]).size).toBe(2);
+  });
+
+  it("AC-1: an injected brief-write failure rolls back payload and reservation so the id is reusable", async () => {
+    const root = await repoWithMap();
+    const baseIo = resolveIo(undefined);
+    const failingIo = {
+      ...baseIo,
+      writeFile: async (file: string, content: string) => {
+        if (file.endsWith(".md")) throw new Error("injected brief write failure");
+        return baseIo.writeFile(file, content);
+      },
+    };
+    const failed = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), {
+      ...makeContext(root),
+      io: failingIo,
+    });
+    expect(failed.exitCode).toBe(1);
+    expect(await baseIo.exists(`${root}/queue/tasks/T-0001.yaml`)).toBe(false);
+    expect(await baseIo.exists(`${root}/queue/briefs/T-0001.md`)).toBe(false);
+
+    const retried = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root));
+    expect(retried.exitCode).toBe(0);
+    expect(retried.data?.task).toBe("T-0001");
   });
 
   it("AC-1: create writes task file + brief scaffold under queue/", async () => {

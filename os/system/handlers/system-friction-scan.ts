@@ -7,8 +7,10 @@ source friction. Products remain evidence owners; the hub converts shared
 causes into work for the accountable product without cross-repo writes.</purpose>
 <non-goals><item>No dispatch or product-side mutation.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0028: ownership-aware friction federation scan</item></CHANGE_SUMMARY>
-  <item>RFC-0028: reconcile cross-worktree reservation lifecycle</item>
+<CHANGE_SUMMARY>
+  <item>RFC-0028: ownership-aware friction federation scan</item>
+  <item>RFC-0028: reconcile cross-worktree reservation lifecycle and fail-closed evidence</item>
+</CHANGE_SUMMARY>
 */
 
 import path from "node:path";
@@ -29,8 +31,8 @@ import { branchExists, worktreeList } from "../../flow/git.ts";
 import { pruneReservationsMatching, readReservations, type ReservationEntry } from "../../rfc/next-id.ts";
 import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
-import { briefFilePath, listTasks, taskFilePath } from "../task-store.ts";
-import { systemTaskSchema, type SystemTask } from "../task-schemas.ts";
+import { briefFilePath, listTasks, readBrief, taskFilePath } from "../task-store.ts";
+import { dispatchBriefFrontmatterSchema, systemTaskSchema, type SystemTask } from "../task-schemas.ts";
 import { BRIEF_GOAL_PLACEHOLDER, createTask } from "./system-task-create.ts";
 
 export interface FrictionProposal {
@@ -97,10 +99,14 @@ async function readTaskFile(
   return parseTaskContent(await io.readFile(file), taskId, file);
 }
 
-async function briefNeedsRepair(root: string, io: Parameters<typeof listTasks>[1], taskId: string): Promise<boolean> {
-  const file = briefFilePath(root, taskId);
+async function briefNeedsRepair(root: string, io: Parameters<typeof listTasks>[1], task: SystemTask): Promise<boolean> {
+  const file = briefFilePath(root, task.id);
   if (!(await io.exists(file))) return true;
-  return (await io.readFile(file)).includes(BRIEF_GOAL_PLACEHOLDER);
+  const loaded = await readBrief(root, io, task.id);
+  if (loaded === null || loaded.frontmatter === null) return true;
+  if (loaded.content.includes(BRIEF_GOAL_PLACEHOLDER)) return true;
+  const parsed = dispatchBriefFrontmatterSchema.safeParse(loaded.frontmatter);
+  return !parsed.success || parsed.data.task !== task.id || parsed.data.product !== task.product;
 }
 
 function diag(ruleId: string, severity: Diagnostic["severity"], message: string, fixHint?: string): Diagnostic {
@@ -241,6 +247,25 @@ export async function runSystemFrictionScan(
         continue;
       }
       const productRoot = path.isAbsolute(folder) ? folder : path.resolve(map.root, folder);
+      const legacyShown = await verifierGit(productRoot, ["show", "develop:docs/frictions.yaml"]);
+      if (legacyShown.exitCode === 0) {
+        let rows: unknown = [];
+        try {
+          const parsed = YAML.parse(legacyShown.stdout) as unknown;
+          rows = parsed === null || parsed === undefined ? [] : Array.isArray(parsed) ? parsed : (parsed as { frictions?: unknown }).frictions;
+        } catch {
+          rows = null;
+        }
+        if (!Array.isArray(rows) || rows.length > 0) {
+          diagnostics.push(diag(
+            "SYSTEM-FRICTION-05",
+            "error",
+            `${product.id} still carries committed legacy docs/frictions.yaml evidence — federation cannot prove owner routing until it is migrated`,
+            "Run friction.migrate in the owning product and commit the per-record docs/frictions/F-NNNN.yaml files; the hub does not silently ignore legacy owner fields.",
+          ));
+          continue;
+        }
+      }
       const tree = await verifierGit(productRoot, ["ls-tree", "-r", "--name-only", "develop", "docs/frictions/"]);
       if (tree.exitCode !== 0) {
         const severity = tree.exitCode === -1 ? "error" : "warning";
@@ -465,15 +490,25 @@ export async function runSystemFrictionScan(
               }
               continue;
             }
-            if (ownerWorktree !== null) actions.push({ type: "materialize", candidate, route, taskRoot: ownerWorktree });
-            else actions.push({ type: "create", candidate, staleRoute: route });
+            if (ownerWorktree !== null) {
+              actions.push({ type: "materialize", candidate, route, taskRoot: ownerWorktree });
+            } else if (ownerBranchExists || session === null) {
+              diagnostics.push(diag(
+                "SYSTEM-FRICTION-10",
+                "error",
+                `reserved route ${route.taskId} for ${ref} has no visible task payload, but owning session '${session ?? "unknown"}' is not verifiably absent`,
+                "Check out and inspect the owning session, integrate it, or discard it explicitly; the scan never prunes a live-branch reservation by guessing.",
+              ));
+            } else {
+              actions.push({ type: "create", candidate, staleRoute: route });
+            }
           }
           if (diagnostics.some((d) => d.severity === "error")) return;
 
           for (const action of actions) {
             if (action.type === "repair") {
               const { entry, source } = action.candidate;
-              if (await briefNeedsRepair(action.taskRoot, io, action.task.id)) {
+              if (await briefNeedsRepair(action.taskRoot, io, action.task)) {
                 await io.writeFile(
                   briefFilePath(action.taskRoot, action.task.id),
                   briefFor(action.task.id, entry.owner!, source, entry),

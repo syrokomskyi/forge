@@ -5,8 +5,8 @@ independent review evidence to be closable, honestly isolated, and explicit
 about contract-semantics scope.</purpose>
 <non-goals><item>RFC-IMP-15 deviation bookkeeping stays in implement-stamp-deviations.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0029: independent review stamp gate tests</item></CHANGE_SUMMARY>
-  <item>RFC-0029: freshness certification-mutation and semantic-invalidation tests</item>
+<CHANGE_SUMMARY><item>RFC-0029: independent review stamp gate tests</item>  <item>RFC-0029: freshness certification-mutation and semantic-invalidation tests</item>
+</CHANGE_SUMMARY>
 */
 
 import { describe, expect, it } from "vitest";
@@ -26,9 +26,15 @@ function fakeGit(files: Record<string, string>, diffSinceCandidate = "", diffDet
       if (args[0] === "ls-tree") return `${paths.join("\n")}\n`;
       if (args[0] === "show") {
         const spec = String(args[1] ?? "");
-        return files[spec] ?? files[spec.replace(/^[^:]*:/, "")] ?? null;
+        if (files[spec] !== undefined) return files[spec];
+        const rel = spec.replace(/^[^:]*:/, "");
+        if (files[rel] !== undefined) return files[rel];
+        const rev = spec.split(":", 1)[0] ?? "";
+        const keyed = `${rev.includes("^") ? "0123456789abcdef0123456789abcdef01234567" : "HEAD"}:${rel}`;
+        return files[keyed] ?? null;
       }
       if (args[0] === "rev-list") {
+        if (args.includes("--merges")) return "0\n";
         return `${paths.map((_, index) => commitFor(paths[paths.length - 1 - index]!)).join("\n")}\n`;
       }
       if (args[0] === "log") {
@@ -525,6 +531,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("unknown generated files remain implementation surface while proven generated indexes do not", () => {
     expect(implementationSurface("docs/rfcs/decision-log.generated.yaml")).toBe(false);
+    expect(implementationSurface("docs/rfcs/index.yaml")).toBe(false);
     expect(implementationSurface("docs/custom/semantic.generated.yaml")).toBe(true);
   });
 });

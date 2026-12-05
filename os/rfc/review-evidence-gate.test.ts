@@ -5,8 +5,8 @@ implementation commits, RFC+implementation-surface inference, docs-only exemptio
 and fail-closed unverifiable git evidence.</purpose>
 <non-goals><item>Frontmatter verdict semantics are covered by implement-stamp-independent-review.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0029: integration review evidence gate tests</item></CHANGE_SUMMARY>
-  <item>RFC-0029: X-RFC trailer and prose-mention detection tests</item>
+<CHANGE_SUMMARY><item>RFC-0029: integration review evidence gate tests</item>  <item>RFC-0029: X-RFC trailer and prose-mention detection tests</item>
+</CHANGE_SUMMARY>
 */
 
 import { describe, expect, it } from "vitest";
@@ -62,6 +62,15 @@ describe("detectRfcImplementationIds", () => {
       "HEAD",
     );
     expect(res.ids).toEqual(["RFC-0028", "RFC-0029"]);
+  });
+
+  it("detects feat-prefixed implementation subjects with an RFC id", async () => {
+    const res = await detectRfcImplementationIds(
+      gitFor({ log: "feat: RFC-0028 federate friction ownership\n", diff: "" }),
+      "base",
+      "HEAD",
+    );
+    expect(res.ids).toEqual(["RFC-0028"]);
   });
 
   it("detects ordinary feat commits through an X-RFC trailer", async () => {

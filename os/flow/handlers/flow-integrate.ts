@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: refuse merge-shaped integration branches before rebase linearization</item>
   <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
   <item>RFC-1622: record RFC-1622 integration phase timings</item>
   <item>RFC-1622: honor RFC-1622 receipt capability</item>
@@ -1499,6 +1500,30 @@ async function integrateFlowBranchAttempt(
     // generated-file doctrine applied inside the rebase path; anything else
     // still refuses FLOW-INT-02 for a human.
     const rebaseBase = (await git(primary, io, ["rev-parse", "develop"])).stdout.trim();
+    if (entry.port === null) {
+      const mergeCount = await git(branchWorktree, io, [
+        "rev-list",
+        "--merges",
+        "--count",
+        `${rebaseBase}..HEAD`,
+      ]);
+      if (mergeCount.exitCode !== 0) {
+        return refuse(
+          "FLOW-INT-21",
+          "the branch topology is unreadable — independent-review freshness cannot be proven before rebase",
+          "repair the branch git evidence surface, then re-run flow.integrate",
+          { branch, developBefore },
+        );
+      }
+      if (mergeCount.stdout.trim() !== "0") {
+        return refuse(
+          "FLOW-INT-21",
+          "the branch contains merge commits — rebasing would linearize merge-only semantic changes before review freshness could judge them",
+          "rebuild the integration branch as a linear patch series and obtain a fresh independent review before integration",
+          { branch, developBefore },
+        );
+      }
+    }
     let autoResolved: string[] = [];
     let autoResolveDeferred: string[] = [];
     if (entry.port === null) {

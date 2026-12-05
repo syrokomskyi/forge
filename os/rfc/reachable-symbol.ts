@@ -22,6 +22,7 @@ manifest's `reachableVia` edges and unions them with live doc-mention edges
   <item>Mention enumeration is `git ls-files --cached --others` — the channel strips `--exclude-standard` from the spawned argv so a session-authored `.gitignore` can never hide files from coverage (CX-142); a git failure surfaces in the probe detail.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: prove standalone CLI command registration without a generated manifest</item>
   <item>RFC-1351: review F-1/F-2 — doc-scan fs.glob parity + surfaced scan failure + guarded-initializer note</item>
   <item>RFC-1351: review report persisted + KEY_DECISIONS enumeration note
 
@@ -465,7 +466,33 @@ export async function probeReachableCommand(opts: {
   command: string;
 }): Promise<ReachableSymbolResult> {
   const manifestPath = join(opts.workspaceRoot, "docs", "command-manifest.generated.yaml");
-  if (!existsSync(manifestPath)) return { ok: false, detail: "command manifest not found" };
+  if (!existsSync(manifestPath)) {
+    // The standalone Forge repository is itself the command implementation:
+    // its generated cross-workspace manifest belongs to the upstream monorepo,
+    // but command reachability is still mechanically provable from the module
+    // registration plus the standalone CLI module loader. Consumers without
+    // that layout keep the historical fail-closed manifest requirement.
+    const loaderPath = join(opts.workspaceRoot, "packages/forge/src/command-modules.ts");
+    if (existsSync(loaderPath)) {
+      const loader = readFileSync(loaderPath, "utf8");
+      const tracked = await gitLsFiles(opts.workspaceRoot);
+      for (const rel of tracked) {
+        if (!/^packages\/forge\/os\/.+\.module\.ts$/.test(rel)) continue;
+        let text: string;
+        try {
+          text = readFileSync(join(opts.workspaceRoot, rel), "utf8");
+        } catch {
+          continue;
+        }
+        if (!text.includes(`name: "${opts.command}"`)) continue;
+        const moduleRef = rel.replace(/^packages\/forge\//, "");
+        if (loader.includes(moduleRef) || loader.includes(rel.split("/").pop() ?? "")) {
+          return { ok: true, detail: `standalone-cli:${rel}` };
+        }
+      }
+    }
+    return { ok: false, detail: "command manifest not found" };
+  }
   const manifest = yamlParse(readFileSync(manifestPath, "utf8")) as {
     commands?: Array<{
       name: string;

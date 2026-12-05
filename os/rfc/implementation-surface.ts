@@ -1,4 +1,14 @@
-/* Shared RFC implementation-surface classification for review evidence gates. */
+/*
+<MODULE_CONTRACT>
+<purpose>Shared RFC implementation-surface classification for review evidence
+gates: decides which post-review paths carry implementation/contract semantics
+and which are proven process or generated evidence.</purpose>
+<non-goals><item>No git access and no review-verdict judgment — callers own evidence reading and closure semantics.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>RFC-0029: implementation surface classifier for review freshness</item>
+</CHANGE_SUMMARY>
+*/
 
 /**
  * Paths whose post-review mutation invalidates the reviewed implementation
@@ -13,6 +23,7 @@ export function implementationSurface(path: string): boolean {
   // process artifacts. Unknown `.generated.*` files can carry contract
   // semantics and therefore remain implementation surface.
   if (/^docs\/rfcs\/(decision-log|dna-trace)\.generated\.(yaml|yml|json|md)$/.test(path)) return false;
+  if (path === "docs/rfcs/index.yaml") return false;
   if (/^docs\/rfcs\/verification\/rfc-\d{4}\.generated\.yaml$/.test(path)) return false;
   if (/^docs\/(command-manifest|ecosystem)\.generated\.(yaml|yml|json)$/.test(path)) return false;
   return true;

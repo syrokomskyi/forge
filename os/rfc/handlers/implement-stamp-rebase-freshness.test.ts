@@ -135,4 +135,29 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
     expect(merged.errors).toHaveLength(1);
     expect(merged.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
   });
+
+  it("invalidates freshness when post-review implementation mutation is later reverted", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "forge-revert-freshness-"));
+    git(root, ["init", "-q", "-b", "develop"]);
+    git(root, ["config", "user.email", "freshness@example.invalid"]);
+    git(root, ["config", "user.name", "freshness-test"]);
+    await write(root, "implementation.txt", "implementation v1\n");
+    const candidate = commitAll(root, "implement: RFC-9002 candidate");
+    await writeReview(root, candidate);
+    commitAll(root, "review: independent evidence");
+    await write(root, "implementation.txt", "post-review semantic mutation\n");
+    commitAll(root, "fix: mutate implementation after review");
+    await write(root, "implementation.txt", "implementation v1\n");
+    commitAll(root, "fix: revert implementation bytes");
+
+    const res = await evaluateIndependentReviewGate({
+      rfcId: "RFC-9002",
+      reviewsDir: "docs/reviews",
+      git: originGit(root),
+    });
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
+    expect(res.errors[0]!.message).toContain("implementation.txt");
+  });
+
 });

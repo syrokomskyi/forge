@@ -9,6 +9,7 @@ with a placeholder goal). Writes files only — the session commits.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: compensate partial task payload writes</item>
   <item>RFC-0028: materialize task payloads inside the shared reservation critical section</item>
   <item>RFC-1509: step 3 — system.task.create handler</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
@@ -143,10 +144,21 @@ export async function createTask(
     };
   };
   const writePayload = async (task: SystemTask): Promise<void> => {
-    await writeTask(root, io, task);
     const brief = briefFilePath(root, task.id);
-    await io.mkdir(path.dirname(brief));
-    await io.writeFile(brief, typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? briefScaffold(task.id, task.product));
+    const content = typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? briefScaffold(task.id, task.product);
+    let taskWritten = false;
+    let briefWritten = false;
+    try {
+      await writeTask(root, io, task);
+      taskWritten = true;
+      await io.mkdir(path.dirname(brief));
+      await io.writeFile(brief, content);
+      briefWritten = true;
+    } catch (error) {
+      if (briefWritten) await io.rm(brief);
+      if (taskWritten) await io.rm(taskFilePath(root, task.id));
+      throw error;
+    }
   };
 
   let task: SystemTask | null = null;
@@ -178,19 +190,6 @@ export async function createTask(
     task,
     files: [taskFilePath(root, task.id), briefFilePath(root, task.id)].map((f) => f.replace(/\\/g, "/")),
   };
-}
-
-/** Write a task record before its brief so interruption leaves a visible, repairable route rather than an orphan brief. */
-export async function writeTaskWithBrief(
-  root: string,
-  io: WorkspaceIO,
-  task: SystemTask,
-  briefContent?: string,
-): Promise<void> {
-  await writeTask(root, io, task);
-  const brief = briefFilePath(root, task.id);
-  await io.mkdir(path.dirname(brief));
-  await io.writeFile(brief, briefContent ?? briefScaffold(task.id, task.product));
 }
 
 export async function runSystemTaskCreate(
