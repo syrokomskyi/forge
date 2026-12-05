@@ -140,8 +140,8 @@ export async function collectCommittedReviews(
         value.some((entry) => typeof entry !== "string" || entry.trim() === "");
     };
     return (
-      ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || !/^RFC-\d{4}$/.test(fm["rfcId"].trim()))) ||
-      ("rfcIds" in fm && (!Array.isArray(fm["rfcIds"]) || (fm["rfcIds"] as unknown[]).length === 0 || (fm["rfcIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^RFC-\d{4}$/.test(entry.trim())))) ||
+      ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || !/^RFC-\d{4}$/.test(fm["rfcId"]))) ||
+      ("rfcIds" in fm && (!Array.isArray(fm["rfcIds"]) || (fm["rfcIds"] as unknown[]).length === 0 || (fm["rfcIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^RFC-\d{4}$/.test(entry)))) ||
       stringArrayFieldMalformed("filesReviewed") ||
       stringArrayFieldMalformed("contractImpactSurfaces") ||
       ("observations" in fm && !Array.isArray(fm["observations"])) ||

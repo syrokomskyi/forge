@@ -914,6 +914,26 @@ acceptance: []
     expect(res.errors[0]!.message).toContain("unparseable or malformed report");
   });
 
+  it("fails closed when a newer negative review pads its RFC binding with whitespace", async () => {
+    const malformedNewer = report({
+      id: "REVIEW-NEWER-PADDED-BINDING",
+      isolation: "subagent",
+      blockLevel: "hard-block",
+      semantics: "none",
+    }).replace(`rfcId: ${RFC_ID}`, `rfcId: " ${RFC_ID} "`);
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-OLDER-PASS",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+      }),
+      "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md": malformedNewer,
+    });
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("unparseable or malformed report");
+  });
+
   it("fails closed when a newer negative review has a malformed typed RFC binding", async () => {
     // Construct the adversarial shape directly: the report intends binding
     // through rfcIds, but supplies a scalar rather than the contracted array.
