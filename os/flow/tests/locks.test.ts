@@ -320,24 +320,51 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(await readFile(lockPath, "utf8")).toBe(payload);
   });
 
-  it("heartbeat renews a live holder instead of exposing it to age-based stale breaking", async () => {
+  it("heartbeat renews freshness in a token-scoped sidecar without rewriting lock identity", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "heartbeat.lock");
     let initialAt = "";
     let renewedAt = "";
+    let lockAt = "";
     await withFlowLock(
       lockPath,
       { waitMs: 100, staleMs: 60, heartbeatMs: 10 },
       async () => {
-        initialAt = (JSON.parse(await readFile(lockPath, "utf8")) as { at: string }).at;
-        await new Promise((resolve) => setTimeout(resolve, 45));
-        renewedAt = (JSON.parse(await readFile(lockPath, "utf8")) as { at: string }).at;
+        const held = JSON.parse(await readFile(lockPath, "utf8")) as { at: string; token: string };
+        lockAt = held.at;
+        const heartbeatFile = `${lockPath}.heartbeat.${held.token}`;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        initialAt = (JSON.parse(await readFile(heartbeatFile, "utf8")) as { at: string }).at;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        renewedAt = (JSON.parse(await readFile(heartbeatFile, "utf8")) as { at: string }).at;
+        expect((JSON.parse(await readFile(lockPath, "utf8")) as { at: string }).at).toBe(lockAt);
       },
       io,
     );
     expect(initialAt).not.toBe("");
     expect(renewedAt).not.toBe(initialAt);
     expect(Date.parse(renewedAt)).toBeGreaterThan(Date.parse(initialAt));
+  });
+
+  it("a malformed heartbeat sidecar is replaced by the next live heartbeat", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "heartbeat-recovery.lock");
+    await withFlowLock(
+      lockPath,
+      { waitMs: 100, staleMs: 60, heartbeatMs: 10 },
+      async () => {
+        const held = JSON.parse(await readFile(lockPath, "utf8")) as { token: string };
+        const heartbeatFile = `${lockPath}.heartbeat.${held.token}`;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await writeFile(heartbeatFile, "not-json");
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const recovered = JSON.parse(await readFile(heartbeatFile, "utf8")) as { token?: string; at?: string };
+        expect(recovered.token).toBe(held.token);
+        expect(Date.parse(recovered.at ?? "")).not.toBeNaN();
+        expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: held.token });
+      },
+      io,
+    );
   });
 
 });

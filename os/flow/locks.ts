@@ -16,6 +16,7 @@ locks broken, always released in finally. Used for the short registry lock
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-0028: token-aware stale-lock break claims</item>
+  <item>RFC-0028: atomic generation-scoped heartbeat files</item>
   <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations; heartbeat timestamps are non-identity metadata</item>
   <item>RFC-0028: heartbeat renewal for live long-running evidence critical sections</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
@@ -29,14 +30,14 @@ locks broken, always released in finally. Used for the short registry lock
 
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
-import { open, rm } from "node:fs/promises";
+import { open, rename, rm, writeFile } from "node:fs/promises";
 
 import { claimLockBreak, currentBootId, holderIsDead } from "../core/lock-holder.ts";
 
 export interface FlowLockOptions {
   /** Maximum time to wait for a live lock before throwing LockTimeoutError. */
   waitMs: number;
-  /** A lock whose `at` is older than this is broken with an onStale warning. */
+  /** A lock whose newest matching heartbeat (or acquisition `at` when no heartbeat exists) is older than this is broken with an onStale warning. */
   staleMs: number;
   /** Emit onProgress at this interval while waiting (0/undefined = silent). */
   progressEveryMs?: number;
@@ -180,15 +181,24 @@ interface HeldLock {
   at: string;
   token?: string;
   bootId?: string;
+  /** Newest matching generation-scoped heartbeat timestamp; freshness metadata,
+   * never part of the lock acquisition identity. */
+  heartbeatAt?: string;
   /** RFC-1633: caller-supplied label (e.g. the consult kind) written via
    * extraContent — surfaced in timeout diagnostics. */
   command?: string;
 }
 
+function heartbeatPath(lockPath: string, token: string): string {
+  return `${lockPath}.heartbeat.${token}`;
+}
+
 /**
  * Holder fields of the current lock file read through the injected io —
  * one parse per wait iteration feeds both the dead-holder and the age
- * checks; null when the file vanished or is unreadable.
+ * checks; null when the file vanished or is unreadable. The immutable lock
+ * payload carries acquisition identity; freshness comes from a matching
+ * generation-scoped heartbeat file when one exists.
  */
 async function readHolder(
   lockPath: string,
@@ -197,12 +207,31 @@ async function readHolder(
   try {
     const parsed = JSON.parse(await readFile(lockPath)) as Record<string, unknown>;
     if (typeof parsed["pid"] !== "number") return null;
+    const token = typeof parsed["token"] === "string" ? parsed["token"] : undefined;
+    let heartbeatAt: string | undefined;
+    if (token !== undefined) {
+      try {
+        const beat = JSON.parse(await readFile(heartbeatPath(lockPath, token))) as Record<string, unknown>;
+        if (
+          beat["pid"] === parsed["pid"] &&
+          beat["token"] === token &&
+          typeof beat["at"] === "string" &&
+          beat["at"].trim() !== ""
+        ) {
+          heartbeatAt = beat["at"];
+        }
+      } catch {
+        // A missing or malformed heartbeat is stale freshness evidence, never
+        // lock-identity evidence; the next live heartbeat atomically replaces it.
+      }
+    }
     return {
       pid: parsed["pid"],
       host: typeof parsed["host"] === "string" ? parsed["host"] : undefined,
       at: typeof parsed["at"] === "string" ? parsed["at"] : "",
-      token: typeof parsed["token"] === "string" ? parsed["token"] : undefined,
+      token,
       bootId: typeof parsed["bootId"] === "string" ? parsed["bootId"] : undefined,
+      ...(heartbeatAt !== undefined ? { heartbeatAt } : {}),
       command: typeof parsed["command"] === "string" ? parsed["command"] : undefined,
     };
   } catch {
@@ -254,7 +283,8 @@ export async function withFlowLock<T>(
     // RFC-1504: a dead holder's lock is claimed and retried at once —
     // before the age rule, so a crashed process never makes anyone wait.
     const holder = await readHolder(lockPath, io.readFile);
-    const heldAtMs = holder !== null && holder.at.length > 0 ? Date.parse(holder.at) : NaN;
+    const freshnessAt = holder?.heartbeatAt ?? holder?.at ?? "";
+    const heldAtMs = holder !== null && freshnessAt.length > 0 ? Date.parse(freshnessAt) : NaN;
     const age = Number.isNaN(heldAtMs) ? null : now() - heldAtMs;
     if (holder !== null && holderIsDead(holder, ownBootId)) {
       opts.onStale?.({
@@ -266,7 +296,13 @@ export async function withFlowLock<T>(
         host: holder.host,
       });
       const tomb = await claimLockBreak(lockPath, holder);
-      if (tomb !== null) await rm(tomb, { force: true });
+      if (tomb !== null) {
+        await rm(tomb, { force: true });
+        if (holder.token !== undefined) {
+          await rm(heartbeatPath(lockPath, holder.token), { force: true });
+          await rm(`${heartbeatPath(lockPath, holder.token)}.tmp`, { force: true });
+        }
+      }
       continue;
     }
 
@@ -280,7 +316,13 @@ export async function withFlowLock<T>(
         host: holder?.host,
       });
       const tomb = await claimLockBreak(lockPath, holder);
-      if (tomb !== null) await rm(tomb, { force: true });
+      if (tomb !== null) {
+        await rm(tomb, { force: true });
+        if (holder?.token !== undefined) {
+          await rm(heartbeatPath(lockPath, holder.token), { force: true });
+          await rm(`${heartbeatPath(lockPath, holder.token)}.tmp`, { force: true });
+        }
+      }
       continue;
     }
     if (now() >= deadline) {
@@ -298,35 +340,31 @@ export async function withFlowLock<T>(
   if (opts.heartbeatMs !== undefined && opts.heartbeatMs > 0) {
     const writeHeartbeat = async (): Promise<void> => {
       try {
-        // Open first, then verify and rewrite through the same handle. This
-        // ordering matters: if release/unlink or a stale-break takeover races
-        // the heartbeat, the handle still refers to the old inode and can
-        // never overwrite a newly created holder's lock file.
-        const handle = await open(lockPath, "r+");
-        try {
-          const raw = await handle.readFile("utf8");
-          const parsed = JSON.parse(raw) as { pid?: number; at?: string; token?: string };
-          const current = heldPayload;
-          if (current === null || parsed.pid !== current.pid || parsed.token !== current.token) return;
-          const nextAt = new Date(now()).toISOString();
-          const next = {
-            pid: process.pid,
-            host: hostname(),
-            at: nextAt,
-            token: acquisitionToken,
-            ...(ownBootId !== undefined ? { bootId: ownBootId } : {}),
-            ...(opts.extraContent ?? {}),
-          };
-          await handle.truncate(0);
-          await handle.write(JSON.stringify(next), 0, "utf8");
-          heldPayload = { pid: process.pid, at: nextAt, token: acquisitionToken };
-        } finally {
-          await handle.close();
-        }
+        const current = heldPayload;
+        if (current === null) return;
+        const parsed = JSON.parse(await io.readFile(lockPath)) as { pid?: number; token?: string };
+        if (parsed.pid !== current.pid || parsed.token !== current.token) return;
+        // The lock payload itself is immutable acquisition identity. Freshness
+        // lives in a generation-scoped sidecar replaced by write-temp+rename,
+        // so a failed heartbeat can lose one beat but cannot truncate or
+        // permanently poison the lock. The token in the filename prevents an
+        // old generation from overwriting a successor generation's heartbeat.
+        const nextAt = new Date(now()).toISOString();
+        const heartbeat = {
+          pid: process.pid,
+          host: hostname(),
+          at: nextAt,
+          token: current.token,
+          ...(ownBootId !== undefined ? { bootId: ownBootId } : {}),
+        };
+        const file = heartbeatPath(lockPath, current.token);
+        const tmp = `${file}.tmp`;
+        await writeFile(tmp, JSON.stringify(heartbeat));
+        await rename(tmp, file);
       } catch {
         // Heartbeat loss is not itself proof that mutual exclusion is gone.
-        // The next tick retries; a genuinely stolen lock will fail the
-        // identity check and finally-release will not unlink it.
+        // The next tick retries; a genuinely stolen lock fails the identity
+        // check and finally-release does not unlink it.
       }
     };
     heartbeat = setInterval(() => {
@@ -372,5 +410,9 @@ export async function withFlowLock<T>(
     // aged past staleMs, which the stale-breaker already accepts as dead.
     // A true fix needs compare-and-delete semantics the filesystem lacks.
     if (stillOurs) await rm(lockPath, { force: true });
+    if (heldPayload !== null) {
+      await rm(heartbeatPath(lockPath, heldPayload.token), { force: true });
+      await rm(`${heartbeatPath(lockPath, heldPayload.token)}.tmp`, { force: true });
+    }
   }
 }
