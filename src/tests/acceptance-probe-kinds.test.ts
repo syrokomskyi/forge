@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { validateAcceptanceShape, runProbe } from "../../os/rfc/acceptance.ts";
+import { resolveVitestEntry } from "../../os/rfc/probe-batch.ts";
+import { resolveSpawnPlan } from "../utils/spawn.ts";
 import type { AcceptanceProbe } from "../../os/rfc/types.ts";
 
 const mockSpawn = vi.hoisted(() => {
@@ -180,10 +182,11 @@ describe("runProbe — test probe", () => {
       expect: { exitCode: 0 },
     };
     await runProbe(probe, "/fake/workspace");
+    const plan = resolveSpawnPlan(process.execPath, [resolveVitestEntry(), "run", "src/foo.test.ts", "-t", "my test"]);
     expect(mockSpawn).toHaveBeenCalledWith(
-      "pnpm",
-      ["exec", "vitest", "run", "src/foo.test.ts", "-t", "my test"],
-      { cwd: "/fake/workspace", stdio: "ignore" },
+      plan.command,
+      plan.args,
+      expect.objectContaining({ cwd: "/fake/workspace", stdio: "ignore" }),
     );
   });
 });

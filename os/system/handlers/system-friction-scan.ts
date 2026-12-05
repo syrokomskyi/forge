@@ -8,6 +8,7 @@ causes into work for the accountable product without cross-repo writes.</purpose
 <non-goals><item>No dispatch or product-side mutation.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: revalidated reservation materialization and fresh-id tombstones</item>
   <item>RFC-0028: committed root topology fail-closed evidence</item>
   <item>RFC-0028: exact committed queue topology and owning-session-only mutation</item>
   <item>RFC-0028: ownership-aware friction federation scan</item>
@@ -31,7 +32,7 @@ import { frictionEntrySchema, type FrictionEntry } from "../../friction/types.ts
 import { LEGACY_FRICTION_FILE } from "../../friction/store.ts";
 import { commonGitDir } from "../../flow/registry.ts";
 import { branchExists, worktreeList } from "../../flow/git.ts";
-import { pruneReservationsMatching, readReservations, type ReservationEntry } from "../../rfc/next-id.ts";
+import { readReservations, reservationIsActive, type ReservationEntry } from "../../rfc/next-id.ts";
 import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
 import { briefFilePath, listTasks, taskFilePath } from "../task-store.ts";
@@ -70,7 +71,7 @@ interface ReservedFrictionRoute {
 }
 
 function reservedFrictionRoute(entry: ReservationEntry): ReservedFrictionRoute | null {
-  if (entry.kind !== "system-task" || !entry.originRef?.startsWith("friction:")) return null;
+  if (!reservationIsActive(entry) || entry.kind !== "system-task" || !entry.originRef?.startsWith("friction:")) return null;
   return {
     key: entry.originRef.slice("friction:".length),
     id: entry.id,
@@ -681,16 +682,6 @@ export async function runSystemFrictionScan(
                 created.push(task.id);
                 continue;
               }
-              if (action.staleRoute) {
-                await pruneReservationsMatching(
-                  io,
-                  root,
-                  (reservation) =>
-                    reservation.kind === "system-task" &&
-                    reservation.id === action.staleRoute!.id &&
-                    reservation.originRef === action.staleRoute!.reservation.originRef,
-                );
-              }
               const { task } = await createTask(root, io, {
                 product: entry.owner!,
                 slug: entry.id.toLowerCase(),
@@ -700,6 +691,11 @@ export async function runSystemFrictionScan(
                 origin: { kind: "friction", ref },
                 reason: `ownership-aware friction scan — ${entry.friction}`,
                 briefContent: (taskId) => briefFor(taskId, entry.owner!, source, entry),
+                retireReservation: action.staleRoute === undefined ? undefined : (reservation) =>
+                  reservation.kind === "system-task" &&
+                  reservation.id === action.staleRoute!.id &&
+                  reservation.session === action.staleRoute!.reservation.session &&
+                  reservation.originRef === action.staleRoute!.reservation.originRef,
               });
               action.candidate.proposal.taskId = task.id;
               existing.set(ref, task);

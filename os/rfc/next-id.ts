@@ -18,6 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: atomic validated reservations, tombstones, and revalidated materialization</item>
   <item>RFC-0028: roll back shared reservations when materialization fails</item>
   <item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
   <item>RFC-1536: shared governance-id allocation surface (Q-2: RFC + ADR kinds)</item>
@@ -29,7 +30,8 @@ The standalone forge extract has no @warpgogol/werkstatt-shared; the type-only i
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { parse as yamlParse, stringify as yamlStringify } from "yaml";
@@ -58,6 +60,8 @@ export interface ReservationEntry {
   session: string | null;
   /** Optional logical routing key (for example friction:<product>:<id>). */
   originRef?: string;
+  /** Active by default; pruned tombstones retain the numeric high-water mark without being routable. */
+  state?: "active" | "pruned";
   at: string;
 }
 
@@ -170,6 +174,22 @@ async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   return ids;
 }
 
+function reservationShapeValid(entry: unknown): entry is ReservationEntry {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const record = entry as Record<string, unknown>;
+  return (
+    (record["kind"] === "rfc" || record["kind"] === "adr" || record["kind"] === "friction" || record["kind"] === "system-task") &&
+    typeof record["id"] === "number" &&
+    Number.isInteger(record["id"]) &&
+    record["id"] > 0 &&
+    (typeof record["session"] === "string" || record["session"] === null) &&
+    typeof record["at"] === "string" &&
+    record["at"].trim() !== "" &&
+    (record["originRef"] === undefined || typeof record["originRef"] === "string") &&
+    (record["state"] === undefined || record["state"] === "active" || record["state"] === "pruned")
+  );
+}
+
 export async function readReservations(commonGitDir: string): Promise<ReservationEntry[]> {
   const file = join(commonGitDir, RESERVATIONS_RELATIVE);
   let raw: string;
@@ -178,8 +198,30 @@ export async function readReservations(commonGitDir: string): Promise<Reservatio
   } catch {
     return [];
   }
-  const parsed = yamlParse(raw) as { reservations?: ReservationEntry[] } | null;
-  return Array.isArray(parsed?.reservations) ? parsed.reservations : [];
+  let parsed: unknown;
+  try {
+    parsed = yamlParse(raw);
+  } catch (error) {
+    throw new Error(`shared governance reservation ledger is malformed YAML: ${(error as Error).message}`);
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("shared governance reservation ledger fails the reservation schema");
+  }
+  const rows = (parsed as { reservations?: unknown }).reservations;
+  if (!Array.isArray(rows) || rows.some((entry) => !reservationShapeValid(entry))) {
+    throw new Error("shared governance reservation ledger fails the reservation schema");
+  }
+  return rows as ReservationEntry[];
+}
+
+async function writeReservations(file: string, reservations: ReservationEntry[]): Promise<void> {
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(temporary, yamlStringify({ reservations }), "utf8");
+  await rename(temporary, file);
+}
+
+export function reservationIsActive(entry: ReservationEntry): boolean {
+  return entry.state !== "pruned";
 }
 
 /**
@@ -208,7 +250,7 @@ export async function appendReservation(
         const existing = await readReservations(common);
         const kept = existing.filter((e) => !(e.kind === entry.kind && landedIds.has(e.id)));
         kept.push({ ...entry, at: new Date().toISOString() });
-        await writeFile(file, yamlStringify({ reservations: kept }), "utf8");
+        await writeReservations(file, kept);
       },
       io,
     );
@@ -282,6 +324,7 @@ export async function reserveNextGovernanceId(
   sessionBranch: string,
   originRef?: string,
   materialize?: (id: number) => Promise<void>,
+  retireMatching?: (entry: ReservationEntry) => boolean,
 ): Promise<GovernanceIdAllocation> {
   let allocation: GovernanceIdAllocation = {
     id: worktreeMax + 1,
@@ -324,7 +367,12 @@ export async function reserveNextGovernanceId(
             `shared surfaces unreadable — falling back to worktree scan: ${(error as Error).message}`,
           );
         }
-        const reservations = await readReservations(common);
+        const readBack = await readReservations(common);
+        const reservations = retireMatching === undefined
+          ? readBack
+          : readBack.map((entry) =>
+            reservationIsActive(entry) && retireMatching(entry) ? { ...entry, state: "pruned" as const } : entry
+          );
         // Prune entries already consumed by a landed record — a stale entry
         // only raises the next id (harmless), a consumed one does too but
         // is removable once its id is on a shared surface.
@@ -354,14 +402,14 @@ export async function reserveNextGovernanceId(
         });
         await mkdir(join(common, "forge"), { recursive: true });
         const reserved = kept[kept.length - 1]!;
-        await writeFile(file, yamlStringify({ reservations: kept }), "utf8");
+        await writeReservations(file, kept);
         if (materialize) {
           try {
             await materialize(allocation.id);
           } catch (error) {
             const rollback = kept.filter((entry) => entry !== reserved);
             try {
-              await writeFile(file, yamlStringify({ reservations: rollback }), "utf8");
+              await writeReservations(file, rollback);
             } catch (rollbackError) {
               throw new Error(
                 `materialization failed and reservation rollback failed: ${(error as Error).message}; rollback: ${(rollbackError as Error).message}`,
@@ -397,6 +445,44 @@ export async function allocateNextAdrId(
   return allocateNextGovernanceId(io, workspaceRoot, "adr", worktreeMax);
 }
 
+/**
+ * Materialize an already reserved payload inside the reservation-ledger critical
+ * section. The exact id + session + origin claim is re-read immediately before
+ * the caller writes, so a concurrent prune/reallocation cannot make the payload
+ * masquerade as still-owned routing evidence.
+ */
+export async function materializeReservedGovernanceId(
+  io: WorkspaceIO,
+  cwd: string,
+  expected: Omit<ReservationEntry, "at" | "state">,
+  materialize: () => Promise<void>,
+): Promise<void> {
+  const common = await commonGitDir(io, cwd);
+  const lock = join(common, RESERVATIONS_LOCK_RELATIVE);
+  await mkdir(join(common, "forge"), { recursive: true });
+  await withFlowLock(
+    lock,
+    { waitMs: 5_000, staleMs: 30_000 },
+    async () => {
+      const matches = (await readReservations(common)).filter((entry) =>
+        reservationIsActive(entry) &&
+        entry.kind === expected.kind &&
+        entry.id === expected.id &&
+        entry.session === expected.session &&
+        (entry.originRef ?? undefined) === (expected.originRef ?? undefined)
+      );
+      if (matches.length !== 1) {
+        throw new Error(
+          `shared reservation ${expected.kind}:${expected.id} for ${expected.originRef ?? "no-origin"} is not exactly active anymore ` +
+          `(${matches.length} match(es)); refusing to materialize unowned payload evidence`,
+        );
+      }
+      await materialize();
+    },
+    io,
+  );
+}
+
 export async function pruneReservationsMatching(
   io: WorkspaceIO,
   cwd: string,
@@ -410,14 +496,16 @@ export async function pruneReservationsMatching(
     { waitMs: 5_000, staleMs: 30_000 },
     async () => {
       const kept = (await readReservations(common)).filter((entry) => !predicate(entry));
-      await writeFile(file, yamlStringify({ reservations: kept }), "utf8");
+      await writeReservations(file, kept);
     },
     io,
   );
 }
 
 /** Prune a session's own reservations — flow.integrate calls this once its
- * session branch landed; other sessions' entries are untouched. */
+ * session branch landed. System-task claims become non-routable tombstones so
+ * an unlanded numeric task id is never reused as a supposedly fresh route;
+ * landed tombstones are compacted by the next allocation high-water scan. */
 export async function pruneReservationsForSession(
   io: WorkspaceIO,
   cwd: string,
@@ -431,8 +519,14 @@ export async function pruneReservationsForSession(
       lock,
       { waitMs: 5_000, staleMs: 30_000 },
       async () => {
-        const kept = (await readReservations(common)).filter((e) => e.session !== sessionBranch);
-        await writeFile(file, yamlStringify({ reservations: kept }), "utf8");
+        const kept = (await readReservations(common))
+          .map((e) =>
+            e.session === sessionBranch && e.kind === "system-task" && reservationIsActive(e)
+              ? { ...e, state: "pruned" as const }
+              : e
+          )
+          .filter((e) => e.session !== sessionBranch || e.kind === "system-task");
+        await writeReservations(file, kept);
       },
       io,
     );

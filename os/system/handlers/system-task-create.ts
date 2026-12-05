@@ -26,7 +26,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
-import { allocateNextGovernanceId, reserveNextGovernanceId } from "../../rfc/next-id.ts";
+import { allocateNextGovernanceId, materializeReservedGovernanceId, reserveNextGovernanceId, type ReservationEntry } from "../../rfc/next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { TASK_KINDS, type SystemTask } from "../task-schemas.ts";
 import {
@@ -110,6 +110,7 @@ export async function createTask(
     dryRun?: boolean;
     briefContent?: string | ((taskId: string) => string);
     reservedId?: number;
+    retireReservation?: (entry: ReservationEntry) => boolean;
   },
 ): Promise<{ task: SystemTask; files: string[] }> {
   const worktreeMax = Number((await nextTaskId(root, io)).slice(2)) - 1;
@@ -164,7 +165,20 @@ export async function createTask(
   let task: SystemTask | null = null;
   if (spec.reservedId !== undefined) {
     task = buildTask(spec.reservedId);
-    if (spec.dryRun !== true) await writePayload(task);
+    if (spec.dryRun !== true) {
+      const reservedTask = task;
+      await materializeReservedGovernanceId(
+        io,
+        root,
+        {
+          kind: "system-task",
+          id: spec.reservedId,
+          session,
+          originRef: spec.origin.ref ? `${spec.origin.kind}:${spec.origin.ref}` : undefined,
+        },
+        async () => writePayload(reservedTask),
+      );
+    }
   } else if (spec.dryRun === true) {
     const allocation = await allocateNextGovernanceId(io, root, "system-task", worktreeMax);
     task = buildTask(allocation.id);
@@ -180,6 +194,7 @@ export async function createTask(
         task = buildTask(id);
         await writePayload(task);
       },
+      spec.retireReservation,
     );
     if (allocation.warnings.length > 0) {
       throw new Error(`system task id reservation failed closed: ${allocation.warnings.join("; ")}`);

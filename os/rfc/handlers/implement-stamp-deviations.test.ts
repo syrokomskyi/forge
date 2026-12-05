@@ -62,7 +62,7 @@ const amendReport = (id = "DEV-1") =>
 describe("RFC-IMP-15 — amend deviations must land in ## Deviations", () => {
   it("AC-1: blocks when an amend deviation is absent from the RFC", async () => {
     const res = await gate(
-      { "docs/reviews/code/r1.md": amendReport() },
+      { "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": amendReport() },
       "# RFC-9001\n",
     );
     expect(res.errors).toHaveLength(1);
@@ -73,7 +73,7 @@ describe("RFC-IMP-15 — amend deviations must land in ## Deviations", () => {
 
   it("AC-2: passes when the deviation is recorded in ## Deviations", async () => {
     const res = await gate(
-      { "docs/reviews/code/r1.md": amendReport() },
+      { "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": amendReport() },
       "# RFC-9001\n\n## Deviations\n\n- DEV-1 (review REVIEW-1): both layouts demote headings.\n",
     );
     expect(res.errors).toHaveLength(0);
@@ -82,7 +82,7 @@ describe("RFC-IMP-15 — amend deviations must land in ## Deviations", () => {
   it("AC-3: blocks on a malformed entry (missing resolution)", async () => {
     const malformed = `---\nreviewId: REVIEW-1\nrfcId: ${RFC_ID}\ndesignDeviations:\n  - id: DEV-1\n    summary: x\n---\n\n# review\n`;
     const res = await gate(
-      { "docs/reviews/code/r1.md": malformed },
+      { "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": malformed },
       "# RFC-9001\n\n## Deviations\n\n- DEV-1 (review REVIEW-1): recorded.\n",
     );
     expect(res.errors.some((e) => e.message.includes("malformed"))).toBe(true);
@@ -90,35 +90,35 @@ describe("RFC-IMP-15 — amend deviations must land in ## Deviations", () => {
 
   it("AC-3: blocks on an unknown resolution", async () => {
     const malformed = `---\nreviewId: REVIEW-1\nrfcId: ${RFC_ID}\ndesignDeviations:\n  - id: DEV-1\n    resolution: maybe\n---\n\n# review\n`;
-    const res = await gate({ "docs/reviews/code/r1.md": malformed }, "# RFC-9001\n");
+    const res = await gate({ "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": malformed }, "# RFC-9001\n");
     expect(res.errors.some((e) => e.message.includes("malformed"))).toBe(true);
   });
 
   it("fix deviations do not block", async () => {
     const fix = `---\nreviewId: REVIEW-1\nrfcId: ${RFC_ID}\ndesignDeviations:\n  - id: DEV-1\n    resolution: fix\n---\n\n# review\n`;
-    const res = await gate({ "docs/reviews/code/r1.md": fix }, "# RFC-9001\n");
+    const res = await gate({ "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": fix }, "# RFC-9001\n");
     expect(res.errors).toHaveLength(0);
   });
 
   it("reports without designDeviations and a null reviewsDir pass", async () => {
     const res = await gate(
-      { "docs/reviews/code/r1.md": report({ reviewId: "REVIEW-1", rfcId: RFC_ID }) },
+      { "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": report({ reviewId: "REVIEW-1", rfcId: RFC_ID }) },
       "# RFC-9001\n",
     );
     expect(res.errors).toHaveLength(0);
-    const noDir = await gate({ "docs/reviews/code/r1.md": amendReport() }, "# RFC-9001\n", null);
+    const noDir = await gate({ "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": amendReport() }, "# RFC-9001\n", null);
     expect(noDir.errors).toHaveLength(0);
   });
 
   it("deviations bound to another RFC via entry.rfc do not apply", async () => {
     const other = `---\nreviewId: REVIEW-1\nrfcId: ${RFC_ID}\ndesignDeviations:\n  - id: DEV-1\n    rfc: RFC-9999\n    resolution: amend\n---\n\n# review\n`;
-    const res = await gate({ "docs/reviews/code/r1.md": other }, "# RFC-9001\n");
+    const res = await gate({ "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": other }, "# RFC-9001\n");
     expect(res.errors).toHaveLength(0);
   });
 
   it("multi-RFC reports bind via entry.rfc when report rfcId differs", async () => {
     const multi = `---\nreviewId: REVIEW-1\nrfcId: RFC-0001\ndesignDeviations:\n  - id: DEV-1\n    rfc: ${RFC_ID}\n    resolution: amend\n---\n\n# review\n`;
-    const res = await gate({ "docs/reviews/code/r1.md": multi }, "# RFC-9001\n");
+    const res = await gate({ "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": multi }, "# RFC-9001\n");
     expect(res.errors).toHaveLength(1);
   });
 
@@ -131,7 +131,7 @@ designDeviations: not-an-array
 
 # review
 `;
-    const res = await gate({ "docs/reviews/code/r1.md": malformedContainer }, `# RFC-9001\n`);
+    const res = await gate({ "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": malformedContainer }, `# RFC-9001\n`);
     expect(res.errors).toHaveLength(1);
     expect(res.errors[0]!.message).toContain("malformed committed evidence");
   });
@@ -149,7 +149,7 @@ designDeviations:
 # review
 `;
     const res = await gate(
-      { "docs/reviews/code/r1.md": malformedBinding },
+      { "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": malformedBinding },
       `# RFC-9001
 
 ## Deviations
@@ -165,9 +165,9 @@ designDeviations:
 
 describe("RFC-1513 — batched committed-review reads (AC-2/AC-3)", () => {
   const FILES: Record<string, string> = {
-    "docs/reviews/code/r1.md": amendReport(),
-    "docs/reviews/code/r2.md": report({ reviewId: "REVIEW-2", rfcId: RFC_ID }),
-    "docs/reviews/code/r3.md": report({ reviewId: "REVIEW-3", rfcId: "RFC-0001" }),
+    "docs/reviews/code/packages-test/review-2026-12-04-12-00-packages-test.md": amendReport(),
+    "docs/reviews/code/packages-test/review-2026-12-04-12-01-packages-test.md": report({ reviewId: "REVIEW-2", rfcId: RFC_ID }),
+    "docs/reviews/code/packages-test/review-2026-12-04-12-02-packages-test.md": report({ reviewId: "REVIEW-3", rfcId: "RFC-0001" }),
   };
 
   /** OriginGit stub — mode picks showMany absent, answering specs, or failing wholesale. */

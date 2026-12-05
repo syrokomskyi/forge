@@ -520,8 +520,11 @@ export async function createForgeSystemModule(): Promise<ForgeModule> {
         mutatingFlags: ["create"],
         execOnReadOnly: true,
         idempotency: "rerun-safe",
+        coverage: "operator",
+        coverageNote:
+          "ownership-aware friction federation scan — system-hub operators reconcile routed evidence before tasks dispatch (RFC-0028)",
         reads: ["forge.yaml", "system/system.yaml", "system/products.yaml", "system/products.local.yaml", "system/edges.yaml", "queue/tasks/**", "queue/briefs/**", "<product>/.git/**", ".git/forge/rfc-reservations.yaml"],
-        writes: ["queue/tasks/**", "queue/briefs/**", ".git/forge/rfc-reservations.yaml", ".git/forge/system-friction-scan.lock"],
+        writes: ["queue/tasks/**", "queue/briefs/**", ".git/forge/rfc-reservations.yaml", ".git/forge/rfc-reservations.lock", ".git/forge/system-friction-scan.lock"],
         flags: {
           create: { kind: "boolean", required: false, description: "Create missing proposed tasks." },
           "dry-run": { kind: "boolean", required: false, description: "Plan only — write nothing." },

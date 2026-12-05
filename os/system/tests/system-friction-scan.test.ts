@@ -21,8 +21,9 @@ import { describe, expect, it } from "vitest";
 
 import { resolveIo } from "../../../src/utils/io.ts";
 import { gitExec } from "../../flow/tests/helpers.ts";
+import { materializeReservedGovernanceId, readReservations } from "../../rfc/next-id.ts";
 import { runSystemFrictionScan } from "../handlers/system-friction-scan.ts";
-import { systemTaskBriefScaffold } from "../handlers/system-task-create.ts";
+import { createTask, systemTaskBriefScaffold } from "../handlers/system-task-create.ts";
 import { listTasks, readBrief } from "../task-store.ts";
 import {
   localMapFor,
@@ -414,11 +415,61 @@ describe("system.friction.scan", () => {
 
     const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
     expect(result.exitCode).toBe(0);
-    expect(result.data!.created).toEqual(["T-0001"]);
-    expect(result.data!.proposals[0]?.taskId).toBe("T-0001");
+    expect(result.data!.created).toEqual(["T-0002"]);
+    expect(result.data!.proposals[0]?.taskId).toBe("T-0002");
     const reservations = await readFile(await reservationFile(systemRoot), "utf8");
-    expect(reservations).not.toContain("auto/deleted-session");
+    expect(reservations).toContain("auto/deleted-session");
+    expect(reservations).toContain("state: pruned");
     expect(reservations).toContain("id: 1");
+  });
+
+  it("AC-4: reserved payload materialization revalidates the exact active claim", async () => {
+    const { systemRoot } = await fixture();
+    await writeFrictionReservation(systemRoot, 1, "auto/session-a");
+    const io = resolveIo(undefined);
+    let writes = 0;
+    await expect(
+      materializeReservedGovernanceId(
+        io,
+        systemRoot,
+        { kind: "system-task", id: 1, session: "auto/other-session", originRef: "friction:beta:F-0031" },
+        async () => { writes += 1; },
+      ),
+    ).rejects.toThrow("not exactly active");
+    expect(writes).toBe(0);
+
+    await materializeReservedGovernanceId(
+      io,
+      systemRoot,
+      { kind: "system-task", id: 1, session: "auto/session-a", originRef: "friction:beta:F-0031" },
+      async () => { writes += 1; },
+    );
+    expect(writes).toBe(1);
+  });
+
+  it("AC-4: createTask reserved-id materialization refuses a mismatched active claim", async () => {
+    const { systemRoot } = await fixture();
+    await writeFrictionReservation(systemRoot, 1, "auto/session-a");
+    const io = resolveIo(undefined);
+    await expect(createTask(systemRoot, io, {
+      product: "alpha",
+      slug: "f-0031",
+      title: "misclaimed reservation",
+      kind: "change",
+      contracts: [],
+      origin: { kind: "friction", ref: "beta:F-0031" },
+      reservedId: 1,
+    })).rejects.toThrow("not exactly active");
+    await expect(readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8")).rejects.toThrow();
+  });
+
+  it("AC-4: a malformed shared reservation ledger fails closed instead of reading as empty", async () => {
+    const { systemRoot } = await fixture();
+    const file = await reservationFile(systemRoot);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "reservations: [\n");
+    const common = path.dirname(path.dirname(file));
+    await expect(readReservations(common)).rejects.toThrow("malformed YAML");
   });
 
   it("AC-4: a reservation whose owning branch still exists is not pruned by absence of a visible payload", async () => {

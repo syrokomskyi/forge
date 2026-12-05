@@ -5,7 +5,7 @@ the flow rebase comparison, while merge-containing candidate ranges fail closed
 because plain rebase linearizes merge-only semantic changes away.</purpose>
 <non-goals><item>No mocked review verdict matrix — implement-stamp-independent-review.test.ts owns that surface.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0029: real-git rebase and merge freshness tests</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0029: real-git noncanonical review evidence visibility regression test</item>  <item>RFC-0029: real-git rebase and merge freshness tests</item></CHANGE_SUMMARY>
 */
 
 // @vitest-environment node
@@ -134,6 +134,26 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
     const merged = await evaluateIndependentReviewGate(gateInput);
     expect(merged.errors).toHaveLength(1);
     expect(merged.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
+  });
+
+  it("real git evidence enumeration fails closed for a wrong-extension review-shaped file", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "forge-review-evidence-shape-"));
+    git(root, ["init", "-q", "-b", "develop"]);
+    git(root, ["config", "user.email", "freshness@example.invalid"]);
+    git(root, ["config", "user.name", "freshness-test"]);
+    await write(root, "implementation.txt", "implementation v1\n");
+    const candidate = commitAll(root, "implement: RFC-9002 candidate");
+    await writeReview(root, candidate);
+    await write(root, "docs/reviews/code/packages-demo/not-a-review.yaml", "not: canonical review evidence\n");
+    commitAll(root, "review: independent evidence plus malformed shape");
+
+    const res = await evaluateIndependentReviewGate({
+      rfcId: "RFC-9002",
+      reviewsDir: "docs/reviews",
+      git: originGit(root),
+    });
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("not-a-review.yaml");
   });
 
   it("invalidates freshness when post-review implementation mutation is later reverted", async () => {

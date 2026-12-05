@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: noncanonical committed review evidence visibility</item>
   <item>RFC-0029: malformed designDeviations typed evidence visibility</item>
   <item>RFC-0029: strict typed malformed review evidence visibility</item>
   <item>RFC-0029: merge-aware freshness, archive relocation handling, stricter review consistency</item>
@@ -36,7 +37,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
-import { implementationSurface } from "../implementation-surface.ts";
+import { generatedEvidenceSurface, implementationSurface, provenGeneratedEvidenceBlob } from "../implementation-surface.ts";
 
 export interface ReviewDeviation {
   id?: string;
@@ -50,6 +51,10 @@ export interface CommittedReview {
   reviewId: string;
   /** True when the committed report cannot prove the required frontmatter contract. */
   malformed?: boolean;
+  /** True when the evidence filename itself violates the canonical review report grammar. */
+  noncanonical?: boolean;
+  /** True for a valid-YAML pre-contract review artifact; it is historical non-closing evidence, not a modern malformed report. */
+  legacy?: boolean;
   rfcId?: string;
   rfcIds?: string[];
   isolation?: string;
@@ -101,11 +106,12 @@ export async function collectCommittedReviews(
   reviewsDir: string | null,
 ): Promise<CommittedReview[]> {
   if (!reviewsDir) return [];
-  const listed = await git.run(["ls-tree", "-r", "--name-only", "HEAD", "--", `${reviewsDir}/code`]);
+  const normalizedReviewsDir = reviewsDir.replace(/\/+$/, "");
+  const listed = await git.run(["ls-tree", "-r", "--name-only", "HEAD", "--", `${normalizedReviewsDir}/code`]);
   const paths = (listed ?? "")
     .split("\n")
     .map((l) => l.trim())
-    .filter((p) => p.endsWith(".md"));
+    .filter((p) => p.startsWith(`${normalizedReviewsDir}/code/`));
   // RFC-1513: one batched `cat-file --batch` read when the port supports it —
   // a wholesale failure (or a stub without showMany) keeps the sequential
   // `git show` loop so the review list stays identical either way.
@@ -154,7 +160,29 @@ export async function collectCommittedReviews(
       ))
     );
   };
+  const legacyReviewArtifact = (fm: Record<string, unknown> | null, path: string): boolean => {
+    if (fm === null || !path.endsWith(".md")) return false;
+    const modernMarker = ["reviewId", "reviewer", "blockLevel", "contractSemantics", "filesReviewed", "observations", "escalation"]
+      .some((key) => key in fm);
+    if (modernMarker) return false;
+    const oldReviewKeys = ["verdict", "diffRange", "candidateSha", "isolation", "reviewerModel"]
+      .filter((key) => typeof fm[key] === "string" && (fm[key] as string).trim() !== "");
+    return typeof fm["verdict"] === "string" && typeof fm["diffRange"] === "string" && oldReviewKeys.length >= 3;
+  };
   const reviews: CommittedReview[] = [];
+  const canonicalReviewFilename = (path: string): boolean => {
+    const prefix = `${normalizedReviewsDir}/code/`;
+    if (!path.startsWith(prefix)) return false;
+    const parts = path.slice(prefix.length).split("/");
+    if (parts.length !== 2) return false;
+    const [moduleFolder, basename] = parts;
+    const match = /^review-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(.+)\.md$/.exec(basename ?? "");
+    if (match === null || match[6] !== moduleFolder) return false;
+    const [year, month, day, hour, minute] = match.slice(1, 6).map(Number);
+    if (hour > 23 || minute > 59) return false;
+    const instant = new Date(Date.UTC(year, month - 1, day));
+    return instant.getUTCFullYear() === year && instant.getUTCMonth() === month - 1 && instant.getUTCDate() === day;
+  };
   for (let i = 0; i < paths.length; i++) {
     const path = paths[i]!;
     const content = contents[i] ?? null;
@@ -167,7 +195,9 @@ export async function collectCommittedReviews(
     reviews.push({
       path,
       reviewId,
-      malformed: fm === null || malformedTypedField(fm),
+      malformed: fm === null || malformedTypedField(fm) || (!canonicalReviewFilename(path) && !legacyReviewArtifact(fm, path)),
+      noncanonical: !canonicalReviewFilename(path),
+      legacy: legacyReviewArtifact(fm, path),
       rfcId: fm && typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
       rfcIds: fm && Array.isArray(fm["rfcIds"])
         ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
@@ -455,10 +485,18 @@ async function blockingImplementationEntries(
   rawNameStatus: string,
   allowedRfcIds: ReadonlySet<string>,
 ): Promise<NameStatusEntry[]> {
-  const entries = parseNameStatus(rawNameStatus).filter((entry) => implementationSurface(entry.path));
+  const entries = parseNameStatus(rawNameStatus).filter((entry) => implementationSurface(entry.path) || generatedEvidenceSurface(entry.path));
   const consumed = new Set<number>();
   for (const [index, entry] of entries.entries()) {
-    if (entry.status !== "M" || !certificationPathAllowed(entry.path, allowedRfcIds)) continue;
+    if (!generatedEvidenceSurface(entry.path)) continue;
+    const before = entry.status === "A" ? null : await git.run(["show", `${beforeSpec}:${entry.path}`]);
+    const after = entry.status === "D" ? null : await git.run(["show", `${afterSpec}:${entry.path}`]);
+    const beforeProven = entry.status === "A" || (before !== null && provenGeneratedEvidenceBlob(entry.path, before));
+    const afterProven = entry.status === "D" || (after !== null && provenGeneratedEvidenceBlob(entry.path, after));
+    if (beforeProven && afterProven) consumed.add(index);
+  }
+  for (const [index, entry] of entries.entries()) {
+    if (consumed.has(index) || entry.status !== "M" || !certificationPathAllowed(entry.path, allowedRfcIds)) continue;
     if (await certificationOnlyMutation(git, `${beforeSpec}:${entry.path}`, `${afterSpec}:${entry.path}`)) consumed.add(index);
   }
   const byRfc = new Map<string, { add?: number; delete?: number; count: number }>();
@@ -636,7 +674,7 @@ export async function evaluateIndependentReviewGate(input: {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
   }
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
-  const unparseable = reviews.filter((r) => r.malformed === true);
+  const unparseable = reviews.filter((r) => r.malformed === true || (r.noncanonical === true && r.legacy !== true));
   if (unparseable.length > 0) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence contains unparseable or malformed report(s): ${unparseable.map((r) => r.path).join(", ")}`, fixHint: "repair or remove the malformed committed review report(s); corrupt or wrongly shaped evidence cannot grant a closable verdict" }] };
   }
@@ -648,22 +686,26 @@ export async function evaluateIndependentReviewGate(input: {
   const boundUnordered = reviews.filter(
     (r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId),
   );
-  if (boundUnordered.some((r) => reviewOrderKey(r.path) === "0000")) {
+  const modernBound = boundUnordered.filter((r) => r.legacy !== true);
+  if (modernBound.length === 0) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed independent fo-review report binds this RFC (pre-contract legacy artifacts do not count)`, fixHint: "run fo-review in independent mode and commit the persisted modern report before stamping" }] };
+  }
+  if (modernBound.some((r) => reviewOrderKey(r.path) === "0000")) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence has a nonconforming filename and cannot be ordered`, fixHint: "persist reviews as review-<YYYY-MM-DD>-<HH-mm>-<module>.md or remove/repair nonconforming evidence" }] };
   }
   const revList = await input.git.run(["rev-list", "--topo-order", "HEAD"]);
   const commitOrder = new Map(
     (revList ?? "").split("\n").map((sha, index) => [sha.trim(), index] as const),
   );
-  for (const review of boundUnordered) {
+  for (const review of modernBound) {
     const commit = await input.git.run(["log", "-1", "--format=%H", "HEAD", "--", review.path]);
     review.commitOrder = commit === null ? undefined : commitOrder.get(commit.trim());
   }
   let orderingUnverifiable = false;
-  for (let i = 0; i < boundUnordered.length; i++) {
-    for (let j = i + 1; j < boundUnordered.length; j++) {
-      const a = boundUnordered[i]!;
-      const b = boundUnordered[j]!;
+  for (let i = 0; i < modernBound.length; i++) {
+    for (let j = i + 1; j < modernBound.length; j++) {
+      const a = modernBound[i]!;
+      const b = modernBound[j]!;
       if (reviewOrderKey(a.path) !== reviewOrderKey(b.path)) continue;
       if (
         a.commitOrder === undefined ||
@@ -672,7 +714,7 @@ export async function evaluateIndependentReviewGate(input: {
       ) orderingUnverifiable = true;
     }
   }
-  const bound = boundUnordered.sort((a, b) => {
+  const bound = modernBound.sort((a, b) => {
     const byName = reviewOrderKey(b.path).localeCompare(reviewOrderKey(a.path));
     if (byName !== 0) return byName;
     if (a.commitOrder !== undefined && b.commitOrder !== undefined && a.commitOrder !== b.commitOrder) {

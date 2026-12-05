@@ -8,6 +8,7 @@ Unit tests for probe-batch — segment planning across barriers, per-(file,testN
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-1489: package-local Vitest config resolution test</item>
   <item>RFC-1489: batched test-probe planning + attribution coverage.</item>
 </CHANGE_SUMMARY>
 */
@@ -21,6 +22,7 @@ import {
   planProbeSegments,
   attributeProbeResult,
   runBatchedTestSegment,
+  sharedVitestConfigForTestFiles,
   type ProbeSegment,
 } from "./probe-batch.ts";
 import { runProbeSet } from "./acceptance.ts";
@@ -88,6 +90,15 @@ describe("planProbeSegments — AC-1 barrier-free grouping", () => {
       { start: 4, members: [4], boundMs: 120_000 },
       { start: 6, members: [6, 8], boundMs: 120_000 },
     ]);
+  });
+});
+
+describe("sharedVitestConfigForTestFiles", () => {
+  test("forge package test files resolve the package-local Vitest timeout contour", () => {
+    expect(sharedVitestConfigForTestFiles(WORKSPACE_ROOT, [
+      "packages/forge/os/system/tests/system-friction-scan.test.ts",
+      "packages/forge/os/friction/friction-add.test.ts",
+    ])).toBe(join(WORKSPACE_ROOT, "packages/forge/vitest.config.ts"));
   });
 });
 

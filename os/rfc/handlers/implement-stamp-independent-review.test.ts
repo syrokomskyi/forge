@@ -5,7 +5,7 @@ independent review evidence to be closable, honestly isolated, and explicit
 about contract-semantics scope.</purpose>
 <non-goals><item>RFC-IMP-15 deviation bookkeeping stays in implement-stamp-deviations.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0029: independent review stamp gate tests</item>  <item>RFC-0029: freshness certification-mutation and semantic-invalidation tests</item>
+<CHANGE_SUMMARY><item>RFC-0029: noncanonical review evidence visibility regression tests</item>  <item>RFC-0029: independent review stamp gate tests</item>  <item>RFC-0029: freshness certification-mutation and semantic-invalidation tests</item>
   <item>RFC-0029: malformed typed binding regression test</item>
 </CHANGE_SUMMARY>
 */
@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 
 import type { OriginGit } from "../verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./implement-stamp-deviations.ts";
-import { implementationSurface } from "../implementation-surface.ts";
+import { implementationSurface, provenGeneratedEvidenceBlob } from "../implementation-surface.ts";
 
 const RFC_ID = "RFC-9002";
 const REVIEWS_DIR = "docs/reviews";
@@ -102,6 +102,83 @@ describe("RFC-IMP-17 — independent review truth", () => {
     expect(res.errors[0]!.message).toContain("no committed independent fo-review report");
   });
 
+  it("fails closed when committed review-shaped evidence uses a wrong extension", async () => {
+    const valid = report({ id: "REVIEW-PASS", isolation: "subagent", blockLevel: "pass", semantics: "none" });
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md": valid,
+      "docs/reviews/code/packages-forge/not-a-review.yaml": "not: canonical review evidence\n",
+    });
+    expect(res.errors[0]!.message).toContain("unparseable or malformed report");
+  });
+
+  it("keeps valid pre-contract legacy review artifacts historical without poisoning modern evidence", async () => {
+    const valid = report({ id: "REVIEW-PASS", isolation: "subagent", blockLevel: "pass", semantics: "none" });
+    const legacy = `---\nrfcId: RFC-0026\ncandidateSha: c2166218\nround: 0\nisolation: subagent\nreviewerModel: subagent_explore\nverdict: findings\ndiffRange: base..HEAD\n---\n\n# historical review\n`;
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md": valid,
+      "docs/reviews/code/profiles/review-2026-12-02-16-rfc-0026.md": legacy,
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("a legacy report bound to the same RFC remains historical once modern evidence exists", async () => {
+    const valid = report({ id: "REVIEW-PASS", isolation: "subagent", blockLevel: "pass", semantics: "none" });
+    const legacy = `---
+rfcId: ${RFC_ID}
+candidateSha: c2166218
+round: 0
+isolation: subagent
+reviewerModel: subagent_explore
+verdict: findings
+diffRange: base..HEAD
+---
+
+# historical review
+`;
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md": valid,
+      "docs/reviews/code/profiles/review-2026-12-02-16-rfc-9002.md": legacy,
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("legacy reports alone never satisfy the independent review requirement", async () => {
+    const legacy = `---
+rfcId: ${RFC_ID}
+candidateSha: c2166218
+round: 0
+isolation: subagent
+reviewerModel: subagent_explore
+verdict: approved
+diffRange: base..HEAD
+---
+
+# historical review
+`;
+    const res = await gate({
+      "docs/reviews/code/profiles/review-2026-12-02-16-rfc-9002.md": legacy,
+    });
+    expect(res.errors[0]!.message).toContain("pre-contract legacy artifacts do not count");
+  });
+
+  it("fails closed when a canonical-looking filename carries an impossible timestamp", async () => {
+    const valid = report({ id: "REVIEW-PASS", isolation: "subagent", blockLevel: "pass", semantics: "none" });
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md": valid,
+      "docs/reviews/code/packages-forge/review-2026-02-30-12-00-packages-forge.md": valid,
+    });
+    expect(res.errors[0]!.message).toContain("unparseable or malformed report");
+  });
+
+  it("fails closed when committed review evidence violates the canonical filename grammar", async () => {
+    const valid = report({ id: "REVIEW-PASS", isolation: "subagent", blockLevel: "pass", semantics: "none" });
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md": valid,
+      "docs/reviews/code/packages-forge/review-backup.md": valid,
+    });
+    expect(res.errors[0]!.message).toContain("unparseable or malformed report");
+  });
+
   it("refuses when reviewsDir is not bound", async () => {
     const res = await gate({}, null);
     expect(res.errors[0]!.message).toContain("no reviewsDir binding");
@@ -109,7 +186,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("passes for a newest subagent pass verdict with contractSemantics none", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-1",
         isolation: "subagent",
         blockLevel: "pass",
@@ -121,7 +198,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("refuses inline self-review even when the verdict is pass", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-1",
         isolation: "inline",
         blockLevel: "pass",
@@ -133,7 +210,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("refuses isolated-inline without an approved platform fallback reason", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-1",
         isolation: "isolated-inline",
         blockLevel: "pass",
@@ -145,7 +222,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("passes isolated-inline only with a platform/policy fallback reason", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-1",
         isolation: "isolated-inline",
         fallback: "no-subagent-primitive",
@@ -158,13 +235,13 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("uses the newest timestamped report, so a later hard-block invalidates an older pass", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-OLD",
         isolation: "subagent",
         blockLevel: "pass",
         semantics: "none",
       }),
-      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md": report({
         id: "REVIEW-NEW",
         isolation: "subagent",
         blockLevel: "hard-block",
@@ -177,13 +254,13 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("a newer independent warning closes an older hard-block", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-OLD",
         isolation: "subagent",
         blockLevel: "hard-block",
         semantics: "none",
       }),
-      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md": report({
         id: "REVIEW-NEW",
         isolation: "subagent",
         blockLevel: "warning",
@@ -195,7 +272,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("refuses reviewed contract semantics without the inspected impact surfaces", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-1",
         isolation: "subagent",
         blockLevel: "pass",
@@ -207,7 +284,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("passes reviewed contract semantics with explicit impact surfaces", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-1",
         isolation: "subagent",
         blockLevel: "pass",
@@ -238,20 +315,20 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("fails closed when committed evidence bound to the RFC is malformed", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-GOOD",
         isolation: "subagent",
         blockLevel: "pass",
         semantics: "none",
       }),
-      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": `---\nrfcId: ${RFC_ID}\nreviewer: [broken\n---\n`,
+      "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md": `---\nrfcId: ${RFC_ID}\nreviewer: [broken\n---\n`,
     });
     expect(res.errors[0]!.message).toContain("unparseable");
   });
 
   it("binds a batch review through rfcIds", async () => {
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-BATCH",
         isolation: "subagent",
         blockLevel: "pass",
@@ -269,7 +346,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -282,20 +359,67 @@ describe("RFC-IMP-17 — independent review truth", () => {
     expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
   });
 
+  it("schema-proven generated index commits after candidateSha do not invalidate freshness", async () => {
+    const path = "docs/rfcs/index.yaml";
+    const before = "command: rfc.index.generate\ncount: 1\nentries:\n  - id: RFC-9002\n";
+    const after = "command: rfc.index.generate\ncount: 2\nentries:\n  - id: RFC-9002\n  - id: RFC-9003\n";
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+          [`0123456789abcdef0123456789abcdef01234567:${path}`]: before,
+          [`HEAD:${path}`]: after,
+        },
+        `${path}\n`,
+      ),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("schema-invalid bytes at a generated index path still invalidate freshness", async () => {
+    const path = "docs/rfcs/index.yaml";
+    const valid = "command: rfc.index.generate\ncount: 1\nentries:\n  - id: RFC-9002\n";
+    const res = await evaluateIndependentReviewGate({
+      rfcId: RFC_ID,
+      reviewsDir: REVIEWS_DIR,
+      git: fakeGit(
+        {
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+            id: "REVIEW-1",
+            isolation: "subagent",
+            blockLevel: "pass",
+            semantics: "none",
+          }),
+          [`0123456789abcdef0123456789abcdef01234567:${path}`]: valid,
+          [`HEAD:${path}`]: "handWritten: true\n",
+        },
+        `${path}\n`,
+      ),
+    });
+    expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
+  });
+
   it("review-only evidence commits after candidateSha do not invalidate freshness", async () => {
     const res = await evaluateIndependentReviewGate({
       rfcId: RFC_ID,
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
             semantics: "none",
           }),
         },
-        "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md\n",
+        "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md\n",
       ),
     });
     expect(res.errors).toEqual([]);
@@ -307,7 +431,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -329,7 +453,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -353,7 +477,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -378,7 +502,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       semantics: "none",
     }).replace("verdict: needs-revision", "verdict: approved");
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": warningApproved,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": warningApproved,
     });
     expect(res.errors[0]!.message).toContain("persisted fo-review report contract");
   });
@@ -391,7 +515,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       semantics: "none",
     }).replace("filesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts", "filesReviewed: []");
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": emptyFiles,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": emptyFiles,
     });
     expect(res.errors[0]!.message).toContain("filesReviewed");
   });
@@ -416,7 +540,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
 
   it("fails closed when the reviewed candidate is not stamp ancestry", async () => {
     const files = {
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-1",
         isolation: "subagent",
         blockLevel: "pass",
@@ -441,7 +565,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -465,7 +589,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -490,7 +614,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -515,7 +639,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         {
-          "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+          "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
             id: "REVIEW-1",
             isolation: "subagent",
             blockLevel: "pass",
@@ -530,10 +654,15 @@ describe("RFC-IMP-17 — independent review truth", () => {
     expect(res.errors[0]!.message).toContain("implementation surface changed");
   });
 
-  it("unknown generated files remain implementation surface while proven generated indexes do not", () => {
+  it("unknown generated files remain implementation surface while exact generated artifacts have a provenance floor", () => {
     expect(implementationSurface("docs/rfcs/decision-log.generated.yaml")).toBe(false);
     expect(implementationSurface("docs/rfcs/index.yaml")).toBe(false);
     expect(implementationSurface("docs/custom/semantic.generated.yaml")).toBe(true);
+    expect(provenGeneratedEvidenceBlob(
+      "docs/rfcs/index.yaml",
+      "command: rfc.index.generate\ncount: 1\nentries:\n  - id: RFC-9002\n",
+    )).toBe(true);
+    expect(provenGeneratedEvidenceBlob("docs/rfcs/index.yaml", "handWritten: true\n")).toBe(false);
   });
 
   it("fails closed when rfcIds is a blank array rather than a binding", async () => {
@@ -544,7 +673,7 @@ describe("RFC-IMP-17 — independent review truth", () => {
       semantics: "none",
     }).replace(`rfcId: ${RFC_ID}`, "rfcIds:\n  - \"\"");
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": blankBinding,
+      "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md": blankBinding,
     });
     expect(res.errors[0]!.message).toContain("unparseable or malformed report");
   });
@@ -559,13 +688,13 @@ describe("RFC-IMP-17 — independent review truth", () => {
       semantics: "none",
     }).replace(`rfcId: ${RFC_ID}`, "rfcIds: RFC-9002");
     const res = await gate({
-      "docs/reviews/code/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-OLDER-PASS",
         isolation: "subagent",
         blockLevel: "pass",
         semantics: "none",
       }),
-      "docs/reviews/code/review-2026-12-04-11-00-packages-forge.md": malformedNewer,
+      "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md": malformedNewer,
     });
     expect(res.errors).toHaveLength(1);
     expect(res.errors[0]!.message).toContain("unparseable or malformed report");

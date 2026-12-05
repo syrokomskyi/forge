@@ -17,6 +17,7 @@ prose checklist.
   <item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
 
 runProbeSet is the single shared execution point: barrier-free segments of test probes sharing one effective bound run in one vitest --reporter=json --outputFile process with per-(file,testName) attribution; missing files/reports yield unverified. run/page/proof and all non-test kinds are barriers. --no-batch escapes to the legacy path on acceptance.run, verification.emit and verification.refresh. rfc.validate reads non-target corpus files frontmatter-only via readRfcFrontmatter (64 KiB bound, full-parse fallback); emit/refresh/acceptance corpus scans use the same accessor. Corpus map slimmed to RfcCorpusEntry {fileName, frontmatter}.</item>
+  <item>RFC-1489: package-local Vitest config resolution for unbatched test probes</item>
   <item>RFC-1489: resolve REVIEW-RFC-1489-R1 soft-block — spec-exact barrier semantics, dedup, verdict parity; DEV-1489-001 amend recorded</item>
   <item>RFC-1516: add an evidence-freshness window to the stamp-sync chain for rfc-1516</item>
   <item>RFC-1516: bind evidence reuse to the oldest replayed result and harden committed-envelope reads for rfc-1516</item>
@@ -27,6 +28,7 @@ runProbeSet is the single shared execution point: barrier-free segments of test 
 import { probeReachableCommand, probeReachableSymbol } from "./reachable-symbol.ts";
 import { createOutcomeSession, type OutcomeSession } from "./outcome-probe.ts";
 import { spawn } from "../../src/utils/sync-fs.ts";
+import { resolveSpawnPlan } from "../../src/utils/spawn.ts";
 import { ambientIo, resolveIo } from "../../src/utils/io.ts";
 import { runProofCheck } from "../../src/formal/index.ts";
 
@@ -48,7 +50,7 @@ import type {
 } from "./types.ts";
 import { RFC_DIR, RFC_PROBE_BINDING_CUTOFF, RFC_EXPECTATION_SOURCES } from "./types.ts";
 import { listRfcFiles, readAndParseRfc, readRfcFrontmatter } from "./frontmatter-io.ts";
-import { planProbeSegments, runBatchedTestSegment } from "./probe-batch.ts";
+import { planProbeSegments, resolveVitestEntry, runBatchedTestSegment, vitestProjectSpawnShape } from "./probe-batch.ts";
 import { evaluateAcceptanceCriteria, computeProbeCoverage } from "./handlers/validate-rules.ts";
 
 // Ambient default for helper fns without a context param — handlers override
@@ -333,16 +335,20 @@ async function spawnVitest(
   testName?: string,
   timeoutMs?: number,
 ): Promise<{ exitCode: number | null; timedOut: boolean }> {
-  const args = ["exec", "vitest", "run", file];
+  const spawnShape = vitestProjectSpawnShape(workspaceRoot, [file]);
+  const args = [resolveVitestEntry(), "run", ...spawnShape.files];
   if (testName) {
     args.push("-t", testName);
   }
+  if (spawnShape.config !== null) args.push(`--config=${spawnShape.config}`);
   const bound = timeoutMs ?? RUN_PROBE_TIMEOUT_MS;
 
   return new Promise((resolve) => {
-    const child = spawn("pnpm", args, {
-      cwd: workspaceRoot,
+    const plan = resolveSpawnPlan(process.execPath, args);
+    const child = spawn(plan.command, plan.args, {
+      cwd: spawnShape.cwd,
       stdio: "ignore",
+      windowsVerbatimArguments: plan.verbatim,
     });
     let settled = false;
     const timer = setTimeout(() => {

@@ -7,13 +7,14 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-1489: package-local Vitest config resolution for monorepo probe batches</item>
   <item>RFC-1489: probe-execution planning layer — bound-grouped Vitest batching with per-entry attribution and unverified-on-missing-slice.</item>
 </CHANGE_SUMMARY>
 */
 
 import { spawn } from "../../src/utils/sync-fs.ts";
 import { resolveSpawnPlan } from "../../src/utils/spawn.ts";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -109,6 +110,54 @@ export interface BatchSpawnOutcome {
   reportError?: string;
 }
 
+const VITEST_CONFIG_NAMES = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs"];
+
+function nearestVitestConfig(workspaceRoot: string, testFile: string): string | null {
+  const root = path.resolve(workspaceRoot);
+  let dir = path.dirname(path.resolve(root, testFile));
+  while (dir === root || dir.startsWith(`${root}${path.sep}`)) {
+    for (const name of VITEST_CONFIG_NAMES) {
+      const candidate = path.join(dir, name);
+      if (existsSync(candidate)) return candidate;
+    }
+    if (dir === root) break;
+    dir = path.dirname(dir);
+  }
+  return null;
+}
+
+/** Vitest project configuration is package-local in the v10 monorepo topology.
+ * A batch may use one shared nearest config only when every file resolves to
+ * the same package contour; mixed/missing contours keep Vitest defaults. */
+export function sharedVitestConfigForTestFiles(workspaceRoot: string, files: string[]): string | null {
+  const resolved = files.map((file) => nearestVitestConfig(workspaceRoot, file));
+  if (resolved.some((config) => config === null)) return null;
+  const configs = new Set(resolved);
+  return configs.size === 1 ? [...configs][0]! : null;
+}
+
+export function resolveVitestEntry(): string {
+  const vitestPkgJson = createRequire(import.meta.url).resolve("vitest/package.json");
+  const vitestBin = JSON.parse(readFileSync(vitestPkgJson, "utf8")) as { bin?: Record<string, string> };
+  const binRel = vitestBin.bin?.vitest ?? "./vitest.mjs";
+  return path.join(path.dirname(vitestPkgJson), binRel);
+}
+
+export function vitestProjectSpawnShape(
+  workspaceRoot: string,
+  files: string[],
+): { cwd: string; files: string[]; config: string | null } {
+  const sharedConfig = sharedVitestConfigForTestFiles(workspaceRoot, files);
+  const cwd = sharedConfig === null ? workspaceRoot : path.dirname(sharedConfig);
+  return {
+    cwd,
+    files: sharedConfig === null
+      ? files
+      : files.map((file) => path.relative(cwd, path.resolve(workspaceRoot, file))),
+    config: sharedConfig,
+  };
+}
+
 /** Spawns one instrumented Vitest process for a barrier-free segment. */
 export async function spawnBatchedVitest(
   workspaceRoot: string,
@@ -121,14 +170,14 @@ export async function spawnBatchedVitest(
   // entrypoint through THIS module's own package resolution (probe-batch ships inside
   // the forge package, so its resolution always reaches the package-local vitest)
   // and spawn node directly with cwd=workspaceRoot so probe paths stay root-relative.
-  const vitestPkgJson = createRequire(import.meta.url).resolve("vitest/package.json");
-  const vitestBin = JSON.parse(readFileSync(vitestPkgJson, "utf8")) as { bin?: Record<string, string> };
-  const binRel = vitestBin.bin?.vitest ?? "./vitest.mjs";
-  const vitestEntry = path.join(path.dirname(vitestPkgJson), binRel);
+  const vitestEntry = resolveVitestEntry();
+  const spawnShape = vitestProjectSpawnShape(workspaceRoot, files);
+  const spawnCwd = spawnShape.cwd;
+  const spawnFiles = spawnShape.files;
   const args = [
     vitestEntry,
     "run",
-    ...files,
+    ...spawnFiles,
     "--reporter=json",
     `--outputFile=${outputFile}`,
     // Serial file execution inside the batch spawn — per-file resource
@@ -136,12 +185,13 @@ export async function spawnBatchedVitest(
     // memory pressure batching exists to remove (F-0029 evidence).
     "--fileParallelism=false",
   ];
+  if (spawnShape.config !== null) args.push(`--config=${spawnShape.config}`);
 
   let stderrTail = "";
   const exit = await new Promise<{ exitCode: number | null; timedOut: boolean }>((resolve) => {
     const plan = resolveSpawnPlan(process.execPath, args);
     const child = spawn(plan.command, plan.args, {
-      cwd: workspaceRoot,
+      cwd: spawnCwd,
       stdio: ["ignore", "ignore", "pipe"],
       windowsVerbatimArguments: plan.verbatim,
     });
