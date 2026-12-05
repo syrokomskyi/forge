@@ -17,6 +17,7 @@ now/sleep — no real waits.</purpose>
 </CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
@@ -46,6 +47,10 @@ function fakeClock(start = 0) {
     t += ms;
   };
   return { now: () => t, sleep, advance: (ms: number) => (t += ms) };
+}
+
+function heartbeatFileFor(lockPath: string, token: string): string {
+  return `${lockPath}.heartbeat.${createHash("sha256").update(token).digest("hex")}`;
 }
 
 const io = { readFile: (p: string) => readFile(p, "utf8") };
@@ -332,7 +337,7 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
       async () => {
         const held = JSON.parse(await readFile(lockPath, "utf8")) as { at: string; token: string };
         lockAt = held.at;
-        const heartbeatFile = `${lockPath}.heartbeat.${held.token}`;
+        const heartbeatFile = heartbeatFileFor(lockPath, held.token);
         await new Promise((resolve) => setTimeout(resolve, 20));
         initialAt = (JSON.parse(await readFile(heartbeatFile, "utf8")) as { at: string }).at;
         await new Promise((resolve) => setTimeout(resolve, 30));
@@ -354,7 +359,7 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
       { waitMs: 100, staleMs: 60, heartbeatMs: 10 },
       async () => {
         const held = JSON.parse(await readFile(lockPath, "utf8")) as { token: string };
-        const heartbeatFile = `${lockPath}.heartbeat.${held.token}`;
+        const heartbeatFile = heartbeatFileFor(lockPath, held.token);
         await new Promise((resolve) => setTimeout(resolve, 20));
         await writeFile(heartbeatFile, "not-json");
         await new Promise((resolve) => setTimeout(resolve, 30));

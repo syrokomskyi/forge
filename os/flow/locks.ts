@@ -28,7 +28,7 @@ locks broken, always released in finally. Used for the short registry lock
 </CHANGE_SUMMARY>
 */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { link, rename, rm, writeFile } from "node:fs/promises";
 
@@ -195,7 +195,12 @@ interface HeldLock {
 }
 
 function heartbeatPath(lockPath: string, token: string): string {
-  return `${lockPath}.heartbeat.${token}`;
+  // Lock contents are evidence, not trusted input: never concatenate a parsed
+  // token into a path. Hashing keeps the sidecar generation-scoped while making
+  // traversal, separators, oversized tokens, and sibling-file interception
+  // impossible regardless of what a malformed lock payload contains.
+  const generation = createHash("sha256").update(token).digest("hex");
+  return `${lockPath}.heartbeat.${generation}`;
 }
 
 /**
@@ -352,8 +357,8 @@ export async function withFlowLock<T>(
         // The lock payload itself is immutable acquisition identity. Freshness
         // lives in a generation-scoped sidecar replaced by write-temp+rename,
         // so a failed heartbeat can lose one beat but cannot truncate or
-        // permanently poison the lock. The token in the filename prevents an
-        // old generation from overwriting a successor generation's heartbeat.
+        // permanently poison the lock. The token digest in the filename prevents
+        // an old generation from overwriting a successor generation's heartbeat.
         const nextAt = new Date(now()).toISOString();
         const heartbeat = {
           pid: process.pid,
