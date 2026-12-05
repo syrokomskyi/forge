@@ -15,7 +15,7 @@ locks broken, always released in finally. Used for the short registry lock
   <item>Refused attempts render the holder via describeHeldLock — `stale` serves callers classifying a lock they never waited on.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations</item>
+  <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations; heartbeat timestamps are non-identity metadata</item>
   <item>RFC-0028: heartbeat renewal for live long-running evidence critical sections</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
   <item>RFC-1515: record rfc-1515 review r1 fixes, key decisions and corrected probe path</item>
@@ -305,7 +305,7 @@ export async function withFlowLock<T>(
           const raw = await handle.readFile("utf8");
           const parsed = JSON.parse(raw) as { pid?: number; at?: string; token?: string };
           const current = heldPayload;
-          if (current === null || parsed.pid !== current.pid || parsed.at !== current.at || parsed.token !== current.token) return;
+          if (current === null || parsed.pid !== current.pid || parsed.token !== current.token) return;
           const nextAt = new Date(now()).toISOString();
           const next = {
             pid: process.pid,
@@ -341,7 +341,7 @@ export async function withFlowLock<T>(
       try {
         const parsed = JSON.parse(await io.readFile(lockPath)) as { pid?: number; at?: string; token?: string };
         const current = heldPayload;
-        if (current !== null && parsed.pid === current.pid && parsed.at === current.at && parsed.token === current.token) return;
+        if (current !== null && parsed.pid === current.pid && parsed.token === current.token) return;
       } catch {
         // Fall through to the fail-closed ownership error.
       }
@@ -361,7 +361,7 @@ export async function withFlowLock<T>(
     try {
       const raw = await io.readFile(lockPath);
       const parsed = JSON.parse(raw) as { pid?: number; at?: string; token?: string };
-      stillOurs = parsed.pid === heldPayload?.pid && parsed.at === heldPayload?.at && parsed.token === heldPayload?.token;
+      stillOurs = parsed.pid === heldPayload?.pid && parsed.token === heldPayload?.token;
     } catch {
       stillOurs = false;
     }

@@ -273,6 +273,21 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     );
   });
 
+  it("lease ownership survives a heartbeat timestamp renewal with the same token", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "heartbeat-identity.lock");
+    await withFlowLock(
+      lockPath,
+      { waitMs: 100, staleMs: 60_000 },
+      async (lease) => {
+        const held = JSON.parse(await readFile(lockPath, "utf8")) as Record<string, unknown>;
+        await writeFile(lockPath, JSON.stringify({ ...held, at: new Date(Date.now() + 5_000).toISOString() }));
+        await expect(lease.assertOwner()).resolves.toBeUndefined();
+      },
+      io,
+    );
+  });
+
   it("an infinite stale budget refuses to age-break a live holder", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "no-age-break.lock");
