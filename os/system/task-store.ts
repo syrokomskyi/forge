@@ -10,6 +10,7 @@ adapter.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fail closed on non-directory queue task topology</item>
   <item>RFC-0028: fail closed on non-canonical queue task evidence filenames</item>
   <item>RFC-1509: step 2 — task store (read/write/list/next-id, brief IO)</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
@@ -120,9 +121,28 @@ export async function listTasks(
   const tasks: SystemTask[] = [];
   const diagnostics: Diagnostic[] = [];
   if (!(await io.exists(dir))) return { tasks, diagnostics };
-  const entries = await io.readdir(dir);
+  let entries;
+  try {
+    entries = await io.readdir(dir);
+  } catch (error) {
+    diagnostics.push({
+      ruleId: "SYSTEM-TASK-01",
+      severity: "error",
+      message: `queue task evidence root ${TASKS_DIR} is not a readable directory: ${error instanceof Error ? error.message : String(error)}`,
+      fixHint: "restore queue/tasks as a directory containing only canonical T-NNNN.yaml task records",
+    });
+    return { tasks, diagnostics };
+  }
   for (const entry of entries) {
-    if (!entry.isFile) continue;
+    if (!entry.isFile) {
+      diagnostics.push({
+        ruleId: "SYSTEM-TASK-01",
+        severity: "error",
+        message: `queue task evidence ${entry.name} is not a canonical flat T-NNNN.yaml file`,
+        fixHint: "remove nested or non-file evidence; queue/tasks/<id>.yaml is the only task record shape",
+      });
+      continue;
+    }
     if (!entry.name.endsWith(".yaml")) {
       if (/^T-/i.test(entry.name) || /\.ya?ml$/i.test(entry.name)) {
         diagnostics.push({

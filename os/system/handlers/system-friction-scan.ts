@@ -8,6 +8,7 @@ causes into work for the accountable product without cross-repo writes.</purpose
 <non-goals><item>No dispatch or product-side mutation.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: exact committed queue topology and owning-session-only mutation</item>
   <item>RFC-0028: ownership-aware friction federation scan</item>
   <item>RFC-0028: reconcile cross-worktree reservation lifecycle and fail-closed evidence</item>
 </CHANGE_SUMMARY>
@@ -150,17 +151,17 @@ async function listDevelopTasks(root: string): Promise<{ tasks: SystemTask[]; di
     return { tasks, diagnostics };
   }
   for (const rel of tree.stdout.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.endsWith("/"))) {
-    const name = rel.split("/").pop()!;
-    if (!name.endsWith(".yaml")) {
+    const canonical = /^queue\/tasks\/(T-\d{4})\.yaml$/.exec(rel);
+    if (canonical === null) {
       diagnostics.push(diag(
         "SYSTEM-FRICTION-09",
         "error",
-        `committed task evidence ${rel} is not a canonical T-NNNN.yaml file — routing dedupe is unprovable`,
+        `committed task evidence ${rel} is not a canonical flat queue/tasks/T-NNNN.yaml file — routing dedupe is unprovable`,
         "Rename or remove non-canonical committed queue task evidence so queue/tasks/<id>.yaml is the only task record shape.",
       ));
       continue;
     }
-    const id = name.slice(0, -".yaml".length);
+    const id = canonical[1]!;
     const shown = await verifierGit(root, ["show", `develop:${rel}`]);
     if (shown.exitCode !== 0) {
       diagnostics.push(diag("SYSTEM-FRICTION-09", "error", `committed task ${rel} cannot be read — routing dedupe is unprovable`));
@@ -441,7 +442,7 @@ export async function runSystemFrictionScan(
       try {
         const common = await commonGitDir(io, root);
         await mkdir(path.join(common, "forge"), { recursive: true });
-        await withFlowLock(path.join(common, "forge/system-friction-scan.lock"), { waitMs: 5_000, staleMs: 30_000, heartbeatMs: 5_000 }, async () => {
+        await withFlowLock(path.join(common, "forge/system-friction-scan.lock"), { waitMs: 5_000, staleMs: 30_000, heartbeatMs: 5_000 }, async (lease) => {
           const refreshed = await listTasks(root, io);
           diagnostics.push(...refreshed.diagnostics);
           const refreshedCommitted = await listDevelopTasks(root);
@@ -487,7 +488,6 @@ export async function runSystemFrictionScan(
 
           const worktrees = await worktreeList(root, io);
           type ScanAction =
-            | { type: "repair"; candidate: FrictionCandidate; task: SystemTask; taskRoot: string }
             | { type: "materialize"; candidate: FrictionCandidate; route: ReservedFrictionRoute; taskRoot: string }
             | { type: "create"; candidate: FrictionCandidate; staleRoute?: ReservedFrictionRoute };
           const actions: ScanAction[] = [];
@@ -512,13 +512,12 @@ export async function runSystemFrictionScan(
               }
               if (localTaskIds.has(currentTask.id)) {
                 const localBrief = await assessBrief(root, io, currentTask);
-                if (localBrief === "scaffold" || localBrief === "missing") actions.push({ type: "repair", candidate, task: currentTask, taskRoot: root });
-                else if (localBrief !== "valid") {
+                if (localBrief !== "valid") {
                   diagnostics.push(diag(
                     "SYSTEM-FRICTION-10",
                     "error",
-                    `routed task ${currentTask.id} for ${ref} has malformed or missing local brief evidence (${localBrief})`,
-                    "Repair the brief manually or restore the exact interrupted scaffold; schema-invalid operator content is never overwritten by the scan.",
+                    `routed task ${currentTask.id} for ${ref} has incomplete local brief evidence (${localBrief})`,
+                    "Repair the brief deliberately in the owning checkout; the scan never overwrites pre-existing interrupted evidence because replacement cannot be atomically compared.",
                   ));
                 }
               }
@@ -579,13 +578,12 @@ export async function runSystemFrictionScan(
               candidate.proposal.taskId = visibleTask.id;
               if (!committedOnly && visibleRoot !== null) {
                 const visibleBrief = await assessBrief(visibleRoot, io, visibleTask);
-                if (visibleBrief === "scaffold" || visibleBrief === "missing") actions.push({ type: "repair", candidate, task: visibleTask, taskRoot: visibleRoot });
-                else if (visibleBrief !== "valid") {
+                if (visibleBrief !== "valid") {
                   diagnostics.push(diag(
                     "SYSTEM-FRICTION-10",
                     "error",
-                    `reserved route ${visibleTask.id} for ${ref} has malformed or missing brief evidence in the owning worktree (${visibleBrief})`,
-                    "Repair the brief manually or restore the exact interrupted scaffold; schema-invalid operator content is never overwritten by the scan.",
+                    `reserved route ${visibleTask.id} for ${ref} has incomplete brief evidence in the owning worktree (${visibleBrief})`,
+                    "Repair the brief deliberately in the owning checkout; the scan never overwrites pre-existing interrupted evidence because replacement cannot be atomically compared.",
                   ));
                 }
               } else {
@@ -605,7 +603,16 @@ export async function runSystemFrictionScan(
               continue;
             }
             if (ownerWorktree !== null) {
-              actions.push({ type: "materialize", candidate, route, taskRoot: ownerWorktree });
+              if (path.resolve(ownerWorktree) === path.resolve(root)) {
+                actions.push({ type: "materialize", candidate, route, taskRoot: ownerWorktree });
+              } else {
+                diagnostics.push(diag(
+                  "SYSTEM-FRICTION-10",
+                  "error",
+                  `reserved route ${route.taskId} for ${ref} belongs to live session worktree ${ownerWorktree}; this scan must not mutate a foreign checkout`,
+                  "Run the scan or task reconciliation inside the owning session checkout, or integrate/discard that session explicitly.",
+                ));
+              }
             } else if (ownerBranchExists || session === null) {
               diagnostics.push(diag(
                 "SYSTEM-FRICTION-10",
@@ -619,25 +626,9 @@ export async function runSystemFrictionScan(
           }
           if (diagnostics.some((d) => d.severity === "error")) return;
 
+          await lease.assertOwner();
           for (const action of actions) {
-            if (action.type === "repair") {
-              const { entry, source } = action.candidate;
-              if (["scaffold", "missing"].includes(await assessBrief(action.taskRoot, io, action.task))) {
-                await io.writeFile(
-                  briefFilePath(action.taskRoot, action.task.id),
-                  briefFor(action.task.id, entry.owner!, source, entry),
-                );
-              } else {
-                diagnostics.push(diag(
-                  "SYSTEM-FRICTION-10",
-                  "error",
-                  `brief evidence for routed task ${action.task.id} changed before repair and is no longer provably interrupted evidence`,
-                  "Inspect and repair the brief manually; automatic repair never overwrites malformed operator content.",
-                ));
-                break;
-              }
-              continue;
-            }
+            await lease.assertOwner();
             const { entry, source } = action.candidate;
             const ref = `${source}:${entry.id}`;
             try {

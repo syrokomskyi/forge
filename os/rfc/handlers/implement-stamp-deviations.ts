@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: malformed designDeviations typed evidence visibility</item>
   <item>RFC-0029: strict typed malformed review evidence visibility</item>
   <item>RFC-0029: merge-aware freshness, archive relocation handling, stricter review consistency</item>
   <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
@@ -136,7 +137,21 @@ export async function collectCommittedReviews(
       ("verdict" in fm && typeof fm["verdict"] !== "string") ||
       ("blockLevel" in fm && typeof fm["blockLevel"] !== "string") ||
       ("contractSemantics" in fm && typeof fm["contractSemantics"] !== "string") ||
-      ("reviewer" in fm && (typeof fm["reviewer"] !== "object" || fm["reviewer"] === null || Array.isArray(fm["reviewer"])))
+      ("reviewer" in fm && (typeof fm["reviewer"] !== "object" || fm["reviewer"] === null || Array.isArray(fm["reviewer"]))) ||
+      ("designDeviations" in fm && (
+        !Array.isArray(fm["designDeviations"]) ||
+        (fm["designDeviations"] as unknown[]).some((entry) =>
+          entry === null ||
+          typeof entry !== "object" ||
+          Array.isArray(entry) ||
+          typeof (entry as Record<string, unknown>)["id"] !== "string" ||
+          ((entry as Record<string, unknown>)["id"] as string).trim() === "" ||
+          typeof (entry as Record<string, unknown>)["resolution"] !== "string" ||
+          !RESOLUTIONS.has((entry as Record<string, unknown>)["resolution"] as string) ||
+          ("rfc" in (entry as Record<string, unknown>) && typeof (entry as Record<string, unknown>)["rfc"] !== "string") ||
+          ("summary" in (entry as Record<string, unknown>) && typeof (entry as Record<string, unknown>)["summary"] !== "string")
+        )
+      ))
     );
   };
   const reviews: CommittedReview[] = [];

@@ -6,6 +6,7 @@ frictions produce owner proposals, worktree-only records stay invisible,
 <non-goals><item>Friction schema vocabulary coverage lives in friction-add/validate tests.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: adversarial queue topology and owning-session mutation regression tests</item>
   <item>RFC-0028: complete routing-pair and non-destructive repair regression tests</item>
   <item>RFC-0028: ownership-aware friction federation scan tests</item>
   <item>RFC-0028: cross-worktree reservation lifecycle and malformed-evidence tests</item>
@@ -258,22 +259,46 @@ describe("system.friction.scan", () => {
     expect(result.data!.created).toEqual([]);
   });
 
-  it("AC-1: rescan repairs an interrupted scaffold brief instead of preserving it forever", async () => {
+  it("AC-1: rescan refuses incomplete brief evidence instead of overwriting it non-atomically", async () => {
     const { systemRoot, beta } = await fixture();
     await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
     const first = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
     expect(first.data!.created).toEqual(["T-0001"]);
-    const io = resolveIo(undefined);
     await writeFile(
       path.join(systemRoot, "queue/briefs/T-0001.md"),
       systemTaskBriefScaffold("T-0001", "alpha"),
     );
 
     const second = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
-    expect(second.exitCode).toBe(0);
-    const brief = await readBrief(systemRoot, io, "T-0001");
-    expect(brief?.content).not.toContain("TODO: describe the task goal");
-    expect(brief?.content).toContain("beta/F-0031");
+    expect(second.exitCode).toBe(1);
+    expect(second.data!.created).toEqual([]);
+    expect(second.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("incomplete local brief"))).toBe(true);
+  });
+
+  it("AC-4: nested committed task evidence fails closed instead of masquerading as canonical", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await commitFile(
+      systemRoot,
+      "queue/tasks/nested/T-0001.yaml",
+      taskYaml({ product: "alpha", origin: { kind: "friction", ref: "beta:F-0031" } }),
+    );
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-09" && d.message.includes("not a canonical flat"))).toBe(true);
+  });
+
+  it("AC-4: queue/tasks as a committed file fails closed without an uncaught ENOTDIR", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await commitFile(systemRoot, "queue/tasks", "not a directory\n");
+    await gitExec(systemRoot, ["branch", "-f", "develop", "HEAD"]);
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => ["SYSTEM-FRICTION-09", "SYSTEM-TASK-01"].includes(d.ruleId))).toBe(true);
   });
 
   it("AC-1: wrong-extension friction evidence fails closed instead of staying invisible", async () => {
@@ -336,7 +361,7 @@ describe("system.friction.scan", () => {
     expect(second.data!.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
   });
 
-  it("AC-4: a linked scan repairs a remote reserved task whose brief write was interrupted", async () => {
+  it("AC-4: a linked scan refuses to repair a foreign live worktree brief", async () => {
     const { systemRoot, beta } = await fixture();
     const linked = await linkedHubWorktree(systemRoot);
     await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
@@ -348,20 +373,30 @@ describe("system.friction.scan", () => {
     await writeFrictionReservation(systemRoot, 1, "auto/session-a");
 
     const result = await runSystemFrictionScan(input({ create: true }), makeContext(linked));
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(1);
     expect(result.data!.created).toEqual([]);
-    const brief = await readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8");
-    expect(brief).toContain("beta/F-0031");
-    expect(brief).not.toContain("TODO: describe the task goal");
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("incomplete brief evidence"))).toBe(true);
   });
 
-  it("AC-4: a reservation-only interrupted creation is materialized in its owning linked worktree", async () => {
+  it("AC-4: a foreign scan refuses reservation materialization in a live owner worktree", async () => {
     const { systemRoot, beta } = await fixture();
     const linked = await linkedHubWorktree(systemRoot);
     await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
     await writeFrictionReservation(systemRoot, 1, "auto/session-a");
 
     const result = await runSystemFrictionScan(input({ create: true }), makeContext(linked));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    expect(result.data!.diagnostics.some((d) => d.ruleId === "SYSTEM-FRICTION-10" && d.message.includes("foreign checkout"))).toBe(true);
+  });
+
+  it("AC-4: the owning session checkout may materialize its own reservation", async () => {
+    const { systemRoot, beta } = await fixture();
+    await linkedHubWorktree(systemRoot);
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    await writeFrictionReservation(systemRoot, 1, "auto/session-a");
+
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
     expect(result.exitCode).toBe(0);
     expect(result.data!.created).toEqual(["T-0001"]);
     expect(result.data!.proposals[0]?.taskId).toBe("T-0001");

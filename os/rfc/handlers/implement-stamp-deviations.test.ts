@@ -122,6 +122,20 @@ describe("RFC-IMP-15 — amend deviations must land in ## Deviations", () => {
     expect(res.errors).toHaveLength(1);
   });
 
+  it("a scalar designDeviations container is malformed evidence", async () => {
+    const malformedContainer = `---
+reviewId: REVIEW-1
+rfcId: ${RFC_ID}
+designDeviations: not-an-array
+---
+
+# review
+`;
+    const res = await gate({ "docs/reviews/code/r1.md": malformedContainer }, `# RFC-9001\n`);
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("malformed committed evidence");
+  });
+
   it("a malformed typed review cannot grant amend-deviation closure", async () => {
     const malformedBinding = `---
 reviewId: REVIEW-1

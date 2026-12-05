@@ -15,6 +15,7 @@ locks broken, always released in finally. Used for the short registry lock
   <item>Refused attempts render the holder via describeHeldLock — `stale` serves callers classifying a lock they never waited on.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations</item>
   <item>RFC-0028: heartbeat renewal for live long-running evidence critical sections</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
   <item>RFC-1515: record rfc-1515 review r1 fixes, key decisions and corrected probe path</item>
@@ -25,6 +26,7 @@ locks broken, always released in finally. Used for the short registry lock
 </CHANGE_SUMMARY>
 */
 
+import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { open, rm } from "node:fs/promises";
 
@@ -90,6 +92,8 @@ interface LockFileContent {
   pid: number;
   host: string;
   at: string;
+  /** RFC-0028: unique acquisition token — pid reuse or equal timestamps cannot masquerade as the original holder. */
+  token?: string;
   /** RFC-1504: machine boot id when the platform has one — written only when defined. */
   bootId?: string;
 }
@@ -173,6 +177,7 @@ interface HeldLock {
   pid: number;
   host?: string;
   at: string;
+  token?: string;
   bootId?: string;
   /** RFC-1633: caller-supplied label (e.g. the consult kind) written via
    * extraContent — surfaced in timeout diagnostics. */
@@ -209,10 +214,15 @@ async function readHolder(
  * throws LockTimeoutError when the budget elapses. The lock is always
  * released — a failed `fn` never leaks it.
  */
+export interface FlowLockLease {
+  /** Fail closed when the lock file no longer carries this acquisition's token. */
+  assertOwner(): Promise<void>;
+}
+
 export async function withFlowLock<T>(
   lockPath: string,
   opts: FlowLockOptions,
-  fn: () => Promise<T>,
+  fn: (lease: FlowLockLease) => Promise<T>,
   io: { readFile: (path: string) => Promise<string> },
 ): Promise<T> {
   const now = opts.now ?? (() => Date.now());
@@ -221,19 +231,21 @@ export async function withFlowLock<T>(
   let nextProgress = now() + (opts.progressEveryMs ?? Number.POSITIVE_INFINITY);
 
   const ownBootId = currentBootId();
-  let heldPayload: { pid: number; at: string } | null = null;
+  const acquisitionToken = randomUUID();
+  let heldPayload: { pid: number; at: string; token: string } | null = null;
   for (;;) {
     const at = new Date(now()).toISOString();
     const content: LockFileContent & Record<string, unknown> = {
       pid: process.pid,
       host: hostname(),
       at,
+      token: acquisitionToken,
       ...(opts.extraContent ?? {}),
     };
     if (ownBootId !== undefined) content.bootId = ownBootId;
     const acquired = await tryAcquire(lockPath, content);
     if (acquired) {
-      heldPayload = { pid: process.pid, at };
+      heldPayload = { pid: process.pid, at, token: acquisitionToken };
       break;
     }
 
@@ -291,20 +303,21 @@ export async function withFlowLock<T>(
         const handle = await open(lockPath, "r+");
         try {
           const raw = await handle.readFile("utf8");
-          const parsed = JSON.parse(raw) as { pid?: number; at?: string };
+          const parsed = JSON.parse(raw) as { pid?: number; at?: string; token?: string };
           const current = heldPayload;
-          if (current === null || parsed.pid !== current.pid || parsed.at !== current.at) return;
+          if (current === null || parsed.pid !== current.pid || parsed.at !== current.at || parsed.token !== current.token) return;
           const nextAt = new Date(now()).toISOString();
           const next = {
             pid: process.pid,
             host: hostname(),
             at: nextAt,
+            token: acquisitionToken,
             ...(ownBootId !== undefined ? { bootId: ownBootId } : {}),
             ...(opts.extraContent ?? {}),
           };
           await handle.truncate(0);
           await handle.write(JSON.stringify(next), 0, "utf8");
-          heldPayload = { pid: process.pid, at: nextAt };
+          heldPayload = { pid: process.pid, at: nextAt, token: acquisitionToken };
         } finally {
           await handle.close();
         }
@@ -323,8 +336,21 @@ export async function withFlowLock<T>(
     heartbeat.unref();
   }
 
+  const lease: FlowLockLease = {
+    assertOwner: async () => {
+      try {
+        const parsed = JSON.parse(await io.readFile(lockPath)) as { pid?: number; at?: string; token?: string };
+        const current = heldPayload;
+        if (current !== null && parsed.pid === current.pid && parsed.at === current.at && parsed.token === current.token) return;
+      } catch {
+        // Fall through to the fail-closed ownership error.
+      }
+      throw new Error(`lock ownership for ${lockPath} was lost or could not be revalidated`);
+    },
+  };
+
   try {
-    return await fn();
+    return await fn(lease);
   } finally {
     if (heartbeat !== null) clearInterval(heartbeat);
     if (heartbeatInFlight !== null) await heartbeatInFlight;
@@ -334,8 +360,8 @@ export async function withFlowLock<T>(
     let stillOurs = false;
     try {
       const raw = await io.readFile(lockPath);
-      const parsed = JSON.parse(raw) as { pid?: number; at?: string };
-      stillOurs = parsed.pid === heldPayload?.pid && parsed.at === heldPayload?.at;
+      const parsed = JSON.parse(raw) as { pid?: number; at?: string; token?: string };
+      stillOurs = parsed.pid === heldPayload?.pid && parsed.at === heldPayload?.at && parsed.token === heldPayload?.token;
     } catch {
       stillOurs = false;
     }
