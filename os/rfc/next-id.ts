@@ -18,6 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: strict malformed reservation routing evidence</item>
   <item>RFC-0028: no-live-age-break reservation serialization with heartbeat and fencing assertions</item>
   <item>RFC-0028: atomic validated reservations, tombstones, and revalidated materialization</item>
   <item>RFC-0028: roll back shared reservations when materialization fails</item>
@@ -191,7 +192,9 @@ async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO
 function reservationShapeValid(entry: unknown): entry is ReservationEntry {
   if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return false;
   const record = entry as Record<string, unknown>;
+  const allowedKeys = new Set(["kind", "id", "session", "at", "originRef", "state"]);
   return (
+    Object.keys(record).every((key) => allowedKeys.has(key)) &&
     (record["kind"] === "rfc" || record["kind"] === "adr" || record["kind"] === "friction" || record["kind"] === "system-task") &&
     typeof record["id"] === "number" &&
     Number.isInteger(record["id"]) &&
@@ -199,7 +202,7 @@ function reservationShapeValid(entry: unknown): entry is ReservationEntry {
     (typeof record["session"] === "string" || record["session"] === null) &&
     typeof record["at"] === "string" &&
     record["at"].trim() !== "" &&
-    (record["originRef"] === undefined || typeof record["originRef"] === "string") &&
+    (record["originRef"] === undefined || (typeof record["originRef"] === "string" && record["originRef"].trim() !== "")) &&
     (record["state"] === undefined || record["state"] === "active" || record["state"] === "pruned")
   );
 }
