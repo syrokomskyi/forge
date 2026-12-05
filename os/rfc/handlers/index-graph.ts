@@ -52,6 +52,41 @@ export function __setParseRfcImplForTests(impl: typeof readAndParseRfc | undefin
 const INDEX_PARSE_READS = 3;
 const INDEX_RETRY_DELAY_MS = 100;
 
+/** Project one parsed RFC frontmatter map into the canonical index entry shape.
+ * Shared by generation and freshness verification so the regeneration proof
+ * cannot drift from the owner command's semantics. */
+export function rfcIndexEntryFromFrontmatter(
+  fm: Record<string, unknown>,
+  fileName: string,
+): RfcIndexEntry {
+  const arr = (k: string): string[] =>
+    Array.isArray(fm[k]) ? (fm[k] as unknown[]).map(String) : [];
+  const moves = fm["moves"];
+  const movesMetric =
+    moves !== null &&
+    typeof moves === "object" &&
+    !Array.isArray(moves) &&
+    typeof (moves as Record<string, unknown>)["metric"] === "string"
+      ? String((moves as Record<string, unknown>)["metric"])
+      : undefined;
+  return {
+    id: String(fm["id"] ?? ""),
+    title: String(fm["title"] ?? ""),
+    status: String(fm["status"] ?? "") as RfcStatus,
+    kind: String(fm["kind"] ?? "") as RfcKind,
+    createdAt: String(fm["createdAt"] ?? ""),
+    implementedAt: String(fm["implementedAt"] ?? ""),
+    closedAt: String(fm["closedAt"] ?? ""),
+    supersedes: arr("supersedes"),
+    supersededBy: String(fm["supersededBy"] ?? ""),
+    amends: arr("amends"),
+    amendedBy: arr("amendedBy"),
+    related: arr("related"),
+    ...(movesMetric !== undefined ? { movesMetric } : {}),
+    file: `${RFC_DIR}/${fileName}`,
+  };
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -91,35 +126,7 @@ export async function runRfcIndexGenerate(
       });
       continue;
     }
-    const fm = result.parsed.frontmatter;
-    const arr = (k: string): string[] =>
-      Array.isArray(fm[k]) ? (fm[k] as unknown[]).map(String) : [];
-    // RFC-1596: surface the declared loop metric so the index can count
-    // tooling RFCs per metric and the share of `none`.
-    const moves = fm["moves"];
-    const movesMetric =
-      moves !== null &&
-      typeof moves === "object" &&
-      !Array.isArray(moves) &&
-      typeof (moves as Record<string, unknown>)["metric"] === "string"
-        ? String((moves as Record<string, unknown>)["metric"])
-        : undefined;
-    entries.push({
-      id: String(fm["id"] ?? ""),
-      title: String(fm["title"] ?? ""),
-      status: String(fm["status"] ?? "") as RfcStatus,
-      kind: String(fm["kind"] ?? "") as RfcKind,
-      createdAt: String(fm["createdAt"] ?? ""),
-      implementedAt: String(fm["implementedAt"] ?? ""),
-      closedAt: String(fm["closedAt"] ?? ""),
-      supersedes: arr("supersedes"),
-      supersededBy: String(fm["supersededBy"] ?? ""),
-      amends: arr("amends"),
-      amendedBy: arr("amendedBy"),
-      related: arr("related"),
-      ...(movesMetric !== undefined ? { movesMetric } : {}),
-      file: `${RFC_DIR}/${fileName}`,
-    });
+    entries.push(rfcIndexEntryFromFrontmatter(result.parsed.frontmatter, fileName));
   }
   entries.sort((a, b) => a.id.localeCompare(b.id));
 

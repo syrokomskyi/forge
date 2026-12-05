@@ -40,6 +40,8 @@ import type { OriginGit } from "../verification-origin.ts";
 import { generatedEvidenceSurface, implementationSurface, provenGeneratedEvidenceBlob } from "../implementation-surface.ts";
 import { byteHashHex, normalizeProbes } from "../verification-evidence.ts";
 import type { AcceptanceProbe } from "../types.ts";
+import { parseRfcFile } from "../frontmatter-io.ts";
+import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
 
 export interface ReviewDeviation {
   id?: string;
@@ -475,6 +477,65 @@ async function findRfcPathAt(git: OriginGit, treeSpec: string, rfcId: string): P
  * exactly from the post-stamp RFC bytes. This is regeneration-and-compare
  * evidence, not trust in a self-declared generated marker alone.
  */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * Recompute the RFC index from the post-candidate git tree and compare the
+ * semantic entries exactly. generatedAt is volatile metadata; every other
+ * top-level key and every entry must match the owner command's projection.
+ */
+async function certificationRfcIndexCurrent(
+  git: OriginGit,
+  afterSpec: string,
+  path: string,
+  indexContent: string,
+): Promise<boolean> {
+  if (path !== "docs/rfcs/index.yaml") return false;
+  let actual: Record<string, unknown>;
+  try {
+    const parsed: unknown = yamlParse(indexContent);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    actual = parsed as Record<string, unknown>;
+  } catch {
+    return false;
+  }
+  const allowedKeys = new Set(["command", "generatedAt", "count", "entries"]);
+  if (Object.keys(actual).some((key) => !allowedKeys.has(key))) return false;
+  if (actual.command !== "rfc.index.generate" || !Array.isArray(actual.entries)) return false;
+  const listing = await git.run(["ls-tree", "-r", "--name-only", afterSpec, "--", "docs/rfcs"]);
+  if (listing === null) return false;
+  const fileNames = listing
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^docs\/rfcs\/.+\.md$/.test(line))
+    .map((line) => line.slice("docs/rfcs/".length))
+    .filter((fileName) => {
+      const base = fileName.split("/").pop() ?? fileName;
+      return !base.startsWith("rfc-0000") && !base.endsWith(".generated.md") && base !== "README.md";
+    })
+    .sort();
+  const expectedEntries = [];
+  for (const fileName of fileNames) {
+    const markdown = await git.run(["show", `${afterSpec}:docs/rfcs/${fileName}`]);
+    if (markdown === null) return false;
+    expectedEntries.push(rfcIndexEntryFromFrontmatter(parseRfcFile(markdown).frontmatter, fileName));
+  }
+  expectedEntries.sort((a, b) => a.id.localeCompare(b.id));
+  return actual.count === expectedEntries.length &&
+    actual.entries.length === expectedEntries.length &&
+    canonicalJson(actual.entries) === canonicalJson(expectedEntries);
+}
+
 async function certificationVerificationEnvelopeCurrent(
   git: OriginGit,
   afterSpec: string,
@@ -567,7 +628,8 @@ async function blockingImplementationEntries(
       consumed.add(index);
     } else if (
       after !== null &&
-      await certificationVerificationEnvelopeCurrent(git, afterSpec, entry.path, after, allowedRfcIds)
+      (await certificationVerificationEnvelopeCurrent(git, afterSpec, entry.path, after, allowedRfcIds) ||
+        await certificationRfcIndexCurrent(git, afterSpec, entry.path, after).catch(() => false))
     ) {
       consumed.add(index);
     }
