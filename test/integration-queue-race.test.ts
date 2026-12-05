@@ -12,6 +12,7 @@ import { drainQueue } from "../src/integration/drain.ts";
 import { enqueueUnit } from "../src/integration/enqueue.ts";
 import { materializeTree } from "../src/integration/materialize.ts";
 import { resolveRef, treeOfCommit, defaultGitExec as gitExec } from "../src/integration/gitops.ts";
+import type { IntegrationUnit } from "../src/integration/types.ts";
 import { createFixtureRepo, buildSessionChain } from "./helpers/git-fixture.ts";
 import { createQueueFixture, mkTmp } from "./helpers/queue-fixture.ts";
 
@@ -73,4 +74,42 @@ describe("integration queue race (AC-1)", () => {
     expect(files).toContain("a.txt");
     expect(files).toContain("b.txt");
   });
+  it("same-millisecond enqueue order remains journal FIFO even when lexical ids invert", async () => {
+    const repo = createFixtureRepo(mkTmp("forge-q-repo-"));
+    const fx = createQueueFixture(mkTmp("forge-q-queue-"), mkTmp("forge-q-evidence-"));
+    const a = buildSessionChain(repo, [["a.txt", "alpha\n"]]);
+    const b = buildSessionChain(repo, [["b.txt", "bravo\n"]]);
+    const baseRef = repo.head();
+    const unit = (id: string, sessionId: string, built: typeof a): IntegrationUnit => ({
+      schema: "forge:integration-unit/v1",
+      id,
+      treeDigest: built.treeDigest,
+      baseRef,
+      source: { sessionId, worktreePath: `/tmp/${sessionId}`, governanceIds: ["RFC-1647"] },
+      commitChain: built.chain,
+      enqueuedAt: "2026-12-05T00:00:00.000Z",
+      state: { status: "queued" },
+      attempts: 0,
+    });
+    // Lexical order would put aaa before zzz; the journal append order is zzz then aaa.
+    fx.store.enqueue(unit("01zzzzzzzzzz-zzzzzzzzzzzzzzzz", "session-a", a));
+    fx.store.enqueue(unit("01aaaaaaaaaa-aaaaaaaaaaaaaaaa", "session-b", b));
+
+    const report = await drainQueue({
+      store: fx.store,
+      repoDir: repo.dir,
+      governedRef: "refs/heads/develop",
+      graph: fx.graph,
+      evidenceStore: fx.evidenceStore,
+      executors: fx.executors,
+      treeMaterializer: (_repo, tree) => materializeTree(repo.dir, tree).root,
+    });
+    expect(report.status).toBe("drained");
+    const integratedUnits = fx.store.journal().filter((e) => e.transition === "integrated").map((e) => e.unitId);
+    expect(integratedUnits).toEqual([
+      "01zzzzzzzzzz-zzzzzzzzzzzzzzzz",
+      "01aaaaaaaaaa-aaaaaaaaaaaaaaaa",
+    ]);
+  });
+
 });
