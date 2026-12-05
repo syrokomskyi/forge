@@ -250,12 +250,6 @@ async function stampWorkspace() {
     join(dir, "forge.yaml"),
     'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n',
   );
-  const reviewDir = join(dir, "docs", "reviews", "code", "packages-test");
-  await mkdir(reviewDir, { recursive: true });
-  await writeFile(
-    join(reviewDir, "review-2026-12-04-12-00-packages-test.md"),
-    '---\nreviewId: REVIEW-CODE-2026-12-04-03\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nobservations: []\ndiffRange: fixture...HEAD\nfilesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts\nrfcId: RFC-0100\ncontractSemantics: none\n---\n\n# fixture review\n',
-  );
   return dir;
 }
 
