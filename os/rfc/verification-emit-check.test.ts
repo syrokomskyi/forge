@@ -8,6 +8,7 @@ Unit tests for verification emit check covering rfc.verification.emit --check (R
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: envelope rfc/probe identity regression tests</item>
   <item>RFC-1311: Compass header sweep — declares the verification suite's contract for test-file scaffold coverage.</item>
   <item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
 
@@ -22,7 +23,7 @@ import path from "node:path";
 import os from "node:os";
 import { parse as yamlParse, stringify as yamlStringify } from "yaml";
 
-import { runRfcVerificationEmit } from "./verification-evidence.ts";
+import { byteHashHex, normalizeProbes, runRfcVerificationEmit } from "./verification-evidence.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../src/types.ts";
 
 const { mockRunProbe } = vi.hoisted(() => ({
@@ -217,6 +218,48 @@ describe("rfc.verification.emit --check (RFC-1271)", () => {
       const result = await emit(workspaceRoot, { id: "RFC-0100", check: true });
       expect(result.exitCode).toBe(1);
       expect(result.data!.check![0]!.mismatches).toContain("acceptanceHash");
+    } finally {
+      await cleanup();
+    }
+  });
+
+
+  test("removed rfcId → exit 1 even when hashes, verdicts, and overall still match", async () => {
+    const md = RFC_FRONTMATTER("RFC-0100", [PROBE]);
+    const { workspaceRoot, cleanup } = await setupWorkspace(md);
+    try {
+      await emitRealEnvelope(workspaceRoot);
+      await rewriteEnvelope(workspaceRoot, (e) => {
+        delete e["rfcId"];
+      });
+      const result = await emit(workspaceRoot, { id: "RFC-0100", check: true });
+      expect(result.exitCode).toBe(1);
+      expect(result.data!.check![0]!.mismatches).toContain("rfcId");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("probe identity mismatch → exit 1 even when hashes and ok values are forged to match", async () => {
+    const original = RFC_FRONTMATTER("RFC-0100", [PROBE]);
+    const { workspaceRoot, cleanup } = await setupWorkspace(original);
+    try {
+      await emitRealEnvelope(workspaceRoot);
+      const changedProbe = { ...PROBE, path: "src/other.ts" };
+      const changed = RFC_FRONTMATTER("RFC-0100", [changedProbe]);
+      const rfcPath = path.join(workspaceRoot, "docs", "rfcs", "rfc-0100-check.md");
+      await fs.writeFile(rfcPath, changed);
+      const changedMarkdown = await fs.readFile(rfcPath, "utf-8");
+      await rewriteEnvelope(workspaceRoot, (e) => {
+        // Forge the volatile binding fields to the changed RFC while leaving
+        // the recorded probe definition at its original identity.
+        e["rfcFileHash"] = byteHashHex(changedMarkdown);
+        e["acceptanceHash"] = byteHashHex(normalizeProbes([changedProbe] as never[]));
+      });
+      mockRunProbe.mockImplementation(async (probe: unknown) => ({ probe, ok: true, detail: "exists" }));
+      const result = await emit(workspaceRoot, { id: "RFC-0100", check: true });
+      expect(result.exitCode).toBe(1);
+      expect(result.data!.check![0]!.mismatches).toEqual(["probes[0].probe"]);
     } finally {
       await cleanup();
     }

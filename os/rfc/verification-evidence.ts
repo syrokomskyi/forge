@@ -12,6 +12,7 @@ a JSON evidence envelope to docs/rfcs/verification/<slug>.generated.yaml.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: verification envelope identity comparison in check mode</item>
   <item>RFC-0029: targeted verification checks fail closed when no probe proof can exist</item>
   <item>RFC-1516: bind evidence reuse to the oldest replayed result and harden committed-envelope reads for rfc-1516</item>
   <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
@@ -470,7 +471,9 @@ export function buildEvidenceEnvelope(
  * computation on non-volatile fields only. Volatile per-run metadata
  * (emittedAt, lastRefreshedAt, durationMs, commit, workingTreeDirty,
  * kernelVersion, probe details) is per-run evidence context, not evidence
- * identity — it is intentionally not compared. RFC-1330 `origin` records are
+ * identity — it is intentionally not compared. RFC identity, title,
+ * status, probe definitions, verdicts, and the hashes that bind the RFC
+ * bytes are evidence identity and must match exactly. RFC-1330 `origin` records are
  * volatile too: they depend on git history, not on the RFC bytes.
  */
 export function checkEvidenceEnvelope(
@@ -478,6 +481,9 @@ export function checkEvidenceEnvelope(
   fresh: VerificationEvidence,
 ): string[] {
   const mismatches: string[] = [];
+  if (committed.rfcId !== fresh.rfcId) mismatches.push("rfcId");
+  if (committed.title !== fresh.title) mismatches.push("title");
+  if (committed.rfcStatus !== fresh.rfcStatus) mismatches.push("rfcStatus");
   if (committed.rfcFileHash !== fresh.rfcFileHash) mismatches.push("rfcFileHash");
   if (committed.acceptanceHash !== fresh.acceptanceHash) mismatches.push("acceptanceHash");
   const committedProbes = committed.probes ?? [];
@@ -486,6 +492,9 @@ export function checkEvidenceEnvelope(
   } else {
     fresh.probes.forEach((rec, i) => {
       if (committedProbes[i]?.ok !== rec.ok) mismatches.push(`probes[${i}].ok`);
+      if (JSON.stringify(sortKeysDeep(committedProbes[i]?.probe)) !== JSON.stringify(sortKeysDeep(rec.probe))) {
+        mismatches.push(`probes[${i}].probe`);
+      }
     });
   }
   if (committed.overall !== fresh.overall) mismatches.push("overall");
