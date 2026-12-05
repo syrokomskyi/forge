@@ -20,6 +20,7 @@ triggerPhrases: ["проверим всё ли сделали правильно
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: budget-pinned OpenCode reviewer model with truthful actual-model reporting</item>
   <item>RFC-1250: review wave — QUEUE-07 gates un-parked opens only, ledger binding checks, fail-closed loader
 
 REVIEW-RFC-1250-01 findings: QUEUE-07 no longer fires on parked entries
@@ -69,6 +70,8 @@ In `independent` mode the reviewing pass executes in a **clean agent context** �
 - raw evidence (command output, failing logs, mechanical floor results).
 
 **Never pass the executor's session narrative, self-assessment, or settled conclusions** — passing them defeats the isolation the mode exists for (veil-of-ignorance contract, shared with the falsified-routes blind-spot pass). The dispatched reviewer's prompt contains artifact paths and the rubric, not the executor's story.
+
+When dispatching through OpenCode, use `opencode-go/gpt-6-luna` as the default reviewer model unless the operator explicitly overrides it for that review. This is a budget-control policy, not permission to weaken isolation: the reviewer still receives artifacts only, and the persisted report records the model actually used rather than the requested default.
 
 Where the platform exposes no subagent primitive (or policy forbids dispatch), run an `isolated-inline` pass instead: re-derive conclusions only from the artifacts, deliberately ignoring the session's accumulated narrative, and record the fallback. **Never claim `subagent` isolation that did not happen** — the persisted report's `reviewer.isolation` field records the mode actually used (`subagent` | `isolated-inline` | `inline`), so independence is auditable rather than asserted. An `isolated-inline` report must also record `reviewer.isolationFallback` as `no-subagent-primitive` or `policy-forbids-dispatch`. Capacity pressure, rate limits, deadlines, and convenience are **not** valid fallbacks: park the item or wait for a clean reviewer instead.
 
