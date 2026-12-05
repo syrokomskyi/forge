@@ -26,6 +26,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { frictionEntrySchema, type FrictionEntry } from "../../friction/types.ts";
+import { LEGACY_FRICTION_FILE } from "../../friction/store.ts";
 import { commonGitDir } from "../../flow/registry.ts";
 import { branchExists, worktreeList } from "../../flow/git.ts";
 import { pruneReservationsMatching, readReservations, type ReservationEntry } from "../../rfc/next-id.ts";
@@ -257,7 +258,7 @@ export async function runSystemFrictionScan(
         continue;
       }
       const productRoot = path.isAbsolute(folder) ? folder : path.resolve(map.root, folder);
-      const legacyShown = await verifierGit(productRoot, ["show", "develop:docs/frictions.yaml"]);
+      const legacyShown = await verifierGit(productRoot, ["show", `develop:${LEGACY_FRICTION_FILE}`]);
       if (legacyShown.exitCode === 0) {
         let rows: unknown = [];
         try {
@@ -270,8 +271,8 @@ export async function runSystemFrictionScan(
           diagnostics.push(diag(
             "SYSTEM-FRICTION-05",
             "error",
-            `${product.id} still carries committed legacy docs/frictions.yaml evidence — federation cannot prove owner routing until it is migrated`,
-            "Run friction.migrate in the owning product and commit the per-record docs/frictions/F-NNNN.yaml files; the hub does not silently ignore legacy owner fields.",
+            `${product.id} still carries committed legacy friction-registry evidence — federation cannot prove owner routing until it is migrated`,
+            "Run friction.migrate in the owning product and commit the per-record friction files; the hub does not silently ignore legacy owner fields.",
           ));
           continue;
         }
