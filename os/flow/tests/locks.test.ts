@@ -10,7 +10,7 @@ now/sleep — no real waits.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: lock heartbeat regression test</item>
+  <item>RFC-0028: lock heartbeat and no-live-age-break regression tests</item>
   <item>RFC-1504: step 1 — dead-holder lock tests</item>
   <item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
@@ -271,6 +271,24 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
       },
       io,
     );
+  });
+
+  it("an infinite stale budget refuses to age-break a live holder", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "no-age-break.lock");
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const payload = JSON.stringify({ pid: livePid(), host: HOST, at, token: "live-holder" });
+    await writeFile(lockPath, payload);
+    const clock = fakeClock(Date.now());
+    await expect(
+      withFlowLock(
+        lockPath,
+        { waitMs: 100, staleMs: Number.POSITIVE_INFINITY, now: clock.now, sleep: clock.sleep },
+        async () => undefined,
+        io,
+      ),
+    ).rejects.toBeInstanceOf(LockTimeoutError);
+    expect(await readFile(lockPath, "utf8")).toBe(payload);
   });
 
   it("heartbeat renews a live holder instead of exposing it to age-based stale breaking", async () => {

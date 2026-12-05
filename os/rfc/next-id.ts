@@ -18,7 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: heartbeat and fencing assertions for reservation ledger writes</item>
+  <item>RFC-0028: no-live-age-break reservation serialization with heartbeat and fencing assertions</item>
   <item>RFC-0028: atomic validated reservations, tombstones, and revalidated materialization</item>
   <item>RFC-0028: roll back shared reservations when materialization fails</item>
   <item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
@@ -68,6 +68,15 @@ export interface ReservationEntry {
 
 const RESERVATIONS_RELATIVE = "forge/rfc-reservations.yaml";
 const RESERVATIONS_LOCK_RELATIVE = "forge/rfc-reservations.lock";
+// Reservation evidence favors correctness over availability: a live holder is
+// never age-broken. Dead holders are still broken through pid/boot liveness;
+// a suspended or foreign holder makes callers time out fail-closed instead of
+// creating a second mutually exclusive critical section.
+const RESERVATION_LOCK_OPTIONS = {
+  waitMs: 5_000,
+  staleMs: Number.POSITIVE_INFINITY,
+  heartbeatMs: 5_000,
+} as const;
 
 const KIND_DIR: Record<GovernanceKind, string> = {
   rfc: "docs/rfcs",
@@ -253,7 +262,7 @@ export async function appendReservation(
     await mkdir(join(common, "forge"), { recursive: true });
     await withFlowLock(
       lock,
-      { waitMs: 5_000, staleMs: Number.POSITIVE_INFINITY, heartbeatMs: 5_000 },
+      RESERVATION_LOCK_OPTIONS,
       async (lease) => {
         const existing = await readReservations(common);
         const kept = existing.filter((e) => !(e.kind === entry.kind && landedIds.has(e.id)));
@@ -348,7 +357,7 @@ export async function reserveNextGovernanceId(
     await mkdir(join(common, "forge"), { recursive: true });
     await withFlowLock(
       lock,
-      { waitMs: 5_000, staleMs: Number.POSITIVE_INFINITY, heartbeatMs: 5_000 },
+      RESERVATION_LOCK_OPTIONS,
       async (lease) => {
         const warnings: string[] = [];
         let primaryMax = 0;
@@ -419,11 +428,10 @@ export async function reserveNextGovernanceId(
         });
         await mkdir(join(common, "forge"), { recursive: true });
         const reserved = kept[kept.length - 1]!;
-        // Fencing: reservation locks never age-break a live holder (dead
-        // holders are still broken by pid/boot liveness), and ownership is
-        // revalidated before writing the ledger. Fail-closed timeout is safer
-        // than letting a paused live allocator race a successor.
-
+        // Fencing: ownership is revalidated before writing the ledger. With
+        // live-holder age-breaking disabled, a paused allocator cannot be
+        // displaced into a second critical section; deadlock risk fails closed
+        // as a timeout instead of duplicating governance evidence.
         await lease.assertOwner();
         await writeReservations(file, kept);
         if (materialize) {
@@ -499,8 +507,8 @@ export async function materializeReservedGovernanceId(
   await mkdir(join(common, "forge"), { recursive: true });
   await withFlowLock(
     lock,
-    { waitMs: 5_000, staleMs: 30_000 },
-    async () => {
+    RESERVATION_LOCK_OPTIONS,
+    async (lease) => {
       const matches = (await readReservations(common)).filter((entry) =>
         reservationIsActive(entry) &&
         entry.kind === expected.kind &&
@@ -514,6 +522,7 @@ export async function materializeReservedGovernanceId(
           `(${matches.length} match(es)); refusing to materialize unowned payload evidence`,
         );
       }
+      await lease.assertOwner();
       await materialize();
     },
     io,
@@ -530,7 +539,7 @@ export async function pruneReservationsMatching(
   const lock = join(common, RESERVATIONS_LOCK_RELATIVE);
   await withFlowLock(
     lock,
-    { waitMs: 5_000, staleMs: 30_000 },
+    RESERVATION_LOCK_OPTIONS,
     async () => {
       const kept = (await readReservations(common)).filter((entry) => !predicate(entry));
       await writeReservations(file, kept);
@@ -554,7 +563,7 @@ export async function pruneReservationsForSession(
     const lock = join(common, RESERVATIONS_LOCK_RELATIVE);
     await withFlowLock(
       lock,
-      { waitMs: 5_000, staleMs: 30_000 },
+      RESERVATION_LOCK_OPTIONS,
       async () => {
         const kept = (await readReservations(common))
           .map((e) =>
