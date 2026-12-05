@@ -672,6 +672,23 @@ describe("system.friction.scan", () => {
     await expect(readReservations(common)).rejects.toThrow("reservation schema");
   });
 
+
+  it("AC-4: task creation rejects a noncanonical friction origin before writing a claim", async () => {
+    const { systemRoot } = await fixture();
+    const io = resolveIo(undefined);
+    await expect(createTask(systemRoot, io, {
+      product: "alpha",
+      slug: "f-0031",
+      title: "noncanonical origin",
+      kind: "change",
+      contracts: [],
+      origin: { kind: "friction", ref: "beta:F-0031 " },
+    })).rejects.toThrow("canonical routing key");
+    const file = await reservationFile(systemRoot);
+    expect(await readFile(file, "utf8").catch(() => "")).not.toContain("F-0031");
+    await expect(readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8")).rejects.toThrow();
+  });
+
   it("AC-4: reservation degradation refuses before any task payload materializes", async () => {
     const { systemRoot } = await fixture();
     const file = await reservationFile(systemRoot);

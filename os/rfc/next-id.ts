@@ -357,6 +357,9 @@ export async function reserveNextGovernanceId(
   materialize?: (id: number) => Promise<void>,
   retireMatching?: (entry: ReservationEntry) => boolean,
 ): Promise<GovernanceIdAllocation> {
+  if (originRef !== undefined && !originRefValid(originRef)) {
+    throw new Error(`shared reservation originRef '${originRef}' is not a canonical routing key`);
+  }
   let allocation: GovernanceIdAllocation = {
     id: worktreeMax + 1,
     source: "worktree",
