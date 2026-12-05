@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-1536: declare shared reservation surfaces</item>
   <item>RFC-0366: register adr.create, adr.validate, and adr.list commands.</item>
   <item>RFC-0521: migrated from packages/os/site-kernel/src/adr/ to packages/forge/os/adr/ as forgeAdrModule.</item>
   <item>RFC-0727: register adr.implement.stamp command for atomic ADR status transition.</item>
@@ -60,9 +61,9 @@ export async function createForgeAdrModule(): Promise<ForgeModule> {
           "AI agents are allowed to use this command.",
         scope: "workspace",
         mutatesState: true,
-        writes: ["docs/adrs/adr-*.md"],
+        writes: ["docs/adrs/adr-*.md", ".git/forge/rfc-reservations.yaml", ".git/forge/rfc-reservations.lock"],
         generates: [],
-        reads: ["docs/adrs/**/*.md"],
+        reads: ["docs/adrs/**/*.md", ".git/forge/rfc-reservations.yaml"],
         cacheable: false,
         flags: {
           title: { kind: "string", required: true, description: "Short imperative ADR title." },

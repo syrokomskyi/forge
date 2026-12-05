@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-1536: declare shared reservation surfaces</item>
   <item>RFC-1590: store append-only shared ledgers as one file per record</item>
   <item>RFC-1601: ledger writers assign + refusals teach the violated rule (RFC-1601)
 
@@ -98,8 +99,8 @@ export async function createForgeFrictionModule(): Promise<ForgeModule> {
         ],
         mutatesState: true,
         idempotency: "rerun-safe",
-        reads: [`${FRICTION_DIR}/**`, LEGACY_FRICTION_FILE],
-        writes: [`${FRICTION_DIR}/**`],
+        reads: [`${FRICTION_DIR}/**`, LEGACY_FRICTION_FILE, ".git/forge/rfc-reservations.yaml"],
+        writes: [`${FRICTION_DIR}/**`, ".git/forge/rfc-reservations.yaml", ".git/forge/rfc-reservations.lock"],
         generates: [],
         flags: {
           category: {
@@ -183,8 +184,8 @@ export async function createForgeFrictionModule(): Promise<ForgeModule> {
         ],
         mutatesState: true,
         idempotency: "rerun-safe",
-        reads: [`${FRICTION_DIR}/**`, LEGACY_FRICTION_FILE, ".agents/skills/**"],
-        writes: [`${FRICTION_DIR}/**`, LEGACY_FRICTION_FILE, ".agents/skills/**"],
+        reads: [`${FRICTION_DIR}/**`, LEGACY_FRICTION_FILE, ".agents/skills/**", ".git/forge/rfc-reservations.yaml"],
+        writes: [`${FRICTION_DIR}/**`, LEGACY_FRICTION_FILE, ".agents/skills/**", ".git/forge/rfc-reservations.yaml", ".git/forge/rfc-reservations.lock"],
         generates: [],
         flags: {
           "dry-run": {

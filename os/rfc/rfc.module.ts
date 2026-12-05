@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-1536: declare shared reservation surfaces</item>
   <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
   <item>RFC-1580: digest trail, manifest review export, operating model and skills
 
@@ -104,9 +105,9 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
           "AI agents are allowed to use this command.",
         scope: "workspace",
         mutatesState: true,
-        writes: ["docs/rfcs/RFC-*.md"],
+        writes: ["docs/rfcs/RFC-*.md", ".git/forge/rfc-reservations.yaml", ".git/forge/rfc-reservations.lock"],
         generates: [],
-        reads: ["docs/rfcs/**/*.md"],
+        reads: ["docs/rfcs/**/*.md", ".git/forge/rfc-reservations.yaml"],
         cacheable: false,
         // RFC-0260: typed flag schema.
         flags: {
