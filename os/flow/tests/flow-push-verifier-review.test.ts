@@ -66,7 +66,7 @@ the round-11 acceptance report.</item>
 </CHANGE_SUMMARY>
 */
 
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -74,12 +74,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { collectDigest } from "../digest.ts";
 import { pushFlow } from "../handlers/flow-push.ts";
-import { gitExec, initRepoWithOrigin } from "./helpers.ts";
+import { gitExec, initRepoWithOrigin, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 
@@ -101,7 +101,11 @@ describe("flow.push verifier-trailer scan (RFC-1616)", () => {
     const { repo, origin } = await initRepoWithOrigin(dirs, { prefix: "flow-push-vt-" });
     const sha = await trailerCommit(repo, "work.txt", "X-Verifier-Report");
     const digest = await collectDigest(repo, ambientIo, { fetch: false });
-    const data = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: false });
+    const data = await pushFlow(repo, ambientIo, {
+      digest: digest.digestId,
+      dryRun: false,
+      recount: true,
+    });
     expect(data.pushed).toBe(false);
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-PUSH-08");
     expect(data.diagnostics[0]?.message).toContain(sha.slice(0, 9));
@@ -118,7 +122,11 @@ describe("flow.push verifier-trailer scan (RFC-1616)", () => {
       const { repo } = await initRepoWithOrigin(dirs, { prefix: "flow-push-vt-" });
       await trailerCommit(repo, `w-${trailer}.txt`, trailer);
       const digest = await collectDigest(repo, ambientIo, { fetch: false });
-      const data = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: true });
+      const data = await pushFlow(repo, ambientIo, {
+        digest: digest.digestId,
+        dryRun: true,
+        recount: true,
+      });
       expect(data.diagnostics[0]?.ruleId).toBe("FLOW-PUSH-08");
       expect(data.verifierTrailerCommits?.[0]?.trailers).toContain(trailer);
     },
@@ -132,6 +140,7 @@ describe("flow.push verifier-trailer scan (RFC-1616)", () => {
     const data = await pushFlow(repo, ambientIo, {
       digest: digest.digestId,
       dryRun: false,
+      recount: true,
       acceptVerifierTrailers: "operator reviewed verifier report r24",
     });
     expect(data.diagnostics).toEqual([]);
@@ -152,9 +161,13 @@ describe("flow.push verifier-trailer scan (RFC-1616)", () => {
     await gitExec(repo, ["commit", "-qm", "opt out"]);
     const sha = await trailerCommit(repo, "work.txt", "X-Verifier-Report");
     const digest = await collectDigest(repo, ambientIo, { fetch: false });
-    const data = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: false });
+    const data = await pushFlow(repo, ambientIo, {
+      digest: digest.digestId,
+      dryRun: false,
+      recount: true,
+    });
     expect(data.diagnostics.filter((d) => d.ruleId === "FLOW-PUSH-08")).toEqual([]);
-    expect(data.pushed).toBe(true);
+    expect(data.pushed, JSON.stringify(data.diagnostics)).toBe(true);
     expect((await gitExec(origin, ["rev-parse", "refs/heads/develop"])).stdout.trim()).toBe(sha);
   }, 60_000);
 
@@ -170,7 +183,11 @@ describe("flow.push verifier-trailer scan (RFC-1616)", () => {
     await gitExec(repo, ["commit", "-qm", "declare"]);
     await trailerCommit(repo, "work.txt", "X-Verifier-Report");
     const digest = await collectDigest(repo, ambientIo, { fetch: false });
-    const data = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: false });
+    const data = await pushFlow(repo, ambientIo, {
+      digest: digest.digestId,
+      dryRun: false,
+      recount: true,
+    });
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-PUSH-08");
   }, 60_000);
 
@@ -179,7 +196,11 @@ describe("flow.push verifier-trailer scan (RFC-1616)", () => {
     await plainCommit(repo, "work.txt");
     const localTip = (await gitExec(repo, ["rev-parse", "develop"])).stdout.trim();
     const digest = await collectDigest(repo, ambientIo, { fetch: false });
-    const data = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: false });
+    const data = await pushFlow(repo, ambientIo, {
+      digest: digest.digestId,
+      dryRun: false,
+      recount: true,
+    });
     expect(data.diagnostics).toEqual([]);
     expect(data.pushed).toBe(true);
     expect(data.verifierTrailerCommits).toEqual([]);
