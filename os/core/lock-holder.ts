@@ -479,7 +479,8 @@ export async function claimLockBreak(
           beat["pid"] === current["pid"] &&
           beat["token"] === token &&
           typeof beat["at"] === "string" &&
-          !Number.isNaN(Date.parse(beat["at"]))
+          !Number.isNaN(Date.parse(beat["at"])) &&
+          Date.parse(beat["at"]) <= Date.now()
         ) heartbeatAt = beat["at"];
       } catch {
         heartbeatAt = undefined;

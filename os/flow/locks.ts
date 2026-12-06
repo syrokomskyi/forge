@@ -227,6 +227,7 @@ function heartbeatPath(lockPath: string, token: string): string {
 async function readHolder(
   lockPath: string,
   readFile: (path: string) => Promise<string>,
+  nowMs = Date.now(),
 ): Promise<HeldLock | null> {
   try {
     const parsed = JSON.parse(await readFile(lockPath)) as Record<string, unknown>;
@@ -241,7 +242,8 @@ async function readHolder(
           beat["token"] === token &&
           typeof beat["at"] === "string" &&
           beat["at"].trim() !== "" &&
-          !Number.isNaN(Date.parse(beat["at"]))
+          !Number.isNaN(Date.parse(beat["at"])) &&
+          Date.parse(beat["at"]) <= nowMs
         ) {
           heartbeatAt = beat["at"];
         }
@@ -307,7 +309,7 @@ export async function withFlowLock<T>(
 
     // RFC-1504: a dead holder's lock is claimed and retried at once —
     // before the age rule, so a crashed process never makes anyone wait.
-    const holder = await readHolder(lockPath, io.readFile);
+    const holder = await readHolder(lockPath, io.readFile, now());
     if (holder?.token !== undefined && (await lockReleaseMarkerExists(lockPath, holder.token))) {
       // Release is marker-first and the holder never deletes the shared path.
       // The marker proves the prior critical section is over; removing the

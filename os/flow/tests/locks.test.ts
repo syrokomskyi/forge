@@ -457,6 +457,37 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(entered).toBe(true);
   });
 
+  it("a future heartbeat cannot extend a foreign holder beyond its acquisition age", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "future-heartbeat-date.lock");
+    const token = "foreign-future-token";
+    await writeFile(
+      lockPath,
+      JSON.stringify({
+        pid: 424242,
+        host: "foreign-host",
+        at: "2020-01-01T00:00:00.000Z",
+        token,
+      }),
+    );
+    const generation = createHash("sha256").update(token).digest("hex");
+    await writeFile(
+      `${lockPath}.heartbeat.${generation}`,
+      JSON.stringify({ pid: 424242, token, at: "2099-01-01T00:00:00.000Z" }),
+    );
+
+    let entered = false;
+    await withFlowLock(
+      lockPath,
+      { waitMs: 1_000, staleMs: 10 },
+      async () => {
+        entered = true;
+      },
+      io,
+    );
+    expect(entered).toBe(true);
+  });
+
   it("an abandoned foreign-host election ticket blocks recovery fail-closed", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "foreign-ticket.lock");
