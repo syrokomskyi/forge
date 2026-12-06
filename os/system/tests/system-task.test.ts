@@ -109,16 +109,16 @@ describe("system.task.create", () => {
     expect(await baseIo.exists(`${root}/queue/briefs/T-0001.md`)).toBe(false);
   });
 
-  it("AC-1: an injected post-write brief failure rolls back owned payload bytes and reservation so the id is reusable", async () => {
+  it("AC-1: an injected brief publication failure rolls back owned payload bytes and reservation so the id is reusable", async () => {
     const root = await repoWithMap();
     const baseIo = resolveIo(undefined);
     const failingIo = {
       ...baseIo,
       writeFile: async (file: string, content: string) => {
-        if (file.endsWith(".md")) {
-          // Atomic writes may land complete bytes and still report failure
-          // (interrupt after rename, uncertain transport). Compensation must
-          // recognize those bytes as its own and remove them.
+        if (file.includes("/queue/briefs/") && file.endsWith(".tmp")) {
+          // Exclusive publication writes complete brief bytes at a unique temporary
+          // path before the no-replace link. A failure there must still roll
+          // back the already published task and reservation.
           await baseIo.writeFile(file, content);
           throw new Error("injected brief write failure");
         }
@@ -146,10 +146,10 @@ describe("system.task.create", () => {
     const failingIo = {
       ...baseIo,
       writeFile: async (file: string, content: string) => {
-        if (file.endsWith(".md")) {
+        if (file.includes("/queue/briefs/") && file.endsWith(".tmp")) {
           await baseIo.writeFile(file, content);
           await baseIo.writeFile(`${root}/queue/tasks/T-0001.yaml`, foreignTask);
-          await baseIo.writeFile(file, foreignBrief);
+          await baseIo.writeFile(`${root}/queue/briefs/T-0001.md`, foreignBrief);
           throw new Error("injected brief write failure");
         }
         return baseIo.writeFile(file, content);
