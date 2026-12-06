@@ -32,7 +32,7 @@ import {
   mkdtemp as fsMkdtemp,
   realpath as fsRealpath,
   glob as fsGlob,
-  writeFile as fsWriteFile,
+  open as fsOpen,
   link as fsLink,
 } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -130,8 +130,13 @@ export const ambientIo: WorkspaceIO = {
     let temporaryForeign = false;
     try {
       try {
-        await fsWriteFile(temporary, content, { flag: "wx" });
+        const handle = await fsOpen(temporary, "wx");
         temporaryCreated = true;
+        try {
+          await handle.writeFile(content);
+        } finally {
+          await handle.close();
+        }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") temporaryForeign = true;
         throw error;
@@ -150,7 +155,7 @@ export const ambientIo: WorkspaceIO = {
       throw error;
     } finally {
       if (temporaryCreated) {
-        await fsRm(temporary, { force: true }).catch(() => {});
+        await fsRm(temporary, { force: true });
       }
     }
   },
