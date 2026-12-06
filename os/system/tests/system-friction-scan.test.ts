@@ -15,6 +15,7 @@ frictions produce owner proposals, worktree-only records stay invisible,
 
 // @vitest-environment node
 
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -619,6 +620,30 @@ describe("system.friction.scan", () => {
     expect(first.task.id).toBe("T-0001");
     await expect(createTask(systemRoot, io, spec)).rejects.toThrow("already carries an active");
     await expect(readFile(path.join(systemRoot, "queue/tasks/T-0002.yaml"), "utf8")).rejects.toThrow();
+  });
+
+  it("AC-4: foreign task/brief bytes raced after the absence precheck are never overwritten", async () => {
+    const { systemRoot } = await fixture();
+    const io = resolveIo(undefined);
+    await expect(createTask(systemRoot, io, {
+      product: "alpha",
+      slug: "f-0031",
+      title: "raced foreign evidence",
+      kind: "change",
+      contracts: [],
+      origin: { kind: "friction", ref: "beta:F-0031" },
+      briefContent: (taskId) => {
+        const taskFile = path.join(systemRoot, "queue/tasks", `${taskId}.yaml`);
+        const briefFile = path.join(systemRoot, "queue/briefs", `${taskId}.md`);
+        mkdirSync(path.dirname(taskFile), { recursive: true });
+        mkdirSync(path.dirname(briefFile), { recursive: true });
+        writeFileSync(taskFile, "foreign task evidence\n");
+        writeFileSync(briefFile, "foreign brief evidence\n");
+        return "canonical brief attempt\n";
+      },
+    })).rejects.toThrow("never overwrites existing evidence");
+    expect(await readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8")).toBe("foreign task evidence\n");
+    expect(await readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8")).toBe("foreign brief evidence\n");
   });
 
   it("AC-4: detached task creation preserves session null instead of inventing an unknown branch", async () => {

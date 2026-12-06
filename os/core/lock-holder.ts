@@ -384,7 +384,7 @@ export async function lockBreakInvalidationActive(lockPath: string, token: strin
   try {
     entries = await readdir(dirname(lockPath));
   } catch {
-    return false;
+    return true;
   }
   const environment = currentEnvironmentParts();
   for (const name of entries) {
