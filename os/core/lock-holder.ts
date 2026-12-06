@@ -70,7 +70,7 @@ export interface MalformedLockIdentity {
   ctimeMs: number;
 }
 
-export type LockBreakExpected = { pid: number; at: string; token?: string } | MalformedLockIdentity;
+export type LockBreakExpected = { pid: number; at: string; token?: string; heartbeatAt?: string } | MalformedLockIdentity;
 
 function isMalformedLockIdentity(expected: LockBreakExpected): expected is MalformedLockIdentity {
   return "kind" in expected && expected.kind === "malformed";
@@ -78,6 +78,19 @@ function isMalformedLockIdentity(expected: LockBreakExpected): expected is Malfo
 
 function malformedIdentityMatches(a: MalformedLockIdentity, b: MalformedLockIdentity): boolean {
   return a.sha256 === b.sha256 && a.size === b.size && a.ino === b.ino && a.ctimeMs === b.ctimeMs;
+}
+
+export function lockHolderShapeValid(parsed: Record<string, unknown>): boolean {
+  const at = typeof parsed["at"] === "string" ? parsed["at"] : typeof parsed["acquiredAt"] === "string" ? parsed["acquiredAt"] : "";
+  return (
+    Number.isSafeInteger(parsed["pid"]) &&
+    (parsed["pid"] as number) > 0 &&
+    at.trim() !== "" &&
+    !Number.isNaN(Date.parse(at)) &&
+    (parsed["host"] === undefined || (typeof parsed["host"] === "string" && parsed["host"].length > 0)) &&
+    (parsed["token"] === undefined || (typeof parsed["token"] === "string" && parsed["token"].length > 0)) &&
+    (parsed["bootId"] === undefined || (typeof parsed["bootId"] === "string" && parsed["bootId"].length > 0))
+  );
 }
 
 /**
@@ -100,7 +113,7 @@ export async function readMalformedLockIdentity(
   }
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed !== null && typeof parsed === "object" && typeof parsed["pid"] === "number") return null;
+    if (parsed !== null && typeof parsed === "object" && lockHolderShapeValid(parsed)) return null;
   } catch {
     // Parse failure is exactly the malformed-publication case.
   }
@@ -159,7 +172,7 @@ function lockGenerationHash(expected: LockBreakExpected | null): string {
           ino: expected.ino,
           ctimeMs: expected.ctimeMs,
         }
-      : { pid: expected.pid, at: expected.at, token: expected.token ?? null };
+      : { pid: expected.pid, at: expected.at, token: expected.token ?? null, heartbeatAt: expected.heartbeatAt ?? null };
   return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 24);
 }
 
@@ -346,7 +359,20 @@ export async function claimLockBreak(
       : typeof current["acquiredAt"] === "string" ? current["acquiredAt"]
       : "";
     const token = typeof current["token"] === "string" ? current["token"] : undefined;
-    return current["pid"] === expected.pid && at === expected.at && token === expected.token;
+    let heartbeatAt: string | undefined;
+    if (token !== undefined) {
+      try {
+        const generation = createHash("sha256").update(token).digest("hex");
+        const beat = JSON.parse(await readFile(`${lockPath}.heartbeat.${generation}`, "utf8")) as Record<string, unknown>;
+        if (beat["pid"] === current["pid"] && beat["token"] === token && typeof beat["at"] === "string") heartbeatAt = beat["at"];
+      } catch {
+        heartbeatAt = undefined;
+      }
+    }
+    // The successful final check is the break attempt's linearization point:
+    // a heartbeat publication ordered after it is too late, and the displaced
+    // holder is fenced by token loss before it may mutate shared evidence.
+    return current["pid"] === expected.pid && at === expected.at && token === expected.token && heartbeatAt === expected.heartbeatAt;
   };
   let election: { won: boolean; ticketFile: string | null } = { won: false, ticketFile: null };
   try {

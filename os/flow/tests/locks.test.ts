@@ -334,8 +334,24 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     );
   });
 
-  it("recovers an empty or partial lock publication without manual deletion", async () => {
-    for (const bytes of ["", '{"pid":']) {
+  it("revalidates heartbeat freshness in the break generation", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "heartbeat-generation.lock");
+    const at = new Date().toISOString();
+    const token = "heartbeat-token";
+    const observed = { pid: 424242, at, token, heartbeatAt: "2026-01-01T00:00:00.000Z" };
+    const beatPath = `${lockPath}.heartbeat.${createHash("sha256").update(token).digest("hex")}`;
+    await writeFile(lockPath, JSON.stringify({ pid: 424242, host: HOST, at, token }));
+    await writeFile(beatPath, JSON.stringify({ pid: 424242, token, at: "2026-01-01T00:00:01.000Z" }));
+    await expect(claimLockBreak(lockPath, observed)).resolves.toBeNull();
+    expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token });
+
+    await writeFile(beatPath, JSON.stringify({ pid: 424242, token, at: observed.heartbeatAt }));
+    await expect(claimLockBreak(lockPath, observed)).resolves.not.toBeNull();
+  });
+
+  it("recovers an empty, partial, or parseable-invalid lock publication without manual deletion", async () => {
+    for (const bytes of ["", '{"pid":', '{"pid":0,"at":""}']) {
       const dir = await lockDir();
       const lockPath = join(dir, "malformed-publication.lock");
       await writeFile(lockPath, bytes);

@@ -33,7 +33,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { open, readFile as fsReadFile, rename, rm, writeFile } from "node:fs/promises";
 
-import { claimLockBreak, currentBootId, holderIsDead, readMalformedLockIdentity } from "../core/lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, lockHolderShapeValid, readMalformedLockIdentity } from "../core/lock-holder.ts";
 
 export interface FlowLockOptions {
   /** Maximum time to wait for a live lock before throwing LockTimeoutError. */
@@ -225,7 +225,7 @@ async function readHolder(
 ): Promise<HeldLock | null> {
   try {
     const parsed = JSON.parse(await readFile(lockPath)) as Record<string, unknown>;
-    if (typeof parsed["pid"] !== "number") return null;
+    if (!lockHolderShapeValid(parsed)) return null;
     const token = typeof parsed["token"] === "string" ? parsed["token"] : undefined;
     let heartbeatAt: string | undefined;
     if (token !== undefined) {
@@ -245,7 +245,7 @@ async function readHolder(
       }
     }
     return {
-      pid: parsed["pid"],
+      pid: parsed["pid"] as number,
       host: typeof parsed["host"] === "string" ? parsed["host"] : undefined,
       at: typeof parsed["at"] === "string" ? parsed["at"] : "",
       token,
