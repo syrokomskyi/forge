@@ -325,6 +325,25 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     );
   });
 
+  it("recovers an empty or partial lock publication without manual deletion", async () => {
+    for (const bytes of ["", '{"pid":']) {
+      const dir = await lockDir();
+      const lockPath = join(dir, "malformed-publication.lock");
+      await writeFile(lockPath, bytes);
+      let entered = false;
+      await withFlowLock(
+        lockPath,
+        { waitMs: 500, staleMs: Number.POSITIVE_INFINITY },
+        async () => {
+          entered = true;
+        },
+        io,
+      );
+      expect(entered).toBe(true);
+      expect(await readFile(lockPath, "utf8").catch(() => "missing")).toBe("missing");
+    }
+  });
+
   it("an infinite stale budget refuses to age-break a live holder", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "no-age-break.lock");

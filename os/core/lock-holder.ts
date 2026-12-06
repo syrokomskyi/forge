@@ -21,7 +21,7 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 
 import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 
 export interface LockHolder {
@@ -62,6 +62,63 @@ export function holderIsDead(lock: LockHolder, bootId: string | undefined = curr
   }
 }
 
+export interface MalformedLockIdentity {
+  kind: "malformed";
+  sha256: string;
+  size: number;
+  ino: number;
+  ctimeMs: number;
+}
+
+export type LockBreakExpected = { pid: number; at: string; token?: string } | MalformedLockIdentity;
+
+function isMalformedLockIdentity(expected: LockBreakExpected): expected is MalformedLockIdentity {
+  return "kind" in expected && expected.kind === "malformed";
+}
+
+function malformedIdentityMatches(a: MalformedLockIdentity, b: MalformedLockIdentity): boolean {
+  return a.sha256 === b.sha256 && a.size === b.size && a.ino === b.ino && a.ctimeMs === b.ctimeMs;
+}
+
+/**
+ * Identity of a lock-path publication that never became a parseable holder.
+ * Content hash alone is insufficient — an empty successor-in-publication can
+ * have the same bytes — so inode/ctime/size ride along as filesystem evidence.
+ * Current acquisitions verify their payload before they are considered held,
+ * therefore renaming this generation before publication completes cannot
+ * displace a logical owner.
+ */
+export async function readMalformedLockIdentity(
+  lockPath: string,
+  readFileImpl: (path: string) => Promise<string> = async (path) => readFile(path, "utf8"),
+): Promise<MalformedLockIdentity | null> {
+  let raw: string;
+  try {
+    raw = await readFileImpl(lockPath);
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed !== null && typeof parsed === "object" && typeof parsed["pid"] === "number") return null;
+  } catch {
+    // Parse failure is exactly the malformed-publication case.
+  }
+  try {
+    const meta = await stat(lockPath);
+    if (!meta.isFile()) return null;
+    return {
+      kind: "malformed",
+      sha256: createHash("sha256").update(raw).digest("hex"),
+      size: meta.size,
+      ino: meta.ino,
+      ctimeMs: meta.ctimeMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
 interface BreakTicket {
   sequence: number;
   pid: number;
@@ -73,11 +130,19 @@ function currentEnvironmentHash(): string {
   return createHash("sha256").update(`${hostname()}\0${currentBootId() ?? ""}`).digest("hex").slice(0, 16);
 }
 
-function lockGenerationHash(expected: { pid: number; at: string; token?: string } | null): string {
-  return createHash("sha256")
-    .update(JSON.stringify({ pid: expected?.pid ?? null, at: expected?.at ?? "", token: expected?.token ?? null }))
-    .digest("hex")
-    .slice(0, 24);
+function lockGenerationHash(expected: LockBreakExpected | null): string {
+  const identity = expected === null
+    ? null
+    : isMalformedLockIdentity(expected)
+      ? {
+          kind: expected.kind,
+          sha256: expected.sha256,
+          size: expected.size,
+          ino: expected.ino,
+          ctimeMs: expected.ctimeMs,
+        }
+      : { pid: expected.pid, at: expected.at, token: expected.token ?? null };
+  return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 24);
 }
 
 function parseBreakTicket(name: string): BreakTicket | null {
@@ -128,7 +193,7 @@ async function touchExclusive(file: string): Promise<boolean> {
  */
 async function enterBreakElection(
   lockPath: string,
-  expected: { pid: number; at: string; token?: string } | null,
+  expected: LockBreakExpected | null,
 ): Promise<{ won: boolean; ticketFile: string | null }> {
   const electionDir = `${lockPath}.break.${lockGenerationHash(expected)}`;
   await mkdir(electionDir, { recursive: true });
@@ -214,12 +279,19 @@ async function finishBreakElection(ticketFile: string | null): Promise<void> {
  */
 export async function claimLockBreak(
   lockPath: string,
-  expected: { pid: number; at: string; token?: string } | null,
+  expected: LockBreakExpected | null,
 ): Promise<string | null> {
   const tombPath = `${lockPath}.tomb.${process.pid}.${Date.now()}`;
   const matchesExpected = async (): Promise<boolean> => {
+    if (expected === null) {
+      await readFile(lockPath, "utf8");
+      return true;
+    }
+    if (isMalformedLockIdentity(expected)) {
+      const current = await readMalformedLockIdentity(lockPath);
+      return current !== null && malformedIdentityMatches(current, expected);
+    }
     const current = JSON.parse(await readFile(lockPath, "utf8")) as Record<string, unknown>;
-    if (expected === null) return true;
     const at = typeof current["at"] === "string" ? current["at"]
       : typeof current["acquiredAt"] === "string" ? current["acquiredAt"]
       : "";

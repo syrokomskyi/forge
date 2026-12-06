@@ -15,6 +15,7 @@ locks broken, always released in finally. Used for the short registry lock
   <item>Refused attempts render the holder via describeHeldLock — `stale` serves callers classifying a lock they never waited on.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: verified lock publication and malformed-publication recovery</item>
   <item>RFC-0028: token-aware stale-lock break claims</item>
   <item>RFC-0028: atomic generation-scoped heartbeat files</item>
   <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations; heartbeat timestamps are non-identity metadata</item>
@@ -30,9 +31,9 @@ locks broken, always released in finally. Used for the short registry lock
 
 import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
-import { open, rename, rm, writeFile } from "node:fs/promises";
+import { open, readFile as fsReadFile, rename, rm, writeFile } from "node:fs/promises";
 
-import { claimLockBreak, currentBootId, holderIsDead } from "../core/lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, readMalformedLockIdentity } from "../core/lock-holder.ts";
 
 export interface FlowLockOptions {
   /** Maximum time to wait for a live lock before throwing LockTimeoutError. */
@@ -159,14 +160,27 @@ const defaultSleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
 async function tryAcquire(lockPath: string, content: LockFileContent): Promise<boolean> {
+  const serialized = JSON.stringify(content);
   try {
     const handle = await open(lockPath, "wx");
     try {
-      await handle.writeFile(JSON.stringify(content));
+      await handle.writeFile(serialized);
     } finally {
       await handle.close();
     }
-    return true;
+    // A lock is not logically held until its complete immutable payload can be
+    // read back. If a malformed-publication breaker removes the file while the
+    // creator is still in the write/close window, the bytes land on an orphaned
+    // inode and this verification refuses acquisition instead of admitting an
+    // invisible holder.
+    let published: string;
+    try {
+      published = await fsReadFile(lockPath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+    return published === serialized;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw error;
@@ -330,6 +344,23 @@ export async function withFlowLock<T>(
       }
       continue;
     }
+    if (holder === null) {
+      // A crash or write failure in the tiny open("wx") publication window
+      // leaves bytes that can never prove a holder. Since acquisition verifies
+      // publication before a caller may enter its critical section, such a
+      // file is never logical ownership evidence. Claim exactly that inode +
+      // content generation through the same elected breaker protocol, then
+      // retry acquisition instead of timing out forever.
+      const malformed = await readMalformedLockIdentity(lockPath, io.readFile);
+      if (malformed !== null) {
+        const tomb = await claimLockBreak(lockPath, malformed);
+        if (tomb !== null) {
+          await rm(tomb, { force: true });
+          continue;
+        }
+      }
+    }
+
     if (now() >= deadline) {
       throw new LockTimeoutError(lockPath, now() - (deadline - opts.waitMs), holder ?? undefined);
     }

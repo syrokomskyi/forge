@@ -67,6 +67,20 @@ describe("rfc stamp lock dead-holder recovery (RFC-1504)", () => {
     await rm(lockPath, { force: true });
   });
 
+  it("a malformed publication is broken — acquire succeeds instead of permanently refusing", async () => {
+    const ws = await mkdtemp(join(tmpdir(), "rfc-lock-"));
+    dirs.push(ws);
+    const lockDir = join(ws, ".rfc-locks");
+    await mkdir(lockDir, { recursive: true });
+    const lockPath = join(lockDir, "rfc-9999.lock");
+    await writeFile(lockPath, '{"pid":');
+    const { acquired } = await acquireRfcLock(ws, "RFC-9999");
+    expect(acquired).toBe(true);
+    const held = JSON.parse(await readFile(lockPath, "utf8")) as { pid: number };
+    expect(held.pid).toBe(process.pid);
+    await rm(lockPath, { force: true });
+  });
+
   it("a live pid still refuses — the RFC-IMP-05 path (AC-6)", async () => {
     const { ws, lockPath } = await workspaceWithLock({
       pid: process.pid,

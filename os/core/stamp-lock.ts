@@ -18,6 +18,7 @@ No wait loop — stamp locks never had one.</purpose>
   <item>RFC-1504: step 4 — shared stamp lock with dead-holder break</item>
   <item>RFC-1504: review fixes — acquiredAt fallback, atomic break claim, held payload for verified release</item>
   <item>RFC-0028: generation-scoped breaker election for stale/dead claims</item>
+  <item>RFC-0028: verified stamp-lock publication and malformed-publication recovery</item>
 </CHANGE_SUMMARY>
 */
 
@@ -25,7 +26,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 
-import { claimLockBreak, currentBootId, holderIsDead } from "./lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, readMalformedLockIdentity } from "./lock-holder.ts";
 
 export const STAMP_LOCK_STALE_MS = 30 * 60 * 1000;
 
@@ -56,9 +57,17 @@ interface StampLockContent {
 }
 
 async function tryAcquire(lockPath: string, content: StampLockContent): Promise<boolean> {
+  const serialized = JSON.stringify(content);
   try {
-    await writeFile(lockPath, JSON.stringify(content), { flag: "wx" });
-    return true;
+    await writeFile(lockPath, serialized, { flag: "wx" });
+    // Mirror flow-lock publication: ownership exists only after the complete
+    // payload can be read back. A malformed-generation breaker that wins in
+    // the publication window therefore cannot strand an invisible holder.
+    const published = await readFile(lockPath, "utf8").catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    });
+    return published === serialized;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw error;
@@ -109,6 +118,17 @@ export async function acquireStampLock(
     const holder = await readHolder(lockPath);
     const heldAtMs = holder !== null && holder.at.length > 0 ? Date.parse(holder.at) : NaN;
     const ageMs = Number.isNaN(heldAtMs) ? NaN : now() - heldAtMs;
+
+    if (holder === null) {
+      const malformed = await readMalformedLockIdentity(lockPath);
+      if (malformed !== null) {
+        const tomb = await claimLockBreak(lockPath, malformed);
+        if (tomb !== null) {
+          await rm(tomb, { force: true });
+          continue;
+        }
+      }
+    }
 
     if (holder !== null && holderIsDead(holder, bootId)) {
       opts.onStale?.({
