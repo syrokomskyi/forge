@@ -15,6 +15,7 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
   <item>RFC-0028: fail-closed election evidence reads and deterministic ordering hooks</item>
   <item>RFC-0028: permanent-sequence break election and live-breaker heartbeat invalidation</item>
   <item>RFC-0028: token-aware stale-lock break claims</item>
+  <item>RFC-0028: collect completed election generations and avoid retries behind active tickets</item>
   <item>RFC-0028: monotonic-ticket stale-lock break election</item>
   <item>RFC-1504: step 2 — holderIsDead + currentBootId</item>
   <item>RFC-1504: steps 2-3 — holderIsDead, boot-id payload, dead-holder break in withFlowLock</item>
@@ -250,8 +251,9 @@ export interface LockBreakTestHooks {
 /**
  * Elect exactly one live breaker for one observed lock generation. A
  * canonical `claim-<sequence>` directory is the atomic sequence reservation
- * and is never renamed as part of publication, so a contender that scanned
- * before another claim appeared cannot recreate the same sequence later.
+ * and is never renamed during publication. The whole election directory is
+ * collected only after its observed lock generation is broken or replaced,
+ * bounding ordinary recycle residue without making a live election reusable.
  * Inside its owned claim the contender atomically renames a unique pending
  * directory to its identity ticket. Cleanup only removes exact empty pending
  * or unpublished-claim paths; if publication wins the race the cleanup path
@@ -300,7 +302,22 @@ async function enterBreakElection(
   };
 
   let sequence = 0;
-  for (const claim of await listClaims()) sequence = Math.max(sequence, claim.sequence);
+  const existingClaims = await listClaims();
+  for (const claim of existingClaims) {
+    sequence = Math.max(sequence, claim.sequence);
+    if (claim.entries.includes("done")) continue;
+    const ticketNames = claim.entries.map(ticketInClaim).filter((ticket) => ticket !== null);
+    if (
+      ticketNames.some((ticket) =>
+        breakTicketIsActive({ sequence: claim.sequence, ...ticket, file: claim.dir }, environment),
+      )
+    ) {
+      // A newer retry cannot outrank an already published ticket. Avoid
+      // growing one terminal claim directory per attempt behind a foreign or
+      // paused breaker; the active ticket remains the serialization witness.
+      return { won: false, ticketFile: null };
+    }
+  }
   await hooks?.afterClaimScan?.();
   let claimDir: string | null = null;
   for (;;) {
@@ -456,6 +473,7 @@ export async function claimLockBreak(
   hooks?: LockBreakTestHooks,
 ): Promise<string | null> {
   const tombPath = `${lockPath}.tomb.${process.pid}.${Date.now()}`;
+  const electionDir = `${lockPath}.break.${lockGenerationHash(expected)}`;
   const matchesExpected = async (): Promise<boolean> => {
     if (expected === null) {
       await readFile(lockPath, "utf8");
@@ -492,9 +510,37 @@ export async function claimLockBreak(
     // evidence.
     return current["pid"] === expected.pid && at === expected.at && token === expected.token && heartbeatAt === expected.heartbeatAt;
   };
+  const sameAcquisition = async (): Promise<boolean> => {
+    if (expected === null) {
+      try {
+        await readFile(lockPath, "utf8");
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (isMalformedLockIdentity(expected)) {
+      const current = await readMalformedLockIdentity(lockPath);
+      return current !== null && malformedIdentityMatches(current, expected);
+    }
+    try {
+      const current = JSON.parse(await readFile(lockPath, "utf8")) as Record<string, unknown>;
+      const at = typeof current["at"] === "string"
+        ? current["at"]
+        : typeof current["acquiredAt"] === "string"
+          ? current["acquiredAt"]
+          : "";
+      return current["pid"] === expected.pid &&
+        at === expected.at &&
+        (typeof current["token"] === "string" ? current["token"] : undefined) === expected.token;
+    } catch {
+      return false;
+    }
+  };
   let election: { won: boolean; ticketFile: string | null } = { won: false, ticketFile: null };
   let invalidationPath: string | null = null;
   let breakCompleted = false;
+  let observedGenerationReplaced = false;
   try {
     if (!(await matchesExpected())) return null;
     election = await enterBreakElection(lockPath, expected, hooks);
@@ -513,14 +559,20 @@ export async function claimLockBreak(
       }
       await hooks?.afterInvalidation?.();
     }
-    if (!(await matchesExpected())) return null;
+    if (!(await matchesExpected())) {
+      observedGenerationReplaced = !(await sameAcquisition());
+      return null;
+    }
     await rename(lockPath, tombPath);
     breakCompleted = true;
     return tombPath;
   } catch {
     return null;
   } finally {
-    if (invalidationPath !== null && !breakCompleted) await rm(invalidationPath, { force: true });
+    if (invalidationPath !== null) await rm(invalidationPath, { force: true });
     await finishBreakElection(election.ticketFile);
+    if (breakCompleted || observedGenerationReplaced) {
+      await rm(electionDir, { recursive: true, force: true });
+    }
   }
 }

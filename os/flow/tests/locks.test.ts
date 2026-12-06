@@ -315,17 +315,9 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(retries.every((claim) => claim === null)).toBe(true);
     expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: "successor-token" });
 
-    const electionDir = (await readdir(dir)).find((name) => name.startsWith("elected-break-claim.lock.break."));
-    expect(electionDir).toBeDefined();
-    const entries = await readdir(join(dir, electionDir!));
-    expect(entries.every((name) => /^claim-\d{6,}$/.test(name))).toBe(true);
-    const sequences = entries.map((name) => /^claim-(\d{6,})$/.exec(name)?.[1]).filter((seq): seq is string => seq !== undefined);
-    expect(new Set(sequences).size).toBe(sequences.length);
-    for (const claim of entries) {
-      const inner = await readdir(join(dir, electionDir!, claim));
-      expect(inner.filter((name) => name.startsWith("ticket-")).length).toBeLessThanOrEqual(1);
-      expect(inner.every((name) => name === "done" || name.startsWith("ticket-") || name.startsWith("pending-"))).toBe(true);
-    }
+    expect(
+      (await readdir(dir)).some((name) => name.startsWith("elected-break-claim.lock.break.")),
+    ).toBe(false);
   });
 
   it("a break-in-progress marker invalidates heartbeat publication for that token", async () => {
@@ -360,7 +352,7 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     );
   });
 
-  it("a contender paused after scanning empty cannot reuse another winner's claim sequence", async () => {
+  it("a contender paused before claiming cannot affect a successor after the prior election is collected", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "delayed-scan-election.lock");
     const at = new Date().toISOString();
@@ -386,15 +378,21 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     const winnerTomb = await claimLockBreak(lockPath, observed);
     expect(winnerTomb).not.toBeNull();
     if (winnerTomb !== null) await rm(winnerTomb, { force: true });
+    const successor = {
+      pid: livePid(),
+      host: HOST,
+      at: new Date().toISOString(),
+      token: "successor-after-cleanup",
+    };
+    await writeFile(lockPath, JSON.stringify(successor));
     releaseResolve();
     expect(await delayed).toBeNull();
-
-    const electionDir = (await readdir(dir)).find((name) => name.startsWith("delayed-scan-election.lock.break."));
-    expect(electionDir).toBeDefined();
-    const entries = await readdir(join(dir, electionDir!));
-    expect(entries).toContain("claim-000001");
-    expect(entries).toContain("claim-000002");
-    expect(new Set(entries).size).toBe(entries.length);
+    expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({
+      token: "successor-after-cleanup",
+    });
+    expect(
+      (await readdir(dir)).some((name) => name.startsWith("delayed-scan-election.lock.break.")),
+    ).toBe(false);
   });
 
   it("a heartbeat visible before final validation vetoes the elected break", async () => {
@@ -575,6 +573,25 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
       ),
     ).rejects.toBeInstanceOf(LockTimeoutError);
     expect(await readFile(lockPath, "utf8")).toBe(payload);
+  });
+
+  it("ordinary acquire-release recycling keeps completed election residue bounded", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "recycle-residue.lock");
+    for (let cycle = 0; cycle < 12; cycle += 1) {
+      await withFlowLock(
+        lockPath,
+        { waitMs: 500, staleMs: Number.POSITIVE_INFINITY },
+        async () => undefined,
+        io,
+      );
+    }
+    const residue = (await readdir(dir)).filter((name) =>
+      name.startsWith("recycle-residue.lock.break."),
+    );
+    expect(residue).toEqual([]);
+    expect((await readdir(dir)).filter((name) => name.startsWith("recycle-residue.lock.released.")))
+      .toHaveLength(1);
   });
 
   it("heartbeat renews freshness in a token-scoped sidecar without rewriting lock identity", async () => {
