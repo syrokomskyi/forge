@@ -424,20 +424,15 @@ export async function allocateNextGovernanceId(
  * (AC-2); `rfc.create`/`adr.create` keep the two-step form because their
  * writes happen immediately after allocation inside the same session lock. */
 
-/** Write a governance draft while preserving the durable ID claim when the
- * exclusive write becomes ambiguous after possible publication. */
 export async function writeGovernanceFileExclusive(
   io: WorkspaceIO,
   targetPath: string,
   content: string,
 ): Promise<void> {
-  const existedBefore = await io.exists(targetPath);
   try {
     await io.writeFileExclusive(targetPath, content);
   } catch (error) {
-    if (!existedBefore && (await io.exists(targetPath))) {
-      (error as Error & { preserveGovernanceReservation?: boolean }).preserveGovernanceReservation = true;
-    }
+    (error as Error & { preserveGovernanceReservation?: boolean }).preserveGovernanceReservation = true;
     throw error;
   }
 }

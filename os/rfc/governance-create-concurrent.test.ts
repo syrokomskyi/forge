@@ -141,7 +141,7 @@ describe("RFC-0028 governance creation allocation", () => {
     }
   });
 
-  test("reservation remains fail-closed and rolls back when exclusive materialization fails", async () => {
+  test("reservation remains fail-closed and retained when exclusive materialization fails", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "governance-create-write-fail-"));
     try {
       await seedRepository(root);
@@ -166,7 +166,9 @@ describe("RFC-0028 governance creation allocation", () => {
       ).rejects.toThrow(/simulated exclusive write failure/);
 
       const reservations = path.join(root, ".git", "forge", "rfc-reservations.yaml");
-      expect(await fs.readFile(reservations, "utf8")).toContain("reservations: []");
+      const retained = await fs.readFile(reservations, "utf8");
+      expect(retained).toMatch(/kind: rfc\n\s+id: 1/);
+      expect(retained).toMatch(/kind: adr\n\s+id: 1/);
       expect((await fs.readdir(path.join(root, "docs", "rfcs"))).filter((name) => name.endsWith(".md")))
         .toEqual(["rfc-0000-template.md"]);
       expect((await fs.readdir(path.join(root, "docs", "adrs"))).filter((name) => name.endsWith(".md")))
