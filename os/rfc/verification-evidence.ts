@@ -12,6 +12,7 @@ a JSON evidence envelope to docs/rfcs/verification/<slug>.generated.yaml.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: compare per-probe verdict identity in envelope checks</item>
   <item>RFC-0029: verification envelope identity comparison in check mode</item>
   <item>RFC-0029: targeted verification checks fail closed when no probe proof can exist</item>
   <item>RFC-1516: bind evidence reuse to the oldest replayed result and harden committed-envelope reads for rfc-1516</item>
@@ -491,8 +492,12 @@ export function checkEvidenceEnvelope(
     mismatches.push("probes.length");
   } else {
     fresh.probes.forEach((rec, i) => {
-      if (committedProbes[i]?.ok !== rec.ok) mismatches.push(`probes[${i}].ok`);
-      if (JSON.stringify(sortKeysDeep(committedProbes[i]?.probe)) !== JSON.stringify(sortKeysDeep(rec.probe))) {
+      const committedProbe = committedProbes[i];
+      if (committedProbe?.ok !== rec.ok) mismatches.push(`probes[${i}].ok`);
+      const committedVerdict = committedProbe?.verdict ?? (committedProbe?.ok === true ? "pass" : "fail");
+      const freshVerdict = rec.verdict ?? (rec.ok ? "pass" : "fail");
+      if (committedVerdict !== freshVerdict) mismatches.push(`probes[${i}].verdict`);
+      if (JSON.stringify(sortKeysDeep(committedProbe?.probe)) !== JSON.stringify(sortKeysDeep(rec.probe))) {
         mismatches.push(`probes[${i}].probe`);
       }
     });

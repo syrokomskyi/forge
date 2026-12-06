@@ -8,7 +8,7 @@ Unit tests for verification emit check covering rfc.verification.emit --check (R
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0029: envelope rfc/probe identity regression tests</item>
+  <item>RFC-0029: envelope rfc/probe identity and verdict regression tests</item>
   <item>RFC-1311: Compass header sweep — declares the verification suite's contract for test-file scaffold coverage.</item>
   <item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
 
@@ -159,6 +159,22 @@ describe("rfc.verification.emit --check (RFC-1271)", () => {
       expect(entry.match).toBe(false);
       expect(entry.mismatches).toContain("overall");
       expect(entry.mismatches).toContain("probes[0].ok");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("forged per-probe verdict → exit 1, names probes[0].verdict", async () => {
+    const md = RFC_FRONTMATTER("RFC-0100", [PROBE]);
+    const { workspaceRoot, cleanup } = await setupWorkspace(md);
+    try {
+      await emitRealEnvelope(workspaceRoot);
+      await rewriteEnvelope(workspaceRoot, (e) => {
+        (e["probes"] as Record<string, unknown>[])[0]!["verdict"] = "unverified";
+      });
+      const result = await emit(workspaceRoot, { id: "RFC-0100", check: true });
+      expect(result.exitCode).toBe(1);
+      expect(result.data!.check![0]!.mismatches).toContain("probes[0].verdict");
     } finally {
       await cleanup();
     }
