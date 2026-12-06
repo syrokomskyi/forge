@@ -36,6 +36,7 @@ import {
   readReservations,
   reservationIsActive,
   reserveNextGovernanceId,
+  preserveGovernanceReservationError,
   withGovernanceReservationLock,
   type ReservationEntry,
 } from "../../rfc/next-id.ts";
@@ -281,15 +282,25 @@ export async function createTask(
       briefContent: content,
     };
     const transactionContent = JSON.stringify(transaction);
-    const removeOnlyOwnedBytes = async (file: string, expected: string): Promise<void> => {
-      if (!(await io.exists(file))) return;
+    const removeOnlyOwnedBytes = async (file: string, expected: string): Promise<boolean> => {
+      try {
+        if (!(await io.exists(file))) return true;
+      } catch {
+        return false;
+      }
       let current: string;
       try {
         current = await io.readFile(file);
       } catch {
-        return;
+        return false;
       }
-      if (current === expected) await io.rm(file);
+      if (current !== expected) return false;
+      try {
+        await io.rm(file);
+        return true;
+      } catch {
+        return false;
+      }
     };
     try {
       await io.writeFileExclusive(pendingPath, transactionContent);
@@ -301,9 +312,12 @@ export async function createTask(
       // only bytes identical to this attempt's canonical payload: evidence a
       // concurrent writer raced into either path after the absence precheck is
       // foreign-owned and must survive the compensation.
-      await removeOnlyOwnedBytes(brief, content);
-      await removeOnlyOwnedBytes(taskFile, taskContent);
-      await removeOnlyOwnedBytes(pendingPath, transactionContent);
+      const cleanup = [
+        await removeOnlyOwnedBytes(brief, content),
+        await removeOnlyOwnedBytes(taskFile, taskContent),
+        await removeOnlyOwnedBytes(pendingPath, transactionContent),
+      ];
+      if (!cleanup.every(Boolean)) throw preserveGovernanceReservationError(error);
       throw error;
     }
   };

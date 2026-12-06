@@ -424,6 +424,19 @@ export async function allocateNextGovernanceId(
  * (AC-2); `rfc.create`/`adr.create` keep the two-step form because their
  * writes happen immediately after allocation inside the same session lock. */
 
+export function preserveGovernanceReservationError(error: unknown): Error {
+  let message = "materialization failed";
+  try {
+    message = error instanceof Error ? error.message : String(error);
+  } catch {
+  }
+  const wrapped = new Error(message, { cause: error }) as Error & {
+    preserveGovernanceReservation?: boolean;
+  };
+  wrapped.preserveGovernanceReservation = true;
+  return wrapped;
+}
+
 export async function writeGovernanceFileExclusive(
   io: WorkspaceIO,
   targetPath: string,
@@ -432,8 +445,7 @@ export async function writeGovernanceFileExclusive(
   try {
     await io.writeFileExclusive(targetPath, content);
   } catch (error) {
-    (error as Error & { preserveGovernanceReservation?: boolean }).preserveGovernanceReservation = true;
-    throw error;
+    throw preserveGovernanceReservationError(error);
   }
 }
 

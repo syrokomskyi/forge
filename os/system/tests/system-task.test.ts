@@ -205,6 +205,46 @@ describe("system.task.create", () => {
     expect(await baseIo.readFile(`${root}/queue/briefs/T-0001.md`)).toBe(foreignBrief);
   });
 
+  it("retains the reservation when compensation cannot verify task ownership", async () => {
+    const root = await repoWithMap();
+    const { execFileSync } = await import("node:child_process");
+    const linked = `${root}-compensation-linked`;
+    execFileSync("git", ["worktree", "add", "-q", "-b", "task-compensation-side", linked], { cwd: root });
+    const baseIo = resolveIo(undefined);
+    let injected = false;
+    const failingIo = {
+      ...baseIo,
+      writeFileExclusive: async (file: string, content: string) => {
+        if (file.endsWith(".md")) {
+          await baseIo.writeFileExclusive(file, content);
+          injected = true;
+          throw new Error("injected brief write failure");
+        }
+        return baseIo.writeFileExclusive(file, content);
+      },
+      readFile: async (file: string) => {
+        if (injected && file.endsWith("/queue/tasks/T-0001.yaml")) {
+          throw new Error("injected compensation read failure");
+        }
+        return baseIo.readFile(file);
+      },
+    };
+    const failed = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), {
+      ...makeContext(linked),
+      io: failingIo,
+    });
+    expect(failed.exitCode).toBe(1);
+    expect(await baseIo.exists(`${linked}/queue/tasks/T-0001.yaml`)).toBe(true);
+    expect(await baseIo.exists(`${linked}/queue/briefs/T-0001.md`)).toBe(false);
+    expect(await baseIo.exists(`${root}/queue/tasks/T-0001.yaml`)).toBe(false);
+
+    const retried = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root));
+    expect(retried.exitCode).toBe(0);
+    expect(retried.data?.task).toBe("T-0002");
+    const reservations = await baseIo.readFile(`${root}/.git/forge/rfc-reservations.yaml`);
+    expect(reservations).toMatch(/kind: system-task\n\s+id: 1/);
+  });
+
   it("recovers the task/brief pair after the creator process exits between publications", async () => {
     const root = await repoWithMap();
     const childSource = `

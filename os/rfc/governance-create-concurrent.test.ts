@@ -179,7 +179,7 @@ describe("RFC-0028 governance creation allocation", () => {
   });
 
 
-  test("post-publication write failure retains the reservation instead of duplicating an id", async () => {
+  test("post-publication frozen write rejection retains the reservation instead of duplicating an id", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "governance-create-postpublish-"));
     const worktrees: string[] = [];
     try {
@@ -191,7 +191,7 @@ describe("RFC-0028 governance creation allocation", () => {
         ...ambientIo,
         writeFileExclusive: async (file: string, content: string) => {
           await ambientIo.writeFileExclusive(file, content);
-          throw new Error("simulated post-publication failure");
+          throw Object.freeze(new Error("simulated post-publication failure"));
         },
       };
 
