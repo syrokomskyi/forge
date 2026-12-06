@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.16.0] — 2026-12-06
+
+### Added
+
+- Federated friction ownership through the system hub (RFC-0028): schema-closed ownership capture, canonical routing claims, shared governed task allocation, recovery-aware task/brief publication, and independent-review truth enforcement for multi-RFC implementation evidence (RFC-0029).
+- `WorkspaceIO.writeFileExclusive` capability across ambient and kernel adapters: complete temporary payloads, no-replace publication, inode ownership verification, and conservative mutation reporting for ambiguous filesystem outcomes.
+
+### Fixed
+
+- Shared RFC/ADR/system-task numeric claims are durable once reserved. Publication ambiguity, compensation failure, foreign payload bytes, or process interruption no longer roll back the only uniqueness claim; compensated gaps are explicit while duplicate governed identifiers remain impossible within the cooperative checkout boundary.
+- Evidence-window watches deduplicate and bound mutation events so high-frequency rename/write attacks fail closed without exhausting the verifier heap.
+- Stale-lock ownership, heartbeat ordering, election-sequence reuse, malformed holder recovery, duplicate reservation rows, canonical origin keys, and review-freshness bypasses found by independent review are closed with regression coverage.
+
 ## [10.15.0] — 2026-12-03
 
 ### Security
