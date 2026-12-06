@@ -23,6 +23,13 @@ describe("ambientIo.writeFileExclusive", () => {
     await expect(readFile(foreign, "utf8")).resolves.toBe("foreign\n");
   });
 
+  it("creates a valid file whose destination basename nearly fills the component limit", async () => {
+    const root = await mkdtemp(join(tmpdir(), "forge-io-long-name-"));
+    const file = join(root, "x".repeat(220));
+    await ambientIo.writeFileExclusive(file, "long-name\n");
+    await expect(readFile(file, "utf8")).resolves.toBe("long-name\n");
+  });
+
   it("rejects legacy kernel adapters before a governed create can begin", () => {
     const legacyAdapter = { ...ambientIo, writeFileExclusive: undefined } as unknown as WorkspaceIO;
     expect(() => assertWriteFileExclusive(legacyAdapter, "rfc.create")).toThrow(

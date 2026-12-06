@@ -38,7 +38,7 @@ import {
 } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type { ExecOptions, ExecResult, WorkspaceIO } from "../types.ts";
 import { writeFileAtomic } from "./fs-atomic.ts";
 import { resolveSpawnPlan } from "./spawn.ts";
@@ -125,7 +125,7 @@ export const ambientIo: WorkspaceIO = {
   },
   async writeFileExclusive(path, content) {
     await fsMkdir(dirname(path), { recursive: true });
-    const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    const temporary = join(dirname(path), `.workspace-io-${process.pid}.${randomUUID()}.tmp`);
     let writingTemporary = true;
     let temporaryCreated = false;
     let temporaryForeign = false;
