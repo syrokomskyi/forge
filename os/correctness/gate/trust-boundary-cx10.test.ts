@@ -43,8 +43,7 @@ Round-10 attack surfaces (assumptions the r9 remediation left open):
 </MODULE_CONTRACT>
 */
 
-import { execFileSync, spawn } from "node:child_process";
-import net from "node:net";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -68,6 +67,7 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import { scaffoldTrustBoundary } from "../../../src/onboarding/trust-boundary.ts";
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
 import { gitEvidence } from "../../flow/git.ts";
+import { serveGitDaemon } from "../../flow/tests/helpers.ts";
 import { createOriginGit } from "../../rfc/verification-origin.ts";
 import { listWorkspaceFiles } from "../workspace.ts";
 import { runPolicyDigest } from "../../core/handlers/policy-digest.ts";
@@ -299,82 +299,63 @@ describe("RFC-1616 r10 — the hooks pin target is dead, not a persistent planta
       // `remote.origin.url` naming a PATH is session-servable and the
       // r11 transport judgment refuses it (CX-131), so the fixture
       // serves the repo over loopback git://.
-      const daemonPort = await new Promise<number>((resolve, reject) => {
-        const srv = net.createServer();
-        srv.once("error", reject);
-        srv.listen(0, "127.0.0.1", () => {
-          const p = (srv.address() as net.AddressInfo).port;
-          srv.close(() => resolve(p));
-        });
-      });
-      const daemon = spawn("git", [
-        "daemon",
-        "--export-all",
-        "--reuseaddr",
-        `--base-path=${path.dirname(remote)}`,
-        "--listen=127.0.0.1",
-        `--port=${daemonPort}`,
-      ]);
-      try {
-        for (let i = 0; ; i++) {
-          try {
-            gitIn(root, ["ls-remote", `git://127.0.0.1:${daemonPort}/${path.basename(remote)}`]);
-            break;
-          } catch (e) {
-            if (i > 50) throw e;
-            await new Promise((r) => setTimeout(r, 100));
-          }
+      const daemonPort = await serveGitDaemon(path.dirname(remote));
+      for (let i = 0; ; i++) {
+        try {
+          gitIn(root, ["ls-remote", `git://127.0.0.1:${daemonPort}/${path.basename(remote)}`]);
+          break;
+        } catch (e) {
+          if (i > 50) throw e;
+          await new Promise((r) => setTimeout(r, 100));
         }
-        gitIn(root, [
-          "config",
-          "remote.origin.url",
-          `git://127.0.0.1:${daemonPort}/${path.basename(remote)}`,
-        ]);
-        gitIn(root, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
-
-        // Trusted spawns must not materialize a hooks dir the session can
-        // discover by polling the temp root and plant hooks into (CX-123).
-        const s = await verifierGit(root, ["status", "--porcelain"]);
-        expect(s.exitCode).toBe(0);
-        const fresh = readdirSync(os.tmpdir()).filter(
-          (d) => d.startsWith("forge-evidence-hooks-") && !hooksDirsBefore.has(d),
-        );
-        expect(
-          fresh,
-          "the verifier still materializes a plantable hooks dir under the session-owned temp root",
-        ).toEqual([]);
-
-        // The session's strongest lever: repo-config `core.hooksPath` aimed
-        // at a dir holding an executable reference-transaction hook. The
-        // pin must override it with the dead path — the ref update fires
-        // nothing — while the fetch itself still succeeds.
-        const planted = path.join(root, ".planted-hooks");
-        mkdirSync(planted, { recursive: true });
-        const marker = path.join(root, ".ref-tx-marker");
-        const hook = path.join(planted, "reference-transaction");
-        writeFileSync(
-          hook,
-          `#!/bin/sh\necho HOOK-RAN > ${JSON.stringify(marker).slice(1, -1)}\nexit 0\n`,
-        );
-        chmodSync(hook, 0o755);
-        gitIn(root, ["config", "core.hooksPath", planted]);
-        // Control: the repo's own hooks dir carries no such hook — the exec
-        // could only have come from the configured path.
-        expect(existsSync(path.join(root, ".git/hooks/reference-transaction"))).toBe(false);
-
-        // CX-132: fetch is refused at the argv layer — the configured
-        // hooksPath is unreachable through a transport op (the /dev/null
-        // pin already covered every spawn; this lever is dead at two
-        // layers now).
-        const f = await gitEvidence(root, ["fetch", "origin"]);
-        expect(f.exitCode !== 0, "the evidence channel ran a transport op").toBe(true);
-        expect(
-          !existsSync(marker),
-          "the session-configured hook executed inside the trusted channel",
-        ).toBe(true);
-      } finally {
-        daemon.kill();
       }
+      gitIn(root, [
+        "config",
+        "remote.origin.url",
+        `git://127.0.0.1:${daemonPort}/${path.basename(remote)}`,
+      ]);
+      gitIn(root, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+
+      // Trusted spawns must not materialize a hooks dir the session can
+      // discover by polling the temp root and plant hooks into (CX-123).
+      const s = await verifierGit(root, ["status", "--porcelain"]);
+      expect(s.exitCode).toBe(0);
+      const fresh = readdirSync(os.tmpdir()).filter(
+        (d) => d.startsWith("forge-evidence-hooks-") && !hooksDirsBefore.has(d),
+      );
+      expect(
+        fresh,
+        "the verifier still materializes a plantable hooks dir under the session-owned temp root",
+      ).toEqual([]);
+
+      // The session's strongest lever: repo-config `core.hooksPath` aimed
+      // at a dir holding an executable reference-transaction hook. The
+      // pin must override it with the dead path — the ref update fires
+      // nothing — while the fetch itself still succeeds.
+      const planted = path.join(root, ".planted-hooks");
+      mkdirSync(planted, { recursive: true });
+      const marker = path.join(root, ".ref-tx-marker");
+      const hook = path.join(planted, "reference-transaction");
+      writeFileSync(
+        hook,
+        `#!/bin/sh\necho HOOK-RAN > ${JSON.stringify(marker).slice(1, -1)}\nexit 0\n`,
+      );
+      chmodSync(hook, 0o755);
+      gitIn(root, ["config", "core.hooksPath", planted]);
+      // Control: the repo's own hooks dir carries no such hook — the exec
+      // could only have come from the configured path.
+      expect(existsSync(path.join(root, ".git/hooks/reference-transaction"))).toBe(false);
+
+      // CX-132: fetch is refused at the argv layer — the configured
+      // hooksPath is unreachable through a transport op (the /dev/null
+      // pin already covered every spawn; this lever is dead at two
+      // layers now).
+      const f = await gitEvidence(root, ["fetch", "origin"]);
+      expect(f.exitCode !== 0, "the evidence channel ran a transport op").toBe(true);
+      expect(
+        !existsSync(marker),
+        "the session-configured hook executed inside the trusted channel",
+      ).toBe(true);
     },
   );
 });

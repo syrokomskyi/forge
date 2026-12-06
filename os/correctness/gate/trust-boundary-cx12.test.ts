@@ -59,8 +59,7 @@ Round-12 attack surfaces (assumptions the r11 remediation left open):
 </MODULE_CONTRACT>
 */
 
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import net from "node:net";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import os from "node:os";
@@ -71,11 +70,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
 import { gitEvidence } from "../../flow/git.ts";
 import { createOriginGit } from "../../rfc/verification-origin.ts";
+import { serveGitDaemon } from "../../flow/tests/helpers.ts";
 
 const dirs: string[] = [];
-const daemons: ChildProcess[] = [];
 afterEach(() => {
-  for (const d of daemons.splice(0)) d.kill();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -97,26 +95,9 @@ function repo(prefix: string): string {
   return root;
 }
 
-/** `git daemon` serving `serveDir` on a free loopback port → the url. */
+/** `git daemon` serving `serveDir` on the shared collision-safe fixture port allocator. */
 async function serveDaemon(serveDir: string): Promise<string> {
-  const port = await new Promise<number>((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const p = (srv.address() as net.AddressInfo).port;
-      srv.close(() => resolve(p));
-    });
-  });
-  const daemon = spawn("git", [
-    "daemon",
-    "--export-all",
-    "--reuseaddr",
-    `--base-path=${serveDir}`,
-    "--listen=127.0.0.1",
-    `--port=${port}`,
-  ]);
-  daemons.push(daemon);
-  return `git://127.0.0.1:${port}`;
+  return `git://127.0.0.1:${await serveGitDaemon(serveDir)}`;
 }
 
 async function waitDaemon(url: string, probeCwd: string): Promise<void> {
