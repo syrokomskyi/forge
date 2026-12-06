@@ -126,7 +126,7 @@ describe("system.task.create", () => {
     expect(await baseIo.exists(`${root}/queue/briefs/T-0001.md`)).toBe(false);
   });
 
-  it("AC-1: an injected brief publication failure rolls back owned payload bytes and reservation so the id is reusable", async () => {
+  it("AC-1: an injected brief publication failure compensates owned payload bytes and retains the reservation", async () => {
     const root = await repoWithMap();
     const baseIo = resolveIo(undefined);
     const failingIo = {
@@ -134,8 +134,8 @@ describe("system.task.create", () => {
       writeFileExclusive: async (file: string, content: string) => {
         if (file.endsWith(".md")) {
           // A post-publication/transport failure can report error after the
-          // complete brief was linked. It must still roll back the already
-          // published task and reservation.
+          // complete brief was linked. Compensation removes the already
+          // published task while the durable numeric claim remains retained.
           await baseIo.writeFileExclusive(file, content);
           throw new Error("injected brief write failure");
         }
@@ -152,10 +152,10 @@ describe("system.task.create", () => {
 
     const retried = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root));
     expect(retried.exitCode).toBe(0);
-    expect(retried.data?.task).toBe("T-0001");
+    expect(retried.data?.task).toBe("T-0002");
   });
 
-  it("AC-1: a post-publication pending-manifest failure is compensated so the id is reusable", async () => {
+  it("AC-1: a post-publication pending-manifest failure is compensated while the reservation is retained", async () => {
     const root = await repoWithMap();
     const baseIo = resolveIo(undefined);
     const failingIo = {
@@ -176,7 +176,7 @@ describe("system.task.create", () => {
 
     const retried = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root));
     expect(retried.exitCode).toBe(0);
-    expect(retried.data?.task).toBe("T-0001");
+    expect(retried.data?.task).toBe("T-0002");
   });
 
   it("AC-1: compensation preserves foreign task and brief evidence that races in after the precheck", async () => {

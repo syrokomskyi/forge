@@ -546,7 +546,6 @@ export async function reserveNextGovernanceId(
           at: new Date().toISOString(),
         });
         await mkdir(join(common, "forge"), { recursive: true });
-        const reserved = kept[kept.length - 1]!;
         // Fencing: ownership is revalidated before writing the ledger. With
         // live-holder age-breaking disabled, a paused allocator cannot be
         // displaced into a second critical section; deadlock risk fails closed
@@ -561,32 +560,14 @@ export async function reserveNextGovernanceId(
             await lease.assertOwner();
             await materialize(allocation.id);
           } catch (error) {
-            let rollbackOwned = true;
+            let message = "materialization failed";
             try {
-              await lease.assertOwner();
+              message = error instanceof Error ? error.message : String(error);
             } catch {
-              rollbackOwned = false;
             }
-            if (!rollbackOwned) {
-              throw new Error(
-                `materialization failed after reservation lock ownership was lost; leaving the reservation in place rather than clobbering a successor ledger: ${(error as Error).message}`,
-              );
-            }
-            if ((error as Error & { preserveGovernanceReservation?: boolean }).preserveGovernanceReservation === true) {
-              throw new Error(
-                `materialization failed after possible draft publication; reservation retained for reconciliation rather than releasing a potentially duplicate governance id: ${(error as Error).message}`,
-              );
-            }
-            const rollback = kept.filter((entry) => entry !== reserved);
-            try {
-              await writeReservations(file, rollback);
-              reservation.state = "rolled-back";
-            } catch (rollbackError) {
-              throw new Error(
-                `materialization failed and reservation rollback failed: ${(error as Error).message}; rollback: ${(rollbackError as Error).message}`,
-              );
-            }
-            throw error;
+            throw new Error(
+              `materialization failed after the reservation became durable; reservation retained for reconciliation rather than releasing potentially duplicate governance evidence: ${message}`,
+            );
           }
         }
       },
