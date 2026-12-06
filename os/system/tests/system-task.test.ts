@@ -28,6 +28,7 @@ import {
 } from "../handlers/system-task-create.ts";
 import { runSystemFrictionScan } from "../handlers/system-friction-scan.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
+import type { WorkspaceIO } from "../../../src/types.ts";
 import { runSystemTaskMove } from "../handlers/system-task-move.ts";
 import { readTask } from "../task-store.ts";
 import {
@@ -65,6 +66,16 @@ async function repoWithMap(extra: Record<string, string> = {}) {
 }
 
 describe("system.task.create", () => {
+  it("fails closed before recovery when the host lacks exclusive-create support", async () => {
+    const legacy = {
+      ...resolveIo(undefined),
+      writeFileExclusive: undefined,
+    } as unknown as WorkspaceIO;
+    await expect(recoverPendingTaskCreations("/unused/recovery-root", legacy)).rejects.toThrow(
+      /requires WorkspaceIO\.writeFileExclusive \(RFC-0028\)/,
+    );
+  });
+
   it("AC-1: two creates allocate sequential T-NNNN ids", async () => {
     const root = await repoWithMap();
     const ctx = makeContext(root);

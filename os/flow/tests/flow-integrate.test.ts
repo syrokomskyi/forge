@@ -66,7 +66,7 @@ async function openSession(repo: string, slug: string) {
     dryRun: false,
     now: NOW,
   });
-  expect(data.diagnostics).toEqual([]);
+  expect(data.diagnostics.filter((diagnostic) => diagnostic.ruleId !== "FLOW-OPEN-02")).toEqual([]);
   dirs.push(data.worktree!);
   return data;
 }

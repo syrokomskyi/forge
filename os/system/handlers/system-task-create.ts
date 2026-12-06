@@ -135,6 +135,7 @@ export async function recoverPendingTaskCreations(
   root: string,
   io: WorkspaceIO,
 ): Promise<number> {
+  assertWriteFileExclusive(io, "system.task.create recovery");
   const currentRoot = path.resolve(root);
   const session = await currentBranch(root, io);
   return withGovernanceReservationLock(io, root, async (lease, common) => {
