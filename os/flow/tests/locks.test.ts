@@ -313,8 +313,8 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(electionDir).toBeDefined();
     const entries = await readdir(join(dir, electionDir!));
     const sequences = entries
-      .filter((name) => !name.endsWith(".done"))
-      .map((name) => /^(?:ticket|claim)-(\d+)/.exec(name)?.[1])
+      .map((name) => /^(?:ticket-(\d{6,})-\d+-[0-9a-f]{16}-[0-9a-f]{16}-\d+-[0-9a-f-]{36}|claim-(\d{6,}))$/.exec(name))
+      .map((match) => match?.[1] ?? match?.[2])
       .filter((seq): seq is string => seq !== undefined);
     expect(new Set(sequences).size).toBe(sequences.length);
   });
