@@ -70,7 +70,7 @@ export interface WorkspaceIO {
   realpath(path: string): Promise<string>;
   /** Atomic by contract (rfc-0258). */
   writeFile(path: string, content: string | Uint8Array): Promise<void>;
-  /** Atomically create only when absent; must fail rather than overwrite existing evidence. */
+  /** Atomically create only when absent within the cooperative filesystem boundary; must fail rather than overwrite existing evidence or knowingly publish/remove a verified foreign staging file. */
   writeFileExclusive(path: string, content: string | Uint8Array): Promise<void>;
   /** Append content to a file, creating it (and parent dirs) when absent. */
   appendFile(path: string, content: string | Uint8Array): Promise<void>;

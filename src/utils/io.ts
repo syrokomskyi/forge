@@ -26,6 +26,7 @@ import {
   rm as fsRm,
   readdir as fsReaddir,
   stat as fsStat,
+  lstat as fsLstat,
   rename as fsRename,
   appendFile as fsAppendFile,
   copyFile as fsCopyFile,
@@ -128,14 +129,23 @@ export const ambientIo: WorkspaceIO = {
     let writingTemporary = true;
     let temporaryCreated = false;
     let temporaryForeign = false;
+    let temporaryDisowned = false;
+    let ownedInode = (_entry: { dev: number; ino: number }) => false;
     try {
       try {
         const handle = await fsOpen(temporary, "wx");
         temporaryCreated = true;
+        const owned = await handle.stat();
+        ownedInode = (entry: { dev: number; ino: number }) =>
+          entry.dev === owned.dev && entry.ino === owned.ino;
         try {
           await handle.writeFile(content);
         } finally {
           await handle.close();
+        }
+        if (!ownedInode(await fsLstat(temporary))) {
+          temporaryDisowned = true;
+          throw new Error(`exclusive create temporary path was replaced before publication: ${temporary}`);
         }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") temporaryForeign = true;
@@ -143,6 +153,15 @@ export const ambientIo: WorkspaceIO = {
       }
       writingTemporary = false;
       await fsLink(temporary, path);
+      const [temporaryAfter, published] = await Promise.all([fsLstat(temporary), fsLstat(path)]);
+      if (!ownedInode(published)) {
+        if (!ownedInode(temporaryAfter)) temporaryDisowned = true;
+        throw new Error(`exclusive create could not verify published payload ownership: ${path}`);
+      }
+      if (!ownedInode(temporaryAfter)) {
+        temporaryDisowned = true;
+        throw new Error(`exclusive create temporary path was replaced after publication: ${temporary}`);
+      }
     } catch (error) {
       if (temporaryForeign) {
         throw new Error(`exclusive create temporary path collision: ${temporary}`, {
@@ -154,7 +173,7 @@ export const ambientIo: WorkspaceIO = {
       }
       throw error;
     } finally {
-      if (temporaryCreated) {
+      if (temporaryCreated && !temporaryDisowned) {
         await fsRm(temporary, { force: true });
       }
     }
