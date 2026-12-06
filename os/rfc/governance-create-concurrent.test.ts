@@ -175,4 +175,52 @@ describe("RFC-0028 governance creation allocation", () => {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+
+  test("post-publication write failure retains the reservation instead of duplicating an id", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "governance-create-postpublish-"));
+    const worktrees: string[] = [];
+    try {
+      await seedRepository(root);
+      const a = await addSessionWorktree(root, "session-a");
+      const b = await addSessionWorktree(root, "session-b");
+      worktrees.push(a, b);
+      const failingIo = {
+        ...ambientIo,
+        writeFileExclusive: async (file: string, content: string) => {
+          await ambientIo.writeFileExclusive(file, content);
+          throw new Error("simulated post-publication failure");
+        },
+      };
+
+      await expect(
+        runRfcCreate(
+          { flags: { title: "Ambiguous RFC", kind: "command", scope: "workspace" } } as never,
+          context(a, failingIo),
+        ),
+      ).rejects.toThrow(/reservation retained for reconciliation/);
+      await expect(
+        runAdrCreate({ flags: { title: "Ambiguous ADR" } } as never, context(a, failingIo)),
+      ).rejects.toThrow(/reservation retained for reconciliation/);
+
+      const rfcB = await runRfcCreate(
+        { flags: { title: "Different RFC", kind: "command", scope: "workspace" } } as never,
+        context(b),
+      );
+      const adrB = await runAdrCreate({ flags: { title: "Different ADR" } } as never, context(b));
+      expect((rfcB.data as { id: string }).id).toBe("RFC-0002");
+      expect((adrB.data as { id: string }).id).toBe("ADR-0002");
+      expect((await fs.readdir(path.join(a, "docs", "rfcs"))).some((name) => name.startsWith("rfc-0001-"))).toBe(true);
+      expect((await fs.readdir(path.join(a, "docs", "adrs"))).some((name) => name.startsWith("adr-0001-"))).toBe(true);
+      const reservations = await fs.readFile(path.join(root, ".git", "forge", "rfc-reservations.yaml"), "utf8");
+      expect(reservations).toMatch(/kind: rfc\n\s+id: 1/);
+      expect(reservations).toMatch(/kind: adr\n\s+id: 1/);
+    } finally {
+      for (const worktree of worktrees) {
+        await git(root, "worktree", "remove", "--force", worktree).catch(() => {});
+      }
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
 });

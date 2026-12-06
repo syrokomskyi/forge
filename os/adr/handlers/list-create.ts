@@ -17,7 +17,7 @@ Sweep batch 2: real KEY_DECISIONS on 10 files, expanded purposes (CONTRACT-02/PU
 */
 
 import { ambientIo as fs, assertWriteFileExclusive, resolveIo } from "../../../src/utils/io.ts";
-import { reserveNextGovernanceId } from "../../rfc/next-id.ts";
+import { reserveNextGovernanceId, writeGovernanceFileExclusive } from "../../rfc/next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { existsSync } from "../../../src/utils/sync-fs.ts";
 import path from "node:path";
@@ -214,7 +214,7 @@ export async function runAdrCreate(
           ? `related:\n${relatedIds.map((id) => `  - ${id}`).join("\n")}`
           : `related: []`,
       );
-      await io.writeFileExclusive(path.join(adrDirPath, fileName), content);
+      await writeGovernanceFileExclusive(io, path.join(adrDirPath, fileName), content);
       relativeFile = path.join(ADR_DIR, fileName);
       allocated = true;
     },

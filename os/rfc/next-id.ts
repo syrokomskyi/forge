@@ -423,6 +423,25 @@ export async function allocateNextGovernanceId(
  * pick the same id before either records its claim. Used by `friction.add`
  * (AC-2); `rfc.create`/`adr.create` keep the two-step form because their
  * writes happen immediately after allocation inside the same session lock. */
+
+/** Write a governance draft while preserving the durable ID claim when the
+ * exclusive write becomes ambiguous after possible publication. */
+export async function writeGovernanceFileExclusive(
+  io: WorkspaceIO,
+  targetPath: string,
+  content: string,
+): Promise<void> {
+  const existedBefore = await io.exists(targetPath);
+  try {
+    await io.writeFileExclusive(targetPath, content);
+  } catch (error) {
+    if (!existedBefore && (await io.exists(targetPath))) {
+      (error as Error & { preserveGovernanceReservation?: boolean }).preserveGovernanceReservation = true;
+    }
+    throw error;
+  }
+}
+
 export async function reserveNextGovernanceId(
   io: WorkspaceIO,
   cwd: string,
@@ -542,6 +561,11 @@ export async function reserveNextGovernanceId(
             if (!rollbackOwned) {
               throw new Error(
                 `materialization failed after reservation lock ownership was lost; leaving the reservation in place rather than clobbering a successor ledger: ${(error as Error).message}`,
+              );
+            }
+            if ((error as Error & { preserveGovernanceReservation?: boolean }).preserveGovernanceReservation === true) {
+              throw new Error(
+                `materialization failed after possible draft publication; reservation retained for reconciliation rather than releasing a potentially duplicate governance id: ${(error as Error).message}`,
               );
             }
             const rollback = kept.filter((entry) => entry !== reserved);

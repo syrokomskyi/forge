@@ -41,7 +41,7 @@ import type {
 } from "../types.ts";
 import { RFC_DIR, RFC_KINDS, RFC_SCOPES, RFC_METADATA_CUTOFF } from "../types.ts";
 import { DNA_DOCS, loadInvariantIds, toIsoDate, resolveRfcTemplate } from "./shared.ts";
-import { reserveNextGovernanceId } from "../next-id.ts";
+import { reserveNextGovernanceId, writeGovernanceFileExclusive } from "../next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { REGEN_FLAGS } from "../../core/archive-regen.ts";
 import {
@@ -435,7 +435,7 @@ export async function runRfcCreate(
       nextId = `RFC-${paddedNum}`;
       const fileName = `${nextSlug}-${kebabTitle}.md`;
       const targetPath = path.join(rfcDirPath, fileName);
-      await io.writeFileExclusive(targetPath, buildContent(nextId));
+      await writeGovernanceFileExclusive(io, targetPath, buildContent(nextId));
       relativeFile = path.join(RFC_DIR, fileName);
       allocated = true;
     },
