@@ -280,7 +280,7 @@ export async function createTask(
       taskContent,
       briefContent: content,
     };
-    await io.writeFileExclusive(pendingPath, JSON.stringify(transaction));
+    const transactionContent = JSON.stringify(transaction);
     const removeOnlyOwnedBytes = async (file: string, expected: string): Promise<void> => {
       if (!(await io.exists(file))) return;
       let current: string;
@@ -292,6 +292,7 @@ export async function createTask(
       if (current === expected) await io.rm(file);
     };
     try {
+      await io.writeFileExclusive(pendingPath, transactionContent);
       await io.writeFileExclusive(taskFile, taskContent);
       await io.writeFileExclusive(brief, content);
       await io.rm(pendingPath);
@@ -302,7 +303,7 @@ export async function createTask(
       // foreign-owned and must survive the compensation.
       await removeOnlyOwnedBytes(brief, content);
       await removeOnlyOwnedBytes(taskFile, taskContent);
-      await io.rm(pendingPath).catch(() => {});
+      await removeOnlyOwnedBytes(pendingPath, transactionContent);
       throw error;
     }
   };

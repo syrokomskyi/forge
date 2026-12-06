@@ -155,6 +155,30 @@ describe("system.task.create", () => {
     expect(retried.data?.task).toBe("T-0001");
   });
 
+  it("AC-1: a post-publication pending-manifest failure is compensated so the id is reusable", async () => {
+    const root = await repoWithMap();
+    const baseIo = resolveIo(undefined);
+    const failingIo = {
+      ...baseIo,
+      writeFileExclusive: async (file: string, content: string) => {
+        if (file.includes("task-create-pending")) {
+          await baseIo.writeFileExclusive(file, content);
+          throw new Error("injected pending manifest write failure");
+        }
+        return baseIo.writeFileExclusive(file, content);
+      },
+    };
+    const failed = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), {
+      ...makeContext(root),
+      io: failingIo,
+    });
+    expect(failed.exitCode).toBe(1);
+
+    const retried = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root));
+    expect(retried.exitCode).toBe(0);
+    expect(retried.data?.task).toBe("T-0001");
+  });
+
   it("AC-1: compensation preserves foreign task and brief evidence that races in after the precheck", async () => {
     const root = await repoWithMap();
     const baseIo = resolveIo(undefined);
