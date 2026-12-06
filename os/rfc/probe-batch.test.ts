@@ -14,7 +14,7 @@ Unit tests for probe-batch — segment planning across barriers, per-(file,testN
 */
 
 import { test, expect, describe } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -252,6 +252,47 @@ describe("runProbeSet — AC-2 order/shape, AC-4 --no-batch", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe("e2e — package-local Vitest contours", () => {
+  test(
+    "real probes under different nearest configs both execute in their own contour",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "probe-contours-"));
+      try {
+        for (const [pkg, file, testName] of [
+          ["a", "x.test.ts", "a passes"],
+          ["b", "y.test.ts", "b passes"],
+        ] as const) {
+          const packageDir = join(dir, "packages", pkg);
+          mkdirSync(packageDir, { recursive: true });
+          writeFileSync(
+            join(packageDir, "vitest.config.mjs"),
+            `export default { test: { include: ["${file}"] } };
+`,
+          );
+          writeFileSync(
+            join(packageDir, file),
+            `import { expect, test } from "vitest";
+test("${testName}", () => { expect(1).toBe(1); });
+`,
+          );
+        }
+        const { results } = await runProbeSet(
+          [
+            testProbe("packages/a/x.test.ts"),
+            testProbe("packages/b/y.test.ts"),
+          ],
+          { workspaceRoot: dir },
+        );
+        expect(results[0]!.ok, results[0]!.detail).toBe(true);
+        expect(results[1]!.ok, results[1]!.detail).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
 });
 
 describe("e2e — one instrumented Vitest run attributes two files", () => {

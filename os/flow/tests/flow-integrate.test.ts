@@ -1365,6 +1365,40 @@ describe("FLOW-INT-19 — duplicate governance ids on the branch (RFC-1600)", ()
     expect(refusal?.message).not.toContain("T-0042 (branch:");
   }, 30_000);
 
+  it("refuses fail-closed when the develop-side rule-literal git grep fails", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "dup-rule-scan-incomplete");
+    await mkdir(join(session.worktree!, "packages/y"), { recursive: true });
+    await commitIn(
+      session.worktree!,
+      "packages/y/b.ts",
+      'export const r = { id: "FLOW-INT-25" };\n',
+    );
+    await mkdir(join(repo, "packages/x"), { recursive: true });
+    await commitIn(repo, "packages/x/a.ts", 'const rules = [{ id: "FLOW-INT-25" }];\nexport {};\n');
+
+    const io = {
+      ...ambientIo,
+      exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+        if (command === "git" && args.includes("grep")) {
+          return { exitCode: 128, stdout: "", stderr: "injected git grep failure" };
+        }
+        return ambientIo.exec(command, args, opts);
+      },
+    };
+
+    const data = await integrateFlowBranch(repo, io, {
+      branch: session.branch!,
+      dryRun: false,
+      now: NOW,
+    });
+
+    expect(data.integrated).toBe(false);
+    const refusal = data.diagnostics.find((d) => d.ruleId === "FLOW-INT-19");
+    expect(refusal?.message).toContain("unreadable");
+    expect(refusal?.message).not.toContain("FLOW-INT-25 (branch:");
+  }, 30_000);
+
   it("refuses a rule literal added on the branch while develop defines it elsewhere", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "dup-rule-id");
