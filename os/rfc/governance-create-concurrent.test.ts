@@ -157,7 +157,7 @@ describe("RFC-0028 governance creation allocation", () => {
           { flags: { title: "Failed RFC", kind: "command", scope: "workspace" } } as never,
           context(root, io),
         ),
-      ).rejects.toThrow(/simulated exclusive write failure/);
+      ).rejects.toThrow(/allocation claim retained for reconciliation.*simulated exclusive write failure/);
       await expect(
         runAdrCreate(
           { flags: { title: "Failed ADR" } } as never,

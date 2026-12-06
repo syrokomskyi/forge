@@ -455,6 +455,7 @@ export async function reserveNextGovernanceId(
     source: "worktree",
     warnings: [],
   };
+  const reservation = { state: "none" as "none" | "durable" | "rolled-back" };
   try {
     const common = await commonGitDir(io, cwd);
     const file = join(common, RESERVATIONS_RELATIVE);
@@ -540,6 +541,7 @@ export async function reserveNextGovernanceId(
         // as a timeout instead of duplicating governance evidence.
         await lease.assertOwner();
         await writeReservations(file, kept);
+        reservation.state = "durable";
         if (materialize) {
           try {
             // The ledger claim is already durable; still refuse to mint a
@@ -566,6 +568,7 @@ export async function reserveNextGovernanceId(
             const rollback = kept.filter((entry) => entry !== reserved);
             try {
               await writeReservations(file, rollback);
+              reservation.state = "rolled-back";
             } catch (rollbackError) {
               throw new Error(
                 `materialization failed and reservation rollback failed: ${(error as Error).message}; rollback: ${(rollbackError as Error).message}`,
@@ -579,7 +582,7 @@ export async function reserveNextGovernanceId(
     );
   } catch (error) {
     allocation.warnings.push(
-      `reservation or materialization failed closed — no allocation consumed: ${(error as Error).message}`,
+      `reservation or materialization failed closed — ${reservation.state === "durable" ? "allocation claim retained for reconciliation" : "no allocation consumed"}: ${(error as Error).message}`,
     );
   }
   return allocation;
