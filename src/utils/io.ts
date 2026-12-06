@@ -32,10 +32,11 @@ import {
   mkdtemp as fsMkdtemp,
   realpath as fsRealpath,
   glob as fsGlob,
+  writeFile as fsWriteFile,
+  link as fsLink,
 } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { link } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ExecOptions, ExecResult, WorkspaceIO } from "../types.ts";
 import { writeFileAtomic } from "./fs-atomic.ts";
@@ -124,16 +125,33 @@ export const ambientIo: WorkspaceIO = {
   async writeFileExclusive(path, content) {
     await fsMkdir(dirname(path), { recursive: true });
     const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    let writingTemporary = true;
+    let temporaryCreated = false;
+    let temporaryForeign = false;
     try {
-      await writeFileAtomic(temporary, content);
-      await link(temporary, path);
+      try {
+        await fsWriteFile(temporary, content, { flag: "wx" });
+        temporaryCreated = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") temporaryForeign = true;
+        throw error;
+      }
+      writingTemporary = false;
+      await fsLink(temporary, path);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      if (temporaryForeign) {
+        throw new Error(`exclusive create temporary path collision: ${temporary}`, {
+          cause: error,
+        });
+      }
+      if (!writingTemporary && (error as NodeJS.ErrnoException).code === "EEXIST") {
         throw new Error(`exclusive create refuses to overwrite existing file: ${path}`);
       }
       throw error;
     } finally {
-      await fsRm(temporary, { force: true });
+      if (temporaryCreated) {
+        await fsRm(temporary, { force: true }).catch(() => {});
+      }
     }
   },
   async appendFile(path, content) {
