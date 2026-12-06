@@ -135,10 +135,16 @@ export const ambientIo: WorkspaceIO = {
       try {
         const handle = await fsOpen(temporary, "wx");
         temporaryCreated = true;
-        const owned = await handle.stat();
-        ownedInode = (entry: { dev: number; ino: number }) =>
-          entry.dev === owned.dev && entry.ino === owned.ino;
         try {
+          let owned: { dev: number; ino: number };
+          try {
+            owned = await handle.stat();
+          } catch (error) {
+            temporaryDisowned = true;
+            throw error;
+          }
+          ownedInode = (entry: { dev: number; ino: number }) =>
+            entry.dev === owned.dev && entry.ino === owned.ino;
           await handle.writeFile(content);
         } finally {
           await handle.close();
