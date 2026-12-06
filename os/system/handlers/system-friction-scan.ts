@@ -8,6 +8,7 @@ causes into work for the accountable product without cross-repo writes.</purpose
 <non-goals><item>No dispatch or product-side mutation.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: recover interrupted task creation before friction reconciliation</item>
   <item>RFC-0028: revalidated reservation materialization and fresh-id tombstones</item>
   <item>RFC-0028: committed root topology fail-closed evidence</item>
   <item>RFC-0028: exact committed queue topology and owning-session-only mutation</item>
@@ -37,7 +38,12 @@ import { withFlowLock } from "../../flow/locks.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
 import { briefFilePath, listTasks, taskFilePath } from "../task-store.ts";
 import { dispatchBriefFrontmatterSchema, systemTaskSchema, type SystemTask } from "../task-schemas.ts";
-import { BRIEF_GOAL_PLACEHOLDER, createTask, systemTaskBriefScaffold } from "./system-task-create.ts";
+import {
+  BRIEF_GOAL_PLACEHOLDER,
+  createTask,
+  recoverPendingTaskCreations,
+  systemTaskBriefScaffold,
+} from "./system-task-create.ts";
 
 export interface FrictionProposal {
   product: string;
@@ -289,6 +295,18 @@ export async function runSystemFrictionScan(
   const create = input.flags["create"] === true;
   const refusal = await assertSystemRepository(root, io);
   if (refusal) diagnostics.push(refusal);
+  if (create && !dryRun && refusal === null) {
+    try {
+      await recoverPendingTaskCreations(root, io);
+    } catch (error) {
+      diagnostics.push(diag(
+        "SYSTEM-FRICTION-10",
+        "error",
+        `interrupted task creation could not be reconciled: ${(error as Error).message}`,
+        "Inspect the pending task-creation transaction and its reservation in the owning checkout; recovery never overwrites mismatched evidence.",
+      ));
+    }
+  }
 
   const loaded = diagnostics.every((d) => d.severity !== "error")
     ? await loadSystemMap(root, io)

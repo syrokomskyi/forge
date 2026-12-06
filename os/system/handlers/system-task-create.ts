@@ -1,14 +1,17 @@
 /*
 <MODULE_CONTRACT>
-<purpose>system.task.create (RFC-1509) — allocate the next T-NNNN id, write
+<purpose>system.task.create (RFC-1509, RFC-0028) — allocate the next T-NNNN id, write
 queue/tasks/&lt;id&gt;.yaml (forge/system-task@1, state proposed) and a brief
 scaffold at queue/briefs/&lt;id&gt;.md (forge/dispatch-brief@1 frontmatter
-with a placeholder goal). Writes files only — the session commits.</purpose>
+with a placeholder goal). A complete transaction manifest supports recovery
+after process interruption between the two publications. Writes files only —
+the session commits.</purpose>
 <non-goals>
   <item>No dispatch/collect logic — move owns readiness checks.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: recover task/brief pairs after creator process interruption</item>
   <item>RFC-0028: exclusive-create task/brief writes and ownership-aware compensation</item>
   <item>RFC-0028: ownership-aware compensation for partial task payload writes</item>
   <item>RFC-0028: materialize task payloads inside the shared reservation critical section</item>
@@ -27,8 +30,17 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { assertSystemRepository, loadSystemMap } from "../repo.ts";
-import { allocateNextGovernanceId, materializeReservedGovernanceId, reserveNextGovernanceId, type ReservationEntry } from "../../rfc/next-id.ts";
+import {
+  allocateNextGovernanceId,
+  materializeReservedGovernanceId,
+  readReservations,
+  reservationIsActive,
+  reserveNextGovernanceId,
+  withGovernanceReservationLock,
+  type ReservationEntry,
+} from "../../rfc/next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
+import { commonGitDir } from "../../flow/registry.ts";
 import { TASK_KINDS, type SystemTask } from "../task-schemas.ts";
 import {
   briefFilePath,
@@ -89,6 +101,103 @@ constraints: []
 
 ${BRIEF_GOAL_PLACEHOLDER}
 `;
+}
+
+interface PendingTaskCreation {
+  schema: "forge/system-task-create-transaction@1";
+  root: string;
+  session: string | null;
+  taskId: string;
+  originRef?: string;
+  taskContent: string;
+  briefContent: string;
+}
+
+function pendingTaskCreationValid(value: unknown): value is PendingTaskCreation {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return row["schema"] === "forge/system-task-create-transaction@1" &&
+    typeof row["root"] === "string" &&
+    (row["session"] === null || typeof row["session"] === "string") &&
+    typeof row["taskId"] === "string" &&
+    /^T-\d{4}$/.test(row["taskId"]) &&
+    (row["originRef"] === undefined || typeof row["originRef"] === "string") &&
+    typeof row["taskContent"] === "string" &&
+    typeof row["briefContent"] === "string";
+}
+
+/**
+ * Replay complete transaction payloads left by abrupt process termination.
+ * The reservation lock serializes recovery with creation; existing files are
+ * accepted only when their bytes match the durable transaction manifest.
+ */
+export async function recoverPendingTaskCreations(
+  root: string,
+  io: WorkspaceIO,
+): Promise<number> {
+  const currentRoot = path.resolve(root);
+  const session = await currentBranch(root, io);
+  return withGovernanceReservationLock(io, root, async (lease, common) => {
+    const pendingDir = path.join(common, "forge", "task-create-pending");
+    if (!(await io.exists(pendingDir))) return 0;
+    let recovered = 0;
+    for (const entry of await io.readdir(pendingDir)) {
+      if (!entry.isFile || !/^T-\d{4}\.json$/.test(entry.name)) continue;
+      const transactionPath = path.join(pendingDir, entry.name);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await io.readFile(transactionPath));
+      } catch (error) {
+        throw new Error(`pending task-creation transaction ${entry.name} is unreadable: ${(error as Error).message}`);
+      }
+      if (!pendingTaskCreationValid(parsed) || entry.name !== `${parsed.taskId}.json`) {
+        throw new Error(`pending task-creation transaction ${entry.name} fails its schema`);
+      }
+      if (path.resolve(parsed.root) !== currentRoot || parsed.session !== session) continue;
+
+      const payloads = [
+        [taskFilePath(root, parsed.taskId), parsed.taskContent],
+        [briefFilePath(root, parsed.taskId), parsed.briefContent],
+      ] as const;
+      const complete = await Promise.all(
+        payloads.map(async ([file, content]) =>
+          (await io.exists(file)) && (await io.readFile(file)) === content,
+        ),
+      );
+      if (!complete.every(Boolean)) {
+        const reservations = await readReservations(common);
+        const matches = reservations.filter((reservation) =>
+          reservationIsActive(reservation) &&
+          reservation.kind === "system-task" &&
+          reservation.id === Number(parsed.taskId.slice(2)) &&
+          reservation.session === parsed.session &&
+          (reservation.originRef ?? undefined) === parsed.originRef,
+        );
+        if (matches.length !== 1) {
+          throw new Error(
+            `pending task-creation transaction ${parsed.taskId} has no unique active reservation; refusing recovery`,
+          );
+        }
+      }
+      for (const [file, content] of payloads) {
+        if (await io.exists(file)) {
+          if (await io.readFile(file) !== content) {
+            throw new Error(`pending task-creation recovery refuses to overwrite foreign bytes at ${file}`);
+          }
+          continue;
+        }
+        try {
+          await io.writeFileExclusive(file, content);
+        } catch (error) {
+          if (!(await io.exists(file)) || (await io.readFile(file)) !== content) throw error;
+        }
+      }
+      await lease.assertOwner();
+      await io.rm(transactionPath);
+      recovered += 1;
+    }
+    return recovered;
+  });
 }
 
 /**
@@ -156,6 +265,20 @@ export async function createTask(
     }
     const content = typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? systemTaskBriefScaffold(task.id, task.product);
     const taskContent = renderTask(task);
+    const common = await commonGitDir(io, root);
+    const pendingDir = path.join(common, "forge", "task-create-pending");
+    const pendingPath = path.join(pendingDir, `${task.id}.json`);
+    await io.mkdir(pendingDir);
+    const transaction: PendingTaskCreation = {
+      schema: "forge/system-task-create-transaction@1",
+      root: path.resolve(root),
+      session,
+      taskId: task.id,
+      ...(spec.origin.ref ? { originRef: `${spec.origin.kind}:${spec.origin.ref}` } : {}),
+      taskContent,
+      briefContent: content,
+    };
+    await io.writeFileExclusive(pendingPath, JSON.stringify(transaction));
     const removeOnlyOwnedBytes = async (file: string, expected: string): Promise<void> => {
       if (!(await io.exists(file))) return;
       let current: string;
@@ -169,6 +292,7 @@ export async function createTask(
     try {
       await io.writeFileExclusive(taskFile, taskContent);
       await io.writeFileExclusive(brief, content);
+      await io.rm(pendingPath);
     } catch (error) {
       // A write can persist bytes and still reject or be interrupted. Remove
       // only bytes identical to this attempt's canonical payload: evidence a
@@ -176,6 +300,7 @@ export async function createTask(
       // foreign-owned and must survive the compensation.
       await removeOnlyOwnedBytes(brief, content);
       await removeOnlyOwnedBytes(taskFile, taskContent);
+      await io.rm(pendingPath).catch(() => {});
       throw error;
     }
   };
@@ -201,6 +326,7 @@ export async function createTask(
     const allocation = await allocateNextGovernanceId(io, root, "system-task", worktreeMax);
     task = buildTask(allocation.id);
   } else {
+    await recoverPendingTaskCreations(root, io);
     const allocation = await reserveNextGovernanceId(
       io,
       root,

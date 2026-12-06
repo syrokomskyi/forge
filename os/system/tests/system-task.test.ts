@@ -8,6 +8,7 @@ ready-checks (brief, dependencies, edges) and the version-set gate.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: child-process interruption recovery between task and brief writes</item>
   <item>RFC-0028: ownership-aware partial-write compensation regression tests</item>
   <item>RFC-1509: step 5 — create/move acceptance tests</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
@@ -19,8 +20,13 @@ ready-checks (brief, dependencies, edges) and the version-set gate.</purpose>
 // @vitest-environment node
 
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 
-import { runSystemTaskCreate } from "../handlers/system-task-create.ts";
+import {
+  recoverPendingTaskCreations,
+  runSystemTaskCreate,
+} from "../handlers/system-task-create.ts";
+import { runSystemFrictionScan } from "../handlers/system-friction-scan.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { runSystemTaskMove } from "../handlers/system-task-move.ts";
 import { readTask } from "../task-store.ts";
@@ -162,6 +168,47 @@ describe("system.task.create", () => {
     expect(failed.exitCode).toBe(1);
     expect(await baseIo.readFile(`${root}/queue/tasks/T-0001.yaml`)).toBe(foreignTask);
     expect(await baseIo.readFile(`${root}/queue/briefs/T-0001.md`)).toBe(foreignBrief);
+  });
+
+  it("recovers the task/brief pair after the creator process exits between publications", async () => {
+    const root = await repoWithMap();
+    const childSource = `
+      const { createTask } = await import("./os/system/handlers/system-task-create.ts");
+      const { resolveIo } = await import("./src/utils/io.ts");
+      const base = resolveIo();
+      const io = {
+        ...base,
+        writeFileExclusive: async (file, content) => {
+          await base.writeFileExclusive(file, content);
+          if (file.endsWith("/queue/tasks/T-0001.yaml")) process.exit(73);
+        },
+      };
+      await createTask(process.env.TASK_ROOT, io, {
+        product: "alpha",
+        slug: "crash-recovery",
+        title: "Crash recovery",
+        kind: "change",
+        contracts: [],
+        origin: { kind: "operator", ref: null },
+      });
+    `;
+    const child = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", "--input-type=module", "-e", childSource],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, TASK_ROOT: root },
+        encoding: "utf8",
+      },
+    );
+    expect(child.status, child.stderr).toBe(73);
+
+    const io = resolveIo(undefined);
+    expect(await io.exists(`${root}/queue/tasks/T-0001.yaml`)).toBe(true);
+    expect(await io.exists(`${root}/queue/briefs/T-0001.md`)).toBe(false);
+    await runSystemFrictionScan(input({ create: true }), makeContext(root));
+    expect(await io.exists(`${root}/queue/briefs/T-0001.md`)).toBe(true);
+    expect(await recoverPendingTaskCreations(root, io)).toBe(0);
   });
 
   it("AC-1: create writes task file + brief scaffold under queue/", async () => {

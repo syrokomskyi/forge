@@ -24,6 +24,7 @@ file is written.</purpose>
   <item>RFC-0028: canonical originRef grammar for reservation routing evidence</item>
   <item>RFC-0028: strict malformed reservation routing evidence</item>
   <item>RFC-0028: no-live-age-break reservation serialization with heartbeat and fencing assertions</item>
+  <item>RFC-0028: shared reservation-lock helper for crash-safe task transaction recovery</item>
   <item>RFC-0028: atomic validated reservations, tombstones, and revalidated materialization</item>
   <item>RFC-0028: roll back shared reservations when materialization fails</item>
   <item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
@@ -45,6 +46,7 @@ import type { WorkspaceIO } from "../../src/types.ts";
 
 import { git, listLocalBranches, topLevel } from "../flow/git.ts";
 import { withFlowLock } from "../flow/locks.ts";
+import type { FlowLockLease } from "../flow/locks.ts";
 import { commonGitDir } from "../flow/registry.ts";
 import { primaryWorktree } from "../flow/worktree-path.ts";
 import { LEGACY_FRICTION_FILE } from "../friction/store.ts";
@@ -82,6 +84,21 @@ const RESERVATION_LOCK_OPTIONS = {
   staleMs: Number.POSITIVE_INFINITY,
   heartbeatMs: 5_000,
 } as const;
+
+export async function withGovernanceReservationLock<T>(
+  io: WorkspaceIO,
+  cwd: string,
+  run: (lease: FlowLockLease, common: string) => Promise<T>,
+): Promise<T> {
+  const common = await commonGitDir(io, cwd);
+  await mkdir(join(common, "forge"), { recursive: true });
+  return withFlowLock(
+    join(common, RESERVATIONS_LOCK_RELATIVE),
+    RESERVATION_LOCK_OPTIONS,
+    (lease) => run(lease, common),
+    io,
+  );
+}
 
 const KIND_DIR: Record<GovernanceKind, string> = {
   rfc: "docs/rfcs",
