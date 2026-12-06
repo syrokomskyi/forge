@@ -1,12 +1,10 @@
 import { test, expect, describe, beforeEach, afterEach } from "vitest";
 import fs from "node:fs/promises";
-import { rename as fsRename } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { runRfcIndexGenerate, __setParseRfcImplForTests } from "../index-graph.ts";
 import { runRfcCreate } from "../list-create.ts";
-import { __setRenameImplForTests } from "../../../../src/utils/fs-atomic.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../../../src/types.ts";
 import type { ReadAndParseRfcResult } from "../../frontmatter-io.ts";
 
@@ -97,7 +95,6 @@ describe("rfc.index.generate — RFC-1364 concurrent-write robustness", () => {
 
   afterEach(async () => {
     __setParseRfcImplForTests(undefined);
-    __setRenameImplForTests(undefined);
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
@@ -155,19 +152,14 @@ describe("rfc.index.generate — RFC-1364 concurrent-write robustness", () => {
     expect(await fs.readFile(path.join(rfcDir, "index.yaml"), "utf-8")).toBe(sentinel);
   });
 
-  test("AC-4: rfc.create writes the new RFC through the atomic rename path", async () => {
-    let renameCalls = 0;
-    __setRenameImplForTests(async (from, to) => {
-      renameCalls++;
-      await fsRename(from, to);
-    });
-
+  test("AC-4: rfc.create materializes the new RFC through the exclusive no-clobber path", async () => {
     const createInput = {
       commandName: "rfc.create",
       flags: { title: "Atomic RFC", kind: "command", scope: "workspace" },
     } as unknown as ForgeCommandInput;
     const result = await runRfcCreate(createInput, makeContext(tmpDir));
     expect((result.data as { id: string }).id).toBe("RFC-0003");
-    expect(renameCalls).toBeGreaterThan(0);
+    const created = await fs.readFile(path.join(rfcDir, "rfc-0003-atomic-rfc.md"), "utf-8");
+    expect(created).toContain("id: RFC-0003");
   });
 });

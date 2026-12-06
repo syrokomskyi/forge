@@ -60,7 +60,7 @@ the round-11 acceptance report.</item>
 */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,8 +138,35 @@ async function waitForPort(port: number): Promise<boolean> {
  * enabled — fixture remotes must accept `git push`). Returns the port;
  * the process is killed by the suite's afterEach.
  */
+const PORT_LOCK = join(tmpdir(), "forge-flow-git-daemon-port.lock");
+
+async function withPortLock<T>(fn: () => Promise<T>): Promise<T> {
+  for (;;) {
+    try {
+      await mkdir(PORT_LOCK);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - (await stat(PORT_LOCK)).mtimeMs > 10_000) {
+          await rm(PORT_LOCK, { recursive: true, force: true });
+        }
+      } catch {
+        // Another worker may release the stale-looking lock concurrently.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await rm(PORT_LOCK, { recursive: true, force: true });
+  }
+}
+
 export async function serveGitDaemon(basePath: string): Promise<number> {
-  for (let attempt = 0; attempt < 5; attempt++) {
+  return withPortLock(async () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
     const port = await freePort();
     const d = spawn(
       "git",
@@ -154,13 +181,17 @@ export async function serveGitDaemon(basePath: string): Promise<number> {
       ],
       { stdio: "ignore" },
     );
-    if (await waitForPort(port)) {
+    // freePort is inherently racy across parallel workers: another fixture may
+    // bind the port first, making waitForPort answer for the wrong daemon.
+    // Accept only when this daemon both survives and the port answers.
+    if ((await waitForPort(port)) && d.exitCode === null && !d.killed) {
       daemons.push(d);
       return port;
     }
     d.kill();
   }
-  throw new Error(`git daemon failed to start under ${basePath}`);
+    throw new Error(`git daemon failed to start under ${basePath}`);
+  });
 }
 
 /**
