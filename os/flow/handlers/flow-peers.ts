@@ -26,6 +26,7 @@ import { openMissionsIn } from "../open-missions.ts";
 import { commonGitDir, INTEGRATE_LOCK_RELATIVE_PATH, readRegistry } from "../registry.ts";
 import { requireGit, topLevel } from "../git.ts";
 import { describeHeldLock } from "../locks.ts";
+import { lockReleaseMarkerExists } from "../../core/lock-holder.ts";
 import { isClaimLive, liveClaimsReadOnly, type OpClaim } from "../ops-registry.ts";
 
 export const PEERS_SCHEMA = "forge/peers@1";
@@ -51,6 +52,7 @@ async function integrateLockHolder(
   common: string,
 ): Promise<PeersReport["integrateLock"]> {
   let parsed: LockHolder | null = null;
+  let token: string | undefined;
   try {
     const raw = JSON.parse(await io.readFile(join(common, INTEGRATE_LOCK_RELATIVE_PATH))) as Record<
       string,
@@ -63,11 +65,15 @@ async function integrateLockHolder(
         at: typeof raw["at"] === "string" ? raw["at"] : undefined,
         bootId: typeof raw["bootId"] === "string" ? raw["bootId"] : undefined,
       };
+      token = typeof raw["token"] === "string" ? raw["token"] : undefined;
     }
   } catch {
     return null;
   }
   if (parsed === null) return null;
+  if (token !== undefined && (await lockReleaseMarkerExists(join(common, INTEGRATE_LOCK_RELATIVE_PATH), token))) {
+    return null;
+  }
   const d = describeHeldLock(
     { pid: parsed.pid, host: parsed.host, at: parsed.at ?? "", bootId: parsed.bootId },
     10 * 60_000,

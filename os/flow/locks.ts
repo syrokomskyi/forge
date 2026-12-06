@@ -157,6 +157,7 @@ export async function inspectFlowLock(
   staleMs: number,
 ): Promise<HeldLockDiagnostic | null> {
   const holder = await readHolder(lockPath, readFile);
+  if (holder?.token !== undefined && (await lockReleaseMarkerExists(lockPath, holder.token))) return null;
   return holder === null ? null : describeHeldLock(holder, staleMs);
 }
 
