@@ -148,7 +148,7 @@ async function withPortLock<T>(fn: () => Promise<T>): Promise<T> {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        if (Date.now() - (await stat(PORT_LOCK)).mtimeMs > 10_000) {
+        if (Date.now() - (await stat(PORT_LOCK)).mtimeMs > 120_000) {
           await rm(PORT_LOCK, { recursive: true, force: true });
         }
       } catch {
