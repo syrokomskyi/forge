@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.16.1] — 2026-12-06
+
+### Added
+
+- `forge.upgrade` now reports command-registration parity between the pre-upgrade generated command manifest and the current host registry. Commands that disappear across an artifact/workshop upgrade are surfaced as warnings with migration next steps instead of vanishing silently.
+
+### Fixed
+
+- The scaffolded `forge-policy` workflow now strips checkout credential configuration before Forge evidence-bound git reads, and the trust-boundary reference documents the complete frozen-policy CI landing sequence.
+- Closed the remaining Forge-owned friction records F-0001 through F-0004 with durable prevention artifacts.
+
 ## [10.16.0] — 2026-12-06
 
 ### Added
