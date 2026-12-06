@@ -13,6 +13,7 @@ only in the enumerated non-judging call sites.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: release-marker residue expectation</item>
   <item>RFC-1633: step 5 — serialization/mode/budget/scan-guard tests</item>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
   <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
@@ -33,6 +34,7 @@ import {
   resolveEvidenceCommonGitDir,
   withEvidenceConsultLock,
 } from "../../os/flow/evidence-lock.ts";
+import { lockReleasePath } from "../../os/core/lock-holder.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -113,8 +115,11 @@ describe("evidence-consult lock serialization (AC-1, AC-4, AC-7)", () => {
       ran = true;
     });
     expect(ran).toBe(true);
-    // The lock released cleanly after fn.
-    expect(existsSync(lockPath)).toBe(false);
+    // Marker-first release leaves bounded residue, but it carries terminal
+    // token-scoped release evidence rather than live ownership.
+    const held = JSON.parse(readFileSync(lockPath, "utf8")) as { token?: string };
+    expect(held.token).toBeDefined();
+    expect(existsSync(lockReleasePath(lockPath, held.token!))).toBe(true);
   });
 
   it("AC-7: three concurrent holders serialize and all complete", async () => {

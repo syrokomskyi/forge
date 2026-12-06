@@ -12,6 +12,7 @@ The gate is a fake hooks/integration-gate.sh recording lock state and env
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: release-marker-aware fake gate lock probe</item>
   <item>RFC-0029: owner regeneration precedes witnessed review freshness</item>
   <item>RFC-1589: run the integration gate outside the integration lock</item>
   <item>RFC-1592: probe-or-retire ratchet for blocking check rules
@@ -129,8 +130,8 @@ async function sha(repo: string, ref: string): Promise<string> {
   return (await gitExec(repo, ["rev-parse", ref])).stdout.trim();
 }
 
-/** Fake integration gate — records FORGE_GATE_MODE + integrate.lock
- * presence + FLOW_BASE_SHA to `log`. When `moveMarker` exists in the
+/** Fake integration gate — records FORGE_GATE_MODE + live integrate.lock
+ * ownership (marker-released residue is unlocked) + FLOW_BASE_SHA to `log`. When `moveMarker` exists in the
  * primary during a pre-lock run it commits the named file to develop
  * (simulating a racing integrate landing between Phase A and the lock). */
 async function installFakeGate(
@@ -143,7 +144,7 @@ async function installFakeGate(
 ): Promise<void> {
   const lines = [
     "#!/bin/sh",
-    `if [ -f "$FLOW_PRIMARY/.git/forge/integrate.lock" ]; then st=locked; else st=unlocked; fi`,
+    `if [ -f "$FLOW_PRIMARY/.git/forge/integrate.lock" ] && ! ls "$FLOW_PRIMARY/.git/forge/integrate.lock".released.* >/dev/null 2>&1; then st=locked; else st=unlocked; fi`,
     `echo "mode=\${FORGE_GATE_MODE:-legacy} state=$st base=$FLOW_BASE_SHA" >> ${JSON.stringify(log)}`,
   ];
   if (opts?.moveOnPreLock !== undefined) {
@@ -210,8 +211,8 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     );
     expect(typeof data.lockHeldMs).toBe("number");
     const lines = await logLines(log);
-    // Exactly one gate run — the pre-lock Phase A — and the lock file was
-    // absent while it ran. Nothing ran under the lock afterwards.
+    // Exactly one gate run — the pre-lock Phase A — and no live lock ownership
+    // existed while it ran. Nothing ran under the lock afterwards.
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("mode=pre-lock");
     expect(lines[0]).toContain("state=unlocked");
