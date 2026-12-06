@@ -5652,6 +5652,20 @@ export function armEvidenceWindowWatch(
   if (dirs === null) return null;
   const extra = evidenceWindowFiles(preflight);
   const events: string[] = [];
+  const eventSet = new Set<string>();
+  const appendEvent = (abs: string) => {
+    if (eventSet.has(abs)) return;
+    if (eventSet.size >= 4096) {
+      const overflow = "<evidence-event-overflow>";
+      if (!eventSet.has(overflow)) {
+        eventSet.add(overflow);
+        events.push(overflow);
+      }
+      return;
+    }
+    eventSet.add(abs);
+    events.push(abs);
+  };
   const watchers: { close(): void }[] = [];
   let failed = false;
   // Stat pins (CX-r23-A): inotify only sees dirent ops — a byte write
@@ -5820,7 +5834,7 @@ export function armEvidenceWindowWatch(
     // recreate on the same path drifts ino+ctime at settle regardless.
     // Only pure-attrib ops are masked, and those never change content.
     if (barrierSeen.has(abs)) return;
-    events.push(abs);
+    appendEvent(abs);
   };
   const arm = (target: string, nameFilter?: string | ReadonlySet<string>, isFile = false) => {
     if (failed) return;
@@ -5963,7 +5977,7 @@ export function armEvidenceWindowWatch(
   if (extraInos.size > 0) {
     const scan = auditWriteChannels(extraInos);
     if (scan.armed.length > 0) {
-      for (const abs of scan.armed) events.push(abs);
+      for (const abs of scan.armed) appendEvent(abs);
       failed = true;
     }
   }
@@ -6128,10 +6142,10 @@ export function armEvidenceWindowWatch(
         try {
           const st = statSync(abs);
           if (st.ino !== pin.ino || st.ctimeMs !== pin.ctimeMs) {
-            events.push(abs);
+            appendEvent(abs);
           }
         } catch {
-          events.push(abs);
+          appendEvent(abs);
         }
       }
       // Worktree-entry pins mirror the same check under lstat
@@ -6141,10 +6155,10 @@ export function armEvidenceWindowWatch(
         try {
           const st = lstatSync(abs);
           if (st.ino !== pin.ino || st.ctimeMs !== pin.ctimeMs) {
-            events.push(abs);
+            appendEvent(abs);
           }
         } catch {
-          events.push(abs);
+          appendEvent(abs);
         }
       }
       // CX-r39-G1: the fsWatch→inotify activation gap is the one
@@ -6169,11 +6183,11 @@ export function armEvidenceWindowWatch(
             /* unreadable now */
           }
           if (capSet === null || capSet === undefined || curSet === null) {
-            if (!(capSet === null && curSet === null)) events.push(d);
+            if (!(capSet === null && curSet === null)) appendEvent(d);
             continue;
           }
           if (curSet.size !== capSet.size || ![...capSet].every((n) => curSet.has(n))) {
-            events.push(d);
+            appendEvent(d);
           }
         }
         for (const f of wtArm?.files ?? []) {
@@ -6182,7 +6196,7 @@ export function armEvidenceWindowWatch(
           // present file is a create the armed watch outran.
           try {
             lstatSync(f);
-            events.push(f);
+            appendEvent(f);
           } catch {
             /* still absent */
           }
@@ -6200,10 +6214,10 @@ export function armEvidenceWindowWatch(
             readSync(claimsFdPin.fd, back, 0, back.length, 0) !== back.length ||
             !back.equals(claimsFdPin.bytes)
           ) {
-            events.push(`/proc/self/fd/${claimsFdPin.fd}`);
+            appendEvent(`/proc/self/fd/${claimsFdPin.fd}`);
           }
         } catch {
-          events.push(`/proc/self/fd/${claimsFdPin.fd}`);
+          appendEvent(`/proc/self/fd/${claimsFdPin.fd}`);
         }
       }
       // Overlay source byte re-proof (CX-r35): the mint copies live
@@ -6216,9 +6230,9 @@ export function armEvidenceWindowWatch(
       // catch the pre-mint ordering.
       for (const src of preflight.overlay?.sources ?? []) {
         try {
-          if (!readFileSync(src.live).equals(src.bytes)) events.push(src.live);
+          if (!readFileSync(src.live).equals(src.bytes)) appendEvent(src.live);
         } catch {
-          events.push(src.live);
+          appendEvent(src.live);
         }
       }
       // Restore the worktree-source write bits the arm stripped — the

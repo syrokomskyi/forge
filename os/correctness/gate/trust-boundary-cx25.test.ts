@@ -178,7 +178,10 @@ const startSwapper = (a: string, b: string, secs = 30) => {
  * before the child existed) and only a live window watch can refuse.
  */
 const whenJudgedChildAlive = (needle: string, act: () => void) => {
+  let stopped = false;
+  let timer: NodeJS.Timeout | null = null;
   const poll = () => {
+    if (stopped) return;
     for (const d of readdirSync("/proc")) {
       if (!/^\d+$/.test(d)) continue;
       try {
@@ -187,15 +190,24 @@ const whenJudgedChildAlive = (needle: string, act: () => void) => {
         if (Number(stat.slice(close + 2).split(" ")[1]) !== process.pid) continue;
         if (readFileSync(`/proc/${d}/cmdline`, "utf8").includes(needle)) {
           act();
+          stopped = true;
           return;
         }
       } catch {
         /* process exited between readdir and read */
       }
     }
-    setTimeout(poll, 0);
+    timer = setTimeout(poll, 0);
+    timer.unref();
   };
-  setTimeout(poll, 0);
+  timer = setTimeout(poll, 0);
+  timer.unref();
+  return {
+    stop: () => {
+      stopped = true;
+      if (timer !== null) clearTimeout(timer);
+    },
+  };
 };
 
 /** Many `refs/heads/pad*` loose refs so the child's ref scan is long. */
@@ -436,8 +448,13 @@ describe("CX-r25-D OriginGit rides the spawn-window watch", () => {
       "--format=%(refname) %(objectname)",
       "refs/heads/",
     ]);
-    whenJudgedChildAlive("for-each-ref", () => writeFileSync(ref, `${foreign}\n`));
-    const r = await pending;
+    const attacker = whenJudgedChildAlive("for-each-ref", () => writeFileSync(ref, `${foreign}\n`));
+    let r: string | null;
+    try {
+      r = await pending;
+    } finally {
+      attacker.stop();
+    }
     const line = r?.split("\n").find((l) => l.startsWith("refs/heads/index"));
     expect(r === null || line?.endsWith(honest) === true).toBe(true);
   });
@@ -452,8 +469,13 @@ describe("CX-r25-D OriginGit rides the spawn-window watch", () => {
     // Long-lived child: thousands of HEAD specs, each re-resolved.
     const specs = Array.from({ length: 4000 }, () => "HEAD");
     const pending = origin.showMany!(specs);
-    whenJudgedChildAlive("cat-file", () => writeFileSync(ref, `${foreign}\n`));
-    const res = await pending;
+    const attacker = whenJudgedChildAlive("cat-file", () => writeFileSync(ref, `${foreign}\n`));
+    let res: Awaited<typeof pending>;
+    try {
+      res = await pending;
+    } finally {
+      attacker.stop();
+    }
     // Contract: null (refused) or every spec answered the SAME honest
     // name — distinct commits in the stream would mean the child
     // resolved drifted state mid-window.
@@ -474,8 +496,13 @@ describe("CX-r25-E verifierScratchGit rides the spawn-window watch", () => {
       "--format=%(refname) %(objectname)",
       "refs/heads/",
     ]);
-    whenJudgedChildAlive("for-each-ref", () => writeFileSync(ref, `${foreign}\n`));
-    const r = await pending;
+    const attacker = whenJudgedChildAlive("for-each-ref", () => writeFileSync(ref, `${foreign}\n`));
+    let r: Awaited<typeof pending>;
+    try {
+      r = await pending;
+    } finally {
+      attacker.stop();
+    }
     const line = r.stdout.split("\n").find((l) => l.startsWith("refs/heads/index"));
     expect(r.exitCode === -1 || line?.endsWith(honest)).toBe(true);
   });
