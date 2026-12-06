@@ -55,7 +55,7 @@ the round-11 acceptance report.</item>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, mkdtemp,writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 

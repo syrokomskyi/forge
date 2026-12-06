@@ -104,7 +104,7 @@ export function gitExec(
  */
 export async function rmrfSettled(path: string): Promise<void> {
   let last: unknown;
-  for (let attempt = 0; attempt < 40; attempt++) {
+  for (let attempt = 0; attempt < 200; attempt++) {
     try {
       await rm(path, { recursive: true, force: true });
       return;
