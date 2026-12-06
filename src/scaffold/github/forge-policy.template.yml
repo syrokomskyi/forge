@@ -21,6 +21,20 @@ jobs:
         with:
           fetch-depth: 0
           lfs: true
+      # actions/checkout persists its token in local git config. Forge's
+      # evidence-bound git reads refuse ambient credential configuration and
+      # fail closed, so strip it before any judged read.
+      - name: Strip checkout credentials before judged reads
+        run: |
+          if git config --local --get http.https://github.com/.extraheader >/dev/null 2>&1; then
+            git config --local --unset-all http.https://github.com/.extraheader
+          else
+            rc=$?
+            if [ "$rc" -ne 1 ]; then
+              echo "failed to inspect checkout credential config" >&2
+              exit "$rc"
+            fi
+          fi
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

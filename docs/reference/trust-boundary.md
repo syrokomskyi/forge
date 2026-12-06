@@ -28,6 +28,15 @@ The in-repo files are inert until the platform enforces them. On the repository'
 
 `forge init`/`forge upgrade` write both files when absent (`project.owner` renders the CODEOWNERS handle; absent it keeps the documented `@OWNER` placeholder) and never overwrite them afterwards — operator-tuned content is the adoption.
 
+## Frozen-policy CI landing checklist
+
+A workflow fix under `.github/workflows/forge-policy.yml` is itself part of the frozen policy surface. Land it in this order; skipping a step produces the next red CI iteration rather than a local failure:
+
+1. **Strip checkout credentials before judged reads.** `actions/checkout` persists `http.https://github.com/.extraheader`; Forge's evidence-bound git reads fail closed while it remains. The scaffolded workflow carries a `Strip checkout credentials before judged reads` step that unsets only that key and fails on any other `git config` error.
+2. **Review the workflow diff independently.** The last commit touching the frozen workflow must carry both `X-Expectation-Origin` and `X-Verifier-Report`; persist the review report it references.
+3. **Regenerate the policy digest when the policy surface changes.** Run `policy.digest --write` with the same stable Forge artifact CI uses, commit `.forge/policy.digest`, and put the resulting hash in `X-Policy-Digest`.
+4. **Verify both modes before landing.** `policy.digest --verify` must pass for the current tree, and `policy.digest --verify --base <sha>` must prove the advancing range carries the matching digest attestation.
+
 ## What this does NOT guarantee
 
 - The `.forge/policy.digest` file is an attestation artifact, not a trust root — a session could regenerate it in the same commit as the weakening. It holds because CODEOWNERS owns `.forge/` and the CI re-verifies it — the digest without the external layer is bookkeeping.

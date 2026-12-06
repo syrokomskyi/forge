@@ -28,7 +28,7 @@ import { runUpgrade } from "../onboarding/upgrade.ts";
 import { generateNestedAgentsMd } from "../onboarding/nested-agents-generate.ts";
 import { ambientIo } from "../utils/io.ts";
 import { buildGeneratedHeader } from "../utils/index.ts";
-import type { WorkspaceIO } from "../types.ts";
+import type { CommandRegistry, WorkspaceIO } from "../types.ts";
 import { runInit } from "../onboarding/init.ts";
 import {
   loadForgeConfig,
@@ -174,6 +174,55 @@ test("forge.upgrade with syncedVersion: null performs full sync", async () => {
   // syncedVersion should be updated in forge.yaml
   const config = loadForgeConfig(tempDir);
   expect(config.forge?.syncedVersion).toBe("0.2.0");
+});
+
+test("forge.upgrade warns when the previous command manifest lost registrations", async () => {
+  await setupForgeSource(tempDir, "0.3.0");
+  await setupConsumerForgeYaml(tempDir, "0.2.0");
+  await mkdir(join(tempDir, "docs"), { recursive: true });
+  await writeFile(
+    join(tempDir, "docs", "command-manifest.generated.yaml"),
+    "commands:\n  - name: mission.archive\n  - name: tokens.names.generate\n  - name: still.here\n",
+    "utf8",
+  );
+  const warnings: string[] = [];
+  const commandInfo = (name: string) => ({
+    name,
+    provider: "workspace" as const,
+    description: "",
+    scope: "workspace" as const,
+  });
+  const registry: CommandRegistry = {
+    listCommandNames: () => ["still.here", "new.command"],
+    listCommands: () => [commandInfo("still.here"), commandInfo("new.command")],
+    getCommand: () => undefined,
+  };
+  const context = {
+    ...makeContext(tempDir, false),
+    commandRegistry: registry,
+    logger: { ...makeContext(tempDir, false).logger, warn: (m: string) => warnings.push(m) },
+  };
+
+  const result = await runUpgrade({ argv: [], flags: {} }, context);
+
+  expect(result.data?.commandParity).toMatchObject({
+    status: "warning",
+    missing: ["mission.archive", "tokens.names.generate"],
+    added: ["new.command"],
+  });
+  expect(warnings.join("\n")).toContain("mission.archive");
+  expect(result.nextSteps).toContainEqual(
+    expect.objectContaining({ action: expect.stringContaining("mission.archive") }),
+  );
+});
+
+test("forge.upgrade marks command parity unavailable without a prior manifest", async () => {
+  await setupForgeSource(tempDir, "0.3.0");
+  await setupConsumerForgeYaml(tempDir, "0.2.0");
+
+  const result = await runUpgrade({ argv: [], flags: {} }, makeContext(tempDir, false));
+
+  expect(result.data?.commandParity?.status).toBe("unavailable");
 });
 
 test("forge.upgrade with syncedVersion matching installed version returns noop", async () => {

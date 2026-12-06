@@ -74,6 +74,7 @@ import {
 import { FORGE_SKILLS, discoverPackSkills } from "../registry.ts";
 import { syncKnowledgeFile } from "../knowledge/index.ts";
 import { writeFileIfChanged } from "../utils/fs-idempotent.ts";
+import { loadManifestCommandEntries } from "../utils/command-inventory.ts";
 import {
   writeSkillMarker,
   pruneStaleSkillDirs,
@@ -140,6 +141,14 @@ export interface UpgradeResult {
   policyScaffolded?: boolean;
   /** RFC-1616: trust-boundary files scaffolded by this run (write-when-absent). */
   trustBoundaryScaffolded?: string[];
+  /** F-0004: command-registration parity between the pre-upgrade manifest and the current host registry. */
+  commandParity?: {
+    status: "pass" | "warning" | "unavailable";
+    previousCount: number;
+    currentCount: number;
+    missing: string[];
+    added: string[];
+  };
 }
 
 /**
@@ -934,6 +943,34 @@ async function applyPolicyScaffold(
   return true;
 }
 
+function inspectCommandParity(
+  workspaceRoot: string,
+  context: ForgeRuntimeContext,
+): NonNullable<UpgradeResult["commandParity"]> {
+  const previous = [...new Set(loadManifestCommandEntries(workspaceRoot).map((entry) => entry.name))].sort();
+  const current = [...new Set((context.commandRegistry?.listCommands() ?? []).map((entry) => entry.name))].sort();
+  if (previous.length === 0 || current.length === 0) {
+    return {
+      status: "unavailable",
+      previousCount: previous.length,
+      currentCount: current.length,
+      missing: [],
+      added: [],
+    };
+  }
+  const currentNames = new Set(current);
+  const previousNames = new Set(previous);
+  const missing = previous.filter((name) => !currentNames.has(name));
+  const added = current.filter((name) => !previousNames.has(name));
+  return {
+    status: missing.length > 0 ? "warning" : "pass",
+    previousCount: previous.length,
+    currentCount: current.length,
+    missing,
+    added,
+  };
+}
+
 export async function runUpgrade(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -1096,6 +1133,12 @@ export async function runUpgrade(
   }
 
   const fromVersion = config.forge?.syncedVersion ?? null;
+  const commandParity = inspectCommandParity(workspaceRoot, context);
+  if (commandParity.missing.length > 0) {
+    context.logger.warn(
+      `forge.upgrade: ${commandParity.missing.length} command(s) present in the previous generated command manifest are absent from the current registry: ${commandParity.missing.join(", ")}`,
+    );
+  }
 
   // RFC-1500 step 3: report fixed-branch-model adoption state — read-only.
   let flow: UpgradeResult["flow"];
@@ -1181,6 +1224,7 @@ export async function runUpgrade(
         flow,
         policyScaffolded,
         trustBoundaryScaffolded: noopTrust.created,
+        commandParity,
       },
       nextSteps: [
         ...(npmCheck.warning
@@ -1347,6 +1391,12 @@ export async function runUpgrade(
       kind: "optional",
     });
   }
+  if (commandParity.missing.length > 0) {
+    nextSteps.push({
+      action: `Review removed command registration(s) before relying on migrated automation: ${commandParity.missing.join(", ")}`,
+      kind: "optional",
+    });
+  }
   for (const c of trustBoundary.conflicts) {
     nextSteps.push({
       action: `Trust-boundary conflict: ${c}`,
@@ -1382,6 +1432,7 @@ export async function runUpgrade(
       knowledgeConflictsReport,
       flow,
       trustBoundaryScaffolded: trustBoundary.created,
+      commandParity,
     },
     nextSteps,
     exitCode: 0,
