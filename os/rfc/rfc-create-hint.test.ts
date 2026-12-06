@@ -18,6 +18,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { execFileSync } from "node:child_process";
 import { runRfcCreate } from "./handlers/list-create.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../src/types.ts";
 
@@ -66,6 +67,12 @@ describe("rfc.create — RFC-1139 next-steps hint accuracy", () => {
     rfcDir = path.join(root, RFC_DIR);
     await fs.mkdir(rfcDir, { recursive: true });
     await fs.writeFile(path.join(rfcDir, "rfc-0000-template.md"), TEMPLATE, "utf8");
+    execFileSync("git", ["init", "-b", "develop"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
+    execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: root });
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-m", "seed test repository"], { cwd: root, stdio: "ignore" });
   });
 
   afterEach(async () => {

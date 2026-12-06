@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { rename as fsRename } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import { runRfcIndexGenerate, __setParseRfcImplForTests } from "../index-graph.ts";
 import { runRfcCreate } from "../list-create.ts";
 import { __setRenameImplForTests } from "../../../../src/utils/fs-atomic.ts";
@@ -86,6 +87,12 @@ describe("rfc.index.generate — RFC-1364 concurrent-write robustness", () => {
       "placeholder — the injected reader seam decides what this parses to",
       "utf-8",
     );
+    execFileSync("git", ["init", "-b", "develop"], { cwd: tmpDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: tmpDir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: tmpDir });
+    execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: tmpDir });
+    execFileSync("git", ["add", "-A"], { cwd: tmpDir });
+    execFileSync("git", ["commit", "-m", "seed test repository"], { cwd: tmpDir, stdio: "ignore" });
   });
 
   afterEach(async () => {
