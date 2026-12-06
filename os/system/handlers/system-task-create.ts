@@ -9,7 +9,7 @@ with a placeholder goal). Writes files only — the session commits.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: compensate partial task payload writes</item>
+  <item>RFC-0028: ownership-aware compensation for partial task payload writes</item>
   <item>RFC-0028: materialize task payloads inside the shared reservation critical section</item>
   <item>RFC-1509: step 3 — system.task.create handler</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
@@ -32,6 +32,7 @@ import { TASK_KINDS, type SystemTask } from "../task-schemas.ts";
 import {
   briefFilePath,
   nextTaskId,
+  renderTask,
   taskFilePath,
   writeTask,
 } from "../task-store.ts";
@@ -154,16 +155,28 @@ export async function createTask(
       throw new Error(`brief payload ${task.id} already exists — creation never overwrites existing brief evidence`);
     }
     const content = typeof spec.briefContent === "function" ? spec.briefContent(task.id) : spec.briefContent ?? systemTaskBriefScaffold(task.id, task.product);
+    const taskContent = renderTask(task);
+    const removeOnlyOwnedBytes = async (file: string, expected: string): Promise<void> => {
+      if (!(await io.exists(file))) return;
+      let current: string;
+      try {
+        current = await io.readFile(file);
+      } catch {
+        return;
+      }
+      if (current === expected) await io.rm(file);
+    };
     try {
       await writeTask(root, io, task);
       await io.mkdir(path.dirname(brief));
       await io.writeFile(brief, content);
     } catch (error) {
-      // A write can persist partial bytes and still reject or be interrupted.
-      // Both paths were proven absent before creation, so any bytes now visible
-      // at either path belong to this failed attempt and must be compensated.
-      if (await io.exists(brief)) await io.rm(brief);
-      if (await io.exists(taskFile)) await io.rm(taskFile);
+      // A write can persist bytes and still reject or be interrupted. Remove
+      // only bytes identical to this attempt's canonical payload: evidence a
+      // concurrent writer raced into either path after the absence precheck is
+      // foreign-owned and must survive the compensation.
+      await removeOnlyOwnedBytes(brief, content);
+      await removeOnlyOwnedBytes(taskFile, taskContent);
       throw error;
     }
   };

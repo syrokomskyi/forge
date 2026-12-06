@@ -8,7 +8,7 @@ ready-checks (brief, dependencies, edges) and the version-set gate.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: partial-write compensation regression tests</item>
+  <item>RFC-0028: ownership-aware partial-write compensation regression tests</item>
   <item>RFC-1509: step 5 — create/move acceptance tests</item>
   <item>RFC-1509: implement RFC-1509 — system task queue, dispatch briefs and task reports</item>
   <item>RFC-1511: accept recorded products map in verified gate, guard folders lookup and exec edges (RFC-1511 review r1)</item>
@@ -109,14 +109,17 @@ describe("system.task.create", () => {
     expect(await baseIo.exists(`${root}/queue/briefs/T-0001.md`)).toBe(false);
   });
 
-  it("AC-1: an injected brief-write failure rolls back payload and reservation so the id is reusable", async () => {
+  it("AC-1: an injected post-write brief failure rolls back owned payload bytes and reservation so the id is reusable", async () => {
     const root = await repoWithMap();
     const baseIo = resolveIo(undefined);
     const failingIo = {
       ...baseIo,
       writeFile: async (file: string, content: string) => {
         if (file.endsWith(".md")) {
-          await baseIo.writeFile(file, "partial brief bytes");
+          // Atomic writes may land complete bytes and still report failure
+          // (interrupt after rename, uncertain transport). Compensation must
+          // recognize those bytes as its own and remove them.
+          await baseIo.writeFile(file, content);
           throw new Error("injected brief write failure");
         }
         return baseIo.writeFile(file, content);
@@ -133,6 +136,32 @@ describe("system.task.create", () => {
     const retried = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), makeContext(root));
     expect(retried.exitCode).toBe(0);
     expect(retried.data?.task).toBe("T-0001");
+  });
+
+  it("AC-1: compensation preserves foreign task and brief evidence that races in after the precheck", async () => {
+    const root = await repoWithMap();
+    const baseIo = resolveIo(undefined);
+    const foreignTask = "schema: foreign/task@1\nowned: by-a-concurrent-writer\n";
+    const foreignBrief = "foreign brief evidence\n";
+    const failingIo = {
+      ...baseIo,
+      writeFile: async (file: string, content: string) => {
+        if (file.endsWith(".md")) {
+          await baseIo.writeFile(file, content);
+          await baseIo.writeFile(`${root}/queue/tasks/T-0001.yaml`, foreignTask);
+          await baseIo.writeFile(file, foreignBrief);
+          throw new Error("injected brief write failure");
+        }
+        return baseIo.writeFile(file, content);
+      },
+    };
+    const failed = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), {
+      ...makeContext(root),
+      io: failingIo,
+    });
+    expect(failed.exitCode).toBe(1);
+    expect(await baseIo.readFile(`${root}/queue/tasks/T-0001.yaml`)).toBe(foreignTask);
+    expect(await baseIo.readFile(`${root}/queue/briefs/T-0001.md`)).toBe(foreignBrief);
   });
 
   it("AC-1: create writes task file + brief scaffold under queue/", async () => {

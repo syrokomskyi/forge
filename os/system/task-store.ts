@@ -10,6 +10,7 @@ adapter.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: ownership-aware task creation compensation</item>
   <item>RFC-0028: fail closed on non-directory queue task topology</item>
   <item>RFC-0028: fail closed on non-canonical queue task evidence filenames</item>
   <item>RFC-1509: step 2 — task store (read/write/list/next-id, brief IO)</item>
@@ -97,6 +98,13 @@ export async function readTask(
   return { task: parsed.data, diagnostic: null };
 }
 
+/** Canonical task payload bytes — creation compensation compares exactly this
+ * rendering before removing a partially created file, so foreign evidence that
+ * raced into the same path is never clobbered as if it were ours. */
+export function renderTask(task: SystemTask): string {
+  return YAML.stringify(task);
+}
+
 /** Write a task file (creates queue/tasks/ when absent). */
 export async function writeTask(
   root: string,
@@ -105,7 +113,7 @@ export async function writeTask(
 ): Promise<void> {
   const file = taskFilePath(root, task.id);
   await io.mkdir(path.dirname(file));
-  await io.writeFile(file, YAML.stringify(task));
+  await io.writeFile(file, renderTask(task));
 }
 
 /**
