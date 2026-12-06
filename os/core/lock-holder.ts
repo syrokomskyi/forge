@@ -572,7 +572,14 @@ export async function claimLockBreak(
     if (invalidationPath !== null) await rm(invalidationPath, { force: true });
     await finishBreakElection(election.ticketFile);
     if (breakCompleted || observedGenerationReplaced) {
-      await rm(electionDir, { recursive: true, force: true });
+      try {
+        await rm(electionDir, { recursive: true, force: true });
+      } catch {
+        // Election-residue collection is best-effort. A losing contender can
+        // still be publishing or retiring its claim while the winner recycles
+        // the completed generation; that race must not invalidate an already
+        // correct break or surface as a consult failure.
+      }
     }
   }
 }
