@@ -11,6 +11,7 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: token-scoped release markers without holder-side compare-delete</item>
   <item>RFC-0028: fail-closed election evidence reads and deterministic ordering hooks</item>
   <item>RFC-0028: permanent-sequence break election and live-breaker heartbeat invalidation</item>
   <item>RFC-0028: token-aware stale-lock break claims</item>
@@ -206,6 +207,37 @@ function breakTicketIsActive(ticket: BreakTicket, environment: { host: string; b
     if (currentStart !== null && currentStart !== ticket.startTicks) return false;
   }
   return true;
+}
+
+/** Generation-scoped release marker. The holder creates it only after its
+ * critical section has completed; because the holder never unlinks the shared
+ * lock path, a paused release cannot remove successor ownership evidence. */
+export function lockReleasePath(lockPath: string, token: string): string {
+  return `${lockPath}.released.${createHash("sha256").update(token).digest("hex")}`;
+}
+
+export async function lockReleaseMarkerExists(lockPath: string, token: string): Promise<boolean> {
+  try {
+    await readFile(lockReleasePath(lockPath, token), "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Publish release evidence best-effort. A pre-existing marker is terminal;
+ * a publication failure leaves the ordinary stale/dead recovery path in charge. */
+export async function markLockReleased(lockPath: string, held: { pid: number; token: string }, at: string): Promise<void> {
+  try {
+    const marker = await open(lockReleasePath(lockPath, held.token), "wx");
+    try {
+      await marker.writeFile(JSON.stringify({ pid: held.pid, token: held.token, at }));
+    } finally {
+      await marker.close();
+    }
+  } catch {
+    // EEXIST is terminal enough; other failures deliberately leave stale recovery.
+  }
 }
 
 export interface LockBreakTestHooks {
@@ -443,7 +475,12 @@ export async function claimLockBreak(
       try {
         const generation = createHash("sha256").update(token).digest("hex");
         const beat = JSON.parse(await readFile(`${lockPath}.heartbeat.${generation}`, "utf8")) as Record<string, unknown>;
-        if (beat["pid"] === current["pid"] && beat["token"] === token && typeof beat["at"] === "string") heartbeatAt = beat["at"];
+        if (
+          beat["pid"] === current["pid"] &&
+          beat["token"] === token &&
+          typeof beat["at"] === "string" &&
+          !Number.isNaN(Date.parse(beat["at"]))
+        ) heartbeatAt = beat["at"];
       } catch {
         heartbeatAt = undefined;
       }

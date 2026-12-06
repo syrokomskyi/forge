@@ -12,6 +12,7 @@ verification evidence, and atomically mutates RFC frontmatter.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: release-marked stamp handoff</item>
   <item>RFC-1516: add an evidence-freshness window to the stamp-sync chain for rfc-1516</item>
   <item>RFC-1569: lint rfc evidence annotations and transient probe targets</item>
   <item>RFC-1578: correctness manifest, validator, promotes gate
@@ -63,6 +64,7 @@ import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
 import { join, relative, resolve, sep } from "node:path";
 
 import { acquireStampLock } from "../../core/stamp-lock.ts";
+import { markLockReleased } from "../../core/lock-holder.ts";
 import type { StampLockHeld, StampLockOptions } from "../../core/stamp-lock.ts";
 
 import { writeFileAtomic } from "../../../src/utils/fs-atomic.ts";
@@ -333,24 +335,16 @@ export async function acquireRfcLock(
   return acquireStampLock(lockPath, opts);
 }
 
-// RFC-1504: release only the lock we hold — after a dead/stale break a
-// contender may have written a fresh payload, and unlinking it would break
-// mutual exclusion entirely. Mirrors withFlowLock's ownership check.
+// Plain filesystems have no compare-and-delete. Release is marker-first:
+// the stamp critical section publishes token-scoped terminal evidence and
+// leaves residue collection to the next acquisition, so a paused release can
+// never unlink a successor lock.
 async function releaseRfcLock(
   lockPath: string,
   held?: StampLockHeld,
 ): Promise<void> {
-  try {
-    if (held !== undefined) {
-      const parsed = JSON.parse(await io.readFile(lockPath)) as {
-        pid?: number;
-        at?: string;
-      };
-      if (parsed.pid !== held.pid || parsed.at !== held.at) return;
-    }
-    await io.rm(lockPath);
-  } catch {
-    // Lock file already removed — safe
+  if (held?.token !== undefined) {
+    await markLockReleased(lockPath, { pid: held.pid, token: held.token }, new Date().toISOString());
   }
 }
 

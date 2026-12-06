@@ -24,6 +24,7 @@ import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { acquireRfcLock } from "./implement-stamp.ts";
+import { lockReleasePath, markLockReleased } from "../../core/lock-holder.ts";
 import { STAMP_LOCK_STALE_MS } from "../../core/stamp-lock.ts";
 
 const dirs: string[] = [];
@@ -127,6 +128,43 @@ describe("rfc stamp lock dead-holder recovery (RFC-1504)", () => {
     const { acquired } = await acquireRfcLock(ws, "RFC-9999");
     expect(acquired).toBe(false);
     await rm(lockPath, { force: true });
+  });
+
+  it("a token-scoped release marker lets the next acquisition recycle the residue", async () => {
+    const ws = await mkdtemp(join(tmpdir(), "rfc-lock-"));
+    dirs.push(ws);
+    const lockDir = join(ws, ".rfc-locks");
+    await mkdir(lockDir, { recursive: true });
+    const lockPath = join(lockDir, "rfc-9999.lock");
+
+    const first = await acquireRfcLock(ws, "RFC-9999");
+    expect(first.acquired).toBe(true);
+    expect(first.held?.token).toBeDefined();
+    await markLockReleased(lockPath, { pid: first.held!.pid, token: first.held!.token! }, new Date().toISOString());
+    expect(await readFile(lockReleasePath(lockPath, first.held!.token!), "utf8")).toContain(first.held!.token);
+
+    const second = await acquireRfcLock(ws, "RFC-9999");
+    expect(second.acquired).toBe(true);
+    expect(second.held?.token).toBeDefined();
+    expect(second.held?.token).not.toBe(first.held?.token);
+    const held = JSON.parse(await readFile(lockPath, "utf8")) as { token?: string };
+    expect(held.token).toBe(second.held?.token);
+    await rm(lockPath, { force: true });
+  });
+
+  it("parseable but invalid stamp-lock payloads enter malformed recovery", async () => {
+    for (const payload of [
+      { pid: 0, host: hostname(), at: "" },
+      { pid: 99_999_999, host: hostname(), at: freshAt() },
+      { pid: deadPid(), host: hostname(), at: "" },
+    ]) {
+      const { ws, lockPath } = await workspaceWithLock(payload);
+      const { acquired } = await acquireRfcLock(ws, "RFC-9999");
+      expect(acquired).toBe(true);
+      const held = JSON.parse(await readFile(lockPath, "utf8")) as { pid: number };
+      expect(held.pid).toBe(process.pid);
+      await rm(lockPath, { force: true });
+    }
   });
 
   it("a live pid past the stale budget is broken with reason stale-age", async () => {

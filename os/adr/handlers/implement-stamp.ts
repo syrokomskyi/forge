@@ -14,6 +14,7 @@ and atomically mutates ADR frontmatter.
 <CHANGE_SUMMARY>
   <item>RFC-0727: initial implementation — mirrors rfc.implement.stamp for ADRs.</item>
   <item>RFC-1504: step 4 — shared stamp lock for rfc and adr stamp handlers</item>
+  <item>RFC-0028: release-marked stamp handoff</item>
   <item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
   <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
 
@@ -56,11 +57,12 @@ follow-up port commit.</item>
 */
 
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
-import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
+import { resolveIo } from "../../../src/utils/io.ts";
 
 import { join } from "node:path";
 
 import { acquireStampLock } from "../../core/stamp-lock.ts";
+import { markLockReleased } from "../../core/lock-holder.ts";
 import type { StampLockHeld, StampLockOptions } from "../../core/stamp-lock.ts";
 
 import { writeFileAtomic } from "../../../src/utils/fs-atomic.ts";
@@ -70,9 +72,6 @@ import { evaluateAcceptanceCriteria } from "../../rfc/handlers/validate-rules.ts
 import { ADR_DIR, ADR_ACCEPTANCE_CRITERIA_CUTOFF } from "../types.ts";
 import type { AdrStatus, AdrImplementStampViolation, AdrImplementStampResult } from "../types.ts";
 
-// Ambient default for helper fns without a context param — handlers override
-// with `const io = resolveIo(context.io)` inside their own scope.
-const io = ambientIo;
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -144,18 +143,11 @@ export async function acquireAdrLock(
   return acquireStampLock(lockPath, opts);
 }
 
-// RFC-1504: release only the lock we hold — after a dead/stale break a
-// contender may have written a fresh payload, and unlinking it would break
-// mutual exclusion entirely. Mirrors withFlowLock's ownership check.
+// Plain filesystems have no compare-and-delete. Release publishes terminal
+// token-scoped evidence and leaves residue collection to the next acquisition.
 async function releaseAdrLock(lockPath: string, held?: StampLockHeld): Promise<void> {
-  try {
-    if (held !== undefined) {
-      const parsed = JSON.parse(await io.readFile(lockPath)) as { pid?: number; at?: string };
-      if (parsed.pid !== held.pid || parsed.at !== held.at) return;
-    }
-    await io.rm(lockPath);
-  } catch {
-    // Lock file already removed — safe
+  if (held?.token !== undefined) {
+    await markLockReleased(lockPath, { pid: held.pid, token: held.token }, new Date().toISOString());
   }
 }
 

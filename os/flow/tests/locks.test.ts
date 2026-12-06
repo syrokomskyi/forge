@@ -25,7 +25,7 @@ import { spawnSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationPath } from "../../core/lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationPath, lockReleasePath } from "../../core/lock-holder.ts";
 import { describeHeldLock, withFlowLock, LockTimeoutError } from "../locks.ts";
 
 const dirs: string[] = [];
@@ -126,8 +126,14 @@ describe("withFlowLock dead-holder recovery (RFC-1504)", () => {
     expect(stale).toHaveLength(1);
     expect(stale[0]?.reason).toBe("dead-holder");
     expect(stale[0]?.pid).toBeGreaterThan(0);
-    // Lock released after fn — file is gone.
-    await expect(readFile(lockPath, "utf8")).rejects.toThrow();
+    // Release is marker-first: residue remains until the next contender
+    // recycles it, so a paused release can never delete successor ownership.
+    const released = JSON.parse(await readFile(lockPath, "utf8")) as { token: string };
+    expect(await readFile(lockReleasePath(lockPath, released.token), "utf8")).toContain(released.token);
+    await withFlowLock(lockPath, { waitMs: 500, staleMs: 3_600_000 }, async () => {
+      const successor = JSON.parse(await readFile(lockPath, "utf8")) as { token: string };
+      expect(successor.token).not.toBe(released.token);
+    }, io);
   });
 
   it("waits to the age limit behind a live pid (AC-2)", async () => {
@@ -431,6 +437,26 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: observed.token });
   });
 
+  it("a parseable but invalid heartbeat timestamp falls back to acquisition age", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "invalid-heartbeat-date.lock");
+    const token = "foreign-token";
+    await writeFile(lockPath, JSON.stringify({ pid: 424242, host: "foreign-host", at: "2020-01-01T00:00:00.000Z", token }));
+    const generation = createHash("sha256").update(token).digest("hex");
+    await writeFile(`${lockPath}.heartbeat.${generation}`, JSON.stringify({ pid: 424242, token, at: "garbage" }));
+
+    let entered = false;
+    await withFlowLock(
+      lockPath,
+      { waitMs: 1_000, staleMs: 10 },
+      async () => {
+        entered = true;
+      },
+      io,
+    );
+    expect(entered).toBe(true);
+  });
+
   it("an abandoned foreign-host election ticket blocks recovery fail-closed", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "foreign-ticket.lock");
@@ -497,7 +523,8 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
         io,
       );
       expect(entered).toBe(true);
-      expect(await readFile(lockPath, "utf8").catch(() => "missing")).toBe("missing");
+      const held = JSON.parse(await readFile(lockPath, "utf8")) as { token: string };
+      expect(await readFile(lockReleasePath(lockPath, held.token), "utf8")).toContain(held.token);
     }
   });
 

@@ -11,22 +11,24 @@ IMP-05 refusal. Legacy lock files written as {pid, acquiredAt} have no
 host — they are judged by age only, reading acquiredAt when at is absent.
 No wait loop — stamp locks never had one.</purpose>
 <non-goals>
-  <item>No release — callers keep their own verified rm(lockPath).</item>
+  <item>No deletion-based release — callers publish token-scoped release markers.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1504: step 4 — shared stamp lock with dead-holder break</item>
   <item>RFC-1504: review fixes — acquiredAt fallback, atomic break claim, held payload for verified release</item>
   <item>RFC-0028: generation-scoped breaker election for stale/dead claims</item>
+  <item>RFC-0028: release-marked stamp-lock handoff</item>
   <item>RFC-0028: verified stamp-lock publication and malformed-publication recovery</item>
 </CHANGE_SUMMARY>
 */
 
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 
-import { claimLockBreak, currentBootId, holderIsDead, readMalformedLockIdentity, lockHolderShapeValid } from "./lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, lockReleaseMarkerExists, lockReleasePath, readMalformedLockIdentity, lockHolderShapeValid } from "./lock-holder.ts";
 
 export const STAMP_LOCK_STALE_MS = 30 * 60 * 1000;
 
@@ -47,12 +49,14 @@ export interface StampLockOptions {
 export interface StampLockHeld {
   pid: number;
   at: string;
+  token?: string;
 }
 
 interface StampLockContent {
   pid: number;
   host?: string;
   at: string;
+  token?: string;
   bootId?: string;
 }
 
@@ -86,6 +90,7 @@ async function readHolder(lockPath: string): Promise<StampLockContent | null> {
       pid: parsed["pid"] as number,
       host: typeof parsed["host"] === "string" ? parsed["host"] : undefined,
       at,
+      token: typeof parsed["token"] === "string" ? parsed["token"] : undefined,
       bootId: typeof parsed["bootId"] === "string" ? parsed["bootId"] : undefined,
     };
   } catch {
@@ -109,10 +114,11 @@ export async function acquireStampLock(
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const at = new Date(now()).toISOString();
-    const content: StampLockContent = { pid: process.pid, host: hostname(), at };
+    const token = randomUUID();
+    const content: StampLockContent = { pid: process.pid, host: hostname(), at, token };
     if (bootId !== undefined) content.bootId = bootId;
     if (await tryAcquire(lockPath, content)) {
-      return { acquired: true, lockPath, held: { pid: process.pid, at } };
+      return { acquired: true, lockPath, held: { pid: process.pid, at, token } };
     }
 
     const holder = await readHolder(lockPath);
@@ -128,6 +134,15 @@ export async function acquireStampLock(
           continue;
         }
       }
+    }
+
+    if (holder?.token !== undefined && (await lockReleaseMarkerExists(lockPath, holder.token))) {
+      const tomb = await claimLockBreak(lockPath, holder);
+      if (tomb !== null) {
+        await rm(tomb, { force: true });
+        await rm(lockReleasePath(lockPath, holder.token), { force: true });
+      }
+      continue;
     }
 
     if (holder !== null && holderIsDead(holder, bootId)) {

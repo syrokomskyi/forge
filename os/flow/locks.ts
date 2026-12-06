@@ -26,6 +26,7 @@ locks broken, always released in finally. Used for the short registry lock
   <item>RFC-1597: atomic cut preflight + covers-resume + worktree-bound owner regen (RFC-1597)</item>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
   <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
+  <item>RFC-0028: release-marked lock handoff without compare-delete</item>
   <history>RFC-1487, RFC-1504, RFC-1515</history>
 </CHANGE_SUMMARY>
 */
@@ -35,7 +36,8 @@ import { hostname } from "node:os";
 import { open, readFile as fsReadFile, rename, rm, writeFile } from "node:fs/promises";
 
 import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationActive,
-  lockHolderShapeValid, readMalformedLockIdentity } from "../core/lock-holder.ts";
+  lockHolderShapeValid, lockReleaseMarkerExists, lockReleasePath, markLockReleased,
+  readMalformedLockIdentity } from "../core/lock-holder.ts";
 
 export interface FlowLockOptions {
   /** Maximum time to wait for a live lock before throwing LockTimeoutError. */
@@ -237,7 +239,8 @@ async function readHolder(
           beat["pid"] === parsed["pid"] &&
           beat["token"] === token &&
           typeof beat["at"] === "string" &&
-          beat["at"].trim() !== ""
+          beat["at"].trim() !== "" &&
+          !Number.isNaN(Date.parse(beat["at"]))
         ) {
           heartbeatAt = beat["at"];
         }
@@ -304,6 +307,19 @@ export async function withFlowLock<T>(
     // RFC-1504: a dead holder's lock is claimed and retried at once —
     // before the age rule, so a crashed process never makes anyone wait.
     const holder = await readHolder(lockPath, io.readFile);
+    if (holder?.token !== undefined && (await lockReleaseMarkerExists(lockPath, holder.token))) {
+      // Release is marker-first and the holder never deletes the shared path.
+      // The marker proves the prior critical section is over; removing the
+      // residue is therefore safe even while the prior process is still alive.
+      const tomb = await claimLockBreak(lockPath, holder);
+      if (tomb !== null) {
+        await rm(tomb, { force: true });
+        await rm(heartbeatPath(lockPath, holder.token), { force: true });
+        await rm(`${heartbeatPath(lockPath, holder.token)}.tmp`, { force: true });
+        await rm(lockReleasePath(lockPath, holder.token), { force: true });
+      }
+      continue;
+    }
     const freshnessAt = holder?.heartbeatAt ?? holder?.at ?? "";
     const heldAtMs = holder !== null && freshnessAt.length > 0 ? Date.parse(freshnessAt) : NaN;
     const age = Number.isNaN(heldAtMs) ? null : now() - heldAtMs;
@@ -446,23 +462,14 @@ export async function withFlowLock<T>(
   } finally {
     if (heartbeat !== null) clearInterval(heartbeat);
     if (heartbeatInFlight !== null) await heartbeatInFlight;
-    // Release only the lock we hold: after a stale-break takeover the file
-    // may carry a newer holder's payload — unlinking it would leave no
-    // mutual exclusion at all.
-    let stillOurs = false;
-    try {
-      const raw = await io.readFile(lockPath);
-      const parsed = JSON.parse(raw) as { pid?: number; at?: string; token?: string };
-      stillOurs = parsed.pid === heldPayload?.pid && parsed.token === heldPayload?.token;
-    } catch {
-      stillOurs = false;
-    }
-    // Residual TOCTOU: a takeover between the read above and this rm could
-    // still unlink a fresh holder's lock — only reachable once our own lock
-    // aged past staleMs, which the stale-breaker already accepts as dead.
-    // A true fix needs compare-and-delete semantics the filesystem lacks.
-    if (stillOurs) await rm(lockPath, { force: true });
+    // Plain filesystems have no compare-and-delete. Release therefore never
+    // unlinks the shared lock path: it first publishes a token-scoped release
+    // marker after the critical section, then leaves residue collection to the
+    // next contender. Even if this process pauses or a stale-break takeover
+    // happens afterward, no later step in this release can remove successor
+    // ownership evidence.
     if (heldPayload !== null) {
+      await markLockReleased(lockPath, heldPayload, new Date(now()).toISOString());
       await rm(heartbeatPath(lockPath, heldPayload.token), { force: true });
       await rm(`${heartbeatPath(lockPath, heldPayload.token)}.tmp`, { force: true });
     }
