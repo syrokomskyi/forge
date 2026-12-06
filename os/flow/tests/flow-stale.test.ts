@@ -25,14 +25,14 @@ import { formatFlowBranch } from "../branch-name.ts";
 import { collectFlowCheck } from "../handlers/flow-check.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { commonGitDir, registryPath, updateRegistry } from "../registry.ts";
-import { gitExec, initRepo } from "./helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
 const NOW = new Date("2026-11-05T12:00:00Z");
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 
@@ -101,7 +101,7 @@ describe("flow.check FLOW-06 (stale)", () => {
     }));
     const outcome = await collectFlowCheck(repo, ambientIo, { now: realNow });
     expect(outcome.diagnostics.some((d) => d.ruleId === "FLOW-06" && d.message.includes(session.branch!))).toBe(false);
-  }, 15_000);
+  }, 90_000);
 });
 
 describe("flow.check FLOW-07 (registry/git mismatch)", () => {

@@ -93,6 +93,31 @@ export function gitExec(
   return ambientIo.exec("git", ["-C", repo, ...args], { env });
 }
 
+/**
+ * Remove a fixture tree after lock-election residue settles. The evidence
+ * lock protocol intentionally races concurrent break claims through a
+ * generation-scoped election directory; a cleanup that starts while the
+ * last contender is publishing or collecting that residue can otherwise
+ * fail with ENOTEMPTY even though the tree is already logically unused.
+ * Retry only the transient filesystem-contention errors and still surface
+ * a directory that continues to mutate.
+ */
+export async function rmrfSettled(path: string): Promise<void> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      last = error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOTEMPTY" && code !== "EBUSY" && code !== "ENOENT") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  throw last;
+}
+
 // ---------------------------------------------------------------------------
 // Loopback `git daemon` for fixture remotes — the trusted evidence channel
 // pins `protocol.file.allow=never` on `ls-remote`/`fetch` (CX-131: a session

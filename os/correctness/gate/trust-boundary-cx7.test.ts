@@ -681,7 +681,8 @@ describe("RFC-1616 r7 — commit-object encoding header blinds the trailer scan"
       expect(
         (data.verifierTrailerCommits ?? []).some((h) => h.sha === encSha),
         `pushFlow shipped the encoding-garbled trailer commit unflagged ` +
-          `(verifierTrailerCommits=${JSON.stringify((data.verifierTrailerCommits ?? []).map((h) => h.sha))}, pushed=${data.pushed})`,
+          `(verifierTrailerCommits=${JSON.stringify((data.verifierTrailerCommits ?? []).map((h) => h.sha))}, pushed=${data.pushed}, ` +
+          `diagnostics=${JSON.stringify(data.diagnostics)})`,
       ).toBe(true);
     },
   );
