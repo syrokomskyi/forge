@@ -3,12 +3,11 @@
 <purpose>Shared one-shot stamp lock for rfc.implement.stamp and
 adr.implement.stamp (RFC-1504): O_EXCL acquisition carrying
 {pid, host, at, bootId?}; on contention the holder's file is judged —
-a dead holder or a lock older than STAMP_LOCK_STALE_MS is claimed through
-the generation-scoped breaker election and removed, then the acquire retries
-(bounded attempts);
+a provably dead same-host holder is claimed through the generation-scoped
+breaker election and removed, then the acquire retries (bounded attempts);
 a live or foreign holder returns acquired:false so the caller keeps its
 IMP-05 refusal. Legacy lock files written as {pid, acquiredAt} have no
-host — they are judged by age only, reading acquiredAt when at is absent.
+host and cannot be safely age-broken — reading acquiredAt is diagnostic only.
 No wait loop — stamp locks never had one.</purpose>
 <non-goals>
   <item>No deletion-based release — callers publish token-scoped release markers.</item>
@@ -30,13 +29,11 @@ import { dirname } from "node:path";
 
 import { claimLockBreak, currentBootId, holderIsDead, lockReleaseMarkerExists, lockReleasePath, readMalformedLockIdentity, lockHolderShapeValid } from "./lock-holder.ts";
 
-export const STAMP_LOCK_STALE_MS = 30 * 60 * 1000;
-
 export interface StampLockOptions {
-  /** Called when a stale or dead lock file is removed. */
+  /** Called when a provably dead lock file is removed. */
   onStale?: (info: {
     path: string;
-    reason: "dead-holder" | "stale-age";
+    reason: "dead-holder";
     at?: string;
     pid?: number;
     host?: string;
@@ -156,19 +153,6 @@ export async function acquireStampLock(
       });
       // claimLockBreak elects one live breaker for the observed generation —
       // a contender that loses the election gets null and retries normally.
-      const tomb = await claimLockBreak(lockPath, holder);
-      if (tomb !== null) await rm(tomb, { force: true });
-      continue;
-    }
-    if (!Number.isNaN(ageMs) && ageMs > STAMP_LOCK_STALE_MS) {
-      opts.onStale?.({
-        path: lockPath,
-        reason: "stale-age",
-        at: holder?.at,
-        pid: holder?.pid,
-        host: holder?.host,
-        ageMs,
-      });
       const tomb = await claimLockBreak(lockPath, holder);
       if (tomb !== null) await rm(tomb, { force: true });
       continue;

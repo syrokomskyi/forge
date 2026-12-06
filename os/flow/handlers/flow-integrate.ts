@@ -108,7 +108,9 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const INTEGRATE_LOCK_WAIT_MS = 30 * 60_000;
-export const INTEGRATE_LOCK_STALE_MS = 2 * 3_600_000;
+// Integrations have no fixed maximum duration. Only provably dead same-host
+// holders are recoverable; an unverifiable holder times out, never age-breaks.
+export const INTEGRATE_LOCK_STALE_MS = Number.POSITIVE_INFINITY;
 
 /** RFC-1515 AC-4: the refused lock attempt reports who holds it. */
 export type LockDiagnostic = HeldLockDiagnostic;
@@ -2191,6 +2193,7 @@ async function integrateFlowBranchAttempt(
   const lockOpts = {
     waitMs: opts.lockWaitMs ?? INTEGRATE_LOCK_WAIT_MS,
     staleMs: INTEGRATE_LOCK_STALE_MS,
+    heartbeatMs: 30_000,
     progressEveryMs: 60_000,
     onProgress: opts.onProgress,
     onStale: (l: { reason: string; pid?: number; host?: string; at: string; ageMs: number }) =>

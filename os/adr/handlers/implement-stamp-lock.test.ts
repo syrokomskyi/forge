@@ -23,7 +23,6 @@ import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { acquireAdrLock } from "./implement-stamp.ts";
-import { STAMP_LOCK_STALE_MS } from "../../core/stamp-lock.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -73,18 +72,18 @@ describe("adr stamp lock dead-holder recovery (RFC-1504)", () => {
     await rm(lockPath, { force: true });
   });
 
-  it("a live pid past the stale budget is broken by age", async () => {
+  it("a live pid is never displaced solely because its acquisition timestamp is old", async () => {
     const { ws, lockPath } = await workspaceWithLock({
       pid: process.pid,
       host: hostname(),
-      at: new Date(Date.now() - STAMP_LOCK_STALE_MS - 60_000).toISOString(),
+      at: new Date(Date.now() - 31 * 60_000).toISOString(),
     });
     const stale: { reason?: string }[] = [];
     const { acquired } = await acquireAdrLock(ws, "ADR-9999", {
       onStale: (i) => stale.push(i),
     });
-    expect(acquired).toBe(true);
-    expect(stale[0]?.reason).toBe("stale-age");
+    expect(acquired).toBe(false);
+    expect(stale).toEqual([]);
     await rm(lockPath, { force: true });
   });
 });

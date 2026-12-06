@@ -25,7 +25,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { acquireRfcLock } from "./implement-stamp.ts";
 import { lockReleasePath, markLockReleased } from "../../core/lock-holder.ts";
-import { STAMP_LOCK_STALE_MS } from "../../core/stamp-lock.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -51,7 +50,7 @@ async function workspaceWithLock(
 }
 
 const freshAt = () => new Date().toISOString();
-const oldAt = () => new Date(Date.now() - STAMP_LOCK_STALE_MS - 60_000).toISOString();
+const oldAt = () => new Date(Date.now() - 31 * 60_000).toISOString();
 
 describe("rfc stamp lock dead-holder recovery (RFC-1504)", () => {
   it("a dead pid is broken — acquire succeeds (AC-5)", async () => {
@@ -106,7 +105,7 @@ describe("rfc stamp lock dead-holder recovery (RFC-1504)", () => {
     await rm(lockPath, { force: true });
   });
 
-  it("legacy {pid, acquiredAt} locks are judged by age — an old one is broken", async () => {
+  it("legacy locks without a host are not age-broken when the holder cannot be verified", async () => {
     const { ws, lockPath } = await workspaceWithLock({
       pid: deadPid(),
       acquiredAt: oldAt(),
@@ -115,8 +114,8 @@ describe("rfc stamp lock dead-holder recovery (RFC-1504)", () => {
     const { acquired } = await acquireRfcLock(ws, "RFC-9999", {
       onStale: (i) => stale.push(i),
     });
-    expect(acquired).toBe(true);
-    expect(stale[0]?.reason).toBe("stale-age");
+    expect(acquired).toBe(false);
+    expect(stale).toEqual([]);
     await rm(lockPath, { force: true });
   });
 
@@ -167,7 +166,7 @@ describe("rfc stamp lock dead-holder recovery (RFC-1504)", () => {
     }
   });
 
-  it("a live pid past the stale budget is broken with reason stale-age", async () => {
+  it("a live pid is never displaced solely because its acquisition timestamp is old", async () => {
     const { ws, lockPath } = await workspaceWithLock({
       pid: process.pid,
       host: hostname(),
@@ -177,9 +176,8 @@ describe("rfc stamp lock dead-holder recovery (RFC-1504)", () => {
     const { acquired } = await acquireRfcLock(ws, "RFC-9999", {
       onStale: (i) => stale.push(i),
     });
-    expect(acquired).toBe(true);
-    expect(stale[0]?.reason).toBe("stale-age");
-    expect(stale[0]?.pid).toBe(process.pid);
+    expect(acquired).toBe(false);
+    expect(stale).toEqual([]);
     await rm(lockPath, { force: true });
   });
 });
