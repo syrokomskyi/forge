@@ -167,29 +167,32 @@ async function withPortLock<T>(fn: () => Promise<T>): Promise<T> {
 export async function serveGitDaemon(basePath: string): Promise<number> {
   return withPortLock(async () => {
     for (let attempt = 0; attempt < 5; attempt++) {
-    const port = await freePort();
-    const d = spawn(
-      "git",
-      [
-        "daemon",
-        "--export-all",
-        "--reuseaddr",
-        "--enable=receive-pack",
-        `--base-path=${basePath}`,
-        "--listen=127.0.0.1",
-        `--port=${port}`,
-      ],
-      { stdio: "ignore" },
-    );
-    // freePort is inherently racy across parallel workers: another fixture may
-    // bind the port first, making waitForPort answer for the wrong daemon.
-    // Accept only when this daemon both survives and the port answers.
-    if ((await waitForPort(port)) && d.exitCode === null && !d.killed) {
-      daemons.push(d);
-      return port;
+      const port = await freePort();
+      const d = spawn(
+        "git",
+        [
+          "daemon",
+          "--export-all",
+          "--reuseaddr",
+          "--enable=receive-pack",
+          `--base-path=${basePath}`,
+          "--listen=127.0.0.1",
+          `--port=${port}`,
+        ],
+        { stdio: "ignore" },
+      );
+      if (await waitForPort(port)) {
+        // A pre-existing leaked daemon can make the port answer while this
+        // child is still exiting after EADDRINUSE. Let that bind failure
+        // surface before accepting ownership of the answering service.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (d.exitCode === null && !d.killed) {
+          daemons.push(d);
+          return port;
+        }
+      }
+      d.kill();
     }
-    d.kill();
-  }
     throw new Error(`git daemon failed to start under ${basePath}`);
   });
 }
@@ -209,6 +212,10 @@ export async function remoteAddGitDaemon(
   const port = await serveGitDaemon(base);
   const url = `git://127.0.0.1:${port}/${bareDir.split("/").pop()}`;
   await gitExec(repo, ["remote", "add", name, url]);
+  const probe = await gitExec(repo, ["ls-remote", url]);
+  if (probe.exitCode !== 0) {
+    throw new Error(`git daemon probe failed for ${url}: ${probe.stderr}`);
+  }
   return url;
 }
 
