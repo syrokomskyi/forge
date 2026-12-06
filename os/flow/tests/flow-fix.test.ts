@@ -59,7 +59,7 @@ the round-11 acceptance report.</item>
 </CHANGE_SUMMARY>
 */
 
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -69,7 +69,7 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 import { collectDigest } from "../digest.ts";
 import { commonGitDir, readRegistry, type FlowRegistryEntry } from "../registry.ts";
-import { gitExec, initRepo, installGuard, remoteAddGitDaemon } from "./helpers.ts";
+import { gitExec, initRepo, installGuard, remoteAddGitDaemon, rmrfSettled } from "./helpers.ts";
 import { runFlowCut, runOrdinaryCut } from "../handlers/flow-cut.ts";
 import { fixFlow, runFixCutWithBackmerge } from "../handlers/flow-fix.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
@@ -78,7 +78,7 @@ import { openFlowBranch } from "../handlers/flow-open.ts";
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

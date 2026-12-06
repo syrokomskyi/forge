@@ -27,19 +27,19 @@ buried-pending and buried-completed cases.</item>
 </CHANGE_SUMMARY>
 */
 
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
-import { gitExec, initRepo, installGuard } from "./helpers.ts";
+import { gitExec, initRepo, installGuard, rmrfSettled } from "./helpers.ts";
 import { runOrdinaryCut } from "../handlers/flow-cut.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

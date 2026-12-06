@@ -31,14 +31,14 @@ import {
   updateRegistry,
 } from "../registry.ts";
 import { flowWorktreePath } from "../worktree-path.ts";
-import { gitExec, initRepo } from "./helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

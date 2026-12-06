@@ -52,18 +52,18 @@ the round-11 acceptance report.</item>
 </CHANGE_SUMMARY>
 */
 
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { gitExec, initRepo, installGuard, remoteAddGitDaemon } from "./helpers.ts";
+import { gitExec, initRepo, installGuard, remoteAddGitDaemon, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

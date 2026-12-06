@@ -10,7 +10,7 @@
 </CHANGE_SUMMARY>
 */
 // Test-Reason: requirement AC-1, AC-2, AC-3, AC-5 (RFC-1574)
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,14 +19,14 @@ import type { ForgeInvokeCommand } from "../../../src/types.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { POST_REBASE_REGEN_SUBJECT } from "../post-rebase-regen.ts";
-import { gitExec, initRepo } from "./helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
 const NOW = new Date("2026-11-12T12:00:00Z");
 const MANIFEST = "docs/ecosystem.generated.yaml";
 const dirs: string[] = [];
 
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 });
 
 async function repoWithManifest(): Promise<string> {

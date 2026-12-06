@@ -36,14 +36,14 @@ import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
-import { gitExec, initRepo, installFakeRepoExtract, installGuard } from "./helpers.ts";
+import { gitExec, initRepo, installFakeRepoExtract, installGuard, rmrfSettled } from "./helpers.ts";
 import { runOrdinaryCut } from "../handlers/flow-cut.ts";
 import { fixFlow, runFixCut } from "../handlers/flow-fix.ts";
 import { commonGitDir, readRegistry } from "../registry.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 30_000);
 
 async function commitIn(repo: string, file: string, content: string): Promise<void> {

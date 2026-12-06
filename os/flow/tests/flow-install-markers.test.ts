@@ -55,7 +55,7 @@ the round-11 acceptance report.</item>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -65,12 +65,12 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import { collectFlowCheck } from "../handlers/flow-check.ts";
 import { executeInstall, planInstall } from "../handlers/flow-install.ts";
 import { MARKER_FILE, markerSource } from "../markers.ts";
-import { gitExec, initRepo, remoteAddGitDaemon } from "./helpers.ts";
+import { gitExec, initRepo, remoteAddGitDaemon, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

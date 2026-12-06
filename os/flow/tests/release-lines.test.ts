@@ -16,13 +16,14 @@ root pins the expected line set.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { rmrfSettled } from "./helpers.ts";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { discoverReleaseLines } from "../release-lines.ts";
@@ -31,7 +32,7 @@ const dirs: string[] = [];
 
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

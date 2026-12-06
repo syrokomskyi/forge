@@ -19,7 +19,7 @@ collectFlowStatus exposes unregisteredBranchesWithoutWorktree — local auto/* b
 */
 
 import { writeFile } from "node:fs/promises";
-import { rm } from "node:fs/promises";
+import { } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -28,13 +28,13 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import { formatFlowBranch } from "../branch-name.ts";
 import { collectFlowCheck } from "../handlers/flow-check.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
-import { gitExec, initRepo, installGuard, MANAGED_BLOCK } from "./helpers.ts";
+import { gitExec, initRepo, installGuard, MANAGED_BLOCK, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

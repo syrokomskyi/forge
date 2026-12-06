@@ -17,7 +17,7 @@
 </CHANGE_SUMMARY>
 */
 // Test-Reason: requirement AC-1 (RFC-1619)
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile,writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
@@ -30,13 +30,13 @@ import {
   regenRecordFileName,
   type PostRebaseRegenRecord,
 } from "../post-rebase-regen.ts";
-import { gitExec, initRepo } from "./helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
 const MANIFEST = "docs/ecosystem.generated.yaml";
 const dirs: string[] = [];
 
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 });
 
 async function repoWithManifest(): Promise<string> {

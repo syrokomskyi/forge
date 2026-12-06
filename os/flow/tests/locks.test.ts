@@ -24,13 +24,14 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { rmrfSettled } from "./helpers.ts";
 
 import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationPath, lockReleasePath } from "../../core/lock-holder.ts";
 import { describeHeldLock, withFlowLock, LockTimeoutError } from "../locks.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 20_000);
 
 const deadPid = (): number => {

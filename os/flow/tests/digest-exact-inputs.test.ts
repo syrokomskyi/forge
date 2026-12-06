@@ -12,7 +12,7 @@ decisive, and ignored output scale no longer prevents persistence.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile,writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,12 +25,12 @@ import {
   PERSISTED_DIGESTS_DIR,
 } from "../digest.ts";
 import { consultProbe } from "../git.ts";
-import { gitExec, initRepoWithOrigin } from "./helpers.ts";
+import { gitExec, initRepoWithOrigin, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   consultProbe.current = null;
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 30_000);
 
 async function unpushedCommit(repo: string, file: string, content: string): Promise<void> {

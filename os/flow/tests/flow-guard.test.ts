@@ -17,20 +17,20 @@ the closed FORGE_FLOW_OP vocabulary and the unborn develop — proven by real
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { writeFile } from "node:fs/promises";
 
-import { gitExec, initRepo, installGuard, tryCommit } from "./helpers.ts";
+import { gitExec, initRepo, installGuard, tryCommit, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

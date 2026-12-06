@@ -14,7 +14,7 @@ first push (hit bootstrapping the standalone forge repository).</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,11 +22,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { collectDigest } from "../digest.ts";
 import { pushFlow } from "../handlers/flow-push.ts";
-import { gitExec, initRepoWithOrigin } from "./helpers.ts";
+import { gitExec, initRepoWithOrigin, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 20_000);
 
 describe("flow.push verifier-trailer scan with a missing local branch line", () => {

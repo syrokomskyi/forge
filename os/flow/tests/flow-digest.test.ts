@@ -59,7 +59,7 @@ the round-11 acceptance report.</item>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -71,7 +71,7 @@ import { runFlowDigest } from "../handlers/flow-digest.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
 import { writeReleaseTag, releaseTagAnnotation } from "../release-tags.ts";
-import { gitExec, initRepo, remoteAddGitDaemon } from "./helpers.ts";
+import { gitExec, initRepo, remoteAddGitDaemon, rmrfSettled } from "./helpers.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../../src/types.ts";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
@@ -79,7 +79,7 @@ const NOW = new Date("2026-11-02T12:00:00Z");
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

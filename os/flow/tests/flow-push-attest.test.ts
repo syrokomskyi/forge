@@ -26,11 +26,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { collectDigest, PERSISTED_DIGESTS_DIR } from "../digest.ts";
 import { pushFlow } from "../handlers/flow-push.ts";
-import { gitExec, initRepoWithOrigin } from "./helpers.ts";
+import { gitExec, initRepoWithOrigin, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 20_000);
 
 async function unpushedCommit(repo: string, file: string, content: string): Promise<void> {

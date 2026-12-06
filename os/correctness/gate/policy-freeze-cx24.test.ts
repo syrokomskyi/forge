@@ -23,11 +23,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { setVerifierGitBinForTests } from "../../../src/utils/verifier-git.ts";
 import { runCorrectnessStep } from "../../flow/correctness-step.ts";
-import { gitExec, initRepo } from "../../flow/tests/helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "../../flow/tests/helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 20_000);
 
 const UNKNOWN_BIN = "#!/bin/sh\necho '  ✖ Unknown command: correctness.gate' >&2\nexit 1\n";

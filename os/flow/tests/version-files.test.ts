@@ -15,7 +15,7 @@ session + main.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir,writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -28,13 +28,13 @@ import {
   writeLineVersion,
   writeSyncedForgeVersion,
 } from "../version-files.ts";
-import { initRepo } from "./helpers.ts";
+import { initRepo, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

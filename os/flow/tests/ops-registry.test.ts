@@ -14,7 +14,7 @@ exact/prefix contract.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { rm, writeFile, mkdir } from "node:fs/promises";
+import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -27,12 +27,12 @@ import {
   OP_CLAIM_SCHEMA,
   releaseOp,
 } from "../ops-registry.ts";
-import { initRepo } from "./helpers.ts";
+import { initRepo, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

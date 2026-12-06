@@ -17,7 +17,8 @@ and the sweep subject stays the fixed literal the RFC pins.</purpose>
 */
 
 import { describe, expect, it, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { rmrfSettled } from "./helpers.ts";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -26,7 +27,7 @@ import { ambientIo } from "../../../src/utils/io.ts";
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

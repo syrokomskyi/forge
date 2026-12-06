@@ -15,7 +15,7 @@ pseudo-hits and planted tracking refs (CX-82) exempt nothing.</purpose>
 </MODULE_CONTRACT>
 */
 
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,12 +23,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { collectDigest } from "../digest.ts";
 import { pushFlow, type FlowPushData } from "../handlers/flow-push.ts";
-import { gitExec, initRepoWithOrigin } from "./helpers.ts";
+import { gitExec, initRepoWithOrigin, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

@@ -33,7 +33,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
-import { gitExec, initRepo, installFakeRepoExtract, installGuard } from "./helpers.ts";
+import { gitExec, initRepo, installFakeRepoExtract, installGuard, rmrfSettled } from "./helpers.ts";
 import { runFlowCut, runOrdinaryCut } from "../handlers/flow-cut.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { flowWorktreePath } from "../worktree-path.ts";
@@ -42,7 +42,7 @@ const dirs: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

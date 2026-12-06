@@ -14,7 +14,7 @@ preflight refuses (null). Default/cached preflights still capture.</purpose>
 */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,7 +28,7 @@ import {
   type EvidencePreflight,
 } from "../../../src/utils/verifier-git.ts";
 import { evidencePreflight, gitEvidence, preflightProbe } from "../git.ts";
-import { gitExec, initRepo } from "./helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 const held: Array<EvidencePreflight | null> = [];
@@ -36,7 +36,7 @@ afterEach(async () => {
   preflightProbe.current = null;
   for (const p of held.splice(0)) closeEvidenceIndex(p);
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

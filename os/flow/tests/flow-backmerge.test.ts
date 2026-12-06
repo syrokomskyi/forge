@@ -21,7 +21,7 @@ a stale port for the same mainSha, and FLOW-BM-01/02 refusals hold.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,7 +29,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { readRegistry, commonGitDir } from "../registry.ts";
-import { gitExec, initRepo, installGuard } from "./helpers.ts";
+import { gitExec, initRepo, installGuard, rmrfSettled } from "./helpers.ts";
 import { backmergeFlow } from "../handlers/flow-backmerge.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
 import { openFlowBranch, openFlowBranchCore } from "../handlers/flow-open.ts";
@@ -38,7 +38,7 @@ import { runOrdinaryCut } from "../handlers/flow-cut.ts";
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

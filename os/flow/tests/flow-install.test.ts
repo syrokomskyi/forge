@@ -24,7 +24,7 @@ listLegacyTags scans refs/tags in a single for-each-ref pass carrying objecttype
 */
 
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { rm } from "node:fs/promises";
+import { } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -33,13 +33,13 @@ import type { ForgeRuntimeContext } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { executeInstall, planInstall, runFlowInstall } from "../handlers/flow-install.ts";
 import { ADOPTION_COMMIT_SUBJECT, MANAGED_BLOCK } from "../guard-files.ts";
-import { gitExec, initRepo } from "./helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 });
 

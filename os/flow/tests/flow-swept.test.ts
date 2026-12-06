@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { rm } from "node:fs/promises";
+import { } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { runFlowSweptList, runFlowSweptGc } from "../handlers/flow-swept.ts";
-import { gitExec, initRepo } from "./helpers.ts";
+import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../../src/types.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

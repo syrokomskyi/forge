@@ -16,17 +16,17 @@ as primary dirt.</purpose>
 import { afterAll, describe, expect, it } from "vitest";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
-import { rm } from "node:fs/promises";
+import { } from "node:fs/promises";
 import { join } from "node:path";
 
 import { ambientIo } from "../../../src/utils/io.ts";
-import { gitExec, initRepo, installRealPrimaryForge } from "./helpers.ts";
+import { gitExec, initRepo, installRealPrimaryForge, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 
 afterAll(async () => {
   for (const dir of dirs.splice(0).reverse()) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 30_000);
 

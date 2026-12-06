@@ -20,7 +20,7 @@ attesting a stale digest clean.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,13 +38,13 @@ import {
   type PersistedDigest,
 } from "../digest.ts";
 import { consultProbe } from "../git.ts";
-import { gitExec, initRepoWithOrigin } from "./helpers.ts";
+import { gitExec, initRepoWithOrigin, rmrfSettled } from "./helpers.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
   consultProbe.current = null;
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 20_000);
 

@@ -39,7 +39,7 @@ import {
 } from "../../correctness/gate/tests/gate-fixture.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
-import { gitExec, initRepo, installRealPrimaryForge } from "./helpers.ts";
+import { gitExec, initRepo, installRealPrimaryForge, rmrfSettled } from "./helpers.ts";
 
 const NOW = new Date("2026-11-13T12:00:00Z");
 const FORGE_CLI = resolve(dirname(fileURLToPath(import.meta.url)), "../../../bin/cli.ts");
@@ -47,7 +47,7 @@ const MARK = "@ai-" + "invariant";
 
 const dirs: string[] = [];
 afterEach(async () => {
-  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 20_000);
 
 async function write(root: string, rel: string, body: string): Promise<void> {

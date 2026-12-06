@@ -67,14 +67,14 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import { formatFlowBranch } from "../branch-name.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { commonGitDir, readRegistry } from "../registry.ts";
-import { gitExec, initRepo, remoteAddGitDaemon } from "./helpers.ts";
+import { gitExec, initRepo, remoteAddGitDaemon, rmrfSettled } from "./helpers.ts";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
 
 const dirs: string[] = [];
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true });
+    await rmrfSettled(dir);
   }
 }, 15_000);
 
