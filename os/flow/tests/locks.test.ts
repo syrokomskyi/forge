@@ -18,7 +18,7 @@ now/sleep — no real waits.</purpose>
 */
 
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -308,6 +308,15 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     const retries = await Promise.all(Array.from({ length: 8 }, () => claimLockBreak(lockPath, observed)));
     expect(retries.every((claim) => claim === null)).toBe(true);
     expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: "successor-token" });
+
+    const electionDir = (await readdir(dir)).find((name) => name.startsWith("elected-break-claim.lock.break."));
+    expect(electionDir).toBeDefined();
+    const entries = await readdir(join(dir, electionDir!));
+    const sequences = entries
+      .filter((name) => !name.endsWith(".done"))
+      .map((name) => /^(?:ticket|claim)-(\d+)/.exec(name)?.[1])
+      .filter((seq): seq is string => seq !== undefined);
+    expect(new Set(sequences).size).toBe(sequences.length);
   });
 
   it("lease ownership survives a heartbeat timestamp renewal with the same token", async () => {

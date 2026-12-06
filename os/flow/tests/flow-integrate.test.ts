@@ -692,7 +692,7 @@ describe("flow.integrate — RFC-1515 lifecycle hardening", () => {
     const common = await commonGitDir(ambientIo, repo);
     const lockPath = join(common, INTEGRATE_LOCK_RELATIVE_PATH);
     await mkdir(join(common, "forge"), { recursive: true });
-    await writeFile(lockPath, "not-json{{");
+    await mkdir(lockPath);
 
     const data = await integrateFlowBranch(repo, ambientIo, {
       branch: session.branch!,
@@ -705,7 +705,7 @@ describe("flow.integrate — RFC-1515 lifecycle hardening", () => {
     expect(data.diagnostics[0]?.message).toContain("holder unknown");
     expect(data.lock).toBeUndefined();
     expect(data.integrated).toBe(false);
-    await rm(lockPath, { force: true });
+    await rm(lockPath, { recursive: true, force: true });
   }, 20_000);
 });
 

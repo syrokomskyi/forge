@@ -21,7 +21,7 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 
 import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rmdir, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 
 export interface LockHolder {
@@ -122,12 +122,30 @@ export async function readMalformedLockIdentity(
 interface BreakTicket {
   sequence: number;
   pid: number;
-  environment: string;
+  host: string;
+  boot: string;
+  startTicks: number;
   file: string;
 }
 
-function currentEnvironmentHash(): string {
-  return createHash("sha256").update(`${hostname()}\0${currentBootId() ?? ""}`).digest("hex").slice(0, 16);
+function currentEnvironmentParts(): { host: string; boot: string } {
+  return {
+    host: createHash("sha256").update(hostname()).digest("hex").slice(0, 16),
+    boot: createHash("sha256").update(currentBootId() ?? "").digest("hex").slice(0, 16),
+  };
+}
+
+function processStartTicks(pid: number): number | null {
+  try {
+    const raw = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const close = raw.lastIndexOf(")");
+    if (close < 0) return null;
+    const fields = raw.slice(close + 2).split(" ");
+    const start = Number.parseInt(fields[19] ?? "", 10);
+    return Number.isSafeInteger(start) && start > 0 ? start : null;
+  } catch {
+    return null;
+  }
 }
 
 function lockGenerationHash(expected: LockBreakExpected | null): string {
@@ -146,50 +164,55 @@ function lockGenerationHash(expected: LockBreakExpected | null): string {
 }
 
 function parseBreakTicket(name: string): BreakTicket | null {
-  const match = name.match(/^ticket-(\d{6,})-(\d+)-([0-9a-f]{16})-([0-9a-f-]{36})$/);
+  const match = name.match(/^ticket-(\d{6,})-(\d+)-([0-9a-f]{16})-([0-9a-f]{16})-(\d+)-([0-9a-f-]{36})$/);
   if (match === null) return null;
   return {
     sequence: Number.parseInt(match[1]!, 10),
     pid: Number.parseInt(match[2]!, 10),
-    environment: match[3]!,
+    host: match[3]!,
+    boot: match[4]!,
+    startTicks: Number.parseInt(match[5]!, 10),
     file: name,
   };
 }
 
-function breakTicketIsActive(ticket: BreakTicket, environment: string): boolean {
-  if (ticket.environment !== environment) {
+function parseBreakClaim(name: string): number | null {
+  const match = name.match(/^claim-(\d{6,})$/);
+  return match === null ? null : Number.parseInt(match[1]!, 10);
+}
+
+function breakTicketIsActive(ticket: BreakTicket, environment: { host: string; boot: string }): boolean {
+  if (ticket.host !== environment.host) {
     // A foreign-host ticket cannot be pid-probed. Treating it as live is the
-    // fail-closed direction: the lock may wait, but a successor generation is
-    // never displaced on an unproven ownership claim.
+    // fail-closed direction on shared filesystems.
     return true;
   }
+  if (ticket.boot !== environment.boot) return false;
   try {
     process.kill(ticket.pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== "ESRCH";
   }
-}
-
-async function touchExclusive(file: string): Promise<boolean> {
-  try {
-    const handle = await open(file, "wx");
-    await handle.close();
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
+  // PID reuse must not resurrect an abandoned ticket. On Linux compare the
+  // process start tick encoded at creation; when /proc cannot prove it, keep
+  // the fail-closed live answer rather than breaking a possibly live winner.
+  if (ticket.startTicks > 0) {
+    const currentStart = processStartTicks(ticket.pid);
+    if (currentStart !== null && currentStart !== ticket.startTicks) return false;
   }
+  return true;
 }
 
 /**
- * Elect exactly one live breaker for one observed lock generation. Tickets
- * are immutable empty files whose complete identity is encoded in the name;
- * they are never deleted or reused, so the atomic create sequence gives a
- * stable order even when contenders overlap. A holder of ticket N only wins
- * when every lower ticket is done or its recorded process is dead. This is
- * the piece POSIX rename cannot provide by itself: a delayed loser never gets
- * permission to rename a successor lock.
+ * Elect exactly one live breaker for one observed lock generation. Sequence
+ * ownership itself is atomic: contenders first mkdir the canonical
+ * claim-<sequence> directory, and exactly one mkdir can win that sequence.
+ * The winner then renames its empty claim into an identity-carrying ticket.
+ * Higher contenders remove only the exact empty claim path; if the creator
+ * wins the rename race the cleanup path no longer exists, and if cleanup wins
+ * the creator's rename fails and it never participates. Final tickets are
+ * immutable and carry host/boot/pid-start evidence so reboots and PID reuse
+ * do not resurrect an abandoned winner.
  */
 async function enterBreakElection(
   lockPath: string,
@@ -197,21 +220,33 @@ async function enterBreakElection(
 ): Promise<{ won: boolean; ticketFile: string | null }> {
   const electionDir = `${lockPath}.break.${lockGenerationHash(expected)}`;
   await mkdir(electionDir, { recursive: true });
-  const environment = currentEnvironmentHash();
+  const environment = currentEnvironmentParts();
   let sequence = 0;
   for (const name of await readdir(electionDir)) {
-    const ticket = parseBreakTicket(name);
-    if (ticket !== null) sequence = Math.max(sequence, ticket.sequence);
+    sequence = Math.max(sequence, parseBreakTicket(name)?.sequence ?? 0, parseBreakClaim(name) ?? 0);
   }
-  let ticketFile: string | null = null;
+  let claimFile: string | null = null;
   for (;;) {
     sequence += 1;
-    const candidate = `ticket-${String(sequence).padStart(6, "0")}-${process.pid}-${environment}-${randomUUID()}`;
-    const file = `${electionDir}/${candidate}`;
-    if (await touchExclusive(file)) {
-      ticketFile = file;
+    const candidate = `${electionDir}/claim-${String(sequence).padStart(6, "0")}`;
+    try {
+      await mkdir(candidate);
+      claimFile = candidate;
       break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
+  }
+
+  const startTicks = processStartTicks(process.pid) ?? 0;
+  const ticketName = `ticket-${String(sequence).padStart(6, "0")}-${process.pid}-${environment.host}-${environment.boot}-${startTicks}-${randomUUID()}`;
+  const ticketFile = `${electionDir}/${ticketName}`;
+  try {
+    await rename(claimFile, ticketFile);
+  } catch {
+    // The empty claim was cleaned before publication. This contender never
+    // became a ticket holder; retrying allocates a fresh later sequence.
+    return { won: false, ticketFile: null };
   }
 
   try {
@@ -220,22 +255,37 @@ async function enterBreakElection(
       .map(parseBreakTicket)
       .filter((ticket): ticket is BreakTicket => ticket !== null)
       .sort((a, b) => a.sequence - b.sequence);
-    const self = parseBreakTicket(ticketFile.split("/").pop()!);
+    const self = parseBreakTicket(ticketName);
     if (self === null) throw new Error("break election ticket did not parse");
     let won = true;
-    for (const ticket of tickets) {
-      if (ticket.sequence >= self.sequence) break;
-      let isDone = false;
-      try {
-        const handle = await open(`${electionDir}/${ticket.file}.done`, "r");
-        await handle.close();
-        isDone = true;
-      } catch {
-        isDone = false;
+    for (const name of entries) {
+      const claimSequence = parseBreakClaim(name);
+      if (claimSequence !== null && claimSequence < self.sequence) {
+        try {
+          await rmdir(`${electionDir}/${name}`);
+        } catch {
+          // Either the claim owner won the publication race or the path is not
+          // safely removable. Both cases fail closed for this attempt.
+          won = false;
+          break;
+        }
       }
-      if (!isDone && breakTicketIsActive(ticket, environment)) {
-        won = false;
-        break;
+    }
+    if (won) {
+      for (const ticket of tickets) {
+        if (ticket.sequence >= self.sequence) break;
+        let isDone = false;
+        try {
+          const handle = await open(`${electionDir}/${ticket.file}.done`, "r");
+          await handle.close();
+          isDone = true;
+        } catch {
+          isDone = false;
+        }
+        if (!isDone && breakTicketIsActive(ticket, environment)) {
+          won = false;
+          break;
+        }
       }
     }
     if (!won) {
@@ -252,7 +302,7 @@ async function enterBreakElection(
       const handle = await open(`${ticketFile}.done`, "wx");
       await handle.close();
     } catch {
-      // Best-effort retirement only; the ticket's pid eventually expires it.
+      // Best-effort retirement only; the ticket's pid/boot evidence expires it.
     }
     throw error;
   }
