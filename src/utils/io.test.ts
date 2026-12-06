@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 
-import { ambientIo } from "./io.ts";
+import { ambientIo, assertWriteFileExclusive } from "./io.ts";
+import type { WorkspaceIO } from "../types.ts";
 
 describe("ambientIo.writeFileExclusive", () => {
   it("publishes complete bytes once and refuses overwrite without losing the first file", async () => {
@@ -20,5 +21,13 @@ describe("ambientIo.writeFileExclusive", () => {
     await writeFile(foreign, "foreign\n");
     await expect(ambientIo.writeFileExclusive(foreign, "ours\n")).rejects.toThrow("refuses to overwrite");
     await expect(readFile(foreign, "utf8")).resolves.toBe("foreign\n");
+  });
+
+  it("rejects legacy kernel adapters before a governed create can begin", () => {
+    const legacyAdapter = { ...ambientIo, writeFileExclusive: undefined } as unknown as WorkspaceIO;
+    expect(() => assertWriteFileExclusive(legacyAdapter, "rfc.create")).toThrow(
+      /WorkspaceIO\.writeFileExclusive \(RFC-0028\).*upgrade the kernel host adapter/,
+    );
+    expect(() => assertWriteFileExclusive(ambientIo, "rfc.create")).not.toThrow();
   });
 });

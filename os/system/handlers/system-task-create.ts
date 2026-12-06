@@ -21,7 +21,7 @@ the session commits.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { resolveIo } from "../../../src/utils/io.ts";
+import { assertWriteFileExclusive, resolveIo } from "../../../src/utils/io.ts";
 import type {
   Diagnostic,
   ForgeCommandInput,
@@ -223,6 +223,7 @@ export async function createTask(
     retireReservation?: (entry: ReservationEntry) => boolean;
   },
 ): Promise<{ task: SystemTask; files: string[] }> {
+  assertWriteFileExclusive(io, "system.task.create");
   const worktreeMax = Number((await nextTaskId(root, io)).slice(2)) - 1;
   const session = await currentBranch(root, io);
   const buildTask = (numericId: number): SystemTask => {

@@ -16,7 +16,7 @@ Sweep batch 2: real KEY_DECISIONS on 10 files, expanded purposes (CONTRACT-02/PU
 </CHANGE_SUMMARY>
 */
 
-import { ambientIo as fs, resolveIo } from "../../../src/utils/io.ts";
+import { ambientIo as fs, assertWriteFileExclusive, resolveIo } from "../../../src/utils/io.ts";
 import { reserveNextGovernanceId } from "../../rfc/next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { existsSync } from "../../../src/utils/sync-fs.ts";
@@ -151,6 +151,7 @@ export async function runAdrCreate(
   // RFC-0028: ADR allocation, shared reservation, and exclusive payload
   // materialization are one fail-closed critical section.
   const io = resolveIo(context.io);
+  assertWriteFileExclusive(io, "adr.create");
   const templatePath = resolveAdrTemplate(workspaceRoot);
   let templateContent: string;
   try {

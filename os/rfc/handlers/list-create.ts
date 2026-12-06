@@ -16,7 +16,7 @@
 </CHANGE_SUMMARY>
 */
 
-import { ambientIo as fs, resolveIo } from "../../../src/utils/io.ts";
+import { ambientIo as fs, assertWriteFileExclusive, resolveIo } from "../../../src/utils/io.ts";
 import path from "node:path";
 import { toKebabCase } from "../../../src/utils/string-utils.ts";
 import {
@@ -359,6 +359,7 @@ export async function runRfcCreate(
     }
   }
   const io = resolveIo(context.io);
+  assertWriteFileExclusive(io, "rfc.create");
   const session = await currentBranch(workspaceRoot, io).catch(() => null);
 
   const buildContent = (rfcId: string): string => {

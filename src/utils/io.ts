@@ -160,6 +160,20 @@ export const ambientIo: WorkspaceIO = {
   exec: execImpl,
 };
 
+/**
+ * RFC-0028 capability floor: kernel hosts must provide exclusive creation
+ * before a caller begins reserving governance identity or writing payloads.
+ * Older JavaScript adapters fail explicitly instead of failing midway through
+ * a reservation transaction.
+ */
+export function assertWriteFileExclusive(io: WorkspaceIO, caller: string): void {
+  if (typeof (io as Partial<WorkspaceIO>).writeFileExclusive !== "function") {
+    throw new Error(
+      `${caller} requires WorkspaceIO.writeFileExclusive (RFC-0028); upgrade the kernel host adapter before invoking this command`,
+    );
+  }
+}
+
 /** Resolve the effective io for a helper: injected port or ambient default. */
 export function resolveIo(io?: WorkspaceIO): WorkspaceIO {
   return io ?? ambientIo;
