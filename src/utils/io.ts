@@ -15,6 +15,7 @@ kernel context. Kernel callers (`forge/os` handlers) pass `context.io` through.
   <item>createDefaultIO is deliberately unused — forge keeps a minimal ambient adapter for the standalone CLI.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: ambient exclusive-create file primitive</item>
   <item>RFC-1152 Wave 2a: initial ambient adapter for forge standalone CLI.</item>
 </CHANGE_SUMMARY>
 */
@@ -33,6 +34,8 @@ import {
   glob as fsGlob,
 } from "node:fs/promises";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { link } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ExecOptions, ExecResult, WorkspaceIO } from "../types.ts";
 import { writeFileAtomic } from "./fs-atomic.ts";
@@ -117,6 +120,21 @@ export const ambientIo: WorkspaceIO = {
   async writeFile(path, content) {
     await fsMkdir(dirname(path), { recursive: true });
     await writeFileAtomic(path, content);
+  },
+  async writeFileExclusive(path, content) {
+    await fsMkdir(dirname(path), { recursive: true });
+    const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await writeFileAtomic(temporary, content);
+      await link(temporary, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new Error(`exclusive create refuses to overwrite existing file: ${path}`);
+      }
+      throw error;
+    } finally {
+      await fsRm(temporary, { force: true });
+    }
   },
   async appendFile(path, content) {
     await fsMkdir(dirname(path), { recursive: true });

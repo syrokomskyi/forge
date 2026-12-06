@@ -114,15 +114,15 @@ describe("system.task.create", () => {
     const baseIo = resolveIo(undefined);
     const failingIo = {
       ...baseIo,
-      writeFile: async (file: string, content: string) => {
-        if (file.includes("/queue/briefs/") && file.endsWith(".tmp")) {
-          // Exclusive publication writes complete brief bytes at a unique temporary
-          // path before the no-replace link. A failure there must still roll
-          // back the already published task and reservation.
-          await baseIo.writeFile(file, content);
+      writeFileExclusive: async (file: string, content: string) => {
+        if (file.endsWith(".md")) {
+          // A post-publication/transport failure can report error after the
+          // complete brief was linked. It must still roll back the already
+          // published task and reservation.
+          await baseIo.writeFileExclusive(file, content);
           throw new Error("injected brief write failure");
         }
-        return baseIo.writeFile(file, content);
+        return baseIo.writeFileExclusive(file, content);
       },
     };
     const failed = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), {
@@ -145,14 +145,14 @@ describe("system.task.create", () => {
     const foreignBrief = "foreign brief evidence\n";
     const failingIo = {
       ...baseIo,
-      writeFile: async (file: string, content: string) => {
-        if (file.includes("/queue/briefs/") && file.endsWith(".tmp")) {
-          await baseIo.writeFile(file, content);
+      writeFileExclusive: async (file: string, content: string) => {
+        if (file.endsWith(".md")) {
+          await baseIo.writeFileExclusive(file, content);
           await baseIo.writeFile(`${root}/queue/tasks/T-0001.yaml`, foreignTask);
           await baseIo.writeFile(`${root}/queue/briefs/T-0001.md`, foreignBrief);
           throw new Error("injected brief write failure");
         }
-        return baseIo.writeFile(file, content);
+        return baseIo.writeFileExclusive(file, content);
       },
     };
     const failed = await runSystemTaskCreate(input({ ...CREATE_FLAGS }), {

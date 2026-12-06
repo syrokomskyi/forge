@@ -641,7 +641,7 @@ describe("system.friction.scan", () => {
         writeFileSync(briefFile, "foreign brief evidence\n");
         return "canonical brief attempt\n";
       },
-    })).rejects.toThrow("never overwrites existing evidence");
+    })).rejects.toThrow("exclusive create refuses to overwrite existing file");
     expect(await readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8")).toBe("foreign task evidence\n");
     expect(await readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8")).toBe("foreign brief evidence\n");
   });

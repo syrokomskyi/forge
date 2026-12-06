@@ -37,30 +37,6 @@ import {
   taskFilePath,
 } from "../task-store.ts";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { link, rm as fsRm } from "node:fs/promises";
-
-/**
- * Atomically create one evidence file without replacing a racing foreign file.
- * The payload is first written completely at a unique sibling temporary path;
- * hard-link publication then fails with EEXIST instead of overwriting an
- * existing final path. `io.rename` cannot provide these no-replace semantics.
- */
-async function writeEvidenceExclusive(io: WorkspaceIO, file: string, content: string): Promise<void> {
-  await io.mkdir(path.dirname(file));
-  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await io.writeFile(temporary, content);
-    await link(temporary, file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      throw new Error(`evidence payload ${path.basename(file)} already exists — creation never overwrites existing evidence`);
-    }
-    throw error;
-  } finally {
-    await fsRm(temporary, { force: true });
-  }
-}
 
 export const BRIEF_GOAL_PLACEHOLDER = "TODO: describe the task goal";
 
@@ -191,8 +167,8 @@ export async function createTask(
       if (current === expected) await io.rm(file);
     };
     try {
-      await writeEvidenceExclusive(io, taskFile, taskContent);
-      await writeEvidenceExclusive(io, brief, content);
+      await io.writeFileExclusive(taskFile, taskContent);
+      await io.writeFileExclusive(brief, content);
     } catch (error) {
       // A write can persist bytes and still reject or be interrupted. Remove
       // only bytes identical to this attempt's canonical payload: evidence a

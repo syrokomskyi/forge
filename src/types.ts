@@ -9,6 +9,7 @@ can be registered in a Warpgogol kernel without direct dependency.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: exclusive-create WorkspaceIO evidence primitive</item>
   <item>RFC-1486: review r1 — committed-state adoption gate, uncommitted-hook committedness, step-failure trail, idempotency declaration, lazy asset resolution</item>
   <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
   <item>RFC-1622: honor RFC-1622 receipt capability</item>
@@ -69,6 +70,8 @@ export interface WorkspaceIO {
   realpath(path: string): Promise<string>;
   /** Atomic by contract (rfc-0258). */
   writeFile(path: string, content: string | Uint8Array): Promise<void>;
+  /** Atomically create only when absent; must fail rather than overwrite existing evidence. */
+  writeFileExclusive(path: string, content: string | Uint8Array): Promise<void>;
   /** Append content to a file, creating it (and parent dirs) when absent. */
   appendFile(path: string, content: string | Uint8Array): Promise<void>;
   mkdir(path: string): Promise<void>;

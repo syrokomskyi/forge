@@ -11,6 +11,7 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fail-closed election evidence reads and deterministic ordering hooks</item>
   <item>RFC-0028: permanent-sequence break election and live-breaker heartbeat invalidation</item>
   <item>RFC-0028: token-aware stale-lock break claims</item>
   <item>RFC-0028: monotonic-ticket stale-lock break election</item>
@@ -207,6 +208,13 @@ function breakTicketIsActive(ticket: BreakTicket, environment: { host: string; b
   return true;
 }
 
+export interface LockBreakTestHooks {
+  /** Runs after the initial election scan and before atomic sequence allocation. */
+  afterClaimScan?: () => Promise<void>;
+  /** Runs after the winner creates its heartbeat-invalidation marker and before final generation validation. */
+  afterInvalidation?: () => Promise<void>;
+}
+
 /**
  * Elect exactly one live breaker for one observed lock generation. A
  * canonical `claim-<sequence>` directory is the atomic sequence reservation
@@ -222,6 +230,7 @@ function breakTicketIsActive(ticket: BreakTicket, environment: { host: string; b
 async function enterBreakElection(
   lockPath: string,
   expected: LockBreakExpected | null,
+  hooks?: LockBreakTestHooks,
 ): Promise<{ won: boolean; ticketFile: string | null }> {
   const electionDir = `${lockPath}.break.${lockGenerationHash(expected)}`;
   await mkdir(electionDir, { recursive: true });
@@ -248,8 +257,11 @@ async function enterBreakElection(
       const dir = `${electionDir}/${name}`;
       try {
         claims.push({ sequence, dir, entries: await readdir(dir) });
-      } catch {
-        // A concurrently cleaned unpublished claim is not election evidence.
+      } catch (error) {
+        // A concurrently removed unpublished claim is not election evidence;
+        // every other read failure stays fail-closed instead of erasing a
+        // possibly live lower sequence from the election proof.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
     return claims.sort((a, b) => a.sequence - b.sequence);
@@ -257,6 +269,7 @@ async function enterBreakElection(
 
   let sequence = 0;
   for (const claim of await listClaims()) sequence = Math.max(sequence, claim.sequence);
+  await hooks?.afterClaimScan?.();
   let claimDir: string | null = null;
   for (;;) {
     sequence += 1;
@@ -408,6 +421,7 @@ export async function lockBreakInvalidationActive(lockPath: string, token: strin
 export async function claimLockBreak(
   lockPath: string,
   expected: LockBreakExpected | null,
+  hooks?: LockBreakTestHooks,
 ): Promise<string | null> {
   const tombPath = `${lockPath}.tomb.${process.pid}.${Date.now()}`;
   const matchesExpected = async (): Promise<boolean> => {
@@ -445,7 +459,7 @@ export async function claimLockBreak(
   let breakCompleted = false;
   try {
     if (!(await matchesExpected())) return null;
-    election = await enterBreakElection(lockPath, expected);
+    election = await enterBreakElection(lockPath, expected, hooks);
     if (!election.won) return null;
     if (expected !== null && !isMalformedLockIdentity(expected) && expected.token !== undefined) {
       // Heartbeat publication is ordered against this token-scoped invalidation
@@ -459,6 +473,7 @@ export async function claimLockBreak(
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
+      await hooks?.afterInvalidation?.();
     }
     if (!(await matchesExpected())) return null;
     await rename(lockPath, tombPath);

@@ -18,7 +18,7 @@ now/sleep — no real waits.</purpose>
 */
 
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -352,6 +352,103 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
       },
       io,
     );
+  });
+
+  it("a contender paused after scanning empty cannot reuse another winner's claim sequence", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "delayed-scan-election.lock");
+    const at = new Date().toISOString();
+    const observed = { pid: 424242, at, token: "dead-token" };
+    await writeFile(lockPath, JSON.stringify({ ...observed, host: HOST }));
+
+    let scannedResolve!: () => void;
+    let releaseResolve!: () => void;
+    const scanned = new Promise<void>((resolve) => {
+      scannedResolve = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      releaseResolve = resolve;
+    });
+    const delayed = claimLockBreak(lockPath, observed, {
+      afterClaimScan: async () => {
+        scannedResolve();
+        await release;
+      },
+    });
+    await scanned;
+
+    const winnerTomb = await claimLockBreak(lockPath, observed);
+    expect(winnerTomb).not.toBeNull();
+    if (winnerTomb !== null) await rm(winnerTomb, { force: true });
+    releaseResolve();
+    expect(await delayed).toBeNull();
+
+    const electionDir = (await readdir(dir)).find((name) => name.startsWith("delayed-scan-election.lock.break."));
+    expect(electionDir).toBeDefined();
+    const entries = await readdir(join(dir, electionDir!));
+    expect(entries).toContain("claim-000001");
+    expect(entries).toContain("claim-000002");
+    expect(new Set(entries).size).toBe(entries.length);
+  });
+
+  it("a heartbeat visible before final validation vetoes the elected break", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "heartbeat-final-validation.lock");
+    const at = "2026-01-01T00:00:00.000Z";
+    const heartbeatAt = "2026-01-01T00:00:01.000Z";
+    const observed = { pid: 424242, at, token: "dead-token", heartbeatAt };
+    await writeFile(lockPath, JSON.stringify({ pid: observed.pid, at, token: observed.token, host: HOST }));
+    const generation = createHash("sha256").update(observed.token).digest("hex");
+    await writeFile(`${lockPath}.heartbeat.${generation}`, JSON.stringify({ pid: observed.pid, token: observed.token, at: heartbeatAt }));
+
+    const renewedAt = "2026-01-01T00:00:02.000Z";
+    const tomb = await claimLockBreak(lockPath, observed, {
+      afterInvalidation: async () => {
+        await writeFile(`${lockPath}.heartbeat.${generation}`, JSON.stringify({ pid: observed.pid, token: observed.token, at: renewedAt }));
+      },
+    });
+    expect(tomb).toBeNull();
+    expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: observed.token });
+  });
+
+  it("unreadable claim evidence blocks the election fail-closed", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "unreadable-claim.lock");
+    const at = new Date().toISOString();
+    const observed = { pid: 424242, at, token: "dead-token" };
+    await writeFile(lockPath, JSON.stringify({ ...observed, host: HOST }));
+    const generation = createHash("sha256")
+      .update(JSON.stringify({ pid: observed.pid, at, token: observed.token, heartbeatAt: null }))
+      .digest("hex")
+      .slice(0, 24);
+    await mkdir(`${lockPath}.break.${generation}`, { recursive: true });
+    // A file where a claim directory must be makes readdir fail with ENOTDIR.
+    // That ambiguity cannot be treated as an empty election without risking a
+    // double winner.
+    await writeFile(`${lockPath}.break.${generation}/claim-000001`, "not a directory");
+
+    expect(await claimLockBreak(lockPath, observed)).toBeNull();
+    expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: observed.token });
+  });
+
+  it("an abandoned foreign-host election ticket blocks recovery fail-closed", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "foreign-ticket.lock");
+    const at = new Date().toISOString();
+    const observed = { pid: 424242, at, token: "dead-token" };
+    await writeFile(lockPath, JSON.stringify({ ...observed, host: HOST }));
+    const generation = createHash("sha256")
+      .update(JSON.stringify({ pid: observed.pid, at, token: observed.token, heartbeatAt: null }))
+      .digest("hex")
+      .slice(0, 24);
+    const ownHost = createHash("sha256").update(HOST).digest("hex").slice(0, 16);
+    const foreignHost = ownHost === "0000000000000000" ? "1111111111111111" : "0000000000000000";
+    const claim = join(`${lockPath}.break.${generation}`, "claim-000001");
+    await mkdir(claim, { recursive: true });
+    await mkdir(join(claim, `ticket-424243-${foreignHost}-0000000000000000-1-11111111-1111-4111-8111-111111111111`));
+
+    expect(await claimLockBreak(lockPath, observed)).toBeNull();
+    expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: observed.token });
   });
 
   it("lease ownership survives a heartbeat timestamp renewal with the same token", async () => {
