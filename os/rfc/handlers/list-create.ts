@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fail-closed shared ID reservation and exclusive RFC materialization</item>
   <item>RFC-1534: --amends flag seeds amends: and merges the draft id into the amended file's amendedBy[] in the same pass (line-level, F-0056); unreadable counterpart downgrades to a pending report.</item>
   <item>RFC-1514: attach corrected invocations to blocking diagnostics so retry is one-shot</item>
   <item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
@@ -16,9 +17,6 @@
 */
 
 import { ambientIo as fs, resolveIo } from "../../../src/utils/io.ts";
-import { writeFileSync } from "../../../src/utils/sync-fs.ts";
-import { writeFileAtomic } from "../../../src/utils/fs-atomic.ts";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { toKebabCase } from "../../../src/utils/string-utils.ts";
 import {
@@ -43,7 +41,7 @@ import type {
 } from "../types.ts";
 import { RFC_DIR, RFC_KINDS, RFC_SCOPES, RFC_METADATA_CUTOFF } from "../types.ts";
 import { DNA_DOCS, loadInvariantIds, toIsoDate, resolveRfcTemplate } from "./shared.ts";
-import { allocateNextRfcId, appendReservation } from "../next-id.ts";
+import { reserveNextGovernanceId } from "../next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { REGEN_FLAGS } from "../../core/archive-regen.ts";
 import {
@@ -341,15 +339,10 @@ export async function runRfcCreate(
   // citation or the draft is born failing V-52) plus every review-band hit.
   const citedIds = [...new Set([...collidingIds, ...reviewBandIds])].sort();
 
-  // RFC-1138: atomic id allocation — scan → claim the id via wx on a
-  // title-independent `rfc-NNNN.claim` file → write the real file → release.
-  // The claim must be on the id, not the filename: two creates with different
-  // titles produce different filenames, so a wx write on the target path can
-  // never collide. `.claim` files are invisible to listRfcFiles (.md-only),
-  // so they don't pollute rfc.list or the maxId scan. Stale claims (crashed
-  // create) are reclaimed after CLAIM_STALE_MS.
-  const MAX_CREATE_ATTEMPTS = 10;
-  const CLAIM_STALE_MS = 30_000;
+  // RFC-0028: allocation, reservation, and exclusive materialization share
+  // the reservation-ledger critical section. A sibling cannot claim the same
+  // id, and any shared-evidence or payload failure rolls the claim back rather
+  // than materializing duplicate governance identity.
   let nextId = "";
   let relativeFile = "";
   let allocated = false;
@@ -365,175 +358,124 @@ export async function runRfcCreate(
       if (num > maxId) maxId = num;
     }
   }
-  // RFC-1536: seed from the shared surfaces — the worktree-local scan alone
-  // lags develop and every sibling session's reservations.
   const io = resolveIo(context.io);
-  const allocation = await allocateNextRfcId(io, workspaceRoot, maxId);
-  let candidate = allocation.id;
-  const idSource = allocation.source;
-  for (const warning of allocation.warnings) {
-    if (outputFormat === "pretty") logger.warn(`rfc.create: ${warning}`);
-  }
+  const session = await currentBranch(workspaceRoot, io).catch(() => null);
 
-  for (let attempt = 1; attempt <= MAX_CREATE_ATTEMPTS; attempt++) {
-    const paddedNum = String(candidate).padStart(4, "0");
-    const nextSlug = `rfc-${paddedNum}`;
-    nextId = `RFC-${paddedNum}`;
-    const fileName = `${nextSlug}-${kebabTitle}.md`;
-    const claimPath = path.join(rfcDirPath, `${nextSlug}.claim`);
-
-    try {
-      writeFileSync(claimPath, `${process.pid}\n`, { flag: "wx" });
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-        // Stale claim (crashed create) → reclaim and retry the same id.
-        // Live claim → another create holds this id — move to the next.
-        const st = await fs.stat(claimPath).catch(() => null);
-        if (st && Date.now() - st.mtimeMs > CLAIM_STALE_MS) {
-          await fs.rm(claimPath);
-        } else {
-          candidate++;
-        }
-        continue;
-      }
-      throw err;
+  const buildContent = (rfcId: string): string => {
+    let content = templateContent;
+    content = content.replace(/^id: RFC-0000$/m, `id: ${rfcId}`);
+    content = content.replace(/^title: ".*"$/m, `title: "${title}"`);
+    content = content.replace(/^kind: \w+$/m, `kind: ${kind}`);
+    content = content.replace(/^scope: \w+$/m, `scope: ${scope}`);
+    content = content.replace(/^createdAt: YYYY-MM-DD$/m, `createdAt: ${today}`);
+    content = content.replace(/^updatedAt: YYYY-MM-DD$/m, `updatedAt: ${today}`);
+    if (satisfies.length > 0) {
+      content = content.replace(
+        /^satisfies: \[\]$/m,
+        `satisfies:\n${satisfies.map((id) => `  - ${id}`).join("\n")}`,
+      );
     }
+    if (amendsId) {
+      content = content.replace(/^amends: \[\]$/m, `amends:\n  - ${amendsId}`);
+    }
+    if (proposed.length > 0) {
+      content = content.replace(
+        /^  proposed: \[\]$/m,
+        `  proposed:\n${proposed.map((name) => `    - ${name}`).join("\n")}`,
+      );
+    }
+    if (added.length > 0) {
+      content = content.replace(
+        /^  added: \[\]$/m,
+        `  added:\n${added.map((name) => `    - ${name}`).join("\n")}`,
+      );
+    }
+    const probeSeeds = [...proposed, ...added];
+    if (probeSeeds.length > 0) {
+      const stubs = probeSeeds
+        .map((name) => `  - probe: reachable\n    criterion: AC-1\n    command: "${name}"`)
+        .join("\n");
+      const closing = content.indexOf("\n---\n");
+      if (closing !== -1) {
+        content =
+          content.slice(0, closing + 1) + `acceptance:\n${stubs}\n` + content.slice(closing + 1);
+      }
+    }
+    if (citedIds.length > 0) {
+      const relatedEntries = citedIds.map((id) => `  - ${id}`).join("\n");
+      content = /^related:$/m.test(content)
+        ? content.replace(/^related:$/m, `related:\n${relatedEntries}`)
+        : content.replace(/^related: \[\]$/m, `related:\n${relatedEntries}`);
+      const siblingCollisions = collidingIds.filter((id) => id !== revisit);
+      const marker = revisit
+        ? `> NEEDS CLARIFICATION: ${revisit} is a rejected/superseded precedent acknowledged via --revisit — the Decision must state why this proposal differs from the earlier rejection or supersession rationale.` +
+          (siblingCollisions.length > 0
+            ? `\n> NEEDS CLARIFICATION: additional terminal precedent(s) ${siblingCollisions.join(", ")} collide at the reproposal threshold — the Decision must also distinguish them.`
+            : "") +
+          (reviewBandIds.length > 0
+            ? `\n> NEEDS CLARIFICATION: near-duplicate precedent(s) ${reviewBandIds.join(", ")} scored in the review band — cite them or distinguish scope in the Decision.`
+            : "")
+        : `> NEEDS CLARIFICATION: near-duplicate precedent(s) ${reviewBandIds.join(", ")} scored in the review band — cite them or distinguish scope in the Decision.`;
+      content = content.replace(/^## Decision$/m, `## Decision\n\n${marker}\n`);
+    }
+    return content.replace(/^# RFC-0000: .+$/m, `# ${rfcId}: ${title}`);
+  };
 
-    try {
-      let content = templateContent;
-      content = content.replace(/^id: RFC-0000$/m, `id: ${nextId}`);
-      content = content.replace(/^title: ".*"$/m, `title: "${title}"`);
-      content = content.replace(/^kind: \w+$/m, `kind: ${kind}`);
-      content = content.replace(/^scope: \w+$/m, `scope: ${scope}`);
-      content = content.replace(/^createdAt: YYYY-MM-DD$/m, `createdAt: ${today}`);
-      content = content.replace(/^updatedAt: YYYY-MM-DD$/m, `updatedAt: ${today}`);
-      if (satisfies.length > 0) {
-        content = content.replace(
-          /^satisfies: \[\]$/m,
-          `satisfies:\n${satisfies.map((id) => `  - ${id}`).join("\n")}`,
-        );
-      }
-      if (amendsId) {
-        content = content.replace(/^amends: \[\]$/m, `amends:\n  - ${amendsId}`);
-      }
-      if (proposed.length > 0) {
-        content = content.replace(
-          /^  proposed: \[\]$/m,
-          `  proposed:\n${proposed.map((name) => `    - ${name}`).join("\n")}`,
-        );
-      }
-      if (added.length > 0) {
-        content = content.replace(
-          /^  added: \[\]$/m,
-          `  added:\n${added.map((name) => `    - ${name}`).join("\n")}`,
-        );
-      }
-      // RFC-1482: one reachable-probe stub per seeded command — V-45 covered at
-      // emission; with both buckets empty the commented template shape stays.
-      const probeSeeds = [...proposed, ...added];
-      if (probeSeeds.length > 0) {
-        const stubs = probeSeeds
-          .map((name) => `  - probe: reachable\n    criterion: AC-1\n    command: "${name}"`)
-          .join("\n");
-        const closing = content.indexOf("\n---\n");
-        if (closing !== -1) {
-          content =
-            content.slice(0, closing + 1) + `acceptance:\n${stubs}\n` + content.slice(closing + 1);
-        }
-      }
-      // RFC-1467: cite the acknowledged/review-band precedents in `related`
-      // and leave a NEEDS CLARIFICATION marker in the Decision section.
-      if (citedIds.length > 0) {
-        const relatedEntries = citedIds.map((id) => `  - ${id}`).join("\n");
-        content = /^related:$/m.test(content)
-          ? content.replace(/^related:$/m, `related:\n${relatedEntries}`)
-          : content.replace(/^related: \[\]$/m, `related:\n${relatedEntries}`);
-        const siblingCollisions = collidingIds.filter((id) => id !== revisit);
-        const marker = revisit
-          ? `> NEEDS CLARIFICATION: ${revisit} is a rejected/superseded precedent acknowledged via --revisit — the Decision must state why this proposal differs from the earlier rejection or supersession rationale.` +
-            (siblingCollisions.length > 0
-              ? `\n> NEEDS CLARIFICATION: additional terminal precedent(s) ${siblingCollisions.join(", ")} collide at the reproposal threshold — the Decision must also distinguish them.`
-              : "") +
-            (reviewBandIds.length > 0
-              ? `\n> NEEDS CLARIFICATION: near-duplicate precedent(s) ${reviewBandIds.join(", ")} scored in the review band — cite them or distinguish scope in the Decision.`
-              : "")
-          : `> NEEDS CLARIFICATION: near-duplicate precedent(s) ${reviewBandIds.join(", ")} scored in the review band — cite them or distinguish scope in the Decision.`;
-        content = content.replace(/^## Decision$/m, `## Decision\n\n${marker}\n`);
-      }
-      content = content.replace(/^# RFC-0000: .+$/m, `# ${nextId}: ${title}`);
-
+  const allocation = await reserveNextGovernanceId(
+    io,
+    workspaceRoot,
+    "rfc",
+    maxId,
+    session,
+    undefined,
+    async (candidate) => {
+      const paddedNum = String(candidate).padStart(4, "0");
+      const nextSlug = `rfc-${paddedNum}`;
+      nextId = `RFC-${paddedNum}`;
+      const fileName = `${nextSlug}-${kebabTitle}.md`;
       const targetPath = path.join(rfcDirPath, fileName);
-      // RFC-1536: reserve on the shared surface BEFORE the file write — a
-      // sibling session sees the claimed id even if this write never lands.
-      const landed = new Set<number>(
-        files.map((f) => {
-          const m = path.basename(f).match(/^rfc-(\d{4})/);
-          return m ? parseInt(m[1]!, 10) : 0;
-        }),
-      );
-      const reserved = await appendReservation(
-        io,
-        workspaceRoot,
-        {
-          kind: "rfc",
-          id: candidate,
-          // RFC-1536: `session` is a lifecycle hint, not a claim input — an
-          // unverifiable enclosing repo (phantom .git plant, load refusal)
-          // degrades to null like friction's "manual" attribution rather
-          // than sinking the whole create on a metadata read.
-          session: await currentBranch(workspaceRoot, io).catch(() => null),
-        },
-        landed,
-      );
-      for (const warning of reserved.warnings) {
-        if (outputFormat === "pretty") logger.warn(`rfc.create: ${warning}`);
-      }
-      // RFC-1364: atomic write (temp + rename) so concurrent readers never
-      // observe a half-written RFC. The claim file already guarantees single
-      // id allocation; the existence check preserves the old `wx` behavior
-      // of failing loudly when the target somehow exists.
-      if (existsSync(targetPath)) {
-        throw Object.assign(new Error(`rfc target already exists: ${fileName}`), {
-          code: "EEXIST",
-        });
-      }
-      await writeFileAtomic(targetPath, content);
+      await io.writeFileExclusive(targetPath, buildContent(nextId));
       relativeFile = path.join(RFC_DIR, fileName);
       allocated = true;
-      // RFC-1534: counterpart write in the same pass — merge by frontmatter
-      // key (re-read before merge, never blind-append). A missing/unreadable
-      // amended file downgrades to a pending report; V-19 keeps its error.
-      if (amendsId) {
-        let amendedFile: string | undefined;
-        for (const f of files) {
-          if (!rfcFileMatchesId(f, amendsId)) continue;
-          const r = await readAndParseRfc(rfcDirPath, f);
-          if (
-            r &&
-            "parsed" in r &&
-            String(r.parsed.frontmatter["id"] ?? "").toUpperCase() === amendsId
-          ) {
-            amendedFile = f;
-            break;
-          }
-        }
-        const wrote = amendedFile
-          ? await appendRfcFrontmatterListEntry(path.join(rfcDirPath, amendedFile), "amendedBy", [
-              nextId,
-            ])
-          : undefined;
-        amendsSync = { amended: amendsId, wroteCounterpart: wrote !== undefined };
-      }
-    } finally {
-      await fs.rm(claimPath);
-    }
-    if (allocated) break;
-  }
-
-  if (!allocated) {
+    },
+  );
+  if (allocation.warnings.length > 0) {
     throw new Error(
-      `rfc.create: id allocation failed after ${MAX_CREATE_ATTEMPTS} attempts — concurrent creates keep claiming the next id`,
+      `rfc.create: shared governance id allocation or materialization failed closed — ${allocation.warnings.join("; ")}`,
     );
+  }
+  if (!allocated) {
+    throw new Error("rfc.create: shared governance id allocation did not materialize the draft");
+  }
+  const idSource = allocation.source;
+  if (amendsId) {
+    let amendedFile: string | undefined;
+    for (const f of files) {
+      if (!rfcFileMatchesId(f, amendsId)) continue;
+      const r = await readAndParseRfc(rfcDirPath, f);
+      if (
+        r &&
+        "parsed" in r &&
+        String(r.parsed.frontmatter["id"] ?? "").toUpperCase() === amendsId
+      ) {
+        amendedFile = f;
+        break;
+      }
+    }
+    let wrote = false;
+    try {
+      wrote =
+        amendedFile !== undefined &&
+        (await appendRfcFrontmatterListEntry(
+          path.join(rfcDirPath, amendedFile),
+          "amendedBy",
+          [nextId],
+        )) !== undefined;
+    } catch {
+      // The RFC draft and its reservation are already durable. A failed
+      // counterpart update is advisory and must not roll back identity.
+    }
+    amendsSync = { amended: amendsId, wroteCounterpart: wrote };
   }
 
   // RFC-1546: seeded commands.* buckets invalidate the ecosystem manifest —

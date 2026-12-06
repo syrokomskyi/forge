@@ -25,6 +25,7 @@ import { test, expect, describe, beforeEach, afterEach } from "vitest";
 import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runRfcCreate } from "./list-create.ts";
 import { runRfcValidate } from "./validate.ts";
@@ -80,12 +81,20 @@ const context = () => ({
 
 async function seed(opts: { rejected?: boolean } = {}) {
   root = await mkdtemp(join(tmpdir(), "rfc1467-create-"));
+  execFileSync("git", ["init", "-b", "develop"], { cwd: root, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
   const rfcDir = join(root, "docs", "rfcs");
   await mkdir(join(rfcDir, "archive", "rejected"), { recursive: true });
   await writeFile(join(rfcDir, "rfc-0000-template.md"), TEMPLATE);
   if (opts.rejected !== false) {
     await writeFile(join(rfcDir, "archive", "rejected", "rfc-1312-test.md"), REJECTED_BODY);
   }
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  execFileSync("git", ["commit", "-m", "seed test repository"], {
+    cwd: root,
+    stdio: "ignore",
+  });
   return root;
 }
 
@@ -174,10 +183,18 @@ const REAL_TEMPLATE = fileURLToPath(new URL("../rfc-0000-template.md", import.me
 
 async function seedRealTemplate() {
   root = await mkdtemp(join(tmpdir(), "rfc1482-create-"));
+  execFileSync("git", ["init", "-b", "develop"], { cwd: root, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
   const rfcDir = join(root, "docs", "rfcs");
   await mkdir(rfcDir, { recursive: true });
   const realTemplate = await readFile(REAL_TEMPLATE, "utf8");
   await writeFile(join(rfcDir, "rfc-0000-template.md"), realTemplate);
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  execFileSync("git", ["commit", "-m", "seed test repository"], {
+    cwd: root,
+    stdio: "ignore",
+  });
 }
 
 describe("RFC-1482 validation-compliant skeleton", () => {

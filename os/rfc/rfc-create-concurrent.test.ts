@@ -2,15 +2,15 @@ import { test, expect, describe, beforeEach, afterEach } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { execFileSync } from "node:child_process";
 import { runRfcCreate } from "./handlers/list-create.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../src/types.ts";
 
 /*
 <MODULE_CONTRACT>
   <purpose>
-    RFC-1138 AC-5: concurrent rfc.create invocations must produce distinct
-    RFC ids — the wx (exclusive-create) write + bounded retry on EEXIST
-    replaces the old scan-then-write race.
+    RFC-0028: concurrent rfc.create invocations must serialize shared ID
+    reservation and exclusive payload creation across linked worktrees.
   </purpose>
 <non-goals>
   <item>Not a contract source of truth — the module under test owns the authoritative behavior; fixtures are minimal scaffolding only.</item>
@@ -64,9 +64,17 @@ describe("rfc.create — RFC-1138 concurrent id allocation", () => {
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "rfc-create-"));
+    execFileSync("git", ["init", "-b", "develop"], { cwd: tmpDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: tmpDir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: tmpDir });
     rfcDir = path.join(tmpDir, "docs", "rfcs");
     await fs.mkdir(rfcDir, { recursive: true });
     await fs.writeFile(path.join(rfcDir, "rfc-0000-template.md"), RFC_TEMPLATE, "utf-8");
+    execFileSync("git", ["add", "-A"], { cwd: tmpDir });
+    execFileSync("git", ["commit", "-m", "seed test repository"], {
+      cwd: tmpDir,
+      stdio: "ignore",
+    });
   });
 
   afterEach(async () => {

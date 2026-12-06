@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: fail-closed shared ID reservation and exclusive ADR materialization</item>
   <item>RFC-0366: create ADR list and create handlers mirroring the RFC domain.</item>
   <item>RFC-0521: migrated from packages/os/site-kernel/src/adr/ to packages/forge/os/adr/.</item>
   <item>RFC-1097: sweep — packages/forge + services clean
@@ -16,7 +17,7 @@ Sweep batch 2: real KEY_DECISIONS on 10 files, expanded purposes (CONTRACT-02/PU
 */
 
 import { ambientIo as fs, resolveIo } from "../../../src/utils/io.ts";
-import { allocateNextAdrId, appendReservation } from "../../rfc/next-id.ts";
+import { reserveNextGovernanceId } from "../../rfc/next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { existsSync } from "../../../src/utils/sync-fs.ts";
 import path from "node:path";
@@ -147,17 +148,9 @@ export async function runAdrCreate(
       if (num > maxId) maxId = num;
     }
   }
-  // RFC-1536 (Q-2): ADR ids share the RFC reservation surface and discipline.
+  // RFC-0028: ADR allocation, shared reservation, and exclusive payload
+  // materialization are one fail-closed critical section.
   const io = resolveIo(context.io);
-  const allocation = await allocateNextAdrId(io, workspaceRoot, maxId);
-  for (const warning of allocation.warnings) {
-    if (outputFormat === "pretty") logger.warn(`adr.create: ${warning}`);
-  }
-  const nextNum = allocation.id;
-  const paddedNum = String(nextNum).padStart(4, "0");
-  const nextSlug = `adr-${paddedNum}`;
-  const nextId = `ADR-${paddedNum}`;
-
   const templatePath = resolveAdrTemplate(workspaceRoot);
   let templateContent: string;
   try {
@@ -170,19 +163,6 @@ export async function runAdrCreate(
 
   const today = toIsoDate(new Date());
   const kebabTitle = toKebabCase(title);
-  const fileName = `${nextSlug}-${kebabTitle}.md`;
-
-  let content = templateContent;
-  content = content.replace(/^id: ADR-0000$/m, `id: ${nextId}`);
-  const escapedTitle = title.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  content = content.replace(/^title: ".*"$/m, `title: "${escapedTitle}"`);
-  content = content.replace(/^status: \w+$/m, `status: ${status}`);
-  content = content.replace(/^scope: \w+$/m, `scope: ${scope}`);
-  content = content.replace(/^decider: \w+$/m, `decider: ${decider}`);
-  content = content.replace(/^createdAt: YYYY-MM-DD$/m, `createdAt: ${today}`);
-  content = content.replace(/^updatedAt: YYYY-MM-DD$/m, `updatedAt: ${today}`);
-  content = content.replace(/^# ADR-0000: .+$/m, `# ${nextId}: ${title}`);
-
   const relatedIds = relatedRaw
     ? relatedRaw
         .split(",")
@@ -195,16 +175,6 @@ export async function runAdrCreate(
           ),
         )
     : [];
-  // Templates ship `related:` as `related: []`, a bare `related:`, or a seeded
-  // `related:\n  - RFC-0001` list — replace the field plus any list items under
-  // it. The previous regex only matched the seeded shape and silently no-oped
-  // on `related: []` (F-0005).
-  content = content.replace(
-    /^related:[^\n]*(?:\n[ \t]+-[^\n]*)*/m,
-    relatedIds.length > 0
-      ? `related:\n${relatedIds.map((id) => `  - ${id}`).join("\n")}`
-      : `related: []`,
-  );
 
   try {
     await fs.mkdir(adrDirPath);
@@ -212,24 +182,50 @@ export async function runAdrCreate(
     // ignore
   }
 
-  const targetPath = path.join(adrDirPath, fileName);
-  // RFC-1536: reserve before the file write (see rfc.create for the rationale).
-  const landed = new Set<number>(files.map((f) => {
-    const m = path.basename(f).match(/^adr-(\d{4})/);
-    return m ? parseInt(m[1]!, 10) : 0;
-  }));
-  const reserved = await appendReservation(
+  let nextId = "";
+  let relativeFile = "";
+  let allocated = false;
+  const allocation = await reserveNextGovernanceId(
     io,
     workspaceRoot,
-    { kind: "adr", id: nextNum, session: await currentBranch(workspaceRoot, io) },
-    landed,
+    "adr",
+    maxId,
+    await currentBranch(workspaceRoot, io).catch(() => null),
+    undefined,
+    async (nextNum) => {
+      const paddedNum = String(nextNum).padStart(4, "0");
+      const nextSlug = `adr-${paddedNum}`;
+      nextId = `ADR-${paddedNum}`;
+      const fileName = `${nextSlug}-${kebabTitle}.md`;
+      let content = templateContent;
+      content = content.replace(/^id: ADR-0000$/m, `id: ${nextId}`);
+      const escapedTitle = title.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      content = content.replace(/^title: ".*"$/m, `title: "${escapedTitle}"`);
+      content = content.replace(/^status: \w+$/m, `status: ${status}`);
+      content = content.replace(/^scope: \w+$/m, `scope: ${scope}`);
+      content = content.replace(/^decider: \w+$/m, `decider: ${decider}`);
+      content = content.replace(/^createdAt: YYYY-MM-DD$/m, `createdAt: ${today}`);
+      content = content.replace(/^updatedAt: YYYY-MM-DD$/m, `updatedAt: ${today}`);
+      content = content.replace(/^# ADR-0000: .+$/m, `# ${nextId}: ${title}`);
+      content = content.replace(
+        /^related:[^\n]*(?:\n[ \t]+-[^\n]*)*/m,
+        relatedIds.length > 0
+          ? `related:\n${relatedIds.map((id) => `  - ${id}`).join("\n")}`
+          : `related: []`,
+      );
+      await io.writeFileExclusive(path.join(adrDirPath, fileName), content);
+      relativeFile = path.join(ADR_DIR, fileName);
+      allocated = true;
+    },
   );
-  for (const warning of reserved.warnings) {
-    if (outputFormat === "pretty") logger.warn(`adr.create: ${warning}`);
+  if (allocation.warnings.length > 0) {
+    throw new Error(
+      `adr.create: shared governance id allocation or materialization failed closed — ${allocation.warnings.join("; ")}`,
+    );
   }
-  await fs.writeFile(targetPath, content);
-
-  const relativeFile = path.join(ADR_DIR, fileName);
+  if (!allocated) {
+    throw new Error("adr.create: shared governance id allocation did not materialize the draft");
+  }
 
   if (outputFormat === "pretty") {
     logger.success(`Created ${nextId}: ${title}`);

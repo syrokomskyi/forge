@@ -1,8 +1,9 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-1536 (Q-2): shared governance-id allocation. A session
+<purpose>RFC-1536 (Q-2), RFC-0028: shared governance-id allocation. A session
 worktree's rfc.create/adr.create snapshot lags develop — a parallel session
-can land the same id first. The shared reservation surface at
+can land the same id first. Creation allocates, reserves, and materializes in
+one fail-closed critical section. The shared reservation surface at
 &lt;common-git-dir&gt;/forge/rfc-reservations.yaml is visible to every
 checkout of the clone, so the next id is max(primary scan, worktree scan,
 develop tip, reservations) + 1 and the claim is appended before the draft
@@ -13,6 +14,7 @@ file is written.</purpose>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
   <item>The reservation file is shared local state under the common git dir, never a tracked artifact.</item>
+  <item>RFC/ADR creation must fail closed when shared surfaces are unreadable or reservation/materialization fails; a local-only fallback is informational, never a create authorization.</item>
   <item>Entries carry `kind` so the RFC and ADR namespaces share one file without sharing a number space (Q-2).</item>
   <item>An unwritable surface degrades to max(scans)+1 with a warning — draft creation never hard-fails on reservations.</item>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
@@ -352,8 +354,7 @@ export async function appendReservation(
 /**
  * Allocate the next governance id against every surface a session can see:
  * the primary checkout's docs dir, `develop`'s committed tree, the shared
- * reservation file, and the caller's own worktree scan (`worktreeMax` — the
- * caller already holds the claim-seeded local maximum).
+ * reservation file, and the caller's own worktree scan (`worktreeMax`).
  */
 export async function allocateNextGovernanceId(
   io: WorkspaceIO,
