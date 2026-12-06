@@ -190,7 +190,11 @@ async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   return ids;
 }
 
-const GENERIC_ORIGIN_REF_PATTERN = /^(?:operator|outbox|decision|scenario):[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._/-]*)*$/;
+const ORIGIN_REF_ATOM = "[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*";
+const ORIGIN_REF_PATH = `${ORIGIN_REF_ATOM}(?:/${ORIGIN_REF_ATOM})*`;
+const GENERIC_ORIGIN_REF_PATTERN = new RegExp(
+  `^(?:operator|outbox|decision|scenario):${ORIGIN_REF_PATH}(?::${ORIGIN_REF_PATH})*$`,
+);
 const FRICTION_ORIGIN_REF_PATTERN = /^friction:[a-z0-9]+(?:-[a-z0-9]+)*:F-\d{4}$/;
 
 function originRefValid(value: unknown): boolean {
@@ -209,9 +213,14 @@ function reservationShapeValid(entry: unknown): entry is ReservationEntry {
     typeof record["id"] === "number" &&
     Number.isInteger(record["id"]) &&
     record["id"] > 0 &&
-    (typeof record["session"] === "string" || record["session"] === null) &&
+    (record["session"] === null ||
+      (typeof record["session"] === "string" &&
+        record["session"].length > 0 &&
+        record["session"].trim() === record["session"] &&
+        !/\s/.test(record["session"]))) &&
     typeof record["at"] === "string" &&
-    record["at"].trim() !== "" &&
+    record["at"].trim() === record["at"] &&
+    !Number.isNaN(Date.parse(record["at"])) &&
     originRefValid(record["originRef"]) &&
     (record["state"] === undefined || record["state"] === "active" || record["state"] === "pruned")
   );
@@ -235,14 +244,23 @@ export async function readReservations(commonGitDir: string): Promise<Reservatio
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("shared governance reservation ledger fails the reservation schema");
   }
+  const rootKeys = Object.keys(parsed as Record<string, unknown>);
   const rows = (parsed as { reservations?: unknown }).reservations;
-  if (!Array.isArray(rows) || rows.some((entry) => !reservationShapeValid(entry))) {
+  if (
+    rootKeys.length !== 1 ||
+    rootKeys[0] !== "reservations" ||
+    !Array.isArray(rows) ||
+    rows.some((entry) => !reservationShapeValid(entry))
+  ) {
     throw new Error("shared governance reservation ledger fails the reservation schema");
   }
   return rows as ReservationEntry[];
 }
 
 async function writeReservations(file: string, reservations: ReservationEntry[]): Promise<void> {
+  if (reservations.some((entry) => !reservationShapeValid(entry))) {
+    throw new Error("refusing to write shared governance reservation ledger: reservation schema violation");
+  }
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temporary, yamlStringify({ reservations }), "utf8");
   await rename(temporary, file);
@@ -266,6 +284,10 @@ export async function appendReservation(
   landedIds: ReadonlySet<number>,
 ): Promise<{ warnings: string[] }> {
   const warnings: string[] = [];
+  if (!reservationShapeValid({ ...entry, at: new Date().toISOString() })) {
+    warnings.push("reservation skipped — proposed reservation fails the reservation schema");
+    return { warnings };
+  }
   try {
     const common = await commonGitDir(io, cwd);
     const file = join(common, RESERVATIONS_RELATIVE);
@@ -518,6 +540,9 @@ export async function materializeReservedGovernanceId(
   expected: Omit<ReservationEntry, "at" | "state">,
   materialize: () => Promise<void>,
 ): Promise<void> {
+  if (!reservationShapeValid({ ...expected, at: new Date().toISOString() })) {
+    throw new Error("shared reservation materialization identity fails the reservation schema");
+  }
   const common = await commonGitDir(io, cwd);
   const lock = join(common, RESERVATIONS_LOCK_RELATIVE);
   await mkdir(join(common, "forge"), { recursive: true });
