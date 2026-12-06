@@ -18,6 +18,7 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: unique kind/id reservation identities</item>
   <item>RFC-0028: canonical originRef grammar for reservation routing evidence</item>
   <item>RFC-0028: strict malformed reservation routing evidence</item>
   <item>RFC-0028: no-live-age-break reservation serialization with heartbeat and fencing assertions</item>
@@ -267,11 +268,18 @@ export async function readReservations(commonGitDir: string): Promise<Reservatio
   }
   const rootKeys = Object.keys(parsed as Record<string, unknown>);
   const rows = (parsed as { reservations?: unknown }).reservations;
+  const identities = new Set<string>();
   if (
     rootKeys.length !== 1 ||
     rootKeys[0] !== "reservations" ||
     !Array.isArray(rows) ||
-    rows.some((entry) => !reservationShapeValid(entry))
+    rows.some((entry) => {
+      if (!reservationShapeValid(entry)) return true;
+      const identity = `${entry.kind}:${entry.id}`;
+      if (identities.has(identity)) return true;
+      identities.add(identity);
+      return false;
+    })
   ) {
     throw new Error("shared governance reservation ledger fails the reservation schema");
   }
@@ -279,7 +287,14 @@ export async function readReservations(commonGitDir: string): Promise<Reservatio
 }
 
 async function writeReservations(file: string, reservations: ReservationEntry[]): Promise<void> {
-  if (reservations.some((entry) => !reservationShapeValid(entry))) {
+  const identities = new Set<string>();
+  if (reservations.some((entry) => {
+    if (!reservationShapeValid(entry)) return true;
+    const identity = `${entry.kind}:${entry.id}`;
+    if (identities.has(identity)) return true;
+    identities.add(identity);
+    return false;
+  })) {
     throw new Error("refusing to write shared governance reservation ledger: reservation schema violation");
   }
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;

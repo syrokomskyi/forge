@@ -25,7 +25,7 @@ import { spawnSync } from "node:child_process";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { claimLockBreak, currentBootId, holderIsDead } from "../../core/lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationPath } from "../../core/lock-holder.ts";
 import { describeHeldLock, withFlowLock, LockTimeoutError } from "../locks.ts";
 
 const dirs: string[] = [];
@@ -312,11 +312,46 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     const electionDir = (await readdir(dir)).find((name) => name.startsWith("elected-break-claim.lock.break."));
     expect(electionDir).toBeDefined();
     const entries = await readdir(join(dir, electionDir!));
-    const sequences = entries
-      .map((name) => /^(?:ticket-(\d{6,})-\d+-[0-9a-f]{16}-[0-9a-f]{16}-\d+-[0-9a-f-]{36}|claim-(\d{6,}))$/.exec(name))
-      .map((match) => match?.[1] ?? match?.[2])
-      .filter((seq): seq is string => seq !== undefined);
+    expect(entries.every((name) => /^claim-\d{6,}$/.test(name))).toBe(true);
+    const sequences = entries.map((name) => /^claim-(\d{6,})$/.exec(name)?.[1]).filter((seq): seq is string => seq !== undefined);
     expect(new Set(sequences).size).toBe(sequences.length);
+    for (const claim of entries) {
+      const inner = await readdir(join(dir, electionDir!, claim));
+      expect(inner.filter((name) => name.startsWith("ticket-")).length).toBeLessThanOrEqual(1);
+      expect(inner.every((name) => name === "done" || name.startsWith("ticket-") || name.startsWith("pending-"))).toBe(true);
+    }
+  });
+
+  it("a break-in-progress marker invalidates heartbeat publication for that token", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "heartbeat-invalidation.lock");
+    await withFlowLock(
+      lockPath,
+      { waitMs: 100, staleMs: 60_000, heartbeatMs: 5 },
+      async () => {
+        const held = JSON.parse(await readFile(lockPath, "utf8")) as { token: string };
+        const heartbeat = `${lockPath}.heartbeat.${createHash("sha256").update(held.token).digest("hex")}`;
+        for (let i = 0; i < 20; i++) {
+          try {
+            await readFile(heartbeat);
+            break;
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        }
+        await writeFile(lockBreakInvalidationPath(lockPath, held.token), "");
+        for (let i = 0; i < 20; i++) {
+          try {
+            await readFile(heartbeat);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          } catch {
+            return;
+          }
+        }
+        throw new Error("heartbeat remained valid after break invalidation");
+      },
+      io,
+    );
   });
 
   it("lease ownership survives a heartbeat timestamp renewal with the same token", async () => {
@@ -351,7 +386,7 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
   });
 
   it("recovers an empty, partial, or parseable-invalid lock publication without manual deletion", async () => {
-    for (const bytes of ["", '{"pid":', '{"pid":0,"at":""}']) {
+    for (const bytes of ["", '{"pid":', '{"pid":0,"at":""}', '{"pid":99999999,"at":""}']) {
       const dir = await lockDir();
       const lockPath = join(dir, "malformed-publication.lock");
       await writeFile(lockPath, bytes);

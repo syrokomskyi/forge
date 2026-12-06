@@ -85,6 +85,22 @@ describe("shared reservation ledger schema (RFC-0028)", () => {
     }
   });
 
+  it("rejects duplicate kind/id reservations even with distinct origins", async () => {
+    await writeLedger(`reservations:
+  - kind: system-task
+    id: 7
+    session: auto/session-a
+    at: 2026-12-05T00:00:00.000Z
+    originRef: friction:beta:F-0031
+  - kind: system-task
+    id: 7
+    session: auto/session-a
+    at: 2026-12-05T00:00:01.000Z
+    originRef: friction:beta:F-0032
+`);
+    await expect(readReservations(path.join(root, ".git"))).rejects.toThrow("reservation schema");
+  });
+
   it("rejects generic origins with empty, padded, or punctuation-only segments", async () => {
     const bad = [
       "outbox:beta//OB-0001",

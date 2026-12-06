@@ -657,6 +657,33 @@ describe("system.friction.scan", () => {
   });
 
 
+  it("AC-4: duplicate kind/id reservations suppress the whole create batch before writes", async () => {
+    const { systemRoot, beta } = await fixture();
+    await commitFile(beta, "docs/frictions/F-0031.yaml", FRICTION("F-0031", "alpha"));
+    const file = await reservationFile(systemRoot);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(
+      file,
+      `reservations:
+  - kind: system-task
+    id: 1
+    session: auto/session-a
+    at: 2026-12-05T00:00:00.000Z
+    originRef: friction:beta:F-0031
+  - kind: system-task
+    id: 1
+    session: auto/session-a
+    at: 2026-12-05T00:00:01.000Z
+    originRef: friction:beta:F-0032
+`,
+    );
+    const result = await runSystemFrictionScan(input({ create: true }), makeContext(systemRoot));
+    expect(result.exitCode).toBe(1);
+    expect(result.data!.created).toEqual([]);
+    await expect(readFile(path.join(systemRoot, "queue/tasks/T-0001.yaml"), "utf8")).rejects.toThrow();
+    await expect(readFile(path.join(systemRoot, "queue/briefs/T-0001.md"), "utf8")).rejects.toThrow();
+  });
+
   it("AC-4: misspelled or empty reservation origin evidence fails closed", async () => {
     const { systemRoot } = await fixture();
     const file = await reservationFile(systemRoot);

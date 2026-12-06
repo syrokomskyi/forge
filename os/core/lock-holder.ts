@@ -11,6 +11,7 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0028: permanent-sequence break election and live-breaker heartbeat invalidation</item>
   <item>RFC-0028: token-aware stale-lock break claims</item>
   <item>RFC-0028: monotonic-ticket stale-lock break election</item>
   <item>RFC-1504: step 2 — holderIsDead + currentBootId</item>
@@ -21,8 +22,9 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 
 import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rmdir, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, rmdir, stat } from "node:fs/promises";
 import { hostname } from "node:os";
+import { dirname } from "node:path";
 
 export interface LockHolder {
   pid: number;
@@ -80,11 +82,18 @@ function malformedIdentityMatches(a: MalformedLockIdentity, b: MalformedLockIden
   return a.sha256 === b.sha256 && a.size === b.size && a.ino === b.ino && a.ctimeMs === b.ctimeMs;
 }
 
+function plausiblePid(pid: unknown): pid is number {
+  // Linux caps pid_max at 2^22; larger positive integers cannot name a holder
+  // on the systems this filesystem protocol runs on. Non-Linux platforms keep
+  // the conservative positive-safe-integer floor rather than inventing a port.
+  if (!Number.isSafeInteger(pid) || (pid as number) <= 0) return false;
+  return process.platform !== "linux" || (pid as number) <= 4_194_304;
+}
+
 export function lockHolderShapeValid(parsed: Record<string, unknown>): boolean {
   const at = typeof parsed["at"] === "string" ? parsed["at"] : typeof parsed["acquiredAt"] === "string" ? parsed["acquiredAt"] : "";
   return (
-    Number.isSafeInteger(parsed["pid"]) &&
-    (parsed["pid"] as number) > 0 &&
+    plausiblePid(parsed["pid"]) &&
     at.trim() !== "" &&
     !Number.isNaN(Date.parse(at)) &&
     (parsed["host"] === undefined || (typeof parsed["host"] === "string" && parsed["host"].length > 0)) &&
@@ -176,24 +185,6 @@ function lockGenerationHash(expected: LockBreakExpected | null): string {
   return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 24);
 }
 
-function parseBreakTicket(name: string): BreakTicket | null {
-  const match = name.match(/^ticket-(\d{6,})-(\d+)-([0-9a-f]{16})-([0-9a-f]{16})-(\d+)-([0-9a-f-]{36})$/);
-  if (match === null) return null;
-  return {
-    sequence: Number.parseInt(match[1]!, 10),
-    pid: Number.parseInt(match[2]!, 10),
-    host: match[3]!,
-    boot: match[4]!,
-    startTicks: Number.parseInt(match[5]!, 10),
-    file: name,
-  };
-}
-
-function parseBreakClaim(name: string): number | null {
-  const match = name.match(/^claim-(\d{6,})$/);
-  return match === null ? null : Number.parseInt(match[1]!, 10);
-}
-
 function breakTicketIsActive(ticket: BreakTicket, environment: { host: string; boot: string }): boolean {
   if (ticket.host !== environment.host) {
     // A foreign-host ticket cannot be pid-probed. Treating it as live is the
@@ -217,15 +208,16 @@ function breakTicketIsActive(ticket: BreakTicket, environment: { host: string; b
 }
 
 /**
- * Elect exactly one live breaker for one observed lock generation. Sequence
- * ownership itself is atomic: contenders first mkdir the canonical
- * claim-<sequence> directory, and exactly one mkdir can win that sequence.
- * The winner then renames its empty claim into an identity-carrying ticket.
- * Higher contenders remove only the exact empty claim path; if the creator
- * wins the rename race the cleanup path no longer exists, and if cleanup wins
- * the creator's rename fails and it never participates. Final tickets are
- * immutable and carry host/boot/pid-start evidence so reboots and PID reuse
- * do not resurrect an abandoned winner.
+ * Elect exactly one live breaker for one observed lock generation. A
+ * canonical `claim-<sequence>` directory is the atomic sequence reservation
+ * and is never renamed as part of publication, so a contender that scanned
+ * before another claim appeared cannot recreate the same sequence later.
+ * Inside its owned claim the contender atomically renames a unique pending
+ * directory to its identity ticket. Cleanup only removes exact empty pending
+ * or unpublished-claim paths; if publication wins the race the cleanup path
+ * is gone, and if cleanup wins publication fails and that contender never
+ * participates. Final tickets carry host/boot/pid-start evidence so reboots
+ * and PID reuse do not resurrect an abandoned winner.
  */
 async function enterBreakElection(
   lockPath: string,
@@ -234,17 +226,44 @@ async function enterBreakElection(
   const electionDir = `${lockPath}.break.${lockGenerationHash(expected)}`;
   await mkdir(electionDir, { recursive: true });
   const environment = currentEnvironmentParts();
+  const claimSequence = (name: string): number | null => {
+    const match = name.match(/^claim-(\d{6,})$/);
+    return match === null ? null : Number.parseInt(match[1]!, 10);
+  };
+  const ticketInClaim = (name: string): Omit<BreakTicket, "sequence" | "file"> | null => {
+    const match = name.match(/^ticket-(\d+)-([0-9a-f]{16})-([0-9a-f]{16})-(\d+)-([0-9a-f-]{36})$/);
+    if (match === null) return null;
+    return {
+      pid: Number.parseInt(match[1]!, 10),
+      host: match[2]!,
+      boot: match[3]!,
+      startTicks: Number.parseInt(match[4]!, 10),
+    };
+  };
+  const listClaims = async (): Promise<Array<{ sequence: number; dir: string; entries: string[] }>> => {
+    const claims: Array<{ sequence: number; dir: string; entries: string[] }> = [];
+    for (const name of await readdir(electionDir)) {
+      const sequence = claimSequence(name);
+      if (sequence === null) continue;
+      const dir = `${electionDir}/${name}`;
+      try {
+        claims.push({ sequence, dir, entries: await readdir(dir) });
+      } catch {
+        // A concurrently cleaned unpublished claim is not election evidence.
+      }
+    }
+    return claims.sort((a, b) => a.sequence - b.sequence);
+  };
+
   let sequence = 0;
-  for (const name of await readdir(electionDir)) {
-    sequence = Math.max(sequence, parseBreakTicket(name)?.sequence ?? 0, parseBreakClaim(name) ?? 0);
-  }
-  let claimFile: string | null = null;
+  for (const claim of await listClaims()) sequence = Math.max(sequence, claim.sequence);
+  let claimDir: string | null = null;
   for (;;) {
     sequence += 1;
     const candidate = `${electionDir}/claim-${String(sequence).padStart(6, "0")}`;
     try {
       await mkdir(candidate);
-      claimFile = candidate;
+      claimDir = candidate;
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -252,70 +271,72 @@ async function enterBreakElection(
   }
 
   const startTicks = processStartTicks(process.pid) ?? 0;
-  const ticketName = `ticket-${String(sequence).padStart(6, "0")}-${process.pid}-${environment.host}-${environment.boot}-${startTicks}-${randomUUID()}`;
-  const ticketFile = `${electionDir}/${ticketName}`;
+  const pending = `${claimDir}/pending-${randomUUID()}`;
+  const ticketName = `ticket-${process.pid}-${environment.host}-${environment.boot}-${startTicks}-${randomUUID()}`;
   try {
-    await rename(claimFile, ticketFile);
+    await mkdir(pending);
+    await rename(pending, `${claimDir}/${ticketName}`);
   } catch {
-    // The empty claim was cleaned before publication. This contender never
-    // became a ticket holder; retrying allocates a fresh later sequence.
+    // Exact-path cleanup won the publication race, or the unpublished claim
+    // was removed. This process never became a ticket holder.
     return { won: false, ticketFile: null };
   }
 
+  const donePath = `${claimDir}/done`;
   try {
-    const entries = await readdir(electionDir);
-    const tickets = entries
-      .map(parseBreakTicket)
-      .filter((ticket): ticket is BreakTicket => ticket !== null)
-      .sort((a, b) => a.sequence - b.sequence);
-    const self = parseBreakTicket(ticketName);
-    if (self === null) throw new Error("break election ticket did not parse");
+    const claims = await listClaims();
+    const selfMeta = ticketInClaim(ticketName);
+    if (selfMeta === null) throw new Error("break election ticket did not parse");
     let won = true;
-    for (const name of entries) {
-      const claimSequence = parseBreakClaim(name);
-      if (claimSequence !== null && claimSequence < self.sequence) {
-        try {
-          await rmdir(`${electionDir}/${name}`);
-        } catch {
-          // Either the claim owner won the publication race or the path is not
-          // safely removable. Both cases fail closed for this attempt.
+    for (const claim of claims) {
+      if (claim.sequence >= sequence) break;
+      if (claim.entries.includes("done")) continue;
+      const ticketNames = claim.entries.map(ticketInClaim).filter((ticket) => ticket !== null);
+      if (ticketNames.length > 0) {
+        if (breakTicketIsActive({ sequence: claim.sequence, ...ticketNames[0]!, file: claim.dir }, environment)) {
           won = false;
           break;
+        }
+        continue;
+      }
+      // Unpublished lower claims cannot have won yet. Remove only exact empty
+      // pending paths and then the exact empty claim; if either race is lost,
+      // fail closed and let a later retry re-read the now-published ticket.
+      let unpublished = true;
+      for (const entry of claim.entries) {
+        if (!entry.startsWith("pending-")) continue;
+        try {
+          await rmdir(`${claim.dir}/${entry}`);
+        } catch {
+          unpublished = false;
         }
       }
-    }
-    if (won) {
-      for (const ticket of tickets) {
-        if (ticket.sequence >= self.sequence) break;
-        let isDone = false;
-        try {
-          const handle = await open(`${electionDir}/${ticket.file}.done`, "r");
-          await handle.close();
-          isDone = true;
-        } catch {
-          isDone = false;
-        }
-        if (!isDone && breakTicketIsActive(ticket, environment)) {
-          won = false;
-          break;
-        }
+      if (!unpublished) {
+        won = false;
+        break;
+      }
+      try {
+        await rmdir(claim.dir);
+      } catch {
+        won = false;
+        break;
       }
     }
     if (!won) {
       try {
-        const handle = await open(`${ticketFile}.done`, "wx");
+        const handle = await open(donePath, "wx");
         await handle.close();
       } catch {
-        // This unique ticket is already terminal; EEXIST is enough.
+        // This unique claim is already terminal; EEXIST is enough.
       }
     }
-    return { won, ticketFile };
+    return { won, ticketFile: claimDir };
   } catch (error) {
     try {
-      const handle = await open(`${ticketFile}.done`, "wx");
+      const handle = await open(donePath, "wx");
       await handle.close();
     } catch {
-      // Best-effort retirement only; the ticket's pid/boot evidence expires it.
+      // Best-effort retirement only; ticket pid/boot evidence expires it.
     }
     throw error;
   }
@@ -324,11 +345,55 @@ async function enterBreakElection(
 async function finishBreakElection(ticketFile: string | null): Promise<void> {
   if (ticketFile === null) return;
   try {
-    const handle = await open(`${ticketFile}.done`, "wx");
+    const handle = await open(`${ticketFile}/done`, "wx");
     await handle.close();
   } catch {
     // EEXIST is terminal enough; election files are generation-scoped evidence.
   }
+}
+
+function breakInvalidationName(lockPath: string, token: string, uuid: string = "*"): string {
+  const environment = currentEnvironmentParts();
+  const startTicks = processStartTicks(process.pid) ?? 0;
+  return `${lockPath}.break-in-progress.${createHash("sha256").update(token).digest("hex")}.${process.pid}_${environment.host}_${environment.boot}_${startTicks}_${uuid}`;
+}
+
+function parseBreakInvalidationName(name: string, lockPath: string, token: string): { pid: number; host: string; boot: string; startTicks: number } | null {
+  const prefix = `${lockPath.split("/").pop()}.break-in-progress.${createHash("sha256").update(token).digest("hex")}.`;
+  if (!name.startsWith(prefix)) return null;
+  const match = name.slice(prefix.length).match(/^(\d+)_([0-9a-f]{16})_([0-9a-f]{16})_(\d+)_([0-9a-f-]{36})$/);
+  if (match === null) return null;
+  return {
+    pid: Number.parseInt(match[1]!, 10),
+    host: match[2]!,
+    boot: match[3]!,
+    startTicks: Number.parseInt(match[4]!, 10),
+  };
+}
+
+export function lockBreakInvalidationPath(lockPath: string, token: string): string {
+  return breakInvalidationName(lockPath, token, randomUUID());
+}
+
+/** True when a live same-environment breaker owns a token-scoped invalidation
+ * marker. Dead/rebooted/PID-reused markers are ignored so a crashed breaker
+ * cannot suppress heartbeats forever; foreign-host markers stay fail-closed. */
+export async function lockBreakInvalidationActive(lockPath: string, token: string): Promise<boolean> {
+  const base = lockPath.split("/").pop()!;
+  let entries: string[];
+  try {
+    entries = await readdir(dirname(lockPath));
+  } catch {
+    return false;
+  }
+  const environment = currentEnvironmentParts();
+  for (const name of entries) {
+    if (!name.startsWith(`${base}.break-in-progress.`)) continue;
+    const parsed = parseBreakInvalidationName(name, lockPath, token);
+    if (parsed === null) continue;
+    if (breakTicketIsActive({ sequence: 0, ...parsed, file: name }, environment)) return true;
+  }
+  return false;
 }
 
 /**
@@ -369,22 +434,40 @@ export async function claimLockBreak(
         heartbeatAt = undefined;
       }
     }
-    // The successful final check is the break attempt's linearization point:
-    // a heartbeat publication ordered after it is too late, and the displaced
-    // holder is fenced by token loss before it may mutate shared evidence.
+    // The elected winner's token-scoped invalidation marker is the ordering
+    // barrier: a heartbeat ordered after it cannot become a valid renewal, and
+    // the displaced holder is fenced by token loss before it may mutate shared
+    // evidence.
     return current["pid"] === expected.pid && at === expected.at && token === expected.token && heartbeatAt === expected.heartbeatAt;
   };
   let election: { won: boolean; ticketFile: string | null } = { won: false, ticketFile: null };
+  let invalidationPath: string | null = null;
+  let breakCompleted = false;
   try {
     if (!(await matchesExpected())) return null;
     election = await enterBreakElection(lockPath, expected);
     if (!election.won) return null;
+    if (expected !== null && !isMalformedLockIdentity(expected) && expected.token !== undefined) {
+      // Heartbeat publication is ordered against this token-scoped invalidation
+      // marker. Once the elected winner creates it, a heartbeat that has not
+      // already been published cannot become a valid renewal for this lock
+      // generation; a failed pre-rename validation removes the marker again.
+      invalidationPath = lockBreakInvalidationPath(lockPath, expected.token);
+      try {
+        const handle = await open(invalidationPath, "wx");
+        await handle.close();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
     if (!(await matchesExpected())) return null;
     await rename(lockPath, tombPath);
+    breakCompleted = true;
     return tombPath;
   } catch {
     return null;
   } finally {
+    if (invalidationPath !== null && !breakCompleted) await rm(invalidationPath, { force: true });
     await finishBreakElection(election.ticketFile);
   }
 }

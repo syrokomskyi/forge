@@ -226,6 +226,23 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
     }
   });
 
+  it("refuses a reviewsDir overlapping implementation trees before trusting evidence", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "forge-reviewsdir-overlap-"));
+    git(root, ["init", "-q", "-b", "develop"]);
+    git(root, ["config", "user.email", "freshness@example.invalid"]);
+    git(root, ["config", "user.name", "freshness-test"]);
+    await write(root, "packages/forge/os/implementation.ts", "export {};");
+    commitAll(root, "implement: candidate");
+
+    const res = await evaluateIndependentReviewGate({
+      rfcId: "RFC-9002",
+      reviewsDir: "packages",
+      git: originGit(root),
+    });
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("overlaps implementation trees");
+  });
+
   it("accepts a real stamp-shaped certification commit with regeneration-proven generated evidence", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "forge-stamp-freshness-"));
     git(root, ["init", "-q", "-b", "develop"]);

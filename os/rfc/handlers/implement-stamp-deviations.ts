@@ -40,7 +40,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
-import { generatedEvidenceSurface, implementationSurface, reviewEvidenceSurface } from "../implementation-surface.ts";
+import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface } from "../implementation-surface.ts";
 import { parseRfcFile } from "../frontmatter-io.ts";
 import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
 
@@ -764,6 +764,9 @@ export async function evaluateIndependentReviewGate(input: {
 }): Promise<{ errors: Array<{ rule: "RFC-IMP-17"; message: string; fixHint?: string }> }> {
   if (!input.reviewsDir) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
+  }
+  if (!reviewEvidenceRootValid(input.reviewsDir)) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: reviewsDir ${input.reviewsDir} overlaps implementation trees — review evidence cannot be distinguished from reviewed source`, fixHint: "move paths.reviewsDir to a documentation-only root such as docs/reviews and commit a fresh independent review" }] };
   }
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
   const unparseable = reviews.filter((r) => r.malformed === true || (r.noncanonical === true && r.legacy !== true));

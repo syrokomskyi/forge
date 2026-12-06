@@ -17,6 +17,7 @@ locks broken, always released in finally. Used for the short registry lock
 <CHANGE_SUMMARY>
   <item>RFC-0028: verified lock publication and malformed-publication recovery</item>
   <item>RFC-0028: token-aware stale-lock break claims</item>
+  <item>RFC-0028: heartbeat publication ordered by live-breaker invalidation markers</item>
   <item>RFC-0028: atomic generation-scoped heartbeat files</item>
   <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations; heartbeat timestamps are non-identity metadata</item>
   <item>RFC-0028: heartbeat renewal for live long-running evidence critical sections</item>
@@ -33,7 +34,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { open, readFile as fsReadFile, rename, rm, writeFile } from "node:fs/promises";
 
-import { claimLockBreak, currentBootId, holderIsDead, lockHolderShapeValid, readMalformedLockIdentity } from "../core/lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationActive,
+  lockHolderShapeValid, readMalformedLockIdentity } from "../core/lock-holder.ts";
 
 export interface FlowLockOptions {
   /** Maximum time to wait for a live lock before throwing LockTimeoutError. */
@@ -394,9 +396,23 @@ export async function withFlowLock<T>(
           ...(ownBootId !== undefined ? { bootId: ownBootId } : {}),
         };
         const file = heartbeatPath(lockPath, current.token);
+        const invalidationExists = (): Promise<boolean> => lockBreakInvalidationActive(lockPath, current.token);
+        if (await invalidationExists()) {
+          await rm(file, { force: true });
+          return;
+        }
         const tmp = `${file}.tmp`;
         await writeFile(tmp, JSON.stringify(heartbeat));
         await rename(tmp, file);
+        // The renewal is ordered by the elected breaker's token-scoped
+        // invalidation marker, not merely by the sidecar bytes. If the marker
+        // appeared before this publication finished, the renewal does not
+        // count; removing it is best-effort because stale visibility can only
+        // make a future breaker fail closed, never admit a second holder.
+        const after = JSON.parse(await fsReadFile(lockPath, "utf8").catch(() => "{}")) as { pid?: number; token?: string };
+        if (after.pid !== current.pid || after.token !== current.token || (await invalidationExists())) {
+          await rm(file, { force: true });
+        }
       } catch {
         // Heartbeat loss is not itself proof that mutual exclusion is gone.
         // The next tick retries; a genuinely stolen lock fails the identity

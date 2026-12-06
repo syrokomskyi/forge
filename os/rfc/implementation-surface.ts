@@ -6,6 +6,7 @@ and which are proven process or generated evidence.</purpose>
 <non-goals><item>No git access and no review-verdict judgment — callers own evidence reading and closure semantics.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0029: canonical review subtree and implementation-tree root separation</item>
   <item>RFC-0029: configured reviewsDir freshness classification</item>
   <item>RFC-0029: generated evidence provenance floor</item>
   <item>RFC-0029: command/ecosystem manifests require witnessed owner regeneration, not self-hash trust</item>
@@ -96,6 +97,26 @@ function normalizedRelativeRoot(root: string | undefined): string | null {
   return normalized;
 }
 
+export function reviewEvidenceRootValid(root: string | undefined): boolean {
+  const normalized = normalizedRelativeRoot(root);
+  if (normalized === null) return false;
+  // Review evidence is documentation process metadata. A root inside source,
+  // package, service, generated mission, or runtime trees can never be a safe
+  // exemption because implementation files beneath it would otherwise leave
+  // the freshness surface.
+  return !/^(packages|apps|services|src|missions|systems|os)(\/|$)/.test(normalized);
+}
+
+function canonicalReviewReportPath(path: string, root: string): boolean {
+  const prefix = `${root}/code/`;
+  if (!path.startsWith(prefix)) return false;
+  const parts = path.slice(prefix.length).split("/");
+  if (parts.length !== 2) return false;
+  const [moduleFolder, basename] = parts;
+  const match = /^review-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(.+)\.md$/.exec(basename ?? "");
+  return match !== null && match[6] === moduleFolder;
+}
+
 /**
  * Review reports are process evidence in both the conventional root and the
  * repository's configured root. The exact root path itself is not evidence:
@@ -104,8 +125,11 @@ function normalizedRelativeRoot(root: string | undefined): string | null {
 export function reviewEvidenceSurface(path: string, reviewsDir?: string): boolean {
   const roots = new Set([DEFAULT_REVIEWS_DIR]);
   const configured = normalizedRelativeRoot(reviewsDir);
-  if (configured !== null) roots.add(configured);
-  return [...roots].some((root) => path.startsWith(`${root}/`));
+  if (configured !== null && reviewEvidenceRootValid(configured)) roots.add(configured);
+  // Only canonical persisted review reports are process evidence. Arbitrary
+  // files merely located beneath the review root can carry implementation or
+  // contract semantics and must remain freshness-blocking.
+  return [...roots].some((root) => canonicalReviewReportPath(path, root));
 }
 
 /**
