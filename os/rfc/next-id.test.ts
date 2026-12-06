@@ -55,8 +55,31 @@ describe("shared reservation ledger schema (RFC-0028)", () => {
     await expect(readReservations(path.join(root, ".git"))).rejects.toThrow("reservation schema");
   });
 
-  it("rejects empty and whitespace-carrying session identities", async () => {
-    for (const session of ["''", "' auto/session-a'", "'auto/session a'"]) {
+  it("rejects empty, whitespace-carrying, and non-branch session identities", async () => {
+    for (const session of [
+      "''",
+      "' auto/session-a'",
+      "'auto/session a'",
+      "'..'",
+      "'auto..bad'",
+      "'auto/..bad'",
+      "'auto/.bad'",
+      "'auto/bad.lock'",
+      "'auto//bad'",
+      "'/auto/bad'",
+      "'auto/bad/'",
+      "'auto/bad.'",
+      "'auto/bad~1'",
+      "'auto/bad^1'",
+      "'auto/bad:1'",
+      "'auto/bad?1'",
+      "'auto/bad*1'",
+      "'auto/bad[1'",
+      "'auto/bad\\\\1'",
+      "'auto/@{bad'",
+      "'@'",
+      "'-bad'",
+    ]) {
       await writeLedger(`reservations:\n  - kind: system-task\n    id: 1\n    session: ${session}\n    at: 2026-12-05T00:00:00.000Z\n`);
       await expect(readReservations(path.join(root, ".git"))).rejects.toThrow("reservation schema");
     }

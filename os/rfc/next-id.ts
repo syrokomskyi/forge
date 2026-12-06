@@ -203,6 +203,30 @@ function originRefValid(value: unknown): boolean {
   return GENERIC_ORIGIN_REF_PATTERN.test(value) || FRICTION_ORIGIN_REF_PATTERN.test(value);
 }
 
+function gitBranchNameValid(value: string): boolean {
+  if (
+    value.length === 0 ||
+    value === "@" ||
+    value.startsWith("-") ||
+    value.startsWith("/") ||
+    value.endsWith("/") ||
+    value.endsWith(".") ||
+    value.includes("//") ||
+    value.includes("..") ||
+    value.includes("@{")
+  ) {
+    return false;
+  }
+  for (const component of value.split("/")) {
+    if (component.length === 0 || component.startsWith(".") || component.endsWith(".lock")) return false;
+  }
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if (code < 32 || code === 127 || [" ", "~", "^", ":", "?", "*", "[", "\\"].includes(char)) return false;
+  }
+  return true;
+}
+
 function reservationShapeValid(entry: unknown): entry is ReservationEntry {
   if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return false;
   const record = entry as Record<string, unknown>;
@@ -214,10 +238,7 @@ function reservationShapeValid(entry: unknown): entry is ReservationEntry {
     Number.isInteger(record["id"]) &&
     record["id"] > 0 &&
     (record["session"] === null ||
-      (typeof record["session"] === "string" &&
-        record["session"].length > 0 &&
-        record["session"].trim() === record["session"] &&
-        !/\s/.test(record["session"]))) &&
+      (typeof record["session"] === "string" && gitBranchNameValid(record["session"]))) &&
     typeof record["at"] === "string" &&
     record["at"].trim() === record["at"] &&
     !Number.isNaN(Date.parse(record["at"])) &&
