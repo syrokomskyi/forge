@@ -149,7 +149,14 @@ export const ambientIo: WorkspaceIO = {
         } finally {
           await handle.close();
         }
-        if (!ownedInode(await fsLstat(temporary))) {
+        let temporaryBeforePublication;
+        try {
+          temporaryBeforePublication = await fsLstat(temporary);
+        } catch (error) {
+          temporaryDisowned = true;
+          throw error;
+        }
+        if (!ownedInode(temporaryBeforePublication)) {
           temporaryDisowned = true;
           throw new Error(`exclusive create temporary path was replaced before publication: ${temporary}`);
         }
@@ -159,7 +166,14 @@ export const ambientIo: WorkspaceIO = {
       }
       writingTemporary = false;
       await fsLink(temporary, path);
-      const [temporaryAfter, published] = await Promise.all([fsLstat(temporary), fsLstat(path)]);
+      let temporaryAfter;
+      let published;
+      try {
+        [temporaryAfter, published] = await Promise.all([fsLstat(temporary), fsLstat(path)]);
+      } catch (error) {
+        temporaryDisowned = true;
+        throw error;
+      }
       if (!ownedInode(published)) {
         if (!ownedInode(temporaryAfter)) temporaryDisowned = true;
         throw new Error(`exclusive create could not verify published payload ownership: ${path}`);
