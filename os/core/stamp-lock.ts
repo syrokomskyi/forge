@@ -26,7 +26,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 
-import { claimLockBreak, currentBootId, holderIsDead, readMalformedLockIdentity } from "./lock-holder.ts";
+import { claimLockBreak, currentBootId, holderIsDead, readMalformedLockIdentity, lockHolderShapeValid } from "./lock-holder.ts";
 
 export const STAMP_LOCK_STALE_MS = 30 * 60 * 1000;
 
@@ -77,13 +77,13 @@ async function tryAcquire(lockPath: string, content: StampLockContent): Promise<
 async function readHolder(lockPath: string): Promise<StampLockContent | null> {
   try {
     const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Record<string, unknown>;
-    if (typeof parsed["pid"] !== "number") return null;
+    if (!lockHolderShapeValid(parsed)) return null;
     // RFC-1504: legacy locks carry acquiredAt instead of at — read either.
     const at = typeof parsed["at"] === "string" ? parsed["at"]
       : typeof parsed["acquiredAt"] === "string" ? parsed["acquiredAt"]
       : "";
     return {
-      pid: parsed["pid"],
+      pid: parsed["pid"] as number,
       host: typeof parsed["host"] === "string" ? parsed["host"] : undefined,
       at,
       bootId: typeof parsed["bootId"] === "string" ? parsed["bootId"] : undefined,
