@@ -3,8 +3,9 @@
 <purpose>Shared one-shot stamp lock for rfc.implement.stamp and
 adr.implement.stamp (RFC-1504): O_EXCL acquisition carrying
 {pid, host, at, bootId?}; on contention the holder's file is judged —
-a dead holder or a lock older than STAMP_LOCK_STALE_MS is claimed by an
-atomic rename and removed, then the acquire retries (bounded attempts);
+a dead holder or a lock older than STAMP_LOCK_STALE_MS is claimed through
+the generation-scoped breaker election and removed, then the acquire retries
+(bounded attempts);
 a live or foreign holder returns acquired:false so the caller keeps its
 IMP-05 refusal. Legacy lock files written as {pid, acquiredAt} have no
 host — they are judged by age only, reading acquiredAt when at is absent.
@@ -16,6 +17,7 @@ No wait loop — stamp locks never had one.</purpose>
 <CHANGE_SUMMARY>
   <item>RFC-1504: step 4 — shared stamp lock with dead-holder break</item>
   <item>RFC-1504: review fixes — acquiredAt fallback, atomic break claim, held payload for verified release</item>
+  <item>RFC-0028: generation-scoped breaker election for stale/dead claims</item>
 </CHANGE_SUMMARY>
 */
 
@@ -117,8 +119,8 @@ export async function acquireStampLock(
         host: holder.host,
         ageMs: Number.isNaN(ageMs) ? undefined : ageMs,
       });
-      // Atomic claim: only the contender whose rename lands removes the file —
-      // a loser racing the same dead lock gets null and retries normally.
+      // claimLockBreak elects one live breaker for the observed generation —
+      // a contender that loses the election gets null and retries normally.
       const tomb = await claimLockBreak(lockPath, holder);
       if (tomb !== null) await rm(tomb, { force: true });
       continue;

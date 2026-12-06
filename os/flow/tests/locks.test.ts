@@ -292,6 +292,24 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     expect(claimed).not.toBeNull();
   });
 
+  it("elects at most one breaker for a dead lock generation and preserves its successor", async () => {
+    const dir = await lockDir();
+    const lockPath = join(dir, "elected-break-claim.lock");
+    const at = new Date().toISOString();
+    const observed = { pid: 424242, at, token: "dead-token" };
+    await writeFile(lockPath, JSON.stringify({ ...observed, host: HOST }));
+
+    const claims = await Promise.all(Array.from({ length: 8 }, () => claimLockBreak(lockPath, observed)));
+    const tombs = claims.filter((claim): claim is string => claim !== null);
+    expect(tombs).toHaveLength(1);
+    for (const tomb of tombs) await rm(tomb, { force: true });
+
+    await writeFile(lockPath, JSON.stringify({ pid: livePid(), host: HOST, at, token: "successor-token" }));
+    const retries = await Promise.all(Array.from({ length: 8 }, () => claimLockBreak(lockPath, observed)));
+    expect(retries.every((claim) => claim === null)).toBe(true);
+    expect(JSON.parse(await readFile(lockPath, "utf8"))).toMatchObject({ token: "successor-token" });
+  });
+
   it("lease ownership survives a heartbeat timestamp renewal with the same token", async () => {
     const dir = await lockDir();
     const lockPath = join(dir, "heartbeat-identity.lock");
