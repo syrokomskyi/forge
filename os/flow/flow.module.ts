@@ -406,6 +406,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "FLOW-CUT-12", severity: "error" },
           { id: "FLOW-CUT-13", severity: "error" },
           { id: "FLOW-CUT-14", severity: "warning" },
+          { id: "FLOW-CUT-16", severity: "error" },
           { id: "FLOW-INT-02", severity: "error" },
           { id: "FLOW-INT-05", severity: "error" },
           { id: "FLOW-INT-06", severity: "error" },

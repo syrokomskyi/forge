@@ -32,6 +32,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
+import { coreVersion } from "../../../src/sdk/loader.ts";
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 import { gitExec, initRepo, installFakeRepoExtract, installGuard, rmrfSettled } from "./helpers.ts";
 import { runFlowCut, runOrdinaryCut } from "../handlers/flow-cut.ts";
@@ -81,10 +82,17 @@ async function adoptedRepo(opts?: {
   changelog?: boolean;
   /** Extra files committed on develop before the guard install. */
   seedFiles?: Record<string, string>;
+  /** Optional forge.syncedVersion written into the initial forge.yaml. */
+  syncedVersion?: string;
 }): Promise<string> {
   const repo = await initRepo({ prefix: "flow-cut-" });
   dirs.push(repo);
-  await writeFile(join(repo, "forge.yaml"), 'schema: "forge/workspace@1"\n');
+  const syncedVersion = opts?.syncedVersion;
+  await writeFile(
+    join(repo, "forge.yaml"),
+    'schema: "forge/workspace@1"\n' +
+      (syncedVersion === undefined ? "" : `forge:\n  syncedVersion: "${syncedVersion}"\n`),
+  );
   await writeFile(join(repo, "package.json"), '{\n  "name": "fixture",\n  "version": "0.1.0"\n}\n');
   if (opts?.packageLine) {
     await writeFile(join(repo, "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n');
@@ -374,6 +382,29 @@ describe("flow.cut — resume requires matching --lines (RFC-1546 AC-3)", () => 
     expect(data.released).toBe(true);
     expect(data.tags).toContain("lib@2.0.1");
   }, 60_000);
+});
+
+describe("flow.cut — executable/synced-version guard", () => {
+  it("refuses FLOW-CUT-16 when the running artifact diverges from syncedVersion", async () => {
+    const repo = await adoptedRepo({ syncedVersion: "0.0.0-stale" });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: true });
+
+    expect(data.released).toBe(false);
+    expect(data.diagnostics.map((d) => d.ruleId)).toContain("FLOW-CUT-16");
+    expect(data.diagnostics.find((d) => d.ruleId === "FLOW-CUT-16")?.message).toContain(
+      coreVersion(),
+    );
+  });
+
+  it("admits the cut plan when the running artifact matches forge.yaml syncedVersion", async () => {
+    const repo = await adoptedRepo({ syncedVersion: coreVersion() });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: true });
+
+    expect(data.diagnostics.map((d) => d.ruleId)).not.toContain("FLOW-CUT-16");
+    expect(data.preflight?.blockers ?? []).toEqual([]);
+  });
 });
 
 describe("flow.cut — consolidated preflight (RFC-1597 AC-1)", () => {

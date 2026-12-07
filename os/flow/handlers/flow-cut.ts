@@ -44,6 +44,8 @@ import { join } from "node:path";
 
 import { parse as yamlParse } from "yaml";
 
+import { coreVersion } from "../../../src/sdk/loader.ts";
+
 import type {
   CommandRegistry,
   Diagnostic,
@@ -215,6 +217,19 @@ function refuseAll(
   return data;
 }
 
+/** Read the repository's recorded operational artifact version, when declared. */
+async function readSyncedForgeVersion(repoRoot: string, io: WorkspaceIO): Promise<string | null> {
+  try {
+    const parsed = yamlParse(await io.readFile(join(repoRoot, "forge.yaml"))) as {
+      forge?: { syncedVersion?: unknown };
+    };
+    const version = parsed.forge?.syncedVersion;
+    return typeof version === "string" && version.length > 0 ? version : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Flat YAML mapping of string→string; anything else fails FLOW-CUT-08. */
 function parseFingerprints(stdout: string): Record<string, string> | null {
   try {
@@ -286,6 +301,17 @@ async function planOrdinaryCut(
   const blocker = (code: string, message: string, fixHint: string): void => {
     blockers.push({ code, message, fixHint });
   };
+
+  const syncedForgeVersion = await readSyncedForgeVersion(repoRoot, io);
+  const runningForgeVersion = coreVersion();
+  if (syncedForgeVersion !== null && syncedForgeVersion !== runningForgeVersion) {
+    blocker(
+      "FLOW-CUT-16",
+      `flow.cut is running forge ${runningForgeVersion}, but forge.yaml syncedVersion ` +
+        `is ${syncedForgeVersion}`,
+      "invoke the @warpgogol/forge artifact version recorded in forge.yaml, or run forge upgrade so the repository and executable are synchronized",
+    );
+  }
 
   const mainExists = await branchExists(repoRoot, io, "main");
   if (mainExists && !(await isAncestor(repoRoot, io, "main", "develop"))) {
