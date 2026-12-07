@@ -114,9 +114,15 @@ describe("flow.integrate terminal RFC sealing", () => {
     await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9001-terminal-fixture.md"]);
     await gitExec(session.worktree!, ["commit", "-m", "docs: restore terminal rfc"]);
     await commitFiles(session.worktree!, { "packages/demo/src/index.ts": "export const x = 1;\n" }, "chore: branch implementation surface");
+    const mutationSha = (await gitExec(session.worktree!, ["rev-list", "--reverse", "develop..HEAD"])).stdout.split("\n").filter(Boolean)[0];
     const data = await integrate(repo, session.branch!);
     expect(data.integrated).toBe(false);
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-22");
+    const violation = (data.diagnostics[0] as { data?: { terminalRfcs?: Array<{ rfcId?: string; commit?: string; paths?: string[]; reason?: string }> } }).data?.terminalRfcs?.[0];
+    expect(violation?.rfcId).toBe("RFC-9001");
+    expect(violation?.commit).toBe(mutationSha);
+    expect(violation?.paths).toContain("docs/rfcs/rfc-9001-terminal-fixture.md");
+    expect(violation?.reason).toContain("outside lifecycle bookkeeping");
   }, 30_000);
 
   it("AC-5: refuses an explicit implement-subject claim against a terminal RFC", async () => {
