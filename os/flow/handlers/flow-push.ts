@@ -58,10 +58,16 @@ import {
 } from "../git.ts";
 import { EVIDENCE_REFUSED_PREFIX } from "../../../src/utils/verifier-git.ts";
 import { markerIsValid } from "../markers.ts";
-import { publishTag, tagAnnotationLevel, type PublicationRow } from "../publish.ts";
+import {
+  publishTag,
+  tagAnnotationLevel,
+  type PublicationRow,
+  type VerificationDependencyOverride,
+} from "../publish.ts";
 import { planPublications, type PublicationPlanEntry } from "../publication-order.ts";
 import { appendJournal, commonGitDir, FlowRegistrySchemaError, readJournal } from "../registry.ts";
 import { discoverReleaseLines, type ReleaseLine } from "../release-lines.ts";
+import { compareVersions, formatVersion } from "../semver.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 
 export interface FlowPushData {
@@ -1202,8 +1208,15 @@ export async function pushFlow(
     }
   }
 
+  const dependencyOverrides = await publicationDependencyOverrides(
+    primary,
+    io,
+    lines,
+    publishable,
+    publishedTags,
+  );
   for (const { tag, line } of publishable) {
-    const row = await publishTag(primary, io, { line, tag });
+    const row = await publishTag(primary, io, { line, tag, dependencyOverrides });
     publications.push(row);
     if (row.status === "failed") {
       diagnostics.push({
@@ -1251,6 +1264,53 @@ export async function pushFlow(
     ...(verifierReviewBaseline !== undefined ? { verifierReviewBaseline } : {}),
     diagnostics,
   };
+}
+
+/**
+ * Stable versions already published for the lines this push is about to
+ * publish. Dependent verification may resolve those instead of in-flight
+ * versions that extraction rewrites into scratch package manifests.
+ */
+async function publicationDependencyOverrides(
+  primary: string,
+  io: WorkspaceIO,
+  lines: ReleaseLine[],
+  publishable: Array<{ tag: string; line: ReleaseLine }>,
+  publishedTags: ReadonlySet<string>,
+): Promise<VerificationDependencyOverride[]> {
+  const overrides: VerificationDependencyOverride[] = [];
+  for (const { tag, line } of publishable) {
+    const current = versionOfTag(lines, tag, line.id);
+    if (current === null || line.versionFile === null) continue;
+    let stable = null;
+    for (const publishedTag of publishedTags) {
+      const candidate = versionOfTag(lines, publishedTag, line.id);
+      if (
+        candidate !== null &&
+        compareVersions(candidate, current) < 0 &&
+        (stable === null || compareVersions(candidate, stable) > 0)
+      ) {
+        stable = candidate;
+      }
+    }
+    if (stable === null) continue;
+    try {
+      const pkg = JSON.parse(await io.readFile(join(primary, line.versionFile))) as {
+        name?: unknown;
+      };
+      if (typeof pkg.name === "string" && pkg.name.length > 0) {
+        overrides.push({
+          packageName: pkg.name,
+          fromVersion: formatVersion(current),
+          toVersion: formatVersion(stable),
+        });
+      }
+    } catch {
+      // An unreadable package name contributes no override; verification of
+      // the extracted artifact remains the fail-closed surface.
+    }
+  }
+  return overrides;
 }
 
 export async function runFlowPush(

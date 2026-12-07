@@ -38,6 +38,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { gitExec, initRepo, installFakeRepoExtract, installGuard, rmrfSettled } from "./helpers.ts";
 import { runOrdinaryCut } from "../handlers/flow-cut.ts";
+import { verifyLineAtRef } from "../publish.ts";
 import { fixFlow, runFixCut } from "../handlers/flow-fix.ts";
 import { commonGitDir, readRegistry } from "../registry.ts";
 
@@ -68,7 +69,7 @@ async function writeHook(repo: string, name: string, body: string): Promise<void
  * modify, pending work on develop. packageLine adds packages/lib
  * (extract.config.yaml + package.json v2.0.0, baseline tag lib@2.0.0).
  */
-async function adoptedRepo(opts?: { packageLine?: boolean }): Promise<{
+async function adoptedRepo(opts?: { packageLine?: boolean; libForgeSpec?: string; coreLine?: boolean }): Promise<{
   repo: string;
   extractLog: string;
 }> {
@@ -81,10 +82,11 @@ async function adoptedRepo(opts?: { packageLine?: boolean }): Promise<{
   if (opts?.packageLine) {
     await writeFile(join(repo, "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n');
     await mkdir(join(repo, "packages/lib"), { recursive: true });
-    await writeFile(
-      join(repo, "packages/lib/package.json"),
-      '{\n  "name": "lib",\n  "version": "2.0.0"\n}\n',
-    );
+    const libPkg: Record<string, unknown> = { name: "lib", version: "2.0.0" };
+    if (opts?.libForgeSpec !== undefined) {
+      libPkg["devDependencies"] = { "@warpgogol/forge": opts.libForgeSpec };
+    }
+    await writeFile(join(repo, "packages/lib/package.json"), `${JSON.stringify(libPkg, null, 2)}\n`);
     await writeFile(
       join(repo, "packages/lib/extract.config.yaml"),
       "schema: extract\ndestName: ac-dest\n",
@@ -94,6 +96,21 @@ async function adoptedRepo(opts?: { packageLine?: boolean }): Promise<{
     await writeFile(
       join(repo, "packages/lib/CHANGELOG.md"),
       "# Changelog\n\n## [2.0.1]\n\n- pending lib work\n\n## [2.0.0]\n\n- baseline\n",
+    );
+  }
+  if (opts?.coreLine) {
+    await mkdir(join(repo, "packages/forge"), { recursive: true });
+    await writeFile(
+      join(repo, "packages/forge/package.json"),
+      '{\n  "name": "@warpgogol/forge",\n  "version": "10.16.1"\n}\n',
+    );
+    await writeFile(
+      join(repo, "packages/forge/extract.config.yaml"),
+      "schema: extract\ndestName: core-dest\n",
+    );
+    await writeFile(
+      join(repo, "packages/forge/CHANGELOG.md"),
+      "# Changelog\n\n## [10.16.2]\n\n- pending core work\n\n## [10.16.1]\n\n- baseline\n",
     );
   }
   await gitExec(repo, ["add", "-A"]);
@@ -106,6 +123,9 @@ async function adoptedRepo(opts?: { packageLine?: boolean }): Promise<{
     // before the guard installs so the pre-guard state can carry it.
     await commitIn(repo, "packages/lib/pending.txt", "lib work");
   }
+  if (opts?.coreLine) {
+    await commitIn(repo, "packages/forge/pending.txt", "core work");
+  }
   await installGuard(repo);
   await gitExec(repo, ["add", "hooks"]);
   const adopt = await gitExec(repo, ["commit", "-m", "adopt"], { FORGE_FLOW_OP: "install" });
@@ -113,6 +133,9 @@ async function adoptedRepo(opts?: { packageLine?: boolean }): Promise<{
   await gitExec(repo, ["tag", "-a", "v0.1.0", "main", "-m", "release v0.1.0"]);
   if (opts?.packageLine) {
     await gitExec(repo, ["tag", "-a", "lib@2.0.0", "main", "-m", "release lib@2.0.0"]);
+  }
+  if (opts?.coreLine) {
+    await gitExec(repo, ["tag", "-a", "forge@10.16.1", "main", "-m", "release forge@10.16.1"]);
   }
   await installFakeRepoExtract(repo, extractLog);
   return { repo, extractLog };
@@ -210,6 +233,60 @@ describe("flow.cut — release-prepare hook and pre-tag verify (RFC-1502)", () =
     const configuredDest = join(tmpdir(), "packages", "ac-dest");
     expect(existsSync(configuredDest)).toBe(false);
   }, 30_000);
+
+  it("combined core+dependent cut verifies the dependent line against the stable core", async () => {
+    const { repo } = await adoptedRepo({
+      packageLine: true,
+      coreLine: true,
+      libForgeSpec: "^10.16.2",
+    });
+    await writeHook(
+      repo,
+      "extract-verify",
+      "#!/bin/sh\nset -eu\nif [ \"$FORGE_FLOW_LINE\" = lib ]; then cp \"$FORGE_FLOW_EXTRACT_DEST/package.json\" captured-package.json; fi\n",
+    );
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["forge", "lib"], dryRun: false });
+
+    expect(data.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(data.released).toBe(true);
+    const captured = JSON.parse(await readFile(join(repo, "captured-package.json"), "utf8")) as {
+      devDependencies?: Record<string, string>;
+    };
+    expect(captured.devDependencies?.["@warpgogol/forge"]).toBe("^10.16.1");
+  }, 40_000);
+
+  it("verification rewrites only the in-flight dependency inside the scratch copy", async () => {
+    const { repo } = await adoptedRepo({ packageLine: true, libForgeSpec: "^10.16.2" });
+    await writeHook(
+      repo,
+      "extract-verify",
+      "#!/bin/sh\nset -eu\ncp \"$FORGE_FLOW_EXTRACT_DEST/package.json\" captured-package.json\n",
+    );
+
+    const result = await verifyLineAtRef(repo, ambientIo, {
+      line: {
+        id: "lib",
+        tagPrefix: "lib@",
+        versionFile: "packages/lib/package.json",
+        paths: ["packages/lib"],
+      },
+      ref: "HEAD",
+      dependencyOverrides: [
+        { packageName: "@warpgogol/forge", fromVersion: "10.16.2", toVersion: "10.16.1" },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    const captured = JSON.parse(await readFile(join(repo, "captured-package.json"), "utf8")) as {
+      devDependencies?: Record<string, string>;
+    };
+    expect(captured.devDependencies?.["@warpgogol/forge"]).toBe("^10.16.1");
+    const source = JSON.parse(await readFile(join(repo, "packages/lib/package.json"), "utf8")) as {
+      devDependencies?: Record<string, string>;
+    };
+    expect(source.devDependencies?.["@warpgogol/forge"]).toBe("^10.16.2");
+  }, 20_000);
 
   it("AC-6: --dry-run lists release-prepare and extract-verify:<line>", async () => {
     const { repo } = await adoptedRepo({ packageLine: true });

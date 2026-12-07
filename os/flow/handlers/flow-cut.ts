@@ -84,7 +84,7 @@ import { pendingLevel } from "../release-level.ts";
 import { listLineTags, releaseTagAnnotation, writeReleaseTag } from "../release-tags.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { VersionWriteError, writeLineVersion, writeSyncedForgeVersion } from "../version-files.ts";
-import { verifyLineAtRef } from "../publish.ts";
+import { verifyLineAtRef, type VerificationDependencyOverride } from "../publish.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import { integrateFlowBranch } from "./flow-integrate.ts";
 import { GENERATED_BASENAME_OWNERS } from "../preflight.ts";
@@ -623,6 +623,37 @@ export function toFlowCutLines(
 }
 
 /**
+ * Stable fallback versions for dependencies that extraction rewrites to
+ * in-flight package versions. Verification of a dependent line may resolve
+ * the already published previous version; the published artifact itself is
+ * never rewritten here because this applies only inside the scratch copy.
+ */
+async function stableDependencyVerificationOverrides(
+  primary: string,
+  io: WorkspaceIO,
+  cutLines: CutLine[],
+): Promise<VerificationDependencyOverride[]> {
+  const overrides: VerificationDependencyOverride[] = [];
+  for (const cut of cutLines) {
+    if (cut.previousTag === null || !cut.previousTag.startsWith(cut.line.tagPrefix)) continue;
+    const toVersion = cut.previousTag.slice(cut.line.tagPrefix.length);
+    if (!/^\d+\.\d+\.\d+$/.test(toVersion) || cut.line.versionFile === null) continue;
+    try {
+      const pkg = JSON.parse(await io.readFile(join(primary, cut.line.versionFile))) as {
+        name?: unknown;
+      };
+      if (typeof pkg.name === "string" && pkg.name.length > 0) {
+        overrides.push({ packageName: pkg.name, fromVersion: cut.nextVersion, toVersion });
+      }
+    } catch {
+      // A line with an unreadable package name simply contributes no override;
+      // extraction verification remains the fail-closed surface.
+    }
+  }
+  return overrides;
+}
+
+/**
  * `extract-verify:<line>` steps for named non-repository lines with an
  * extract.config.yaml — anchored on the primary checkout, same probe the
  * execution path uses (RFC-1502).
@@ -956,9 +987,18 @@ export async function runOrdinaryCut(
           // line extracts at the release commit into a scratch and runs
           // extract-verify — before the integration that makes it a release.
           const releaseSha = (await git(wt, io, ["rev-parse", "HEAD"])).stdout.trim();
+          const dependencyOverrides = await stableDependencyVerificationOverrides(
+            primary,
+            io,
+            cutLines,
+          );
           for (const c of cutLines) {
             if (c.line.id === repoLine.id) continue;
-            const verify = await verifyLineAtRef(primary, io, { line: c.line, ref: releaseSha });
+            const verify = await verifyLineAtRef(primary, io, {
+              line: c.line,
+              ref: releaseSha,
+              dependencyOverrides,
+            });
             if (!verify.ok) {
               await git(repoRoot, io, ["worktree", "remove", "--force", wt]);
               await git(repoRoot, io, ["branch", "-D", releaseBranch]);

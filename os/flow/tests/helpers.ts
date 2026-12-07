@@ -467,6 +467,7 @@ if [ ! -d "$dest/.git" ]; then git -C "$dest" init -b main >/dev/null; fi
 git -C "$dest" config user.email t@t
 git -C "$dest" config user.name t
 echo "export $ref" > "$dest/export.txt"
+if [ -f "$lineDir/package.json" ]; then cp "$lineDir/package.json" "$dest/package.json"; fi
 git -C "$dest" add export.txt
 git -C "$dest" -c user.email=t@t -c user.name=t commit -q -m "export $ref"
 dorigin="$(dirname "$PWD")/extract-origins/$destName.git"

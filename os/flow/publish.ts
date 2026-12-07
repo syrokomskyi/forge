@@ -271,7 +271,7 @@ async function preflightExtractGates(
 export async function publishTag(
   primary: string,
   io: WorkspaceIO,
-  opts: { line: ReleaseLine; tag: string },
+  opts: { line: ReleaseLine; tag: string; dependencyOverrides?: VerificationDependencyOverride[] },
 ): Promise<PublicationRow> {
   const { line, tag } = opts;
   const row: PublicationRow = {
@@ -338,15 +338,46 @@ export async function publishTag(
   }
 
   // 3. Verify hook — absent script reports skipped, a failure stops here.
-  const verify = await runFlowScript(io, "extract-verify", {
-    primary,
-    cwd: primary,
-    env: {
-      FORGE_FLOW_EXTRACT_DEST: dest,
-      FORGE_FLOW_TAG: tag,
-      FORGE_FLOW_LINE: line.id,
-    },
-  });
+  // Stable dependency overrides apply only while the hook inspects the
+  // export; the committed export bytes keep their in-flight dependency spec.
+  const packageJsonPath = join(dest, "package.json");
+  let packageJsonBefore: string | null = null;
+  if (opts.dependencyOverrides !== undefined && opts.dependencyOverrides.length > 0) {
+    try {
+      if (await io.exists(packageJsonPath)) packageJsonBefore = await io.readFile(packageJsonPath);
+      await applyVerificationDependencyOverrides(dest, io, opts.dependencyOverrides);
+    } catch (error) {
+      row.status = "failed";
+      row.error = `stable dependency override failed: ${error instanceof Error ? error.message : String(error)}`;
+      return row;
+    }
+  }
+  let verify: FlowScriptResult;
+  let restoreError: unknown = null;
+  try {
+    verify = await runFlowScript(io, "extract-verify", {
+      primary,
+      cwd: primary,
+      env: {
+        FORGE_FLOW_EXTRACT_DEST: dest,
+        FORGE_FLOW_TAG: tag,
+        FORGE_FLOW_LINE: line.id,
+      },
+    });
+  } finally {
+    if (packageJsonBefore !== null) {
+      try {
+        await io.writeFile(packageJsonPath, packageJsonBefore);
+      } catch (error) {
+        restoreError = error;
+      }
+    }
+  }
+  if (restoreError !== null) {
+    row.status = "failed";
+    row.error = `stable dependency override restore failed: ${restoreError instanceof Error ? restoreError.message : String(restoreError)}`;
+    return row;
+  }
   row.verify = verify;
   if (verify.status === "failed") {
     row.status = "failed";
@@ -403,6 +434,54 @@ export async function publishTag(
   return row;
 }
 
+export interface VerificationDependencyOverride {
+  /** npm package name a dependent line declares. */
+  packageName: string;
+  /** In-flight version extraction rewrites workspace dependencies to. */
+  fromVersion: string;
+  /** Already published version verification may resolve instead. */
+  toVersion: string;
+}
+
+/**
+ * Apply stable dependency overrides inside the throwaway verification copy.
+ * Only exact/caret references to the in-flight version move; broader ranges
+ * stay byte-identical. Returns the package names actually overridden.
+ */
+export async function applyVerificationDependencyOverrides(
+  scratch: string,
+  io: WorkspaceIO,
+  overrides: VerificationDependencyOverride[],
+): Promise<string[]> {
+  if (overrides.length === 0) return [];
+  const packageJsonPath = join(scratch, "package.json");
+  if (!(await io.exists(packageJsonPath))) return [];
+  let pkg: Record<string, unknown>;
+  try {
+    pkg = JSON.parse(await io.readFile(packageJsonPath)) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+  const applied = new Set<string>();
+  for (const section of ["dependencies", "devDependencies", "optionalDependencies"]) {
+    const deps = pkg[section];
+    if (deps === null || typeof deps !== "object" || Array.isArray(deps)) continue;
+    const record = deps as Record<string, unknown>;
+    for (const override of overrides) {
+      const spec = record[override.packageName];
+      if (typeof spec !== "string") continue;
+      const match = spec.match(/^(\^?)(\d+\.\d+\.\d+)$/);
+      if (match === null || match[2] !== override.fromVersion) continue;
+      record[override.packageName] = `${match[1]}${override.toVersion}`;
+      applied.add(override.packageName);
+    }
+  }
+  if (applied.size > 0) {
+    await io.writeFile(packageJsonPath, `${JSON.stringify(pkg, null, 2)}\n`);
+  }
+  return [...applied].sort((a, b) => a.localeCompare(b));
+}
+
 export interface LineVerifyResult {
   ok: boolean;
   /** True when the line carries no extract.config.yaml — nothing to verify. */
@@ -421,7 +500,7 @@ export interface LineVerifyResult {
 export async function verifyLineAtRef(
   primary: string,
   io: WorkspaceIO,
-  opts: { line: ReleaseLine; ref: string },
+  opts: { line: ReleaseLine; ref: string; dependencyOverrides?: VerificationDependencyOverride[] },
 ): Promise<LineVerifyResult> {
   const { line, ref } = opts;
   const dir = line.paths[0];
@@ -478,6 +557,17 @@ export async function verifyLineAtRef(
         skipped: false,
         detail: `repo-extract failed (exit ${extract.exitCode}): ${last}`,
       };
+    }
+    if (opts.dependencyOverrides !== undefined && opts.dependencyOverrides.length > 0) {
+      try {
+        await applyVerificationDependencyOverrides(scratch, io, opts.dependencyOverrides);
+      } catch (error) {
+        return {
+          ok: false,
+          skipped: false,
+          detail: `stable dependency override failed: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
     }
     const verify = await runFlowScript(io, "extract-verify", {
       primary,

@@ -24,7 +24,7 @@ never force-pushes.</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, readFile,writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -32,7 +32,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { collectDigest } from "../digest.ts";
 import { pushFlow } from "../handlers/flow-push.ts";
-import { verifyLineAtRef } from "../publish.ts";
+import { publishTag, verifyLineAtRef } from "../publish.ts";
 import { markerContent } from "../markers.ts";
 import { releaseTagAnnotation, writeReleaseTag } from "../release-tags.ts";
 import { commonGitDir, readJournal } from "../registry.ts";
@@ -47,16 +47,17 @@ afterEach(async () => {
 }, 20_000);
 
 /** Package line packages/lib (extract.config.yaml + marker), committed and pushed. */
-async function addPackageLine(repo: string): Promise<void> {
+async function addPackageLine(repo: string, libForgeSpec?: string): Promise<void> {
   await mkdir(join(repo, "packages", "lib"), { recursive: true });
   await writeFile(
     join(repo, "packages", "lib", "extract.config.yaml"),
     "standalone: true\ndestName: lib-export\n",
   );
-  await writeFile(
-    join(repo, "packages", "lib", "package.json"),
-    '{\n  "name": "lib",\n  "version": "2.1.0"\n}\n',
-  );
+  const pkg: Record<string, unknown> = { name: "lib", version: "2.1.0" };
+  if (libForgeSpec !== undefined) {
+    pkg["devDependencies"] = { "@warpgogol/forge": libForgeSpec };
+  }
+  await writeFile(join(repo, "packages", "lib", "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
   await writeFile(join(repo, "packages", "lib", "forge.generated.yaml"), markerContent("test"));
   await gitExec(repo, ["add", "-A"]);
   await gitExec(repo, ["commit", "-m", "package line lib"]);
@@ -134,6 +135,48 @@ describe("flow.push publications", () => {
     const publish = journal.find((e) => e.event === "publish");
     expect(publish?.branch).toBe("lib@2.1.0");
   }, 90_000);
+
+  it("publish verification applies stable dependency overrides and restores export bytes", async () => {
+    const {
+      repo,
+      parent,
+    } = await initRepoWithOrigin(dirs, {
+      prefix: "flow-pub-",
+      fakeExtract: true,
+    });
+    await addPackageLine(repo, "^10.16.2");
+    await tag(repo, "lib@2.1.0", "lib", "2.1.0", "minor");
+    await mkdir(join(repo, "hooks"), { recursive: true });
+    const hook = join(repo, "hooks", "extract-verify.sh");
+    await writeFile(
+      hook,
+      "#!/bin/sh\nset -eu\ncp \"$FORGE_FLOW_EXTRACT_DEST/package.json\" captured-package.json\n",
+    );
+    await chmod(hook, 0o755);
+
+    const row = await publishTag(repo, ambientIo, {
+      line: {
+        id: "lib",
+        tagPrefix: "lib@",
+        versionFile: "packages/lib/package.json",
+        paths: ["packages/lib"],
+      },
+      tag: "lib@2.1.0",
+      dependencyOverrides: [
+        { packageName: "@warpgogol/forge", fromVersion: "10.16.2", toVersion: "10.16.1" },
+      ],
+    });
+
+    expect(row.status).toBe("published");
+    const captured = JSON.parse(await readFile(join(repo, "captured-package.json"), "utf8")) as {
+      devDependencies?: Record<string, string>;
+    };
+    expect(captured.devDependencies?.["@warpgogol/forge"]).toBe("^10.16.1");
+    const destPkg = JSON.parse(
+      await readFile(join(parent, "packages", "lib-export", "package.json"), "utf8"),
+    ) as { devDependencies?: Record<string, string> };
+    expect(destPkg.devDependencies?.["@warpgogol/forge"]).toBe("^10.16.2");
+  }, 60_000);
 
   it("a baseline-annotated tag reports skipped-baseline and never reaches the extract (AC-6)", async () => {
     const { repo, extractLog: log } = await initRepoWithOrigin(dirs, {
