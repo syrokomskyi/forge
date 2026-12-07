@@ -15,7 +15,6 @@ Sweep batch 4: 73 Compass headers on headerless engine files (certification, com
   <item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
 
 runProbeSet is the single shared execution point: barrier-free segments of test probes sharing one effective bound run in one vitest --reporter=json --outputFile process with per-(file,testName) attribution; missing files/reports yield unverified. run/page/proof and all non-test kinds are barriers. --no-batch escapes to the legacy path on acceptance.run, verification.emit and verification.refresh. rfc.validate reads non-target corpus files frontmatter-only via readRfcFrontmatter (64 KiB bound, full-parse fallback); emit/refresh/acceptance corpus scans use the same accessor. Corpus map slimmed to RfcCorpusEntry {fileName, frontmatter}.</item>
-  <item>RFC-0031: export terminal artifact-delta classification contracts</item>
 </CHANGE_SUMMARY>
 */
 
@@ -40,8 +39,6 @@ export {
   runRfcCheck,
 } from "./handlers.ts";
 export { runRfcImplementStamp } from "./handlers/implement-stamp.ts";
-export { classifyRfcArtifactDelta, scanRfcArtifactDeltas } from "./rfc-artifact-delta.ts";
-export type { RfcArtifactDeltaClass, RfcArtifactDeltaInput, RfcArtifactDeltaVerdict } from "./rfc-artifact-delta.ts";
 export {
   runRfcAcceptanceRun,
   runProbe,
