@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.16.2] — 2026-12-07
+
+### Fixed
+
+- `flow.cut` now refuses with `FLOW-CUT-16` when the executable's `@warpgogol/forge` version diverges from `forge.yaml` `forge.syncedVersion`, making the intentional `forge-stable`/self-host binary collision explicit at the release boundary and preventing stale release logic from silently cutting artifacts.
+
 ## [10.16.1] — 2026-12-06
 
 ### Added
