@@ -18,6 +18,8 @@ function gitFor(opts: { log?: string | null; diff?: string | null; files?: Recor
   return {
     run: async (args: string[]) => {
       if (args[0] === "log") return opts.log === undefined ? "" : opts.log;
+      if (args[0] === "rev-list") return "\n";
+      if (args[0] === "ls-tree" && args[1] === "-r" && args[4] === "docs/rfcs") return "\n";
       if (args[0] === "diff") return opts.diff === undefined ? "" : opts.diff;
       if (args[0] === "ls-tree") return `${Object.keys(opts.files ?? {}).join("\n")}\n`;
       if (args[0] === "show") return opts.files?.[String(args[1] ?? "").replace(/^HEAD:/, "")] ?? null;

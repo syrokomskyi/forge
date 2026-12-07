@@ -1603,6 +1603,16 @@ async function integrateFlowBranchAttempt(
           }),
         (result) => result.failures.length > 0,
       );
+      if (reviewEvidence.terminalViolations.length > 0) {
+        const first = reviewEvidence.terminalViolations[0]!;
+        return refuse(
+          "FLOW-INT-22",
+          `${first.rfcId} is terminal; ${first.reason ?? "semantic mutation is not implementation-reviewable lifecycle bookkeeping"}`,
+          "restore the terminal RFC artifact and record the change in a new amending or superseding RFC; implementation claims must name the new RFC id",
+          { branch, developBefore, rebased: true },
+          { terminalRfcs: reviewEvidence.terminalViolations },
+        );
+      }
       if (reviewEvidence.failures.length > 0) {
         const first = reviewEvidence.failures[0]!;
         return refuse(

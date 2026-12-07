@@ -856,6 +856,12 @@ export async function evaluateIndependentReviewGate(input: {
   if (!latest.candidateSha || !/^[0-9a-f]{40}$/i.test(latest.candidateSha)) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} lacks a full reviewed candidateSha`, fixHint: "re-run fo-review against the final implementation HEAD and record candidateSha as that exact 40-character commit" }] };
   }
+  if (input.integrationBase && input.git.runExit) {
+    const landedInBase = await input.git.runExit(["merge-base", "--is-ancestor", latest.candidateSha, input.integrationBase]);
+    if (landedInBase !== null && landedInBase.code === 0) {
+      return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: reviewed candidate ${latest.candidateSha} is already contained in the integration base — landed history is outside freshness evaluation`, fixHint: "treat terminal lifecycle bookkeeping as non-implementation evidence, or commit a fresh independent review for genuinely new implementation work" }] };
+    }
+  }
   const ancestry = input.git.runExit
     ? await input.git.runExit(["merge-base", "--is-ancestor", latest.candidateSha, "HEAD"])
     : null;
