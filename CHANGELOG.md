@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.16.4] — 2026-12-07
+
+### Fixed
+
+- Terminal RFC lifecycle bookkeeping no longer reopens landed implementation reviews. `flow.integrate` distinguishes byte-preserving terminal archival, append-only `amendedBy` backreferences, and implemented-to-superseded closure metadata from semantic terminal mutation, refuses terminal reimplementation with `FLOW-INT-22`, preserves first-implementation freshness evidence, and fails closed when an already-landed review candidate reaches freshness evaluation (RFC-0031).
+
 ## [10.16.3] — 2026-12-07
 
 ### Fixed
