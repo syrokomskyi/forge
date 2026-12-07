@@ -5,6 +5,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0031: initial terminal lifecycle integration regression tests</item>
+  <item>RFC-0031: composite implementation/archive and terminal trailer regression coverage</item>
 </CHANGE_SUMMARY>
 */
 
@@ -122,15 +123,65 @@ describe("flow.integrate terminal RFC sealing", () => {
     const repo = await repoWithTerminalRfc();
     const session = await openSession(repo, "terminal-claim");
     await commitFiles(session.worktree!, { "packages/demo/src/index.ts": "export const x = 1;\n" }, "implement: RFC-9001 — reimplementation");
+    const claimSha = (await gitExec(session.worktree!, ["rev-parse", "HEAD"])).stdout.trim();
     const data = await integrate(repo, session.branch!);
     expect(data.integrated).toBe(false);
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-22");
+    const violation = (data.diagnostics[0] as { data?: { terminalRfcs?: Array<{ commit?: string }> } }).data?.terminalRfcs?.[0];
+    expect(violation?.commit).toBe(claimSha);
+  }, 30_000);
+
+  it("AC-5: refuses an X-RFC trailer claim against a terminal RFC", async () => {
+    const repo = await repoWithTerminalRfc();
+    const session = await openSession(repo, "terminal-trailer-claim");
+    await commitFiles(
+      session.worktree!,
+      { "packages/demo/src/index.ts": "export const x = 1;\n" },
+      "feat: reimplementation without subject id\n\nX-RFC: RFC-9001",
+    );
+    const claimSha = (await gitExec(session.worktree!, ["rev-parse", "HEAD"])).stdout.trim();
+    const data = await integrate(repo, session.branch!);
+    expect(data.integrated).toBe(false);
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-22");
+    const violation = (data.diagnostics[0] as { data?: { terminalRfcs?: Array<{ commit?: string }> } }).data?.terminalRfcs?.[0];
+    expect(violation?.commit).toBe(claimSha);
+  }, 30_000);
+
+  it("regression composite-first-implementation-archive: archival does not erase implementation evidence", async () => {
+    const repo = await repoWithTerminalRfc();
+    const accepted = `---\nid: RFC-9002\ntitle: "Composite fixture"\nstatus: accepted\nkind: architecture\nscope: workspace\ncreatedAt: 2026-01-01\nupdatedAt: 2026-01-02\nimplementedAt:\nclosedAt:\nsupersededBy:\namends: []\namendedBy: []\nreviewers:\n  - human:operator\n---\n\n# RFC-9002\n\n## Acceptance criteria\n\n- [ ] AC-1: fixed behavior\n\nComposite body.\n`;
+    await writeFile(join(repo, "docs/rfcs/rfc-9002-composite-fixture.md"), accepted);
+    await gitExec(repo, ["add", "docs/rfcs/rfc-9002-composite-fixture.md"]);
+    await gitExec(repo, ["commit", "-m", "docs: accept composite fixture"]);
+
+    const session = await openSession(repo, "composite-archive");
+    const rfcPath = "docs/rfcs/rfc-9002-composite-fixture.md";
+    const implemented = accepted
+      .replace("status: accepted", "status: implemented")
+      .replace("updatedAt: 2026-01-02", "updatedAt: 2026-01-03")
+      .replace("implementedAt:", "implementedAt: 2026-01-03")
+      .replace("- [ ] AC-1", "- [x] AC-1");
+    await commitFiles(session.worktree!, {
+      [rfcPath]: implemented,
+      "packages/demo/src/index.ts": "export const x = 1;\n",
+    }, "chore: composite implementation");
+    await mkdir(join(session.worktree!, "docs/rfcs/archive/implemented"), { recursive: true });
+    await gitExec(session.worktree!, ["mv", rfcPath, "docs/rfcs/archive/implemented/rfc-9002-composite-fixture.md"]);
+    await gitExec(session.worktree!, ["commit", "-m", "docs: archive composite fixture"]);
+
+    const data = await integrate(repo, session.branch!);
+    expect(data.integrated).toBe(false);
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-21");
   }, 30_000);
 
   it("AC-10: does not treat prose mention outside governance-claim positions as terminal reimplementation", async () => {
     const repo = await repoWithTerminalRfc();
     const session = await openSession(repo, "prose-mention");
-    await commitFiles(session.worktree!, { "packages/demo/src/index.ts": "export const x = 1;\n" }, "implement: seal the behavior RFC-9001 introduced");
+    await commitFiles(
+      session.worktree!,
+      { "packages/demo/src/index.ts": "export const x = 1;\n" },
+      "implement: seal the behavior RFC-9001 introduced\n\nNarrative context mentions RFC-9001.\nX-RFC: RFC-9001\n\nThis trailing prose keeps the X-RFC line outside the trailer block.",
+    );
     const data = await integrate(repo, session.branch!);
     expect(data.diagnostics).toEqual([]);
     expect(data.integrated).toBe(true);

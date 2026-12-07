@@ -9,6 +9,9 @@ verdicts before flow.integrate may land the branch.</purpose>
 <CHANGE_SUMMARY>
   <item>RFC-0031: terminal lifecycle classification, precise governance claims, and FLOW-INT-22 evidence</item>
   <item>RFC-0031: direct runtime classifier wiring</item>
+  <item>RFC-0031: preserve composite implementation evidence across later lifecycle bookkeeping</item>
+  <item>RFC-0031: bind terminal claim violations to their evidence commit</item>
+  <item>RFC-0031: remove the bulk-message compatibility seam from claim evidence</item>
   <item>RFC-0029: integration review evidence gate</item>
   <history>RFC-0029</history>
 </CHANGE_SUMMARY>
@@ -45,10 +48,6 @@ export interface IntegrationReviewEvidenceResult {
   terminalViolations: RfcArtifactDeltaVerdict[];
 }
 
-function uniqueIds(values: Iterable<string>): string[] {
-  return [...new Set([...values].map((id) => id.toUpperCase()))].sort();
-}
-
 function subjectClaimIds(subject: string): string[] {
   const match = /^(?:implement|feat)(?:\(([^)]*)\))?!?:\s*(.*)$/i.exec(subject.trim());
   if (match === null) return [];
@@ -62,37 +61,22 @@ function subjectClaimIds(subject: string): string[] {
   return [...ids].sort();
 }
 
-function trailingTrailerValues(message: string, key: string): string[] {
-  const lines = message.replace(/\r\n/g, "\n").split("\n");
-  let start = lines.length;
-  while (start > 0 && lines[start - 1]!.trim() === "") start--;
-  const end = start;
-  while (start > 0 && /^[A-Za-z0-9-]+:\s*.*$/.test(lines[start - 1]!)) start--;
-  if (start === end) return [];
-  return lines.slice(start, end)
-    .filter((line) => line.toLowerCase().startsWith(`${key.toLowerCase()}:`))
-    .map((line) => line.slice(line.indexOf(":") + 1).trim());
-}
-
-function parseFallbackMessage(rawMessage: string): { broadIds: string[]; preciseIds: string[] } {
-  const message = rawMessage.replace(/^\n+/, "");
-  const subject = message.split("\n", 1)[0] ?? "";
-  const shaped = IMPLEMENT_SUBJECT.test(subject.trim()) || trailingTrailerValues(message, "X-RFC").length > 0 || /^X-RFC:\s*RFC-\d{4}/im.test(message);
-  const broadIds = new Set<string>();
-  if (shaped) for (const match of message.matchAll(RFC_ID)) broadIds.add(match[0]!.toUpperCase());
-  const preciseIds = new Set(subjectClaimIds(subject));
-  for (const value of trailingTrailerValues(message, "X-RFC")) {
-    for (const match of value.matchAll(RFC_ID)) preciseIds.add(match[0]!.toUpperCase());
-  }
-  return { broadIds: [...broadIds].sort(), preciseIds: [...preciseIds].sort() };
-}
-
-async function claimEvidence(git: OriginGit, base: string, head: string): Promise<{ broadIds: string[]; preciseIds: string[]; unverifiable: boolean }> {
+async function claimEvidence(git: OriginGit, base: string, head: string): Promise<{
+  broadIds: string[];
+  preciseIds: string[];
+  preciseClaims: Array<{ rfcId: string; commit: string }>;
+  unverifiable: boolean;
+}> {
   const commitsRaw = await git.run(["rev-list", "--reverse", `${base}..${head}`]);
   if (commitsRaw !== null && commitsRaw.trim() !== "") {
     const broad = new Set<string>();
     const precise = new Set<string>();
+    const preciseClaims = new Map<string, { rfcId: string; commit: string }>();
     let unverifiable = false;
+    const addPrecise = (rfcId: string, commit: string): void => {
+      precise.add(rfcId);
+      preciseClaims.set(`${rfcId}\0${commit}`, { rfcId, commit });
+    };
     for (const sha of commitsRaw.split("\n").map((line) => line.trim()).filter(Boolean)) {
       const record = await git.run(["log", "-1", "--format=%s%x1f%(trailers:key=X-RFC,valueonly,separator=%x00)%x1f%B", sha]);
       if (record === null) {
@@ -102,26 +86,16 @@ async function claimEvidence(git: OriginGit, base: string, head: string): Promis
       const [subject = "", trailerValues = "", body = ""] = record.split("\x1f");
       const implementationShaped = IMPLEMENT_SUBJECT.test(subject.trim()) || trailerValues.length > 0 || /^X-RFC:\s*RFC-\d{4}/im.test(body);
       if (implementationShaped) for (const match of body.matchAll(RFC_ID)) broad.add(match[0]!.toUpperCase());
-      for (const id of subjectClaimIds(subject)) precise.add(id);
+      for (const id of subjectClaimIds(subject)) addPrecise(id, sha);
       for (const value of trailerValues.split("\x00").filter(Boolean)) {
-        for (const match of value.matchAll(RFC_ID)) precise.add(match[0]!.toUpperCase());
+        for (const match of value.matchAll(RFC_ID)) addPrecise(match[0]!.toUpperCase(), sha);
       }
     }
-    return { broadIds: [...broad].sort(), preciseIds: [...precise].sort(), unverifiable };
+    return { broadIds: [...broad].sort(), preciseIds: [...precise].sort(), preciseClaims: [...preciseClaims.values()], unverifiable };
   }
 
-  // Reduced fake-git harnesses predate per-commit log support. Preserve the
-  // old bulk-message seam for unit tests while production uses git's trailer parser above.
-  const log = await git.run(["log", "--format=%B%x1e", `${base}..${head}`]);
-  if (log === null) return { broadIds: [], preciseIds: [], unverifiable: true };
-  const broad = new Set<string>();
-  const precise = new Set<string>();
-  for (const raw of log.split("\x1e")) {
-    const parsed = parseFallbackMessage(raw);
-    for (const id of parsed.broadIds) broad.add(id);
-    for (const id of parsed.preciseIds) precise.add(id);
-  }
-  return { broadIds: [...broad].sort(), preciseIds: [...precise].sort(), unverifiable: false };
+  if (commitsRaw === null) return { broadIds: [], preciseIds: [], preciseClaims: [], unverifiable: true };
+  return { broadIds: [], preciseIds: [], preciseClaims: [], unverifiable: false };
 }
 
 /** RFCs whose implementation the delta appears to carry. */
@@ -147,11 +121,11 @@ async function analyzeRfcImplementationDelta(
   const terminalIds = new Set(scan.terminalIds);
 
   const terminalViolations: RfcArtifactDeltaVerdict[] = scan.verdicts.filter((verdict) => verdict.blocking);
-  for (const id of claims.preciseIds) {
-    if (!terminalIds.has(id)) continue;
+  for (const claim of claims.preciseClaims) {
+    if (!terminalIds.has(claim.rfcId)) continue;
     terminalViolations.push({
-      rfcId: id,
-      commit: "claim",
+      rfcId: claim.rfcId,
+      commit: claim.commit,
       paths: [],
       class: "terminal-semantic",
       terminalInBase: true,
@@ -163,14 +137,14 @@ async function analyzeRfcImplementationDelta(
   const diff = await git.run(["diff", "--name-only", base, head]);
   if (diff === null) unverifiable = true;
   const paths = (diff ?? "").split("\n").map((p) => p.trim()).filter(Boolean);
+  const scannedArtifactIds = new Set(scan.verdicts.map((verdict) => verdict.rfcId));
   const artifactIds = new Set<string>();
   for (const path of paths) {
     const match = RFC_PATH.exec(path);
-    if (match) artifactIds.add(`RFC-${match[1]}`);
+    if (match && !scannedArtifactIds.has(`RFC-${match[1]}`)) artifactIds.add(`RFC-${match[1]}`);
   }
   for (const verdict of scan.verdicts) {
     if (!LIFECYCLE_CLASSES.has(verdict.class)) artifactIds.add(verdict.rfcId);
-    else artifactIds.delete(verdict.rfcId);
   }
 
   const ids = new Set<string>();

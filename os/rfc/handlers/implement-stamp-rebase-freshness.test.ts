@@ -292,6 +292,4 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
     expect(res.errors).toHaveLength(1);
     expect(res.errors[0]!.message).toContain("already contained in the integration base");
   });
-
-
 });
