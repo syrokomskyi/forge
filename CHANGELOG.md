@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.16.3] — 2026-12-07
+
+### Fixed
+
+- Combined dependent release verification now understands in-flight package versions: when extraction rewrites a workspace dependency to a version being cut in the same release, the verification copy may resolve the previously published version instead. The override is limited to exact/caret references to the in-flight version, is applied only during verification, and is restored before publication bytes are pushed.
+
 ## [10.16.2] — 2026-12-07
 
 ### Fixed
