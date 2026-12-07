@@ -7,7 +7,7 @@ manifest without a capability block receives no filesystem write, no network, no
 spawn, no git mutation. This is auditability, not a sandbox.
 </purpose>
 <non-goals><item>No static circumvention scan — that lives in the contract node.</item></non-goals>
-<CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial capability-enforcing context.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial capability-enforcing context.</item><item>Denial details name the required level and the held grant ("mkdir requires cacheClone:readwrite (plugin holds cacheClone:read)") — the "has no grant" prefix read as a missing registration when a lower-level grant existed.</item></CHANGE_SUMMARY>
 */
 
 import { access, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
@@ -102,17 +102,26 @@ function makeScopedPort(
   };
   return {
     async readFile(p: string) {
-      if (grant() === "none") onDeny(capability, `readFile with ${capability}:none`);
+      if (grant() === "none")
+        onDeny(capability, `readFile requires a ${capability} grant (plugin holds ${capability}:none)`);
       return readFile(scopedTo(p), "utf8");
     },
     async writeFile(p: string, content: string) {
-      if (grant() !== "readwrite") onDeny(capability, `writeFile with ${capability}:${grant()}`);
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `writeFile requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
       const target = scopedTo(p);
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, content);
     },
     async writeFileBytes(p: string, content: Uint8Array) {
-      if (grant() !== "readwrite") onDeny(capability, `writeFileBytes with ${capability}:${grant()}`);
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `writeFileBytes requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
       const target = scopedTo(p);
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, content);
@@ -127,45 +136,73 @@ function makeScopedPort(
       }
     },
     async list(dir: string) {
-      if (grant() === "none") onDeny(capability, `list with ${capability}:none`);
+      if (grant() === "none")
+        onDeny(capability, `list requires a ${capability} grant (plugin holds ${capability}:none)`);
       return readdir(scopedTo(dir));
     },
     async readlink(p: string) {
-      if (grant() === "none") onDeny(capability, `readlink with ${capability}:none`);
+      if (grant() === "none")
+        onDeny(capability, `readlink requires a ${capability} grant (plugin holds ${capability}:none)`);
       return readlink(scopedTo(p));
     },
     async symlink(target: string, linkPath: string) {
-      if (grant() !== "readwrite") onDeny(capability, `symlink with ${capability}:${grant()}`);
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `symlink requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
       await symlink(target, scopedTo(linkPath));
     },
     async unlink(p: string) {
-      if (grant() !== "readwrite") onDeny(capability, `unlink with ${capability}:${grant()}`);
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `unlink requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
       await unlink(scopedTo(p));
     },
     async readFileBytes(p: string) {
-      if (grant() === "none") onDeny(capability, `readFileBytes with ${capability}:none`);
+      if (grant() === "none")
+        onDeny(
+          capability,
+          `readFileBytes requires a ${capability} grant (plugin holds ${capability}:none)`,
+        );
       return new Uint8Array(await readFile(scopedTo(p)));
     },
     async rename(from: string, to: string) {
-      if (grant() !== "readwrite") onDeny(capability, `rename with ${capability}:${grant()}`);
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `rename requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
       await rename(scopedTo(from), scopedTo(to));
     },
     async rm(p: string, opts?: { recursive?: boolean }) {
-      if (grant() !== "readwrite") onDeny(capability, `rm with ${capability}:${grant()}`);
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `rm requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
       await rm(scopedTo(p), { recursive: opts?.recursive ?? false, force: true });
     },
     async stat(p: string) {
-      if (grant() === "none") onDeny(capability, `stat with ${capability}:none`);
+      if (grant() === "none")
+        onDeny(capability, `stat requires a ${capability} grant (plugin holds ${capability}:none)`);
       const st = await stat(scopedTo(p));
       return { size: st.size, mtimeMs: st.mtimeMs, isDirectory: st.isDirectory() };
     },
     async readdir(p: string) {
-      if (grant() === "none") onDeny(capability, `readdir with ${capability}:none`);
+      if (grant() === "none")
+        onDeny(capability, `readdir requires a ${capability} grant (plugin holds ${capability}:none)`);
       const entries = await readdir(scopedTo(p), { withFileTypes: true });
       return entries.map((e) => ({ name: e.name, isFile: e.isFile(), isDirectory: e.isDirectory() }));
     },
     async mkdir(p: string) {
-      if (grant() !== "readwrite") onDeny(capability, `mkdir with ${capability}:${grant()}`);
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `mkdir requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
       await mkdir(scopedTo(p), { recursive: true });
     },
   };
@@ -324,7 +361,10 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
         if (!caps.gitMutation) {
           const subcommand = gitSubcommand(args);
           if (subcommand && MUTATING_GIT_OPS.has(subcommand)) {
-            deny("gitMutation", `mutating git op refused: git ${subcommand}`);
+            deny(
+              "gitMutation",
+              `mutating git op refused: git ${subcommand} (plugin holds gitMutation:${caps.gitMutation ? "true" : "false"})`,
+            );
           }
         }
         const { stdout } = await execFileAsync("git", args, { cwd: host.workspaceRoot });
@@ -334,11 +374,11 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
     process: {
       async spawn(cmd, args, opts) {
         const grant = caps.processSpawn;
-        if (!grant) deny("processSpawn", `spawn refused: ${cmd}`);
+        if (!grant) deny("processSpawn", `spawn refused: ${cmd} (plugin declares no processSpawn grant)`);
         if (Array.isArray(grant)) {
           const base = cmd.split("/").pop() ?? cmd;
           if (!(grant.includes(cmd) || grant.includes(base))) {
-            deny("processSpawn", `binary not in manifest allowlist: ${cmd}`);
+            deny("processSpawn", `binary not in manifest allowlist: ${cmd} (allowlist: ${grant.join(", ")})`);
           }
         }
         const timeoutMs = opts?.timeoutMs ?? 120_000; // mandatory timeouts — hanging commands die as executor error
@@ -357,7 +397,7 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
     },
     network: {
       async fetch(url, init) {
-        if (!caps.network) deny("network", `fetch refused: ${url}`);
+        if (!caps.network) deny("network", `fetch refused: ${url} (plugin holds network:${caps.network ? "true" : "false"})`);
         const res = await fetch(url, init);
         return { status: res.status, body: await res.text() };
       },
@@ -365,7 +405,8 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
     forgeState: {
       journal: {
         async tail(count) {
-          if ((caps.forgeState ?? "none") === "none") deny("forgeState", "journal.tail with forgeState:none");
+          if ((caps.forgeState ?? "none") === "none")
+            deny("forgeState", `journal.tail requires forgeState:read (plugin holds forgeState:${caps.forgeState ?? "none"})`);
           const common = await resolveGitCommonDir(host.workspaceRoot);
           if (!common) return [];
           const journalPath = pathResolve(common, "forge", "journal.jsonl");
@@ -387,7 +428,8 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
           return records;
         },
         async size() {
-          if ((caps.forgeState ?? "none") === "none") deny("forgeState", "journal.size with forgeState:none");
+          if ((caps.forgeState ?? "none") === "none")
+            deny("forgeState", `journal.size requires forgeState:read (plugin holds forgeState:${caps.forgeState ?? "none"})`);
           const common = await resolveGitCommonDir(host.workspaceRoot);
           if (!common) return 0;
           try {
@@ -402,7 +444,10 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
     env: {
       get(key) {
         if (!(caps.envKeys ?? []).includes(key)) {
-          deny("env", `env key not declared in manifest envKeys: ${key}`);
+          deny(
+            "env",
+            `env key not declared in manifest envKeys: ${key} (declared: ${(caps.envKeys ?? []).join(", ") || "none"})`,
+          );
         }
         return process.env[key];
       },

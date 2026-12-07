@@ -306,7 +306,11 @@ export class CapabilityViolation extends Error {
   readonly capability: string;
   readonly pluginId: string;
   constructor(capability: string, pluginId: string, detail: string) {
-    super(`capability violation: plugin "${pluginId}" has no ${capability} grant — ${detail}`);
+    // Wording contract: never claim the grant is absent — a lower-level grant
+    // (e.g. cacheClone:read under a mkdir) is the common case, and "has no
+    // grant" sent operators hunting for a missing registration. The detail
+    // carries the required level and the held grant; the prefix stays neutral.
+    super(`capability violation: plugin "${pluginId}" — ${capability} denied: ${detail}`);
     this.name = "CapabilityViolation";
     this.capability = capability;
     this.pluginId = pluginId;

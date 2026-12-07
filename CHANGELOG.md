@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [10.16.5] — 2026-12-07
+
+### Fixed
+
+- Capability-violation messages no longer claim the grant is absent when a lower-level grant exists. The prefix is neutral (`<capability> denied`) and every denial detail names the required level and the held grant — `mkdir requires cacheClone:readwrite (plugin holds cacheClone:read)` instead of the old `has no cacheClone grant — mkdir with cacheClone:read`. The old wording read as a missing registration and sent operators hunting for grant wiring that was never missing (observed as the werkstatt bordbuch.generate misdiagnosis that blocked a leitstand.ship release).
+
 ## [10.16.4] — 2026-12-07
 
 ### Fixed

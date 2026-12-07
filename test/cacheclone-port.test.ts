@@ -61,12 +61,27 @@ describe("cacheClone port", () => {
     await expect(c.cacheClone.writeFile("dp7/x", "y")).rejects.toBeInstanceOf(CapabilityViolation);
     await expect(c.cacheClone.mkdir("dp7/y")).rejects.toBeInstanceOf(CapabilityViolation);
     await expect(c.cacheClone.rm("dp7/system-state.yaml")).rejects.toBeInstanceOf(CapabilityViolation);
+    // Wording contract: a lower-level grant must never read as "has no grant" —
+    // the message names the required level and the held grant (the werkstatt
+    // misdiagnosis class: "mkdir with cacheClone:read" under the old prefix).
+    const mkdirError = (await c.cacheClone.mkdir("dp7/y").catch((e: unknown) => e)) as CapabilityViolation;
+    expect(mkdirError).toBeInstanceOf(CapabilityViolation);
+    expect(mkdirError.message).toContain(
+      'plugin "cache-clone-test" — cacheClone denied: mkdir requires cacheClone:readwrite (plugin holds cacheClone:read)',
+    );
+    expect(mkdirError.message).not.toContain("has no");
   });
   it("undeclared grant denies reads", async () => {
     const { wt } = seedSiblingLayout();
     const c = ctx(undefined, wt);
     await expect(c.cacheClone.readFile("dp7/system-state.yaml")).rejects.toBeInstanceOf(
       CapabilityViolation,
+    );
+    const readError = (await c.cacheClone
+      .readFile("dp7/system-state.yaml")
+      .catch((e: unknown) => e)) as CapabilityViolation;
+    expect(readError.message).toContain(
+      "cacheClone denied: readFile requires a cacheClone grant (plugin holds cacheClone:none)",
     );
   });
   it("missing cache tree degrades exists to false", async () => {
