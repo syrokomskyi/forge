@@ -273,4 +273,25 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
     expect(res.errors).toEqual([]);
   });
 
+  it("AC-11: fails closed when a landed candidate reaches freshness evaluation", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "forge-landed-candidate-"));
+    git(root, ["init", "-q", "-b", "develop"]);
+    git(root, ["config", "user.email", "freshness@example.invalid"]);
+    git(root, ["config", "user.name", "freshness-test"]);
+    await write(root, "implementation.txt", "implementation v1\n");
+    const candidate = commitAll(root, "implement: RFC-9002 landed candidate");
+    await writeReview(root, candidate);
+    const integrationBase = commitAll(root, "review: landed independent evidence");
+
+    const res = await evaluateIndependentReviewGate({
+      rfcId: "RFC-9002",
+      reviewsDir: "docs/reviews",
+      git: originGit(root),
+      integrationBase,
+    });
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]!.message).toContain("already contained in the integration base");
+  });
+
+
 });

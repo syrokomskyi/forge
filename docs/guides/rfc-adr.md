@@ -29,6 +29,8 @@ pnpm exec forge rfc.validate --json
 3. **implemented** — code is written and stamped via `rfc.implement.stamp`
 4. **archived** — moved to `docs/rfcs/archive/` via `docs.archive`
 
+Terminal RFCs (`implemented`, `rejected`, and `superseded`) accept only lifecycle bookkeeping deltas: byte-preserving terminal archive relocation, append-only `amendedBy` backreferences, and the directional implemented→superseded closure shape. Semantic changes require a new amending or superseding RFC. Implementation commits and `X-RFC` trailers must name that new RFC id, never the terminal RFC id; incidental prose references are not implementation claims.
+
 ### Key commands
 
 ```sh
