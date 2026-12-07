@@ -10,6 +10,7 @@ unprovable mutation closed before independent-review freshness is consulted.</pu
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0031: initial terminal lifecycle artifact-delta classifier</item>
+  <item>RFC-0031: dependency-injected runtime classifier wiring</item>
 </CHANGE_SUMMARY>
 */
 
@@ -256,6 +257,7 @@ export async function scanRfcArtifactDeltas(
   git: OriginGit,
   base: string,
   head: string,
+  classify: (input: RfcArtifactDeltaInput) => RfcArtifactDeltaVerdict,
 ): Promise<{ verdicts: RfcArtifactDeltaVerdict[]; unverifiable: boolean; terminalIds: string[] }> {
   const terminal = await baseTerminalStatuses(git, base);
   const commitsRaw = await git.run(["rev-list", "--reverse", `${base}..${head}`]);
@@ -302,7 +304,7 @@ export async function scanRfcArtifactDeltas(
       const beforeContent = beforePath === null ? null : await git.run(["show", `${commit}^:${beforePath}`]);
       const afterContent = afterPath === null ? null : await git.run(["show", `${commit}:${afterPath}`]);
       const paths = [...new Set(group.flatMap((entry) => [entry.oldPath, entry.path].filter((p): p is string => p !== undefined)))];
-      verdicts.push(classifyRfcArtifactDelta({
+      verdicts.push(classify({
         rfcId,
         commit,
         terminalInBase: terminal.get(rfcId) === true,

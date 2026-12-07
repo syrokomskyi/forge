@@ -8,6 +8,7 @@ verdicts before flow.integrate may land the branch.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0031: terminal lifecycle classification, precise governance claims, and FLOW-INT-22 evidence</item>
+  <item>RFC-0031: direct runtime classifier wiring</item>
   <item>RFC-0029: integration review evidence gate</item>
   <history>RFC-0029</history>
 </CHANGE_SUMMARY>
@@ -16,7 +17,11 @@ verdicts before flow.integrate may land the branch.</purpose>
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 import { implementationSignalSurface } from "./implementation-surface.ts";
-import { scanRfcArtifactDeltas, type RfcArtifactDeltaVerdict } from "./rfc-artifact-delta.ts";
+import {
+  classifyRfcArtifactDelta,
+  scanRfcArtifactDeltas,
+  type RfcArtifactDeltaVerdict,
+} from "./rfc-artifact-delta.ts";
 
 const IMPLEMENT_SUBJECT = /^(?:implement|feat)(?:\([^)]*\))?!?:/i;
 const RFC_ID = /RFC-\d{4}/gi;
@@ -137,7 +142,7 @@ async function analyzeRfcImplementationDelta(
   let unverifiable = false;
   const claims = await claimEvidence(git, base, head);
   unverifiable ||= claims.unverifiable;
-  const scan = await scanRfcArtifactDeltas(git, base, head);
+  const scan = await scanRfcArtifactDeltas(git, base, head, classifyRfcArtifactDelta);
   unverifiable ||= scan.unverifiable;
   const terminalIds = new Set(scan.terminalIds);
 
