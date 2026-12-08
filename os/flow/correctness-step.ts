@@ -34,6 +34,7 @@ import { parse as parseYaml } from "yaml";
 import type { Diagnostic, WorkspaceIO } from "../../src/types.ts";
 import { verifierSpawn } from "../../src/utils/verifier-git.ts";
 import { gitEvidence } from "./git.ts";
+import { authorityRootForSync } from "../../src/business/runtime.ts";
 
 export interface CorrectnessStepResult {
   status: "pass" | "fail" | "exempt" | "not-run";
@@ -132,7 +133,8 @@ export async function runCorrectnessStep(
   io: WorkspaceIO,
   opts: { primary: string; worktree: string; base: string; acceptWeakening?: string },
 ): Promise<CorrectnessStepResult> {
-  const bin = join(opts.primary, "node_modules", ".bin", "forge");
+  const authorityRoot = authorityRootForSync(opts.primary);
+  const bin = join(authorityRoot, "node_modules", ".bin", "forge");
   const notRun = (message: string, fixHint: string): CorrectnessStepResult => ({
     status: "not-run",
     bundlePath: null,
@@ -142,7 +144,7 @@ export async function runCorrectnessStep(
   if (!(await io.exists(bin))) {
     return notRun(
       `the primary install's forge binary is missing (${bin}) — the correctness gate cannot run`,
-      `run pnpm install in ${opts.primary}; the gate always runs from the primary checkout`,
+      `run pnpm install in ${authorityRoot}; the gate always runs from the authority-bearing root checkout`,
     );
   }
   const args = ["correctness.gate", "--base", opts.base, "--json"];

@@ -25,6 +25,7 @@ import type {
   ForgeInvokeCommand,
   WorkspaceIO,
 } from "../../src/types.ts";
+import { authoritativeForgeBinaryForSync, findBusinessRootSync } from "../../src/business/runtime.ts";
 
 /** Serialize the flag record to argv — `true` → `--key`, `false` → `--no-key`, strings/arrays → `--key value`. */
 function flagArgs(flags?: Record<string, ForgeFlagValue>): string[] {
@@ -62,11 +63,15 @@ export function standaloneInvoke(
     }
     let result: ExecResult;
     try {
-      result = await io.exec(
-        "pnpm",
-        ["exec", "forge", commandName, ...flagArgs(flags)],
-        { cwd: worktreePath },
-      );
+      const businessRoot = findBusinessRootSync(worktreePath);
+      const authorityBinary = businessRoot === null ? null : authoritativeForgeBinaryForSync(worktreePath);
+      result = authorityBinary
+        ? await io.exec(authorityBinary, [commandName, ...flagArgs(flags)], { cwd: worktreePath })
+        : await io.exec(
+            "pnpm",
+            ["exec", "forge", commandName, ...flagArgs(flags)],
+            { cwd: worktreePath },
+          );
     } catch (error) {
       return {
         exitCode: 1,

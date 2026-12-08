@@ -28,6 +28,7 @@ import { join } from "node:path";
 
 import type { WorkspaceIO } from "../../src/types.ts";
 import { verifierSpawn } from "../../src/utils/verifier-git.ts";
+import { authorityRootForSync } from "../../src/business/runtime.ts";
 
 export type FlowScriptName =
   | "worktree-setup"
@@ -62,7 +63,8 @@ export async function runFlowScript(
   name: FlowScriptName,
   opts: { primary: string; cwd: string; env: Record<string, string> },
 ): Promise<FlowScriptResult> {
-  const scriptPath = join(opts.primary, "hooks", `${name}.sh`);
+  const authorityRoot = authorityRootForSync(opts.primary);
+  const scriptPath = join(authorityRoot, "hooks", `${name}.sh`);
   if (!(await io.exists(scriptPath))) {
     return { status: "skipped", exitCode: null, stderrTail: "", stdout: "" };
   }
@@ -84,7 +86,7 @@ export async function runFlowScript(
   const result = await verifierSpawn("sh", [scriptPath], {
     cwd: opts.cwd,
     timeoutMs: HOOK_CAPS[name] ?? 600_000,
-    extraEnv: opts.env,
+    extraEnv: { FORGE_AUTHORITY_ROOT: authorityRoot, ...opts.env },
   });
   // A failing hook may report only on stdout (forge commands do); an empty tail
   // would leave the refusal without a reason.
