@@ -4,7 +4,7 @@ Reference file for all `fo-*` skills. Every `fo-*` skill MUST end its session by
 
 ## Session-end protocol (BLOCKED GATE — NON-NEGOTIABLE)
 
-When the operator says any session-end trigger phrase (e.g. "Завершаем сессию", "End session", "Wrap up", "/session-end"), the agent MUST invoke `fo-session-retro` via the `skill` tool BEFORE producing any closing block or session-end output. The closing block defined below is produced by `fo-session-retro` as part of its report — the agent MUST NOT produce a closing block directly in response to a session-end trigger phrase. See `_shared/fo-pipeline-conventions.md` §Session-end trigger phrases for the full protocol.
+When the operator says any session-end trigger phrase (e.g. "Завершаем сессию", "End session", "Wrap up", "/session-end"), the agent MUST invoke `fo-session-retro` via the `skill` tool BEFORE producing any closing block or session-end output. The retro first classifies the repository topology (`business-control-plane` direct, `managed-product` session, `standalone-project` session, or legacy/unknown) and applies the matching closing semantics. The closing block defined below is produced by `fo-session-retro` as part of its report — the agent MUST NOT produce a closing block directly in response to a session-end trigger phrase. See `_shared/fo-pipeline-conventions.md` §Session-end trigger phrases for the full protocol.
 
 **Producing a closing block without first invoking `fo-session-retro` is a CONTRACT VIOLATION.**
 

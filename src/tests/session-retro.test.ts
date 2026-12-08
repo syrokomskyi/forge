@@ -44,4 +44,22 @@ describe("fo-session-retro autopsy escalation routing (RFC-1460)", () => {
     const matchBlock = skill.match(/Match on `addressed`[\s\S]{0,900}/)!;
     expect(matchBlock[0]).toMatch(/RFC\/ADR id|mechanical obligation/);
   });
+
+  test("topology branch defines direct control-plane session-end semantics", () => {
+    const topology = skill.match(/## Topology branch[\s\S]*?## Worktree-first preamble/);
+    expect(topology, "fo-session-retro lacks the topology branch").not.toBeNull();
+    expect(topology![0]).toContain("role: business-control-plane");
+    expect(topology![0]).toContain("mode: direct");
+    expect(topology![0]).toContain("Do **not** open a session worktree");
+    expect(topology![0]).toContain("direct validation and small atomic commits");
+    expect(topology![0]).toContain("role: managed-product");
+    expect(topology![0]).toContain("--product <id>");
+  });
+
+  test("direct control-plane branch forbids superfolder cleanup and runtime-twin edits", () => {
+    const topology = skill.match(/## Topology branch[\s\S]*?## Worktree-first preamble/)!;
+    expect(topology[0]).toContain("Never scan or clean mission workpieces");
+    expect(topology[0]).toContain("Never edit `.agents/skills` as source");
+    expect(topology[0]).toContain("never treat a root-level `packages/forge` export/archive path as canonical");
+  });
 });

@@ -113,7 +113,32 @@ When the operator says any of the following, the agent's response is **BLOCKED**
 
 This skill IS the session-end protocol — it runs transcript save, temp cleanup, docs.archive, clean tree check, RFC verification, insight triage, the friction autopsy, and produces the closing block. Do not substitute it with a manual summary. The closing block comes from this skill's report, not from the agent directly.
 
-## Worktree-first preamble (NON-NEGOTIABLE on the fixed branch model)
+## Topology branch (NON-NEGOTIABLE precedence)
+
+Before Step 0, classify the current repository from the `business:` block in `forge.yaml`. This branch decides which parts of the fixed-branch protocol below are applicable. Command examples are invocation shapes, never permission to bypass topology.
+
+### `role: business-control-plane` / `mode: direct`
+
+- Run the retro in the primary control-plane checkout. Do **not** open a session worktree for control-plane writes, do **not** run `flow.integrate`, `flow.discard`, or `flow.digest` for control-plane closure, and do not interpret the fixed-branch preamble as applying to this repository.
+- Keep every write bounded to the control-plane repository. Never scan or clean mission workpieces, sibling product repositories, export/archive zones, cache mirrors, or the whole superfolder as if it were one product workspace.
+- Step 1 cleanup is limited to disposable paths created by this session and explicitly classified as safe. Broad `/tmp` or sibling-tree sweeping is forbidden.
+- Step 3 clean-tree classification still applies, but foreign or pre-existing dirty files are reported and left untouched rather than swept into retro commits.
+- Replace the fixed-branch integrate step with direct validation and small atomic commits in the primary checkout. When `scripts/validate-control-plane.mjs` exists, run it before committing control-plane changes. The Step 7 report records commit hashes and validation evidence instead of an integrate verdict.
+- The pending-outbound line is `not adopted` unless the control plane deliberately declares outbound digest semantics; absence of `push.expectedRemote` is not an error in direct mode.
+- Rule or skill insights that belong to Forge itself are pending upstream routings for the canonical Forge product. Never edit `.agents/skills` as source, never treat a root-level `packages/forge` export/archive path as canonical, and never port patterns into the control-plane superfolder.
+
+### `role: managed-product` / `mode: session`
+
+- If the current directory is the product primary checkout, stop and ask the operator to run the session from the enclosing business root with the correct `--product <id>` target. Do not install or invoke a product-local Forge runtime.
+- If the current directory is already a centrally opened product session worktree, the fixed-branch product protocol below applies inside that product worktree only. Integration uses the root-owned runtime and the product session branch.
+- Retro artifacts belong to the product repository when the insights concern that product. Cross-product or control-plane insights must be reported back as control-plane candidates instead of being written into the product by default.
+
+### `role: standalone-project` / missing legacy `business:` block
+
+- A declared standalone project may use the legacy lightweight session model below.
+- A missing or unrecognized `business:` block means legacy/unknown topology: inspect before acting. If the repository shape looks like a business superfolder or managed product, refuse the unsafe fixed-branch steps and ask for explicit topology classification.
+
+## Worktree-first preamble (legacy fixed-branch/session-mode path)
 
 Session-end writes (transcript save, `docs.archive` moves, friction records, rule edits, retro commits) MUST NOT be produced in the primary checkout — the primary stays clean, and every tracked write rides a session worktree into `develop` through `flow.integrate`. Before Step 0, decide whether this retro will produce tracked writes:
 
@@ -198,11 +223,11 @@ rtk find . -type d -name tmp
 rtk rm -rf <dir> [<dir>…]
 ```
 
-This is safe to auto-run.
+This is safe to auto-run only inside a single product or standalone repository boundary. In a direct business control plane it is **not** an unrestricted auto-run: delete only session-created disposable paths explicitly classified by the topology branch, never sibling products, export/archive zones, cache mirrors, or unknown ignored directories.
 
 ### Step 2: Archive terminal documents
 
-Run the `docs.archive` umbrella command to move terminal RFCs, ADRs, plans, audits, sessions, and missions into their respective `archive/` subdirectories:
+Run the `docs.archive` umbrella command to move terminal RFCs, ADRs, plans, audits, sessions, and missions into their respective `archive/` subdirectories. In a direct business control plane, run this only when the archive ownership and any legacy raw-session migration have been explicitly classified; otherwise skip it and report the degradation rather than sweeping historical evidence:
 
 ```bash
 rtk pnpm exec forge docs.archive
@@ -218,7 +243,7 @@ The command is idempotent — re-running is safe. If files were moved or regener
 
 Verify that this session has no uncommitted changes left in the working tree. Other agents may be working in parallel, so you MUST distinguish your changes from theirs.
 
-**3a. Collect dirty files from all git repos in the workspace:**
+**3a. Collect dirty files from all git repos in the workspace.** In a direct business control plane, start with the control-plane root plus only product repositories this session deliberately touched; never enumerate sibling products, cache clones, export mirrors, or retired zones as an ambient workspace scan:
 
 ```bash
 # Workspace root
@@ -252,6 +277,7 @@ for d in missions/*/workpiece; do [ -d "$d/.git" ] && echo "=== $d ===" && rtk g
 
 **3e. Integrate or discard the session flow branch:**
 
+- Direct business-control-plane retros never use this step; the topology branch replaces it with validation plus direct atomic commits.
 - This step applies only when the session's cwd is a flow worktree — its branch is a registered `auto/session-*` entry (check `flow.status`; repositories not on the fixed branch model have no registered branches → skip silently). When the worktree-first preamble opened a retro worktree, run the integration from that worktree — the whole session's writes ride it.
 - Before integrating, stop processes that hold files inside the session worktree — dev servers (`astro dev`, `vite dev`, `node --watch`, …) started during the session keep `node_modules`/build-output handles open and make `git worktree remove` fail with FLOW-INT-04 ("Directory not empty"): the branch still integrates, but an orphaned directory shell plus a stale server stay behind. Detect holders via `/proc` cwd links — `for d in /proc/[0-9]*/cwd; do readlink "$d"; done | grep -F "<worktree path>"` (or `lsof +D <worktree>`) — terminate them, then integrate.
 - **The session does not end without a recorded integrate verdict — NON-NEGOTIABLE.** After the clean-tree commit, run `flow.integrate` from the session worktree and wait for its terminal verdict before emitting the Step 7 report — the blocking form is the only form: `--detach` is FORBIDDEN at session end. A reported gate-run id reads as "in flight" to the operator while a refusal may already have landed, so the operator cannot tell an ended session from a dead one (F-0301). Long gate latency is awaited, never detached — when housekeeping must run in parallel, background the shell command itself and poll it to exit; the verdict is still mandatory before Step 7. A closing block that says "integrated" without the verdict is a contract violation: report `verdict: integrated (<sha>)` or `verdict: refused (<FLOW-INT-xx>) — <reason> — <named next action>`, never an unverdicted run id alone.
@@ -324,7 +350,7 @@ Each discovered insight is categorized into exactly one of six types. The catego
 | **Rule** | A convention or behavioral expectation that agents must follow | Nearest applicable `AGENTS.md` | Direct edit by this skill |
 | **Decision** | An architectural choice with rationale that should be preserved | `docs/adrs/` | Delegate to `fo-idea-create-adr` via its accepted-decision fast path (no grilling) |
 | **Invariant** | A cross-workspace architectural rule that warrants DNA status | `ref(forge.yaml bindings.paths.invariantsFile)` | Record pending → suggest `fo-extract-dna` |
-| **Pattern** | A reusable code pattern or abstraction worth porting to forge | `packages/forge/` | Record pending → suggest `fo-harvest` |
+| **Pattern** | A reusable code pattern or abstraction worth porting to forge | canonical Forge source checkout | Record pending → suggest `fo-harvest` in the owning Forge product |
 | **Operator** | A preference, communication style, or behavioral insight about the operator | `.agents/operator-profile.md` | Direct edit by this skill |
 | **Context** | Session-local knowledge with no durable home | `.agents/memory/daily/<today>.md` (default) or `MEMORY.md` (when durable); Memory DB optional mirror | Direct edit (daily log append) or curated edit (MEMORY.md); Memory DB via `create_memory` tool (optional mirror) |
 
@@ -597,7 +623,7 @@ The same skill doubles as the harvest entry point. When the operator invokes it 
 5. On «пиши» execute each local artifact, then flip the served entries `open → addressed` in their per-record files (`docs/frictions/F-NNNN.yaml` — a single-record edit, not a registry rewrite) with `artifacts` populated with the created paths/ids, and re-run `friction.validate`.
 6. Recurrence-flagged entries (step d) jump the queue — they appear in every retro report immediately without waiting for a harvest.
 
-**Instruction-layer write allow-list.** Under an explicit «пиши» harvest command only, this skill may directly edit: `AGENTS.md` files, `SKILL.md` files under `.agents/skills/` and `packages/forge/skills/` (canonical + synced copy together), `docs/authoring/*.md`, `.agents/operator-profile.md`, `.agents/memory/**`. Everything else — code, RFCs, ADRs — goes through the owning skills; a draft RFC is created via the `fo-idea-create-rfc` friction fast-path, never written directly.
+**Instruction-layer write allow-list.** Under an explicit «пиши» harvest command only, this skill may directly edit: `AGENTS.md` files, canonical `SKILL.md` files only when already working in the owning Forge source checkout, `docs/authoring/*.md`, `.agents/operator-profile.md`, `.agents/memory/**`. `.agents/skills/` is always a runtime twin, never canonical source. Everything else — code, RFCs, ADRs — goes through the owning skills; a draft RFC is created via the `fo-idea-create-rfc` friction fast-path, never written directly.
 
 ### 5. Commit
 

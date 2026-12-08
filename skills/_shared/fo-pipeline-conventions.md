@@ -186,7 +186,7 @@ When the operator says any session-end trigger phrase (e.g. "Завершаем 
 
 **The agent MUST NOT produce any session-end output (summary, closing block, "session complete" message) before `fo-session-retro` is invoked and its report is presented. Producing a closing summary without running `fo-session-retro` is a CONTRACT VIOLATION.**
 
-The `fo-session-retro` skill IS the session-end protocol — it runs transcript save, temp cleanup, docs.archive, clean tree check, RFC verification, insight triage, and produces the closing block. Do not substitute it with a manual summary. The closing block comes from `fo-session-retro`, not from the agent directly.
+The `fo-session-retro` skill IS the session-end protocol — it first classifies the repository topology (`business-control-plane` direct, `managed-product` session, `standalone-project` session, or legacy/unknown), then runs the matching transcript, housekeeping, clean-tree, RFC-verification, insight-triage, and closing-block semantics. Do not substitute it with a manual summary. The closing block comes from `fo-session-retro`, not from the agent directly.
 
 ## Pre-pipeline checkpoint
 
