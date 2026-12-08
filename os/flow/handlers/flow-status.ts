@@ -45,7 +45,6 @@ import {
   requireGit,
   statusDirty,
   statusTracked,
-  topLevel,
   worktreeList,
 } from "../git.ts";
 import {
@@ -59,6 +58,7 @@ import {
 } from "../registry.ts";
 import { computeForeignDirt, type ForeignDirtEntry } from "../primary-dirt.ts";
 import { primaryWorktree } from "../worktree-path.ts";
+import { resolveFlowCommandTarget } from "../business-targeting.ts";
 
 export interface FlowBranchStatus {
   name: string;
@@ -289,10 +289,21 @@ export async function runFlowStatus(
   const io = resolveIo(context.io);
   await requireGit(io);
 
-  const repoRoot = await topLevel(workspaceRoot, io);
-  if (repoRoot === null) {
-    throw new Error("flow.status must run inside a git repository");
+  const target = await resolveFlowCommandTarget(input, context, io, "flow.status");
+  if (target.diagnostics.length > 0 || target.repoRoot === null) {
+    const diagnostics = target.diagnostics;
+    if (outputFormat === "pretty" && diagnostics[0]) logger.error(`flow.status refused: ${diagnostics[0].message}`);
+    return {
+      data: {
+        primary: { path: workspaceRoot, branch: null, clean: false, foreignDirt: [] },
+        branches: [],
+        diagnostics,
+      },
+      exitCode: 1,
+      summary: `[flow.status] refused: ${diagnostics[0]?.ruleId ?? "FLOW-TARGET"} ${diagnostics[0]?.message ?? "target refusal"}`,
+    };
   }
+  const repoRoot = target.repoRoot;
 
   const outcome = await collectFlowStatus(repoRoot, io);
   if (outcome.registryError) {

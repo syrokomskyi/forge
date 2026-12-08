@@ -12,6 +12,8 @@ import { mkdtemp, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runFlowOpen } from "../handlers/flow-open.ts";
+import { runFlowStatus } from "../handlers/flow-status.ts";
+import { runFlowDiscard } from "../handlers/flow-discard.ts";
 import {
   gitFixture,
   initGitRepo,
@@ -54,4 +56,38 @@ test("flow.open --product targets the managed product repository", async () => {
   expect(result.exitCode, JSON.stringify(result.data?.diagnostics)).toBe(0);
   expect(result.data?.branch).toMatch(/^auto\/session-\d{6}-\d{2}-central-session$/);
   expect(result.data?.worktree).toContain("alpha@auto-session-");
+});
+
+test("flow.status refuses the direct business root without --product", async () => {
+  await initGitRepo(businessRoot);
+  const result = await runFlowStatus(
+    { argv: [], flags: {} },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data?.diagnostics[0]?.ruleId).toBe("BIZ-DIRECT-01");
+});
+
+test("flow.status --product reports the managed product primary, not the control plane", async () => {
+  await initGitRepo(businessRoot);
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  await initGitRepo(productRoot);
+  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+
+  const result = await runFlowStatus(
+    { argv: [], flags: { product: "alpha" } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode, JSON.stringify(result.data?.diagnostics)).toBe(0);
+  expect(result.data?.primary.path).toBe(productRoot);
+});
+
+test("flow.discard refuses the direct business root without --product before branch validation", async () => {
+  await initGitRepo(businessRoot);
+  const result = await runFlowDiscard(
+    { argv: [], flags: { reason: "operator cancelled" } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data?.diagnostics[0]?.ruleId).toBe("BIZ-DIRECT-01");
 });

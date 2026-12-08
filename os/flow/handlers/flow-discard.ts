@@ -40,7 +40,6 @@ import {
   git,
   requireGit,
   statusDirty,
-  topLevel,
   worktreeList,
 } from "../git.ts";
 import { LockTimeoutError } from "../locks.ts";
@@ -56,6 +55,7 @@ import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { preserveTaskFiles } from "../task-files.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { primaryWorktree } from "../worktree-path.ts";
+import { resolveFlowCommandTarget } from "../business-targeting.ts";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -308,14 +308,24 @@ export async function runFlowDiscard(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<FlowDiscardData>> {
-  const { workspaceRoot, logger, outputFormat } = context;
+  const { logger, outputFormat } = context;
   const io = resolveIo(context.io);
   await requireGit(io);
 
-  const repoRoot = await topLevel(workspaceRoot, io);
-  if (repoRoot === null) {
-    throw new Error("flow.discard must run inside a git repository");
+  const target = await resolveFlowCommandTarget(input, context, io, "flow.discard");
+  if (target.diagnostics.length > 0 || target.repoRoot === null) {
+    const data: FlowDiscardData = target.diagnostics.length > 0
+      ? { branch: null, discarded: false, reason: null, teardown: null, diagnostics: target.diagnostics }
+      : refuse("FLOW-TARGET-01", "flow.discard target could not be resolved", "run inside a git repository");
+    const refused = data.diagnostics[0];
+    if (outputFormat === "pretty" && refused) logger.error(`flow.discard refused: ${refused.message}`);
+    return {
+      data,
+      exitCode: 1,
+      summary: `[flow.discard] refused: ${refused?.ruleId ?? "FLOW-TARGET"} ${refused?.message ?? "target refusal"}`,
+    };
   }
+  const repoRoot = target.repoRoot;
 
   const branchFlag = input.flags["branch"];
   const reasonFlag = input.flags["reason"];
