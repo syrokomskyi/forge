@@ -17,6 +17,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
+import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
 import {
   scanAssets,
   extractReferences,
@@ -34,7 +35,19 @@ export async function runAssetsList(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<ForgeAssetsListResult>> {
-  const { workspaceRoot, logger } = context;
+  const { logger } = context;
+  const lifecycleTarget = await resolveLifecycleTarget(input, context);
+  if (lifecycleTarget.diagnostics.length > 0) {
+    return {
+      data: { command: "forge.assets.list", profileId: "", assets: [] },
+      exitCode: 1,
+      summary: lifecycleTargetSummary("forge.assets.list", lifecycleTarget.diagnostics),
+      nextSteps: lifecycleTarget.diagnostics[0]?.fixHint
+        ? [{ action: lifecycleTarget.diagnostics[0].fixHint, kind: "required" }]
+        : [],
+    };
+  }
+  const workspaceRoot = lifecycleTarget.workspaceRoot;
   const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, context);
   const typeFilter =
     typeof input.flags["type"] === "string" ? (input.flags["type"] as string) : undefined;

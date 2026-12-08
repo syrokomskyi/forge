@@ -26,6 +26,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
+import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
 
 // Ambient default for helper fns without a context param — handlers override
 // with `const io = resolveIo(context.io)` inside their own scope.
@@ -144,7 +145,19 @@ export async function runDeterminismCheck(
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<ForgeDeterminismCheckResult>> {
   const _io = resolveIo(context.io);
-  const { workspaceRoot, logger } = context;
+  const { logger } = context;
+  const lifecycleTarget = await resolveLifecycleTarget(input, context);
+  if (lifecycleTarget.diagnostics.length > 0) {
+    return {
+      data: { command: "forge.determinism.check", profileId: "", artifacts: [], allDeterministic: false },
+      exitCode: 1,
+      summary: lifecycleTargetSummary("forge.determinism.check", lifecycleTarget.diagnostics),
+      nextSteps: lifecycleTarget.diagnostics[0]?.fixHint
+        ? [{ action: lifecycleTarget.diagnostics[0].fixHint, kind: "required" }]
+        : [],
+    };
+  }
+  const workspaceRoot = lifecycleTarget.workspaceRoot;
   const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, context);
   const artifactFilter =
     typeof input.flags["artifact"] === "string" ? (input.flags["artifact"] as string) : undefined;

@@ -15,6 +15,11 @@ import path from "node:path";
 import { runValidate } from "../../os/core/handlers/validate.ts";
 import { runBuild } from "../../os/core/handlers/build.ts";
 import { runDev } from "../../os/core/handlers/dev.ts";
+import { runDeterminismCheck } from "../../os/core/handlers/determinism-check.ts";
+import { runAssetsList } from "../../os/core/handlers/assets-list.ts";
+import { runAssetsCheck } from "../../os/core/handlers/assets-check.ts";
+import { runReleasePrepare } from "../../os/core/handlers/release-prepare.ts";
+import { runReleasePublish } from "../../os/core/handlers/release-publish.ts";
 import { runDoctor } from "../onboarding/doctor.ts";
 import { resolveProductTarget } from "../business/targeting.ts";
 import { productLocalForgeBinary } from "../business/trust-boundary.ts";
@@ -194,4 +199,23 @@ test("forge.build refuses an untargeted direct business control plane", async ()
   );
   expect(result.exitCode).toBe(1);
   expect(result.summary).toContain("BIZ-TARGET-01");
+});
+
+
+test("all lifecycle commands refuse an untargeted direct business control plane", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const context = makeBusinessContext(tempDir);
+  const runners = [
+    ["forge.determinism.check", runDeterminismCheck],
+    ["forge.assets.list", runAssetsList],
+    ["forge.assets.check", runAssetsCheck],
+    ["forge.release.prepare", runReleasePrepare],
+    ["forge.release.publish", runReleasePublish],
+  ] as const;
+
+  for (const [name, run] of runners) {
+    const result = await run({ argv: [], flags: { "dry-run": true } }, context);
+    expect(result.exitCode, name).toBe(1);
+    expect(result.summary, name).toContain("BIZ-TARGET-01");
+  }
 });

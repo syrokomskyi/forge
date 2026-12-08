@@ -761,6 +761,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             kind: "string",
             description: "Override the active profile id.",
           },
+          product: {
+            kind: "string",
+            description: "Managed product id when invoking from a business control plane.",
+          },
           artifact: {
             kind: "string",
             description: "Check only the specified artifact id.",
@@ -793,6 +797,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           profile: {
             kind: "string",
             description: "Override the active profile id.",
+          },
+          product: {
+            kind: "string",
+            description: "Managed product id when invoking from a business control plane.",
           },
           type: {
             kind: "string",
@@ -827,6 +835,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             kind: "string",
             description: "Override the active profile id.",
           },
+          product: {
+            kind: "string",
+            description: "Managed product id when invoking from a business control plane.",
+          },
         },
         reads: ["forge.yaml", "packages/forge/profiles/*.yaml", "assets/**"], // scan-coverage: consumer-workshop root — assets/ declared by stack profiles
         cacheable: false,
@@ -849,6 +861,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           profile: {
             kind: "string",
             description: "Override the active profile id.",
+          },
+          product: {
+            kind: "string",
+            description: "Managed product id when invoking from a business control plane.",
           },
         },
         reads: ["forge.yaml", "packages/forge/profiles/*.yaml", "dist/**"],
@@ -884,6 +900,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           profile: {
             kind: "string",
             description: "Override the active profile id.",
+          },
+          product: {
+            kind: "string",
+            description: "Managed product id when invoking from a business control plane.",
           },
         },
         reads: ["forge.yaml", "packages/forge/profiles/*.yaml", "release/**"],

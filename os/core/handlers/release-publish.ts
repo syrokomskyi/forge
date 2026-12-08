@@ -22,6 +22,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
+import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
 import type { ReleaseManifest } from "./release-prepare.ts";
 
 export interface ForgeReleasePublishResult {
@@ -47,7 +48,19 @@ export async function runReleasePublish(
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<ForgeReleasePublishResult>> {
   const io = resolveIo(context.io);
-  const { workspaceRoot, logger } = context;
+  const { logger } = context;
+  const lifecycleTarget = await resolveLifecycleTarget(input, context);
+  if (lifecycleTarget.diagnostics.length > 0) {
+    return {
+      data: { command: "forge.release.publish", profileId: "", target: "", publishedFiles: [], manifestPath: "" },
+      exitCode: 1,
+      summary: lifecycleTargetSummary("forge.release.publish", lifecycleTarget.diagnostics),
+      nextSteps: lifecycleTarget.diagnostics[0]?.fixHint
+        ? [{ action: lifecycleTarget.diagnostics[0].fixHint, kind: "required" }]
+        : [],
+    };
+  }
+  const workspaceRoot = lifecycleTarget.workspaceRoot;
   const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, context);
 
   const resolved = resolveActiveProfile(workspaceRoot, context.forgeRoot, profileIdOverride);

@@ -25,6 +25,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
+import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
 import { writeFileIfChanged } from "../../../src/utils/fs-idempotent.ts";
 import type { ProfileRelease } from "../../../src/profiles/profile-schema.ts";
 
@@ -114,7 +115,19 @@ export async function runReleasePrepare(
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<ForgeReleasePrepareResult>> {
   const io = resolveIo(context.io);
-  const { workspaceRoot, logger } = context;
+  const { logger } = context;
+  const lifecycleTarget = await resolveLifecycleTarget(input, context);
+  if (lifecycleTarget.diagnostics.length > 0) {
+    return {
+      data: { command: "forge.release.prepare", profileId: "", releaseDir: "", manifest: { schemaVersion: "1", releaseId: "", profileId: "", version: "", createdAt: "", artifacts: [], determinismChecked: false, validationPassed: false } },
+      exitCode: 1,
+      summary: lifecycleTargetSummary("forge.release.prepare", lifecycleTarget.diagnostics),
+      nextSteps: lifecycleTarget.diagnostics[0]?.fixHint
+        ? [{ action: lifecycleTarget.diagnostics[0].fixHint, kind: "required" }]
+        : [],
+    };
+  }
+  const workspaceRoot = lifecycleTarget.workspaceRoot;
   const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, context);
 
   const resolved = resolveActiveProfile(workspaceRoot, context.forgeRoot, profileIdOverride);
