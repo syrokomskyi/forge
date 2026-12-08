@@ -1,0 +1,108 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0043 synchronous control-plane dispatch enforcement — decide whether a CLI invocation is inside business authority territory and refuse commands whose declared topology is unsafe or unreviewed there.</purpose>
+<non-goals>
+  <item>No product target resolution — require-product commands own --product semantics after dispatch admits them.</item>
+  <item>No operator approval policy — topology admission is separate from mutation review.</item>
+</non-goals>
+</MODULE_CONTRACT>
+*/
+
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { parse as parseYaml } from "yaml";
+import type { ForgeCommandDefinition } from "../types.ts";
+import { findBusinessRootSync } from "./runtime.ts";
+import { resolveCommandTopology } from "./command-topology.ts";
+
+export interface ControlPlaneDispatchDecision {
+  enforced: boolean;
+  admitted: boolean;
+  ruleId?: "BIZ-DISPATCH-01" | "BIZ-DISPATCH-02" | "BIZ-DISPATCH-03";
+  message?: string;
+  fixHint?: string;
+}
+
+function isInside(parent: string, candidate: string): boolean {
+  const rel = path.relative(path.resolve(parent), path.resolve(candidate));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * Return true when cwd belongs to a managed product checkout or one of its
+ * governed `<id>@…` session worktrees. Session worktrees are siblings of the
+ * primary product materialization, not children of its roster path.
+ */
+function insideManagedProductTerritory(businessRoot: string, cwd: string): boolean {
+  const forgeYaml = path.join(businessRoot, "forge.yaml");
+  try {
+    const doc = parseYaml(readFileSync(forgeYaml, "utf8")) as { business?: { roster?: unknown } } | null;
+    const rosterRel = typeof doc?.business?.roster === "string" ? doc.business.roster : "system/products.yaml";
+    const rosterPath = path.join(businessRoot, rosterRel);
+    if (!existsSync(rosterPath)) return false;
+    const roster = parseYaml(readFileSync(rosterPath, "utf8")) as {
+      products?: Array<{ id?: unknown; path?: unknown; status?: unknown }>;
+    } | null;
+    for (const product of roster?.products ?? []) {
+      if (product.status === "extracted" || typeof product.id !== "string" || typeof product.path !== "string") continue;
+      const productRoot = path.resolve(businessRoot, product.path);
+      if (isInside(productRoot, cwd)) return true;
+      const rel = path.relative(path.resolve(businessRoot, "products"), path.resolve(cwd));
+      const first = rel.split(path.sep)[0] ?? "";
+      if (!rel.startsWith("..") && first.startsWith(`${product.id}@`)) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Control-plane enforcement applies in the authority root and in root-owned
+ * territory outside managed products. It deliberately does not apply inside
+ * managed product checkouts or their session worktrees.
+ */
+export function controlPlaneEnforcementActive(cwd: string): boolean {
+  const businessRoot = findBusinessRootSync(cwd);
+  if (businessRoot === null) return false;
+  return !insideManagedProductTerritory(businessRoot, cwd);
+}
+
+/** Fail-closed topology admission for a command about to execute in business authority territory. */
+export function admitControlPlaneCommand(
+  command: ForgeCommandDefinition,
+  flags: Record<string, unknown>,
+  cwd: string,
+): ControlPlaneDispatchDecision {
+  if (!controlPlaneEnforcementActive(cwd)) return { enforced: false, admitted: true };
+  const topology = resolveCommandTopology(command.name, command.topology);
+  if (topology.controlPlane === "allow") return { enforced: true, admitted: true };
+  if (topology.controlPlane === "require-product") {
+    if (typeof flags["product"] === "string" && flags["product"].length > 0) {
+      return { enforced: true, admitted: true };
+    }
+    return {
+      enforced: true,
+      admitted: false,
+      ruleId: "BIZ-DISPATCH-01",
+      message: `${command.name} requires --product <id> in business control-plane territory`,
+      fixHint: topology.reason ?? "pass --product <id> naming an active product in system/products.yaml",
+    };
+  }
+  if (topology.controlPlane === "deny") {
+    return {
+      enforced: true,
+      admitted: false,
+      ruleId: "BIZ-DISPATCH-02",
+      message: `${command.name} is refused in business control-plane territory`,
+      fixHint: topology.reason ?? "run the command inside the owning product workspace or repair its business topology first",
+    };
+  }
+  return {
+    enforced: true,
+    admitted: false,
+    ruleId: "BIZ-DISPATCH-03",
+    message: `${command.name} has no reviewed business control-plane topology`,
+    fixHint: topology.reason ?? "declare and review the command topology before running it at the authority root",
+  };
+}

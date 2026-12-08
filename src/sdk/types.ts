@@ -119,6 +119,14 @@ export interface PluginCommandMetadata {
   coverageNote?: string;
   timeoutMs?: number;
   longRunning?: boolean;
+  /**
+   * Business-control-plane dispatch declaration. Plugin commands without it
+   * are `unknown` and therefore refuse at a business authority root.
+   */
+  topology?: {
+    controlPlane: "allow" | "require-product" | "deny" | "unknown";
+    reason?: string;
+  };
 }
 
 /** Lifecycle hooks — closed list in v1; new hook points require core minor versions. */

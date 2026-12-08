@@ -68,6 +68,7 @@ export function pluginMetadata(
   if (cmd.coverageNote) out.coverageNote = cmd.coverageNote;
   if (cmd.timeoutMs !== undefined) out.timeoutMs = cmd.timeoutMs;
   if (cmd.longRunning !== undefined) out.longRunning = cmd.longRunning;
+  if (cmd.topology !== undefined) out.topology = cmd.topology;
   return out;
 }
 

@@ -14,6 +14,7 @@ import type { CommandModule } from "./types.ts";
 const FLAG_KINDS = new Set(["boolean", "string", "string[]"]);
 const RULE_SEVERITIES = new Set(["error", "warning"]);
 const COVERAGE = new Set(["operator", "ci", "delegated"]);
+const CONTROL_PLANE_DISPOSITIONS = new Set(["allow", "require-product", "deny", "unknown"]);
 const FLAG_NAME = /^[a-z][a-z0-9-]*$/;
 const RULE_ID = /^[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*$/;
 const PHASES = new Set(["build.prepare", "build.post", "on-demand"]);
@@ -141,6 +142,18 @@ export function commandMetadataProblems(cmd: CommandModule): string[] {
   }
   if (cmd.coverageNote !== undefined && typeof cmd.coverageNote !== "string")
     field("coverageNote", "must be a string");
+  if (cmd.topology !== undefined) {
+    if (typeof cmd.topology !== "object" || cmd.topology === null || Array.isArray(cmd.topology)) {
+      field("topology", "must be an object");
+    } else {
+      if (!CONTROL_PLANE_DISPOSITIONS.has(cmd.topology.controlPlane)) {
+        field("topology.controlPlane", "must be allow|require-product|deny|unknown");
+      }
+      if (cmd.topology.reason !== undefined && typeof cmd.topology.reason !== "string") {
+        field("topology.reason", "must be a string");
+      }
+    }
+  }
   if (
     cmd.timeoutMs !== undefined &&
     (typeof cmd.timeoutMs !== "number" || !(cmd.timeoutMs > 0))

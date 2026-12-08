@@ -1,0 +1,243 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0043 business control-plane command topology catalog — the reviewed dispatch classification for the first-party Forge command surface. The CLI enforces it fail-closed at the authority root; absent commands are unknown.</purpose>
+<non-goals>
+  <item>No operator approval policy — mutating commands can still require review in the control plane.</item>
+  <item>No product-local permission model — this catalog only decides business-root dispatch.</item>
+</non-goals>
+</MODULE_CONTRACT>
+*/
+
+import type { ForgeCommandTopology } from "../types.ts";
+
+/*
+ * Topology is not approval. `allow` means the command is meaningful at the
+ * business authority root; `require-product` means the implementation already
+ * resolves `--product <id>`; `deny` means the current implementation is
+ * known-incorrect at the root even with a product flag; `unknown` fails closed
+ * until reviewed.
+ */
+
+const ALLOW = [
+  "adr.archive",
+  "adr.create",
+  "adr.implement.stamp",
+  "adr.list",
+  "adr.validate",
+  "audit.archive",
+  "business.project.adopt",
+  "business.project.create",
+  "business.project.extract",
+  "checks.contribution.report",
+  "checks.counters.export",
+  "checks.counters.validate",
+  "codebase.measure",
+  "context.assemble",
+  "context.index.build",
+  "context.slate.eval",
+  "docs.archive",
+  "exploration.archive",
+  "exploration.list",
+  "exploration.show",
+  "forge.command.registry.export",
+  "forge.doctor",
+  "forge.plugin.discover",
+  "forge.plugin.validate",
+  "forge.profile.validate",
+  "forge.skill.list",
+  "forge.skill.validate",
+  "forge.upgrade",
+  "friction.add",
+  "friction.validate",
+  "instructions.budget.validate",
+  "knowledge.authz.probe",
+  "memory.compact",
+  "metrics.aggregate",
+  "naming.convention.lint",
+  "note.frontmatter.validate",
+  "note.link.validate",
+  "note.orphan.detect",
+  "plan.archive",
+  "rfc.acceptance.run",
+  "rfc.archive",
+  "rfc.check",
+  "rfc.command-lifecycle.validate",
+  "rfc.create",
+  "rfc.decision-log.generate",
+  "rfc.dna.trace.generate",
+  "rfc.dna.trace.validate",
+  "rfc.graph",
+  "rfc.implement.stamp",
+  "rfc.index.generate",
+  "rfc.index.validate",
+  "rfc.list",
+  "rfc.next-id",
+  "rfc.pipeline.status",
+  "rfc.supersede.propose",
+  "rfc.validate",
+  "rfc.verification.emit",
+  "rfc.verification.refresh",
+  "rfc.verify.workspace",
+  "session.archive",
+  "session.audit",
+  "session.audit.report",
+  "session.list",
+  "session.save",
+  "session.validate",
+  "spec.live.list",
+  "spec.live.merge",
+  "spec.live.rebuild",
+  "spec.live.show",
+  "spec.live.validate",
+  "spec.materialize",
+  "spec.status",
+  "spec.validate",
+  "system.friction.scan",
+  "system.map.validate",
+  "system.outbox.scan",
+  "system.product.register",
+  "system.products.status",
+  "system.task.collect",
+  "system.task.create",
+  "system.task.dispatch",
+  "system.task.move",
+  "system.task.status",
+  "system.versionset.record",
+  "trajectory.index",
+  "trajectory.outcome.record",
+  "trajectory.recall",
+  "workflow.lint",
+  "workflow.list",
+  "yaml.scalars.validate",
+];
+
+const REQUIRE_PRODUCT = [
+  "flow.discard",
+  "flow.open",
+  "flow.status",
+  "forge.build",
+  "forge.dev",
+  "forge.validate",
+];
+
+const DENY = [
+  "agent.delegate",
+  "astro.config.validate",
+  "astro.content-collections.validate",
+  "business.create",
+  "compass.audit.baseline",
+  "compass.audit.plan",
+  "compass.audit.record",
+  "compass.audit.validate",
+  "compass.docs.scaffold",
+  "compass.docs.validate",
+  "compass.header.scaffold",
+  "compass.invariants.generate",
+  "compass.inventory",
+  "compass.migrate",
+  "compass.summary.record",
+  "compass.summary.trim",
+  "compass.validate",
+  "flow.backmerge",
+  "flow.check",
+  "flow.cut",
+  "flow.digest",
+  "flow.fix",
+  "flow.hold",
+  "flow.install",
+  "flow.integrate",
+  "flow.peers",
+  "flow.publication.retire",
+  "flow.push",
+  "flow.swept.gc",
+  "flow.swept.list",
+  "flow.unhold",
+  "flow.version",
+  "forge.agents.generate",
+  "forge.init",
+  "forge.assets.check",
+  "forge.assets.list",
+  "forge.batch.run",
+  "forge.conformance.run",
+  "forge.conformance.validate",
+  "forge.determinism.check",
+  "forge.package.health",
+  "forge.port.scaffold",
+  "forge.port.validate",
+  "forge.public-surface.validate",
+  "forge.release.prepare",
+  "forge.release.publish",
+  "forge.scaffold",
+  "forge.skill.doc-sync",
+  "forge.skill.knowledge.compact",
+  "friction.migrate",
+  "gate.probe",
+  "knowledge.conflicts.resolve",
+  "knowledge.rebuild",
+  "motion.status",
+  "pinned.init",
+  "project.create",
+  "repo.extract.plan.validate",
+  "repo.extract.provenance.validate",
+  "rfc.evidence.sync",
+  "scar.migrate",
+  "ts.barrel.validate",
+  "ts.import.boundaries.validate",
+  "ts.package.exports.validate",
+  "ts.phantom.deps.validate",
+  "ts.strict.mode.validate",
+  "ts.tsconfig.validate",
+];
+
+const UNKNOWN = [
+  "adversarial.run",
+  "agent.delegate.tiers.validate",
+  "authority.delegate",
+  "authority.delegate.revoke",
+  "authority.delegation.list",
+  "authority.delegation.validate",
+  "command.tools.generate",
+  "correctness.audit",
+  "correctness.gate",
+  "correctness.manifest.validate",
+  "file.size.lint",
+  "gate.probe.catalog",
+  "gate.run.status",
+  "pinned.validate",
+  "policy.digest",
+  "program.packet.complete",
+  "program.packet.lease",
+  "program.packet.seal",
+  "program.packet.validate",
+  "proof.check",
+  "queue.decision",
+  "queue.validate",
+  "resolver.doors.audit",
+];
+
+function topology(controlPlane: ForgeCommandTopology["controlPlane"], reason?: string): ForgeCommandTopology {
+  return reason === undefined ? { controlPlane } : { controlPlane, reason };
+}
+
+const entries: Array<[string[], ForgeCommandTopology]> = [
+  [ALLOW, topology("allow")],
+  [REQUIRE_PRODUCT, topology("require-product", "product-scoped command: pass --product <id> at the business control plane")],
+  [DENY, topology("deny", "known-incorrect or layout-unsafe at the business control-plane root")],
+  [UNKNOWN, topology("unknown", "business control-plane topology has not been reviewed")],
+];
+
+export const CONTROL_PLANE_COMMAND_TOPOLOGY: Readonly<Record<string, ForgeCommandTopology>> = Object.freeze(
+  Object.fromEntries(entries.flatMap(([names, value]) => names.map((name) => [name, value]))),
+);
+
+export const UNKNOWN_COMMAND_TOPOLOGY: ForgeCommandTopology = Object.freeze(
+  topology("unknown", "command has no business control-plane topology declaration"),
+);
+
+/** Resolve the effective topology declaration. A command-local declaration wins; the reviewed first-party catalog is the fallback. */
+export function resolveCommandTopology(
+  name: string,
+  declared?: ForgeCommandTopology,
+): ForgeCommandTopology {
+  return declared ?? CONTROL_PLANE_COMMAND_TOPOLOGY[name] ?? UNKNOWN_COMMAND_TOPOLOGY;
+}

@@ -13,6 +13,7 @@ what a plugin command declares.
 */
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { resolveCommandTopology } from "../../../src/business/command-topology.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -41,7 +42,12 @@ export function buildRegistryExport(
   const selected = commands
     .filter((c) => !c.hidden)
     .filter((c) => opts.plugin === undefined || c.plugin === opts.plugin)
-    .map(compact)
+    .map((command) =>
+      compact({
+        ...command,
+        topology: resolveCommandTopology(command.name, command.topology),
+      }),
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
   return { schema: COMMAND_REGISTRY_SCHEMA, commands: selected };
 }

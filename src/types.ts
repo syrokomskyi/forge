@@ -170,6 +170,21 @@ export interface ForgeFlagSpec {
 
 export type ForgeCommandScope = "app" | "workspace";
 
+/**
+ * Business-control-plane dispatch disposition. This is topology, not approval:
+ * `allow` means the command is meaningful at the authority root; mutating
+ * commands may still require operator review. `require-product` means the
+ * command implements `--product <id>` targeting. `deny` is known-incorrect at
+ * the root even with a product flag; `unknown` fails closed.
+ */
+export type ForgeControlPlaneDisposition = "allow" | "require-product" | "deny" | "unknown";
+
+export interface ForgeCommandTopology {
+  controlPlane: ForgeControlPlaneDisposition;
+  /** Short operator-facing reason for non-allow dispositions. */
+  reason?: string;
+}
+
 export interface ForgeCommandMetadata {
   description: string;
   scope: ForgeCommandScope;
@@ -265,6 +280,8 @@ export interface ForgeCommandMetadata {
    */
   coverage?: "operator" | "ci" | "delegated";
   coverageNote?: string;
+  /** RFC-0043 business topology dispatch declaration. Absence means unknown. */
+  topology?: ForgeCommandTopology;
 }
 
 // ---------------------------------------------------------------------------

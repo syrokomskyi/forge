@@ -114,6 +114,8 @@ import { adaptCommand, loadConsumerPlugins } from "../src/sdk/cli-bridge.ts";
 import { createRegistryInvoke } from "../src/registry-invoke.ts";
 import { resolveIo } from "../src/utils/io.ts";
 import { commonGitDir } from "../os/flow/registry.ts";
+import { admitControlPlaneCommand } from "../src/business/dispatch.ts";
+import { resolveCommandTopology } from "../src/business/command-topology.ts";
 import {
   GATE_RUN_ID_ENV,
   detachPointerLines,
@@ -166,6 +168,7 @@ class ForgeCliRegistry implements ForgeModuleRegistry, CommandRegistry {
       rules: c.rules,
       coverage: c.coverage,
       coverageNote: c.coverageNote,
+      topology: resolveCommandTopology(c.name, c.topology),
       plugin: c.plugin,
     }));
   }
@@ -435,6 +438,13 @@ async function main(): Promise<void> {
   }
 
   const workspaceRoot = resolve(process.cwd());
+  const admission = admitControlPlaneCommand(command, flags, workspaceRoot);
+  if (!admission.admitted) {
+    logger.error(`[${command.name}] ${admission.ruleId} ${admission.message}`);
+    if (admission.fixHint) logger.error(`  fix: ${admission.fixHint}`);
+    process.exit(1);
+  }
+
   const outputFormat = flags["json"] === true ? "json" : "pretty";
   const dryRun = flags["dry-run"] === true;
 
