@@ -38,7 +38,6 @@ export async function loadForgeCommandModules(): Promise<ForgeModule[]> {
       m.createForgeConformanceModule(),
     ),
     await import("../os/flow/flow.module.ts").then((m) => m.createForgeFlowModule()),
-    await import("../os/system/system.module.ts").then((m) => m.createForgeSystemModule()),
     await import("../os/formal/formal.module.ts").then((m) => m.createForgeFormalModule()),
     await import("../os/friction/friction.module.ts").then((m) => m.createForgeFrictionModule()),
     await import("../os/yaml/yaml.module.ts").then((m) => m.createForgeYamlModule()),
