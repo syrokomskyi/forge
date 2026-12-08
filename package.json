@@ -1,6 +1,6 @@
 {
   "name": "@warpgogol/forge",
-  "version": "10.16.5",
+  "version": "11.0.0",
   "private": false,
   "type": "module",
   "license": "Apache-2.0",
