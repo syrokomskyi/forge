@@ -54,6 +54,7 @@ import { discoverReleaseLines, type ReleaseLine } from "./release-lines.ts";
 import { parseVersion, type SemVer } from "./semver.ts";
 import { listLineTags } from "./release-tags.ts";
 import { primaryWorktree } from "./worktree-path.ts";
+import { readRootOwnedPushConfig } from "./business-policy.ts";
 
 export interface FlowDigestItem {
   id: string; // "I-<first 9 hex of tip>"
@@ -1255,7 +1256,13 @@ export async function collectDigest(
   const refused = (r: { exitCode: number | null; stderr: string }) =>
     r.exitCode !== 0 && r.stderr.startsWith(EVIDENCE_REFUSED_PREFIX);
 
-  const pushConfig = await readCommittedPushConfig(repoRoot);
+  let pushConfig = await readCommittedPushConfig(repoRoot);
+  try {
+    const rootOwned = await readRootOwnedPushConfig(repoRoot);
+    if (rootOwned) pushConfig = { ...rootOwned.push };
+  } catch {
+    pushConfig = null;
+  }
   const { expectedRemote } = pushConfig ?? {};
   if (pushConfig === null) {
     diagnostics.push({

@@ -69,6 +69,7 @@ import { appendJournal, commonGitDir, FlowRegistrySchemaError, readJournal } fro
 import { discoverReleaseLines, type ReleaseLine } from "../release-lines.ts";
 import { compareVersions, formatVersion } from "../semver.ts";
 import { primaryWorktree } from "../worktree-path.ts";
+import { readRootOwnedPushConfig } from "../business-policy.ts";
 
 export interface FlowPushData {
   digestId: string;
@@ -748,8 +749,22 @@ export async function pushFlow(
     // baseline exempts nothing (fail closed, as a diagnostic).
     committed = { kind: "unverifiable" };
   }
-  const declaredReview =
+  let declaredReview =
     committed.kind === "doc" ? pushSection(committed.doc)?.["requireVerifierReview"] : undefined;
+  try {
+    const rootOwned = await readRootOwnedPushConfig(repoRoot);
+    if (rootOwned) {
+      // RFC-0043: in a business topology review policy is root-owned. The
+      // product-local committed baseline cannot exempt trailer commits across
+      // repository boundaries, so central policy intentionally keeps the
+      // stricter explicit-acceptance path.
+      declaredReview = rootOwned.push.requireVerifierReview;
+      committed = { kind: "missing" };
+    }
+  } catch {
+    committed = { kind: "unverifiable" };
+    declaredReview = undefined;
+  }
   const requireVerifierReview = declaredReview !== false;
   const scannedRanges: string[] = [];
   const verifierTrailerCommits = new Map<string, { sha: string; trailers: string[] }>();

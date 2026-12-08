@@ -8,12 +8,13 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, mkdir, writeFile, chmod } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, appendFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runFlowScript } from "../../os/flow/scripts.ts";
 import { runCorrectnessStep } from "../../os/flow/correctness-step.ts";
 import { standaloneInvoke } from "../../os/flow/standalone-invoke.ts";
+import { readRootOwnedPushConfig } from "../../os/flow/business-policy.ts";
 import { writeMinimalBusiness } from "./helpers/business-test.ts";
 import type { WorkspaceIO } from "../types.ts";
 
@@ -89,4 +90,20 @@ test("standalone generated-owner invocation uses the root-owned Forge binary in 
   expect(calls[0]?.command).toBe(businessBinary);
   expect(calls[0]?.args[0]).toBe("agents.generate");
   expect(calls[0]?.cwd).toBe(productRoot);
+});
+
+test("push trust anchors resolve from root-owned policy rather than product configuration", async () => {
+  await appendFile(
+    path.join(businessRoot, "forge.yaml"),
+    "push:\n  expectedRemote: \"git@example.test:warpgogol/alpha.git\"\n  requireVerifierReview: true\n",
+    "utf8",
+  );
+  const policy = await readRootOwnedPushConfig(productRoot);
+  expect(policy?.businessRoot).toBe(businessRoot);
+  expect(policy?.push.expectedRemote).toBe("git@example.test:warpgogol/alpha.git");
+  expect(policy?.push.requireVerifierReview).toBe(true);
+
+  const standalone = path.join(tempDir, "standalone");
+  await mkdir(standalone, { recursive: true });
+  expect(await readRootOwnedPushConfig(standalone)).toBeNull();
 });
