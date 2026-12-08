@@ -95,6 +95,18 @@ async function pathExists(target: string, io: WorkspaceIO): Promise<boolean> {
   return io.exists(target);
 }
 
+function businessRole(workspaceRoot: string): string | null {
+  try {
+    const config = loadForgeConfig(workspaceRoot);
+    const business = (config as unknown as Record<string, unknown>)["business"] as
+      | { role?: unknown }
+      | undefined;
+    return typeof business?.role === "string" ? business.role : null;
+  } catch {
+    return null;
+  }
+}
+
 // Per-check fix hints for the pretty-output failure line — a generic
 // "run 'forge create'" hint is wrong for checks create cannot repair.
 const CHECK_FIX_HINTS: Record<string, string> = {
@@ -1445,14 +1457,22 @@ export async function runDoctor(
       : "PREFERENCES.md not found — run 'forge project.create' to create preferences file",
   });
 
-  // Check .agents/skills/
+  // Check .agents/skills/. Managed products deliberately do not carry a
+  // product-local runtime twin: their authority is the enclosing business
+  // root. Standalone projects and business roots still need the consumer view.
   const skillsDirExists = await pathExists(join(workspaceRoot, ".agents", "skills"), fio);
+  const role = businessRole(workspaceRoot);
   checks.push({
     name: ".agents/skills/",
-    status: skillsDirExists ? "pass" : "fail",
-    message: skillsDirExists
-      ? ".agents/skills/ directory found"
-      : ".agents/skills/ directory not found — run 'forge project.create' to deploy skills",
+    status: role === "managed-product" ? (skillsDirExists ? "warn" : "pass") : skillsDirExists ? "pass" : "fail",
+    message:
+      role === "managed-product"
+        ? skillsDirExists
+          ? ".agents/skills/ present in a managed product — it is not runtime authority; remove or quarantine it deliberately"
+          : ".agents/skills/ absent as expected for a centrally governed managed product"
+        : skillsDirExists
+          ? ".agents/skills/ directory found"
+          : ".agents/skills/ directory not found — run 'forge project.create' to deploy skills",
   });
 
   // Check docs/rfcs/

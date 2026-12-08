@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runValidate } from "../../os/core/handlers/validate.ts";
+import { runDoctor } from "../onboarding/doctor.ts";
 import { resolveProductTarget } from "../business/targeting.ts";
 import { productLocalForgeBinary } from "../business/trust-boundary.ts";
 import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
@@ -56,4 +57,14 @@ test("central validate invocation reaches the managed product context rather tha
   expect(result.data?.product).toBe("alpha");
   expect(result.data?.command).toBe("forge.validate");
   expect(existsSync(path.join(tempDir, "products", "alpha", "node_modules", ".bin", "forge"))).toBe(false);
+});
+
+
+test("doctor treats absent .agents/skills as correct in a managed product", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const result = await runDoctor({ argv: [], flags: {} }, makeBusinessContext(productRoot));
+  const check = result.data?.checks.find((candidate) => candidate.name === ".agents/skills/");
+  expect(check?.status).toBe("pass");
+  expect(check?.message).toContain("absent as expected");
 });
