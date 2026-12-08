@@ -1,0 +1,141 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0043 business control-plane domain types and schemas — repository roles, operating modes, manifests, roster entries, command results, and lifecycle operation journals.</purpose>
+<non-goals>
+  <item>No lifecycle filesystem mutations — handlers own those.</item>
+  <item>No stack-specific profile knowledge — DNA-16 keeps that in plugins.</item>
+</non-goals>
+</MODULE_CONTRACT>
+<KEY_DECISIONS>
+  <item>The business block is embedded in forge.yaml so one file remains the repository manifest; schema ids make the nested payloads machine-checkable.</item>
+  <item>Operation journals are schema-versioned because adoption/extraction can be interrupted between filesystem phases.</item>
+</KEY_DECISIONS>
+</MODULE_CONTRACT>
+*/
+
+import { z } from "zod";
+import type { Diagnostic } from "../types.ts";
+
+export const repositoryRoleSchema = z.enum([
+  "business-control-plane",
+  "managed-product",
+  "standalone-project",
+]);
+export type RepositoryRole = z.infer<typeof repositoryRoleSchema>;
+
+export const operatingModeSchema = z.enum(["direct", "session"]);
+export type OperatingMode = z.infer<typeof operatingModeSchema>;
+
+export const productIdSchema = z
+  .string()
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+  .min(1)
+  .max(64);
+
+export const businessManifestSchema = z
+  .object({
+    schema: z.literal("forge/business@1"),
+    role: z.literal("business-control-plane"),
+    mode: z.literal("direct"),
+    forgeVersion: z.string().min(1),
+    productsDir: z.literal("products"),
+    roster: z.literal("system/products.yaml"),
+  })
+  .strict();
+export type BusinessManifest = z.infer<typeof businessManifestSchema>;
+
+export const managedProductManifestSchema = z
+  .object({
+    schema: z.literal("forge/managed-product@1"),
+    role: z.literal("managed-product"),
+    mode: z.literal("session"),
+    id: productIdSchema,
+    profile: z.string().min(1),
+    businessRoot: z.string().min(1),
+    generatedAt: z.string().min(1),
+  })
+  .strict();
+export type ManagedProductManifest = z.infer<typeof managedProductManifestSchema>;
+
+export const standaloneProjectManifestSchema = z
+  .object({
+    schema: z.literal("forge/standalone-project@1"),
+    role: z.literal("standalone-project"),
+    mode: z.literal("session"),
+    generatedAt: z.string().min(1),
+    provenance: z
+      .object({
+        businessRoot: z.string().min(1).optional(),
+        extractedAt: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type StandaloneProjectManifest = z.infer<typeof standaloneProjectManifestSchema>;
+
+export const businessRosterEntrySchema = z
+  .object({
+    id: productIdSchema,
+    path: z.string().min(1),
+    remote: z.string().nullable().default(null),
+    profile: z.string().min(1),
+    status: z.enum(["active", "frozen", "extracted"]).default("active"),
+    federation: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+export type BusinessRosterEntry = z.infer<typeof businessRosterEntrySchema>;
+
+export const businessRosterSchema = z
+  .object({
+    schema: z.literal("forge/business-roster@1"),
+    products: z.array(businessRosterEntrySchema),
+  })
+  .strict();
+export type BusinessRoster = z.infer<typeof businessRosterSchema>;
+
+export const businessOperationPhaseSchema = z.enum([
+  "planned",
+  "preflighted",
+  "root-created",
+  "product-created",
+  "source-moved",
+  "product-registered",
+  "standalone-restored",
+  "completed",
+  "failed",
+]);
+export type BusinessOperationPhase = z.infer<typeof businessOperationPhaseSchema>;
+
+export const businessOperationSchema = z
+  .object({
+    schema: z.literal("forge/business-operation@1"),
+    id: z.string().min(1),
+    command: z.enum([
+      "project.create",
+      "business.create",
+      "business.project.create",
+      "business.project.adopt",
+      "business.project.extract",
+    ]),
+    phase: businessOperationPhaseSchema,
+    businessRoot: z.string().min(1),
+    productId: productIdSchema.optional(),
+    sourcePath: z.string().min(1).optional(),
+    targetPath: z.string().min(1).optional(),
+    createdPaths: z.array(z.string()).default([]),
+    movedPaths: z.array(z.object({ from: z.string(), to: z.string() }).strict()).default([]),
+    diagnostics: z.array(z.string()).default([]),
+    startedAt: z.string().min(1),
+    updatedAt: z.string().min(1),
+  })
+  .strict();
+export type BusinessOperation = z.infer<typeof businessOperationSchema>;
+
+export type BusinessDiagnostic = Diagnostic;
+
+export interface BusinessCommandResult<T = unknown> {
+  status: "pass" | "fail";
+  diagnostics: BusinessDiagnostic[];
+  result?: T;
+}

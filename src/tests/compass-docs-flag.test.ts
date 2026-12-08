@@ -65,9 +65,10 @@ describe("--compass-docs lifecycle flag (RFC-1253)", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it("declares the flag on forge.init, forge.create, and forge.upgrade", async () => {
+  it("declares the flag on forge.init and forge.upgrade", async () => {
     const mod = await createForgeCoreModule();
-    for (const name of ["forge.init", "forge.create", "forge.upgrade"]) {
+    expect(mod.commands.find((c) => c.name === "forge.create")).toBeUndefined();
+    for (const name of ["forge.init", "forge.upgrade"]) {
       const cmd = mod.commands.find((c) => c.name === name);
       expect(cmd, name).toBeDefined();
       expect(cmd?.flags?.["compass-docs"]).toBeDefined();

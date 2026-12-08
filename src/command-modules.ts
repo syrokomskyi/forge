@@ -15,6 +15,7 @@ import type { ForgeModule } from "./forge-module.ts";
 export async function loadForgeCommandModules(): Promise<ForgeModule[]> {
   const modules: Array<ForgeModule | null> = [
     await import("../os/core/core.module.ts").then((m) => m.createForgeCoreModule()),
+    await import("../os/business/business.module.ts").then((m) => m.createForgeBusinessModule()),
     await import("../os/rfc/rfc.module.ts").then((m) => m.createForgeRfcModule()),
     await import("../os/adr/adr.module.ts").then((m) => m.createForgeAdrModule()),
     await import("../os/plan/plan.module.ts").then((m) => m.createForgePlanModule()),

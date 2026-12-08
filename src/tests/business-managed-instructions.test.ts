@@ -1,0 +1,51 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0043 managed instruction tests — generated product guidance is derived from managed metadata, stops standalone agents, and forbids product-local authority.</purpose>
+<non-goals>
+  <item>No full AGENTS.md generator golden coverage — existing generator tests own generic rendering.</item>
+</non-goals>
+</MODULE_CONTRACT>
+*/
+
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runBusinessProjectCreate, managedProductInstructions } from "../business/lifecycle.ts";
+import { loadManagedProductManifest } from "../business/manifest.ts";
+import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
+
+let tempDir: string;
+
+beforeEach(async () => {
+  tempDir = await mkdtemp(path.join(tmpdir(), "business-instructions-test-"));
+});
+
+afterEach(async () => {
+  await rm(tempDir, { recursive: true, force: true });
+}, 180000);
+
+test("managed instructions contain the fixed standalone-stop rule and product authority prohibitions", () => {
+  const text = managedProductInstructions("alpha", "/tmp/business");
+  expect(text).toContain("Stop and ask the operator to open the business folder");
+  expect(text).toContain("--product alpha");
+  expect(text).toContain("Do not install `@warpgogol/forge`");
+  expect(text).toContain("not treat product-local hooks or shell strings as governance authority");
+});
+
+test("created managed product instructions are generated from managed-product metadata", async () => {
+  await mkdir(tempDir, { recursive: true });
+  await writeMinimalBusiness(tempDir, []);
+  const result = await runBusinessProjectCreate(
+    { argv: [], flags: { id: "alpha", profile: "forge-shell" } },
+    makeBusinessContext(tempDir),
+  );
+  expect(result.exitCode, JSON.stringify(result.data)).toBe(0);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const manifest = await loadManagedProductManifest(productRoot);
+  expect(manifest?.schema).toBe("forge/managed-product@1");
+  const instructions = await readFile(path.join(productRoot, "AGENTS.md"), "utf8");
+  expect(instructions).toContain("Stop and ask the operator to open the business folder");
+  expect(instructions).toContain(manifest!.id);
+  expect(instructions).not.toContain("forge create --in-place");
+}, 180000);

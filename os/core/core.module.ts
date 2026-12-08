@@ -606,71 +606,6 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         execute: runScaffoldProject,
       },
       {
-        name: "forge.create",
-        envInputs: [{ name: "npm_config_registry", required: false }],
-        mutatesState: true,
-        writes: ["**"],
-        generates: [],
-        execOnReadOnly: true,
-        description:
-          "Create a forge project in-place: scaffold + init + binding defaults. The target directory must be empty (only .git/ tolerated). Usage: forge create --in-place --profile <profile-id> [--name <name>] [--package-manager pnpm]",
-        scope: "workspace",
-        acceptsAllFlag: false,
-        flags: {
-          "in-place": {
-            kind: "boolean",
-            required: true,
-            description:
-              "Scaffold in the current directory (no subdirectory). Required.",
-          },
-          offline: {
-            kind: "boolean",
-            default: false,
-            description:
-              "Offline mode — resolve plugin profiles only from the integrity-keyed fetch cache; no network access (CREATE-PROFILE-05 on cache miss).",
-          },
-          profile: {
-            kind: "string",
-            required: true,
-            description:
-              "Stack profile reference. Core-resident: forge-shell. Plugin-shipped (qualified): forge-typescript/typescript, forge-system/system, forge-astro/astro-site.",
-          },
-          name: {
-            kind: "string",
-            required: false,
-            description:
-              "Project name override. If omitted, derived from the current folder name.",
-          },
-          "package-manager": {
-            kind: "string",
-            description:
-              "Package manager to write into forge.yaml (default: pnpm).",
-          },
-          template: {
-            kind: "string",
-            description:
-              "Template id for multi-template profiles (e.g. react, html).",
-          },
-          "compass-docs": {
-            kind: "boolean",
-            description:
-              "After create, run compass.docs.scaffold to materialize the Compass corpus (RFC-1253).",
-          },
-          "no-flow": {
-            kind: "boolean",
-            description:
-              "Skip the scaffold commit and flow.install adoption — the repository is created unadopted (RFC-1500).",
-          },
-        },
-        cacheable: false,
-        execute: async (input, context) =>
-          maybeScaffoldCompassDocs(
-            input,
-            context,
-            await createWrapper(input, context),
-          ),
-      },
-      {
         name: "forge.init",
         mutatesState: true,
         writes: ["forge.yaml", "PREFERENCES.md", ".agents/skills/**"],
@@ -795,6 +730,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           artifact: {
             kind: "string",
             description: "Validate only the specified artifact id.",
+          },
+          product: {
+            kind: "string",
+            description: "Managed product id when validating from a business control plane.",
           },
         },
         reads: ["forge.yaml", "packages/forge/profiles/*.yaml"],

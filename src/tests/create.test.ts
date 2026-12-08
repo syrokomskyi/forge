@@ -338,11 +338,7 @@ test("forge create --in-place derives name from folder name when --name omitted"
 }, 120000);
 
 
-test("forge create declares the npm registry env input", async () => {
+test("forge.create is removed from the vNext command registry", async () => {
   const mod = await createForgeCoreModule();
-  const cmd = mod.commands.find((c) => c.name === "forge.create");
-  expect(cmd).toBeDefined();
-  expect(cmd?.envInputs).toEqual(
-    expect.arrayContaining([{ name: "npm_config_registry", required: false }]),
-  );
+  expect(mod.commands.find((c) => c.name === "forge.create")).toBeUndefined();
 });

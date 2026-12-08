@@ -32,6 +32,7 @@ export const CLI_UNIVERSAL_FLAGS: Record<string, ForgeFlagSpec> = {
   quiet: { kind: "boolean", description: "Suppress non-essential log output." },
   verbose: { kind: "boolean", description: "Emit additional diagnostic log output." },
   root: { kind: "string", description: "Override the resolved workspace root." },
+  product: { kind: "string", description: "Target a managed product by id from a business control plane." },
   "dry-run": { kind: "boolean", description: "Report intended mutations without writing them." },
   force: { kind: "boolean", description: "Bypass a normally-blocking safety check." },
   help: { kind: "boolean", description: "Print command help instead of executing." },

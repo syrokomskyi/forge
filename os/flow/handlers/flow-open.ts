@@ -70,6 +70,8 @@ import {
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { collectFlowStatus } from "./flow-status.ts";
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
+import { findBusinessRoot } from "../../../src/business/manifest.ts";
+import { resolveProductTarget } from "../../../src/business/targeting.ts";
 
 const OPEN_MAX_ATTEMPTS = 3;
 
@@ -590,6 +592,23 @@ export async function openFlowBranchCore(
   );
 }
 
+
+function businessFlowRefusal(ruleId: string, message: string, fixHint: string): FlowOpenData {
+  return {
+    repoKind: "governed",
+    branch: null,
+    worktree: null,
+    base: "develop",
+    baseSha: null,
+    opened: false,
+    setup: null,
+    primaryMutations: [],
+    sweep: null,
+    pending: null,
+    diagnostics: [{ ruleId, severity: "error", message, fixHint }],
+  };
+}
+
 export async function runFlowOpen(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -598,7 +617,38 @@ export async function runFlowOpen(
   const io = resolveIo(context.io);
   await requireGit(io);
 
-  const repoRoot = await topLevel(workspaceRoot, io);
+  let targetWorkspaceRoot = workspaceRoot;
+  const businessRoot = await findBusinessRoot(workspaceRoot);
+  if (businessRoot !== null) {
+    const productFlag = input.flags["product"];
+    if (typeof productFlag !== "string" || productFlag === "") {
+      const data = businessFlowRefusal(
+        "BIZ-DIRECT-01",
+        "business control plane is direct-mode only; flow.open requires a managed product target",
+        "run flow.open from the business root with --product <id>",
+      );
+      return {
+        data,
+        exitCode: 1,
+        summary: `[flow.open] refused: BIZ-DIRECT-01 ${data.diagnostics[0]!.message}`,
+        nextSteps: [{ action: data.diagnostics[0]!.fixHint!, kind: "required" }],
+      };
+    }
+    const target = await resolveProductTarget(workspaceRoot, productFlag);
+    if (target.diagnostics.length > 0 || target.productRoot === null) {
+      const first = target.diagnostics[0]!;
+      const data = businessFlowRefusal(first.ruleId, first.message, first.fixHint ?? "choose an active managed product");
+      return {
+        data,
+        exitCode: 1,
+        summary: `[flow.open] refused: ${first.ruleId} ${first.message}`,
+        nextSteps: [{ action: first.fixHint ?? "choose an active managed product", kind: "required" }],
+      };
+    }
+    targetWorkspaceRoot = target.productRoot;
+  }
+
+  const repoRoot = await topLevel(targetWorkspaceRoot, io);
   if (repoRoot === null) {
     throw new Error("flow.open must run inside a git repository");
   }

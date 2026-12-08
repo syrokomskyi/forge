@@ -1,0 +1,102 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0043 business creation integration tests — in-place control-plane creation, first managed product, journaled success, and failure atomicity at the registration boundary.</purpose>
+<non-goals>
+  <item>No adoption/extraction coverage — dedicated lifecycle tests own that.</item>
+</non-goals>
+</MODULE_CONTRACT>
+*/
+
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { parse as parseYaml } from "yaml";
+import { runBusinessCreate, runBusinessProjectCreate } from "../business/lifecycle.ts";
+import { loadBusinessManifest, loadBusinessRoster, loadManagedProductManifest } from "../business/manifest.ts";
+import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
+
+let tempDir: string;
+
+beforeEach(async () => {
+  tempDir = await mkdtemp(path.join(tmpdir(), "business-create-test-"));
+});
+
+afterEach(async () => {
+  await rm(tempDir, { recursive: true, force: true });
+}, 180000);
+
+test("business.create creates a git control plane and first managed product without product-local Forge", async () => {
+  const businessRoot = path.join(tempDir, "business");
+  await mkdir(businessRoot, { recursive: true });
+  const result = await runBusinessCreate(
+    { argv: [], flags: { "first-product": "alpha", profile: "forge-shell" } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode, JSON.stringify(result.data)).toBe(0);
+  expect(result.data?.status).toBe("pass");
+
+  const manifest = await loadBusinessManifest(businessRoot);
+  expect(manifest?.role).toBe("business-control-plane");
+  expect(manifest?.mode).toBe("direct");
+  expect(existsSync(path.join(businessRoot, ".git"))).toBe(true);
+  expect(existsSync(path.join(businessRoot, "system", "products.yaml"))).toBe(true);
+
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  const managed = await loadManagedProductManifest(productRoot);
+  expect(managed?.id).toBe("alpha");
+  expect(managed?.mode).toBe("session");
+  expect(existsSync(path.join(productRoot, ".git"))).toBe(true);
+
+  const pkg = JSON.parse(await readFile(path.join(productRoot, "package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  expect(pkg.dependencies?.["@warpgogol/forge"]).toBeUndefined();
+  expect(pkg.devDependencies?.["@warpgogol/forge"]).toBeUndefined();
+  expect(existsSync(path.join(productRoot, "node_modules", ".bin", "forge"))).toBe(false);
+
+  const roster = await loadBusinessRoster(businessRoot);
+  expect(roster.products.map((p) => p.id)).toEqual(["alpha"]);
+}, 180000);
+
+test("business.project.create registers a second managed product", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const result = await runBusinessProjectCreate(
+    { argv: [], flags: { id: "beta", profile: "forge-shell" } },
+    makeBusinessContext(tempDir),
+  );
+  expect(result.exitCode).toBe(0);
+  const roster = await loadBusinessRoster(tempDir);
+  expect(roster.products.map((p) => p.id).sort()).toEqual(["alpha", "beta"]);
+  expect((await loadManagedProductManifest(path.join(tempDir, "products", "beta")))?.id).toBe("beta");
+}, 180000);
+
+test("business.create dry-run writes nothing", async () => {
+  const context = { ...makeBusinessContext(tempDir), dryRun: true };
+  const result = await runBusinessCreate(
+    { argv: [], flags: { "first-product": "alpha", profile: "forge-shell", "dry-run": true } },
+    context,
+  );
+  expect(result.exitCode).toBe(0);
+  expect(existsSync(path.join(tempDir, "forge.yaml"))).toBe(false);
+  expect(existsSync(path.join(tempDir, "products"))).toBe(false);
+});
+
+test("creation failure leaves a journal and no registered partial product", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await mkdir(productRoot, { recursive: true });
+  await writeFile(path.join(productRoot, "occupied"), "x", "utf8");
+  const result = await runBusinessProjectCreate(
+    { argv: [], flags: { id: "alpha", profile: "forge-shell" } },
+    makeBusinessContext(tempDir),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data?.diagnostics[0]?.ruleId).toBe("BIZ-CREATE-03");
+  const roster = await loadBusinessRoster(tempDir);
+  expect(roster.products).toHaveLength(0);
+  const operationsDir = path.join(tempDir, ".git", "forge", "business-operations");
+  expect(existsSync(operationsDir)).toBe(true);
+});

@@ -31,6 +31,7 @@ import { loadForgeConfig, resolveBinding } from "../../../src/config/forge-confi
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
 import { runCompassValidation } from "../../compass/handlers/compass-inventory-handler.ts";
 import { runCompassDocsValidate } from "../../compass/handlers/compass-docs-validate.ts";
+import { resolveProductTarget } from "../../../src/business/targeting.ts";
 
 const execAsync = promisify(exec);
 
@@ -74,6 +75,8 @@ export interface ForgeValidateCompassDocsResult {
 export interface ForgeValidateResult {
   command: "forge.validate";
   profileId: string;
+  product?: string;
+  diagnostics?: Diagnostic[];
   artifacts: ForgeValidateArtifactResult[];
   allPassed: boolean;
   compass?: ForgeValidateCompassResult;
@@ -138,17 +141,45 @@ export async function runValidate(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<ForgeValidateResult>> {
-  const { workspaceRoot, logger } = context;
-  const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, context);
+  const { logger } = context;
+  let workspaceRoot = context.workspaceRoot;
+  let effectiveContext = context;
+  let productId: string | undefined;
+  const productTarget = await resolveProductTarget(context.workspaceRoot, input.flags["product"]);
+  if (productTarget.businessRoot !== null) {
+    if (productTarget.diagnostics.length > 0) {
+      return {
+        data: {
+          command: "forge.validate",
+          profileId: "",
+          artifacts: [],
+          allPassed: false,
+          diagnostics: productTarget.diagnostics,
+        },
+        exitCode: 1,
+        summary: `forge.validate: refused — ${productTarget.diagnostics[0]?.ruleId ?? "BIZ-TARGET"} ${productTarget.diagnostics[0]?.message ?? "product target refusal"}`,
+        nextSteps: productTarget.diagnostics[0]?.fixHint
+          ? [{ action: productTarget.diagnostics[0].fixHint, kind: "required" }]
+          : [],
+      };
+    }
+    if (productTarget.productRoot !== null && productTarget.product !== null) {
+      workspaceRoot = productTarget.productRoot;
+      productId = productTarget.product.id;
+      effectiveContext = { ...context, workspaceRoot };
+    }
+  }
+  const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, effectiveContext);
   const artifactFilter =
     typeof input.flags["artifact"] === "string" ? (input.flags["artifact"] as string) : undefined;
 
-  const resolved = resolveActiveProfile(workspaceRoot, context.forgeRoot, profileIdOverride);
+  const resolved = resolveActiveProfile(workspaceRoot, effectiveContext.forgeRoot, profileIdOverride);
   if (!resolved) {
     return {
       data: {
         command: "forge.validate",
         profileId: "",
+        ...(productId ? { product: productId } : {}),
         artifacts: [],
         allPassed: false,
       },
@@ -165,6 +196,7 @@ export async function runValidate(
       data: {
         command: "forge.validate",
         profileId: profile.id,
+        ...(productId ? { product: productId } : {}),
         artifacts: [],
         allPassed: false,
       },
@@ -207,6 +239,7 @@ export async function runValidate(
       data: {
         command: "forge.validate",
         profileId: profile.id,
+        ...(productId ? { product: productId } : {}),
         artifacts: commands.map((c) => ({
           id: c.artifactId,
           command: c.command,
@@ -287,7 +320,7 @@ export async function runValidate(
 
   let compassResult: ForgeValidateCompassResult | undefined;
   try {
-    const compassResponse = await runCompassValidation({ argv: [], flags: {} }, context);
+    const compassResponse = await runCompassValidation({ argv: [], flags: {} }, effectiveContext);
     if (compassResponse.data) {
       compassResult = {
         passed: (compassResponse.exitCode ?? 0) === 0,
@@ -303,10 +336,10 @@ export async function runValidate(
   // RFC-1253: corpus validation by resolved binding — errors enter allPassed.
   let compassDocsResult: ForgeValidateCompassDocsResult | undefined;
   try {
-    const config = loadForgeConfig(workspaceRoot, context.forgeRoot);
+    const config = loadForgeConfig(workspaceRoot, effectiveContext.forgeRoot);
     const bound = resolveBinding(config, "paths.compassDocs");
     if (Array.isArray(bound) && bound.length > 0) {
-      const docsResponse = await runCompassDocsValidate({ argv: [], flags: {} }, context);
+      const docsResponse = await runCompassDocsValidate({ argv: [], flags: {} }, effectiveContext);
       if (docsResponse.data) {
         compassDocsResult = {
           passed: (docsResponse.exitCode ?? 0) === 0,
@@ -346,6 +379,7 @@ export async function runValidate(
     data: {
       command: "forge.validate",
       profileId: profile.id,
+      ...(productId ? { product: productId } : {}),
       artifacts: results,
       allPassed,
       compass: compassResult,
