@@ -19,6 +19,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
 import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
+import { lifecycleBindingRefusal, resolveLifecycleCommand } from "./lifecycle-command.ts";
 
 export interface ForgeDevResult {
   command: "forge.dev";
@@ -82,7 +83,24 @@ export async function runDev(
     };
   }
 
-  const { command, port } = profile.devServer;
+  const { command: commandTemplate, port } = profile.devServer;
+  const resolution = resolveLifecycleCommand(workspaceRoot, context, commandTemplate);
+  if (resolution.command === null) {
+    const refusal = lifecycleBindingRefusal("forge.dev", "devServer", resolution.bindingKey ?? "preview");
+    return {
+      data: {
+        command: "forge.dev",
+        profileId: profile.id,
+        ...productFields,
+        devServerCommand: "",
+        exitCode: 1,
+      },
+      exitCode: 1,
+      summary: refusal.summary,
+      nextSteps: refusal.nextSteps,
+    };
+  }
+  const command = resolution.command;
 
   if (dryRun) {
     logger.info(`[dry-run] forge.dev — profile: ${profile.id}`);

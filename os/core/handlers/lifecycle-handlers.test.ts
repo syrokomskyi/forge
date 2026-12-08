@@ -92,12 +92,38 @@ release:
   outputDir: dist/release
 `;
 
+const REF_FIXTURE_PROFILE = `schema: forge/stack-profile@1
+id: ref-profile
+displayName: Binding Reference Fixture
+detect:
+  anyOf:
+    - forge.yaml
+workspace:
+  dirs:
+    - src
+  files: []
+install: []
+artifacts:
+  - id: app
+    extensions:
+      - .ts
+    produce:
+      command: "ref(bindings.commands.produce)"
+      output: dist/app.js
+    validate:
+      command: "ref(bindings.commands.validate)"
+devServer:
+  command: "ref(bindings.commands.preview)"
+  port: 4321
+`;
+
 const REAL_FORGE_ROOT = join(import.meta.dirname, "..", "..", "..");
 const FORGE_ROOT = FIXTURE_FORGE_ROOT;
 
 beforeAll(() => {
   mkdirSync(join(FIXTURE_FORGE_ROOT, "profiles"), { recursive: true });
   writeFileSync(join(FIXTURE_FORGE_ROOT, "profiles", "godot-game.yaml"), GODOT_FIXTURE_PROFILE);
+  writeFileSync(join(FIXTURE_FORGE_ROOT, "profiles", "ref-profile.yaml"), REF_FIXTURE_PROFILE);
   writeFileSync(
     join(FIXTURE_FORGE_ROOT, "profiles", "forge-shell.yaml"),
     readFileSync(join(REAL_FORGE_ROOT, "profiles", "forge-shell.yaml"), "utf8"),
@@ -603,4 +629,69 @@ test("runReleasePublish returns exit 1 when no active profile", async () => {
   const result = await runReleasePublish(input({}), makeContext(dir));
   expect(result.exitCode).toBe(1);
   rmSync(dir, { recursive: true, force: true });
+});
+
+// ── lifecycle binding references ──────────────────────────────────────────
+
+const refBindingsYaml = `schema: forge/config@1
+project:
+  name: ref-fixture
+  stack: []
+  packageManager: pnpm
+profile: ref-profile
+paths:
+  rfcsDir: docs/rfcs
+  adrsDir: docs/adrs
+  plansDir: docs/plans
+  auditsDir: docs/audits
+  specsDir: docs/specs
+  skillsDir: .agents/skills
+  sessionsDir: docs/sessions
+bindings:
+  schema: forge/bindings@1
+  commands:
+    validate: node scripts/validate.mjs
+    produce: node scripts/build.mjs --out {output}
+    preview: node scripts/dev.mjs
+  paths:
+    compassDocs: []
+`;
+
+test("lifecycle dry-runs resolve exact binding references in the target workspace", async () => {
+  const dir = makeTempWorkspace(refBindingsYaml);
+  try {
+    const validate = await runValidate(input({ "dry-run": true }), makeContext(dir));
+    expect(validate.exitCode ?? 0).toBe(0);
+    expect(validate.data?.artifacts[0]?.command).toBe("node scripts/validate.mjs");
+
+    const build = await runBuild(input({ "dry-run": true }), makeContext(dir));
+    expect(build.exitCode ?? 0).toBe(0);
+    expect(build.data?.artifacts[0]?.command).toBe("node scripts/build.mjs --out dist/app.js");
+
+    const dev = await runDev(input({ "dry-run": true }), makeContext(dir));
+    expect(dev.exitCode ?? 0).toBe(0);
+    expect(dev.data?.devServerCommand).toBe("node scripts/dev.mjs");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("lifecycle commands fail closed when a declared binding reference is null", async () => {
+  const dir = makeTempWorkspace(`profile: ref-profile
+`);
+  try {
+    const validate = await runValidate(input({ "dry-run": true }), makeContext(dir));
+    expect(validate.exitCode).toBe(1);
+    expect(validate.summary).toContain("requires unresolved binding commands.validate");
+
+    const build = await runBuild(input({ "dry-run": true }), makeContext(dir));
+    expect(build.exitCode).toBe(1);
+    expect(build.summary).toContain("requires unresolved binding commands.produce");
+
+    const dev = await runDev(input({ "dry-run": true }), makeContext(dir));
+    expect(dev.exitCode).toBe(1);
+    expect(dev.summary).toContain("requires unresolved binding commands.preview");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

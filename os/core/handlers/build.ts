@@ -20,6 +20,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
 import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
+import { lifecycleBindingRefusal, resolveLifecycleCommand } from "./lifecycle-command.ts";
 
 const execAsync = promisify(exec);
 
@@ -90,10 +91,26 @@ export async function runBuild(
     };
   }
 
+  const produceCommands = [];
+  for (const artifact of profile.artifacts) {
+    if (!artifact.produce) continue;
+    const resolution = resolveLifecycleCommand(workspaceRoot, context, artifact.produce.command, {
+      output: artifact.produce.output ?? "",
+    });
+    if (resolution.command === null) {
+      const refusal = lifecycleBindingRefusal("forge.build", `artifact ${artifact.id}`, resolution.bindingKey ?? "produce");
+      return {
+        data: { command: "forge.build", profileId: profile.id, ...productFields, artifacts: [] },
+        exitCode: 1,
+        summary: refusal.summary,
+        nextSteps: refusal.nextSteps,
+      };
+    }
+    produceCommands.push({ artifactId: artifact.id, command: resolution.command, output: artifact.produce.output });
+  }
+
   if (dryRun) {
-    const commands = profile.artifacts
-      .filter((a) => a.produce)
-      .map((a) => ({ artifactId: a.id, command: a.produce!.command, output: a.produce!.output }));
+    const commands = produceCommands;
     logger.info(`[dry-run] forge.build — profile: ${profile.id}`);
     for (const cmd of commands) {
       logger.info(`  ${cmd.artifactId}: ${cmd.command}`);
@@ -132,7 +149,8 @@ export async function runBuild(
       continue;
     }
 
-    const cmd = artifact.produce.command;
+    const cmd = produceCommands.find((candidate) => candidate.artifactId === artifact.id)?.command;
+    if (cmd === undefined) continue;
     try {
       const { stdout, stderr } = await execAsync(cmd, { cwd: workspaceRoot });
       results.push({

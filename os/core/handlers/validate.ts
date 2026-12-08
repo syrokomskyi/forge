@@ -32,6 +32,7 @@ import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.t
 import { runCompassValidation } from "../../compass/handlers/compass-inventory-handler.ts";
 import { runCompassDocsValidate } from "../../compass/handlers/compass-docs-validate.ts";
 import { resolveProductTarget } from "../../../src/business/targeting.ts";
+import { lifecycleBindingRefusal, resolveLifecycleCommand } from "./lifecycle-command.ts";
 
 const execAsync = promisify(exec);
 
@@ -227,10 +228,32 @@ export async function runValidate(
     ? profile.artifacts.filter((a) => a.id === artifactFilter)
     : profile.artifacts;
 
+  const validateCommands = new Map<string, string>();
+  for (const artifact of artifactsToValidate) {
+    if (!artifact.validate) continue;
+    const resolution = resolveLifecycleCommand(workspaceRoot, effectiveContext, artifact.validate.command);
+    if (resolution.command === null) {
+      const refusal = lifecycleBindingRefusal("forge.validate", `artifact ${artifact.id}`, resolution.bindingKey ?? "validate");
+      return {
+        data: {
+          command: "forge.validate",
+          profileId: profile.id,
+          ...(productId ? { product: productId } : {}),
+          artifacts: [],
+          allPassed: false,
+        },
+        exitCode: 1,
+        summary: refusal.summary,
+        nextSteps: refusal.nextSteps,
+      };
+    }
+    validateCommands.set(artifact.id, resolution.command);
+  }
+
   if (dryRun) {
     const commands = artifactsToValidate
       .filter((a) => a.validate)
-      .map((a) => ({ artifactId: a.id, command: a.validate!.command }));
+      .map((a) => ({ artifactId: a.id, command: validateCommands.get(a.id)! }));
     logger.info(`[dry-run] forge.validate — profile: ${profile.id}`);
     for (const cmd of commands) {
       logger.info(`  ${cmd.artifactId}: ${cmd.command}`);
@@ -278,7 +301,8 @@ export async function runValidate(
       continue;
     }
 
-    const cmd = artifact.validate.command;
+    const cmd = validateCommands.get(artifact.id);
+    if (cmd === undefined) continue;
     const outputFormat = artifact.validate.outputFormat;
     const violationPattern = artifact.validate.violationPattern;
     try {
