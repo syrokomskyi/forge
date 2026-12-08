@@ -502,6 +502,23 @@ export async function runBusinessProjectAdopt(
   }
 }
 
+async function installStandaloneRuntime(productRoot: string): Promise<void> {
+  const pkg = await readPackageJson(productRoot);
+  const packageManager = typeof pkg?.["packageManager"] === "string" ? (pkg["packageManager"] as string) : "pnpm";
+  const pm = packageManager.split("@")[0] || "pnpm";
+  const args = pm === "pnpm"
+    ? ["install", "--ignore-scripts", "--prefer-offline"]
+    : pm === "npm"
+      ? ["install", "--ignore-scripts", "--prefer-offline"]
+      : ["install", "--ignore-scripts"];
+  try {
+    await execFileAsync(pm, args, { cwd: productRoot, timeout: 120_000 });
+  } catch (error) {
+    const e = error as { stderr?: string; message?: string };
+    throw new Error(`standalone runtime install failed: ${(e.stderr ?? e.message ?? "unknown install failure").trim()}`);
+  }
+}
+
 export async function runBusinessProjectExtract(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -550,6 +567,7 @@ export async function runBusinessProjectExtract(
       await writePackageJson(target, pkg);
     }
     await writeStandaloneMetadata(target, { businessRoot, extractedAt: new Date().toISOString() });
+    await installStandaloneRuntime(target);
     await advanceBusinessOperation(operation, "standalone-restored");
     await completeBusinessOperation(operation);
     return envelope("business.project.extract", pass({ projectRoot: target }), `business.project.extract: extracted ${id} to ${target}${prior ? " (resumed)" : ""}`);
