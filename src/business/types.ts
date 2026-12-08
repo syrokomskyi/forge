@@ -32,6 +32,15 @@ export const productIdSchema = z
   .min(1)
   .max(64);
 
+const businessRosterPathSchema = z.string().min(1).refine(
+  (value) =>
+    !value.startsWith("/") &&
+    !value.startsWith("\\") &&
+    !/^[A-Za-z]:[\\/]/.test(value) &&
+    !value.split(/[\\/]/).includes(".."),
+  { message: "roster must be a repository-relative path inside the business root" },
+);
+
 export const businessManifestSchema = z
   .object({
     schema: z.literal("forge/business@1"),
@@ -39,7 +48,7 @@ export const businessManifestSchema = z
     mode: z.literal("direct"),
     forgeVersion: z.string().min(1),
     productsDir: z.literal("products"),
-    roster: z.literal("system/products.yaml"),
+    roster: businessRosterPathSchema,
   })
   .strict();
 export type BusinessManifest = z.infer<typeof businessManifestSchema>;

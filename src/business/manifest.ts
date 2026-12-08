@@ -102,11 +102,16 @@ export async function writeRepositoryBusinessBlock(
 }
 
 export function rosterPathFor(root: string, manifest?: BusinessManifest): string {
-  return path.join(root, manifest?.roster ?? "system/products.yaml");
+  return resolveInside(root, manifest?.roster ?? "system/products.yaml");
+}
+
+async function rosterPathForRoot(root: string): Promise<string> {
+  const manifest = await loadBusinessManifest(root);
+  return rosterPathFor(root, manifest ?? undefined);
 }
 
 export async function loadBusinessRoster(root: string): Promise<BusinessRoster> {
-  const filePath = rosterPathFor(root);
+  const filePath = await rosterPathForRoot(root);
   if (!existsSync(filePath)) return { schema: "forge/business-roster@1", products: [] };
   const parsedYaml = parseYaml(await readFile(filePath, "utf8")) as unknown;
   const parsed = businessRosterSchema.safeParse(parsedYaml);
@@ -126,7 +131,7 @@ export async function loadBusinessRoster(root: string): Promise<BusinessRoster> 
 
 export async function writeBusinessRoster(root: string, roster: BusinessRoster): Promise<void> {
   businessRosterSchema.parse(roster);
-  const filePath = rosterPathFor(root);
+  const filePath = await rosterPathForRoot(root);
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFileAtomic(filePath, stringifyYaml(roster));
 }

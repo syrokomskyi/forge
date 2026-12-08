@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.1] — 2026-12-08
+
+### Fixed
+
+- `business.roster` is now honored as a validated repository-relative path across roster IO and business lifecycle writes. This lets a business control plane keep its roster at `system/business-products.yaml` while advanced federation data owns `system/products.yaml` as `forge/system-products@1`.
+- Added regression coverage proving adoption writes the custom roster path without overwriting federation data.
+
 ## [11.0.0] — 2026-12-08
 
 ### Added (RFC-0043 — Forge as a business control plane)
