@@ -25,6 +25,7 @@ otherwise source and copy have drifted apart.</purpose>
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import { loadForgeConfig } from "../config/forge-config.ts";
 import { planKnowledgeSync } from "../knowledge/index.ts";
@@ -59,10 +60,24 @@ function collectSkillSources(): SkillSource[] {
   return sources;
 }
 
-// Skipped in the standalone package repo — the gate needs a forge-managed
-// workspace root (forge.yaml + synced skillsDir), which only exists for the
-// monorepo and consumer projects, not for the published forge source tree.
-const hasForgeWorkspace = fs.existsSync(path.join(workspaceRoot, "forge.yaml"));
+function isManagedProductWorkspace(root: string): boolean {
+  try {
+    const parsed = parseYaml(fs.readFileSync(path.join(root, "forge.yaml"), "utf8")) as {
+      business?: { role?: unknown };
+    };
+    return parsed.business?.role === "managed-product";
+  } catch {
+    return false;
+  }
+}
+
+// Skipped in the standalone package repo and in managed products. The gate
+// needs a forge-managed workspace root whose .agents/skills twin is owned by
+// that same checkout. A centrally governed managed product deliberately has
+// no product-local runtime twin; forcing one here would contradict its
+// topology and recreate the authoring-repository pollution this gate measures.
+const hasForgeWorkspace =
+  fs.existsSync(path.join(workspaceRoot, "forge.yaml")) && !isManagedProductWorkspace(workspaceRoot);
 describe.runIf(hasForgeWorkspace)(
   ".agents/skills sync gate (forge.init/forge.upgrade parity)",
   () => {

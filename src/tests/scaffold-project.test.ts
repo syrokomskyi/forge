@@ -38,10 +38,9 @@ function makeContext(workspaceRoot: string): ForgeRuntimeContext {
 
 // Resolve forge root from this test file's location
 const FORGE_ROOT = join(import.meta.dirname, "..", "..");
-// In monorepo: FORGE_ROOT = packages/forge, workspace = monorepo root
-// In extracted package: FORGE_ROOT = repo root, workspace = FORGE_ROOT
-const monorepoRoot = join(FORGE_ROOT, "..", "..");
-const WORKSPACE_ROOT = existsSync(join(monorepoRoot, "package.json")) ? monorepoRoot : FORGE_ROOT;
+// Init detection tests must never write into the authoring repository: runInit
+// deploys .agents/skills as a side effect, so every invocation gets an isolated
+// workspace under tempDir even when the behavior under test is detection-only.
 
 let tempDir: string;
 
@@ -134,7 +133,12 @@ test("forge.init --from detects stack from existing project", async () => {
   await mkdir(fakeProject, { recursive: true });
   await writeFile(join(fakeProject, "phaser.config.ts"), "export default {}", "utf8");
 
-  const result = runInit({ flags: { from: fakeProject } }, { workspaceRoot: WORKSPACE_ROOT });
+  const initWorkspace = join(tempDir, "init-workspace-phaser");
+  await mkdir(initWorkspace, { recursive: true });
+  const result = runInit(
+    { flags: { from: fakeProject } },
+    { workspaceRoot: initWorkspace, forgeRoot: FORGE_ROOT },
+  );
   expect(result.status).toBe("pass");
   expect(result.detection?.profile ?? null).toBeNull();
 });
@@ -175,7 +179,12 @@ test("forge.init --from reports null when stack undetectable", async () => {
   await mkdir(fakeProject, { recursive: true });
   await writeFile(join(fakeProject, "Cargo.toml"), "[package]", "utf8");
 
-  const result = runInit({ flags: { from: fakeProject } }, { workspaceRoot: WORKSPACE_ROOT });
+  const initWorkspace = join(tempDir, "init-workspace-unknown");
+  await mkdir(initWorkspace, { recursive: true });
+  const result = runInit(
+    { flags: { from: fakeProject } },
+    { workspaceRoot: initWorkspace, forgeRoot: FORGE_ROOT },
+  );
   expect(result.status).toBe("pass");
   expect(result.detection?.profile).toBeNull();
   expect(result.detection?.unsupported).toEqual(["unknown"]);
