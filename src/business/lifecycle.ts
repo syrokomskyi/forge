@@ -13,7 +13,7 @@
 </MODULE_CONTRACT>
 */
 
-import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -39,6 +39,7 @@ import {
   advanceBusinessOperation,
   completeBusinessOperation,
   failBusinessOperation,
+  listBusinessOperations,
 } from "./operation-journal.ts";
 import type { BusinessCommandResult, BusinessOperation } from "./types.ts";
 
@@ -98,6 +99,23 @@ async function ensureGitRepository(root: string): Promise<void> {
   if (existsSync(path.join(root, ".git"))) return;
   const result = await git(["init", "--initial-branch=main"], root);
   if (result.exitCode !== 0) throw new Error(`git init failed: ${result.stderr.trim()}`);
+}
+
+async function directoryEntrySet(root: string): Promise<Set<string>> {
+  if (!existsSync(root)) return new Set();
+  return new Set(await readdir(root));
+}
+
+async function rollbackNewEntries(root: string, initialEntries: Set<string>): Promise<string[]> {
+  const removed: string[] = [];
+  if (!existsSync(root)) return removed;
+  for (const entry of await readdir(root)) {
+    if (initialEntries.has(entry)) continue;
+    const target = path.join(root, entry);
+    await rm(target, { recursive: true, force: true });
+    removed.push(target);
+  }
+  return removed;
 }
 
 async function readPackageJson(root: string): Promise<Record<string, unknown> | null> {
@@ -201,6 +219,7 @@ async function createManagedProductInternal(
   context: ForgeRuntimeContext,
   operation?: BusinessOperation,
 ): Promise<BusinessCommandResult<{ productRoot: string }>> {
+  let productRoot: string | null = null;
   try {
     assertProductId(id);
     const manifest = await loadBusinessManifest(businessRoot);
@@ -209,12 +228,13 @@ async function createManagedProductInternal(
     if (roster.products.some((p) => p.id === id)) {
       return refuse("BIZ-CREATE-02", `product '${id}' is already registered`, "choose a new product id");
     }
-    const productRoot = resolveInside(businessRoot, path.join(manifest.productsDir, id));
+    productRoot = resolveInside(businessRoot, path.join(manifest.productsDir, id));
     if (existsSync(productRoot) && (await readdir(productRoot)).length > 0) {
       return refuse("BIZ-CREATE-03", `target product directory is not empty: ${productRoot}`, "remove the directory or choose another id");
     }
     const scaffold = await scaffoldWithCreate(productRoot, profile, id, context, false);
     if (!scaffold.ok) {
+      await rm(productRoot, { recursive: true, force: true }).catch(() => undefined);
       return refuse("BIZ-CREATE-04", `product scaffold failed: ${scaffold.errors.join("; ")}`, "fix the scaffold input and retry");
     }
     await stripProductRuntime(productRoot);
@@ -230,6 +250,11 @@ async function createManagedProductInternal(
     if (operation) await advanceBusinessOperation(operation, "product-registered");
     return pass({ productRoot });
   } catch (error) {
+    // Registration is the atomic boundary. If creation failed before a successful
+    // roster write, remove the product tree this operation materialized. A
+    // pre-existing non-empty target never reaches this branch because preflight
+    // refuses it above.
+    if (productRoot) await rm(productRoot, { recursive: true, force: true }).catch(() => undefined);
     return refuse("BIZ-CREATE-05", error instanceof Error ? error.message : String(error), "inspect the operation journal and retry");
   }
 }
@@ -240,6 +265,7 @@ export async function runProjectCreate(
 ): Promise<ForgeCommandResult<BusinessCommandResult<{ projectRoot: string }>>> {
   const root = path.resolve(context.workspaceRoot);
   if (!context.dryRun) await ensureGitRepository(root);
+  const initialEntries = context.dryRun ? new Set<string>() : await directoryEntrySet(root);
   const operation = context.dryRun
     ? null
     : await startBusinessOperation({ command: "project.create", businessRoot: root });
@@ -258,7 +284,10 @@ export async function runProjectCreate(
     return envelope("project.create", pass({ projectRoot: root }), `project.create: created standalone project in ${root}`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (operation) await failBusinessOperation(operation, message);
+    if (operation) {
+      const removed = await rollbackNewEntries(root, initialEntries);
+      await failBusinessOperation(operation, `${message}; rollback removed ${removed.length} created entr${removed.length === 1 ? "y" : "ies"}`);
+    }
     return envelope("project.create", refuse("BIZ-PROJECT-CREATE-01", message, "fix the input and retry project.create"), "unused");
   }
 }
@@ -274,6 +303,7 @@ export async function runBusinessCreate(
     return envelope("business.create", refuse("BIZ-CREATE-00", "--first-product and --profile are required", "pass both flags"), "unused");
   }
   if (!context.dryRun) await ensureGitRepository(root);
+  const initialEntries = context.dryRun ? new Set<string>() : await directoryEntrySet(root);
   const operation = context.dryRun
     ? null
     : await startBusinessOperation({ command: "business.create", businessRoot: root, productId: firstProduct });
@@ -311,8 +341,11 @@ export async function runBusinessCreate(
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (operation) await failBusinessOperation(operation, message);
-    return envelope("business.create", refuse("BIZ-BUSINESS-CREATE-01", message, "inspect .forge/business-operations and retry"), "unused");
+    if (operation) {
+      const removed = await rollbackNewEntries(root, initialEntries);
+      await failBusinessOperation(operation, `${message}; rollback removed ${removed.length} created entr${removed.length === 1 ? "y" : "ies"}`);
+    }
+    return envelope("business.create", refuse("BIZ-BUSINESS-CREATE-01", message, "inspect .git/forge/business-operations and retry"), "unused");
   }
 }
 
@@ -364,6 +397,9 @@ async function readSourceProfileAndRemote(source: string): Promise<{ profile: st
 
 async function adoptionPreflight(source: string): Promise<string | null> {
   if (!existsSync(source)) return `source path does not exist: ${source}`;
+  const sourceStat = await lstat(source);
+  if (sourceStat.isSymbolicLink()) return `source path is a symlink: ${source}`;
+  if (existsSync(path.join(source, ".gitmodules"))) return "source repository has nested git submodules; move or remove them before adoption";
   const gitDir = await commonGitDir(source);
   if (!gitDir) return `source is not a git repository: ${source}`;
   const registry = path.join(gitDir, "forge", "registry.yaml");
@@ -395,6 +431,20 @@ async function moveDirectory(source: string, target: string): Promise<void> {
   }
 }
 
+async function matchingIncompleteOperation(
+  businessRoot: string,
+  command: BusinessOperation["command"],
+  productId: string,
+): Promise<BusinessOperation | null> {
+  const operations = await listBusinessOperations(businessRoot);
+  return operations.find((operation) =>
+    operation.command === command &&
+    operation.productId === productId &&
+    operation.phase !== "completed" &&
+    operation.phase !== "failed"
+  ) ?? null;
+}
+
 export async function runBusinessProjectAdopt(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -413,27 +463,38 @@ export async function runBusinessProjectAdopt(
   if (context.dryRun) {
     return envelope("business.project.adopt", pass({ productRoot: target }), `business.project.adopt: dry-run — would move ${source} to ${target}`);
   }
-  const operation = await startBusinessOperation({ command: "business.project.adopt", businessRoot, productId: id, sourcePath: source, targetPath: target });
+  const prior = await matchingIncompleteOperation(businessRoot, "business.project.adopt", id);
+  if (prior && (prior.sourcePath !== source || prior.targetPath !== target)) {
+    return envelope(
+      "business.project.adopt",
+      refuse("BIZ-OP-01", `an interrupted adoption journal for '${id}' names different paths`, "inspect .git/forge/business-operations and resolve that operation first"),
+      "unused",
+    );
+  }
+  const operation = prior ?? await startBusinessOperation({ command: "business.project.adopt", businessRoot, productId: id, sourcePath: source, targetPath: target });
   try {
     assertProductId(id);
-    const refusal = await adoptionPreflight(source);
-    if (refusal) {
-      await failBusinessOperation(operation, refusal);
-      return envelope("business.project.adopt", refuse("BIZ-ADOPT-01", refusal, "close sessions/worktrees and commit or remove dirty state before adoption"), "unused");
+    const resumeAfterMove = ["source-moved", "product-registered"].includes(operation.phase) && existsSync(target) && !existsSync(source);
+    if (!resumeAfterMove) {
+      const refusal = await adoptionPreflight(source);
+      if (refusal) {
+        await failBusinessOperation(operation, refusal);
+        return envelope("business.project.adopt", refuse("BIZ-ADOPT-01", refusal, "close sessions/worktrees and commit or remove dirty state before adoption"), "unused");
+      }
+      if (existsSync(target)) {
+        throw new Error(`target product path already exists: ${target}`);
+      }
+      await advanceBusinessOperation(operation, "preflighted");
+      await moveDirectory(source, target);
+      await advanceBusinessOperation(operation, "source-moved", { movedPaths: [{ from: source, to: target }] });
     }
-    if (existsSync(target)) {
-      throw new Error(`target product path already exists: ${target}`);
-    }
-    await advanceBusinessOperation(operation, "preflighted");
-    await moveDirectory(source, target);
-    await advanceBusinessOperation(operation, "source-moved", { movedPaths: [{ from: source, to: target }] });
     const { profile, remote } = await readSourceProfileAndRemote(target);
     await stripProductRuntime(target);
     await writeManagedProductMetadata(target, id, profile, businessRoot);
     await upsertRosterProduct(businessRoot, { id, path: path.posix.join("products", id), remote, profile, status: "active" });
     await advanceBusinessOperation(operation, "product-registered");
     await completeBusinessOperation(operation);
-    return envelope("business.project.adopt", pass({ productRoot: target }), `business.project.adopt: adopted ${id} into ${target}`);
+    return envelope("business.project.adopt", pass({ productRoot: target }), `business.project.adopt: adopted ${id} into ${target}${prior ? " (resumed)" : ""}`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await failBusinessOperation(operation, message);
@@ -459,17 +520,28 @@ export async function runBusinessProjectExtract(
   if (context.dryRun) {
     return envelope("business.project.extract", pass({ projectRoot: target }), `business.project.extract: dry-run — would move ${source} to ${target}`);
   }
-  const operation = await startBusinessOperation({ command: "business.project.extract", businessRoot, productId: id, sourcePath: source, targetPath: target });
+  const prior = await matchingIncompleteOperation(businessRoot, "business.project.extract", id);
+  if (prior && (prior.sourcePath !== source || prior.targetPath !== target)) {
+    return envelope(
+      "business.project.extract",
+      refuse("BIZ-OP-01", `an interrupted extraction journal for '${id}' names different paths`, "inspect .git/forge/business-operations and resolve that operation first"),
+      "unused",
+    );
+  }
+  const operation = prior ?? await startBusinessOperation({ command: "business.project.extract", businessRoot, productId: id, sourcePath: source, targetPath: target });
   try {
-    const roster = await loadBusinessRoster(businessRoot);
-    const entry = roster.products.find((p) => p.id === id);
-    if (!entry) throw new Error(`product '${id}' is not registered`);
-    if (!existsSync(source)) throw new Error(`registered product is missing on disk: ${source}`);
-    if (existsSync(target)) throw new Error(`extraction target already exists: ${target}`);
-    if (target.startsWith(path.resolve(businessRoot) + path.sep)) throw new Error("extraction target must be outside the business root");
-    await advanceBusinessOperation(operation, "preflighted");
-    await moveDirectory(source, target);
-    await advanceBusinessOperation(operation, "source-moved", { movedPaths: [{ from: source, to: target }] });
+    const resumeAfterMove = ["source-moved", "standalone-restored"].includes(operation.phase) && existsSync(target) && !existsSync(source);
+    if (!resumeAfterMove) {
+      const roster = await loadBusinessRoster(businessRoot);
+      const entry = roster.products.find((p) => p.id === id);
+      if (!entry) throw new Error(`product '${id}' is not registered`);
+      if (!existsSync(source)) throw new Error(`registered product is missing on disk: ${source}`);
+      if (existsSync(target)) throw new Error(`extraction target already exists: ${target}`);
+      if (target.startsWith(path.resolve(businessRoot) + path.sep)) throw new Error("extraction target must be outside the business root");
+      await advanceBusinessOperation(operation, "preflighted");
+      await moveDirectory(source, target);
+      await advanceBusinessOperation(operation, "source-moved", { movedPaths: [{ from: source, to: target }] });
+    }
     await removeRosterProduct(businessRoot, id);
     const pkg = await readPackageJson(target);
     if (pkg) {
@@ -480,7 +552,7 @@ export async function runBusinessProjectExtract(
     await writeStandaloneMetadata(target, { businessRoot, extractedAt: new Date().toISOString() });
     await advanceBusinessOperation(operation, "standalone-restored");
     await completeBusinessOperation(operation);
-    return envelope("business.project.extract", pass({ projectRoot: target }), `business.project.extract: extracted ${id} to ${target}`);
+    return envelope("business.project.extract", pass({ projectRoot: target }), `business.project.extract: extracted ${id} to ${target}${prior ? " (resumed)" : ""}`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await failBusinessOperation(operation, message);

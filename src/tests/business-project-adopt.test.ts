@@ -8,7 +8,7 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, readFile, rename, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,6 +16,7 @@ import { stringify as stringifyYaml } from "yaml";
 import { runBusinessProjectAdopt } from "../business/lifecycle.ts";
 import { loadBusinessRoster, loadManagedProductManifest } from "../business/manifest.ts";
 import { initGitRepo, makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
+import { advanceBusinessOperation, startBusinessOperation } from "../business/operation-journal.ts";
 
 let tempDir: string;
 let businessRoot: string;
@@ -89,6 +90,57 @@ test("clean adoption moves the repository, strips runtime authority, and registe
   const pkg = JSON.parse(await readFile(path.join(target, "package.json"), "utf8")) as { devDependencies?: Record<string, string> };
   expect(pkg.devDependencies?.["@warpgogol/forge"]).toBeUndefined();
   expect(existsSync(path.join(target, "node_modules", ".bin", "forge"))).toBe(false);
+});
+
+
+test("adoption refuses symlinked source paths before moving files", async () => {
+  const realSource = path.join(tempDir, "real-source");
+  await initGitRepo(realSource);
+  const linkedSource = path.join(tempDir, "linked-source");
+  await symlink(realSource, linkedSource, "dir");
+  const result = await runBusinessProjectAdopt(
+    { argv: [], flags: { id: "alpha", from: linkedSource } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data?.diagnostics[0]?.message).toContain("symlink");
+  expect(existsSync(realSource)).toBe(true);
+});
+
+test("adoption refuses nested git submodules before moving files", async () => {
+  await writeFile(path.join(sourceRoot, ".gitmodules"), "[submodule \"nested\"]\n\tpath = nested\n\turl = ../nested\n", "utf8");
+  const result = await runBusinessProjectAdopt(
+    { argv: [], flags: { id: "alpha", from: sourceRoot } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data?.diagnostics[0]?.message).toContain("submodules");
+  expect(existsSync(sourceRoot)).toBe(true);
+});
+
+test("an interrupted post-move adoption resumes registration instead of silently partial-registering", async () => {
+  const target = path.join(businessRoot, "products", "alpha");
+  await mkdir(path.dirname(target), { recursive: true });
+  let operation = await startBusinessOperation({
+    command: "business.project.adopt",
+    businessRoot,
+    productId: "alpha",
+    sourcePath: sourceRoot,
+    targetPath: target,
+  });
+  await rename(sourceRoot, target);
+  operation = await advanceBusinessOperation(operation, "source-moved", { movedPaths: [{ from: sourceRoot, to: target }] });
+  expect(operation.phase).toBe("source-moved");
+
+  const result = await runBusinessProjectAdopt(
+    { argv: [], flags: { id: "alpha", from: sourceRoot } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode, JSON.stringify(result.data)).toBe(0);
+  expect(result.summary).toContain("resumed");
+  const roster = await loadBusinessRoster(businessRoot);
+  expect(roster.products.map((p) => p.id)).toEqual(["alpha"]);
+  expect((await loadManagedProductManifest(target))?.id).toBe("alpha");
 });
 
 test("adoption dry-run does not move the source", async () => {

@@ -8,13 +8,14 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, readFile, rename } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runBusinessProjectExtract } from "../business/lifecycle.ts";
 import { loadBusinessRoster, loadStandaloneProjectManifest } from "../business/manifest.ts";
 import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
+import { advanceBusinessOperation, startBusinessOperation } from "../business/operation-journal.ts";
 
 let tempDir: string;
 let businessRoot: string;
@@ -76,6 +77,30 @@ test("extraction refuses a target inside the business root", async () => {
   expect(result.exitCode).toBe(1);
   expect(result.data?.diagnostics[0]?.message).toContain("outside the business root");
   expect(existsSync(path.join(businessRoot, "products", "alpha"))).toBe(true);
+});
+
+
+test("an interrupted post-move extraction resumes standalone restoration", async () => {
+  const source = path.join(businessRoot, "products", "alpha");
+  let operation = await startBusinessOperation({
+    command: "business.project.extract",
+    businessRoot,
+    productId: "alpha",
+    sourcePath: source,
+    targetPath: extractTarget,
+  });
+  await rename(source, extractTarget);
+  operation = await advanceBusinessOperation(operation, "source-moved", { movedPaths: [{ from: source, to: extractTarget }] });
+  expect(operation.phase).toBe("source-moved");
+
+  const result = await runBusinessProjectExtract(
+    { argv: [], flags: { id: "alpha", to: extractTarget } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode, JSON.stringify(result.data)).toBe(0);
+  expect(result.summary).toContain("resumed");
+  expect((await loadBusinessRoster(businessRoot)).products).toEqual([]);
+  expect((await loadStandaloneProjectManifest(extractTarget))?.role).toBe("standalone-project");
 });
 
 test("extraction dry-run does not move or unregister", async () => {

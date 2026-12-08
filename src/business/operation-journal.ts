@@ -7,7 +7,7 @@
 </MODULE_CONTRACT>
 */
 
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -90,4 +90,18 @@ export async function readBusinessOperation(businessRoot: string, id: string): P
   const parsed = businessOperationSchema.safeParse(parseYaml(await readFile(filePath, "utf8")));
   if (!parsed.success) throw new Error(`invalid business operation journal ${filePath}: ${parsed.error.message}`);
   return parsed.data;
+}
+
+/** Read every persisted lifecycle operation journal under a business/repository root. */
+export async function listBusinessOperations(businessRoot: string): Promise<BusinessOperation[]> {
+  const dir = businessOperationsDir(businessRoot);
+  if (!existsSync(dir)) return [];
+  const operations: BusinessOperation[] = [];
+  for (const entry of await readdir(dir)) {
+    if (!entry.endsWith(".yaml")) continue;
+    const parsed = businessOperationSchema.safeParse(parseYaml(await readFile(path.join(dir, entry), "utf8")));
+    if (!parsed.success) throw new Error(`invalid business operation journal ${path.join(dir, entry)}: ${parsed.error.message}`);
+    operations.push(parsed.data);
+  }
+  return operations.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
