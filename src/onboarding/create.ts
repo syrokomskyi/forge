@@ -786,7 +786,7 @@ The system will guide you through the process — it detects your project type, 
 This repository is not on the fixed branch model yet. To adopt it, run by hand:
 
 \`\`\`sh
-git add -A && git commit -m "chore: scaffold ${name} with forge create"
+git add -A && git commit -m "chore: scaffold ${name} with Forge"
 pnpm exec forge flow.install
 \`\`\`
 `;
@@ -808,7 +808,7 @@ pnpm exec forge flow.install
     const add = await fio.exec("git", ["add", "-A"], { cwd: targetDir });
     const commit =
       add.exitCode === 0
-        ? await fio.exec("git", ["commit", "-m", `chore: scaffold ${name} with forge create`], {
+        ? await fio.exec("git", ["commit", "-m", `chore: scaffold ${name} with Forge`], {
             cwd: targetDir,
             env: { FORGE_FLOW_COMMIT: "create" },
           })

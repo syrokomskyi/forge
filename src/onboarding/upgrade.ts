@@ -1049,13 +1049,13 @@ export async function runUpgrade(
       },
       nextSteps: [
         {
-          action: "Run 'forge create' to create forge.yaml first",
+          action: "Run 'forge project.create' or 'forge business.create' to create forge.yaml first",
           kind: "required",
         },
       ],
       exitCode: 1,
       summary:
-        "[forge.upgrade] FAIL — forge.yaml not found. Run 'forge create' first.",
+        "[forge.upgrade] FAIL — forge.yaml not found. Run 'forge project.create' or 'forge business.create' first.",
     };
   }
 

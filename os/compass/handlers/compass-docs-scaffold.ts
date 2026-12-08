@@ -246,7 +246,7 @@ export async function runCompassDocsScaffold(
       summary: `[compass.docs.scaffold] FAIL — forge.yaml missing or invalid: ${(err as Error).message}`,
       nextSteps: [
         {
-          action: "Run `forge init` (or `forge create`) to create forge.yaml first.",
+          action: "Run `forge project.create` or `forge business.create` to create forge.yaml first.",
           kind: "required",
         },
       ],

@@ -170,6 +170,6 @@ In the creative register, the agent commits changes automatically after each com
 
 - **Auto-commit does not skip verification** — the agent still runs typecheck/build before committing. Auto-commit means the agent does not ask for permission, not that it skips quality checks.
 - **Auto-commit does not fire in companion mode** — companion mode is pure creative exploration without code changes, so there is nothing to commit.
-- **Auto-commit applies to forge projects** (bootstrapped projects using `forge create`).
+- **Auto-commit applies to forge projects** (bootstrapped projects using `forge project.create` or `forge business.create`).
 
 {{extendedLayer}}<!-- forge:end behavioral-layer -->

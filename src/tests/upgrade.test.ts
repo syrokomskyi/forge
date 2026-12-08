@@ -369,7 +369,7 @@ test("forge.upgrade refuses when forge.yaml is missing", async () => {
 
   expect(result.data?.status).toBe("fail");
   expect(result.exitCode).toBe(1);
-  expect(result.nextSteps?.[0]?.action).toContain("forge create");
+  expect(result.nextSteps?.[0]?.action).toContain("forge project.create");
 });
 
 test("forge.upgrade adds all FORGE_CLI_BINDING_DEFAULTS keys when all are null", async () => {

@@ -724,7 +724,7 @@ export function parseForgeConfigDocument(raw: string, configPath: string): Forge
       .map((i) => `  - ${i.path.join(".")}: ${i.message}`)
       .join("\n");
     throw new Error(
-      `forge.yaml at ${configPath} failed schema validation:\n${issues}\nFix the listed fields or run 'forge create' to regenerate defaults.`,
+      `forge.yaml at ${configPath} failed schema validation:\n${issues}\nFix the listed fields or recreate the repository with 'forge project.create' / 'forge business.create'.`,
     );
   }
 
@@ -749,7 +749,7 @@ export function loadForgeConfig(workspaceRoot: string, forgeRootOverride?: strin
 
   if (!fs.existsSync(configPath)) {
     throw new Error(
-      `forge.yaml not found at ${configPath}. Run 'forge create' to create project configuration.`,
+      `forge.yaml not found at ${configPath}. Run 'forge project.create' or 'forge business.create' to create project configuration.`,
     );
   }
 

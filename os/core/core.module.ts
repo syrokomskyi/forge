@@ -79,7 +79,6 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
   const { runScaffoldProject } =
     await import("../../src/onboarding/scaffold-project.ts");
   const { runUpgrade } = await import("../../src/onboarding/upgrade.ts");
-  const { runCreate } = await import("../../src/onboarding/create.ts");
   const { runProfileValidate } =
     await import("../../src/onboarding/profile-validate.ts");
   const { runDev } = await import("./handlers/dev.ts");
@@ -267,13 +266,6 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             },
           ];
     return { ...result, nextSteps };
-  };
-
-  const createWrapper = async (
-    input: ForgeCommandInput,
-    context: ForgeRuntimeContext,
-  ): Promise<ForgeCommandResult> => {
-    return runCreate(input, context);
   };
 
   const { runInit } = await import("../../src/onboarding/init.ts");

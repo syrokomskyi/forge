@@ -98,7 +98,7 @@ async function pathExists(target: string, io: WorkspaceIO): Promise<boolean> {
 // Per-check fix hints for the pretty-output failure line — a generic
 // "run 'forge create'" hint is wrong for checks create cannot repair.
 const CHECK_FIX_HINTS: Record<string, string> = {
-  "forge.yaml": "run 'forge create' to fix",
+  "forge.yaml": "run 'forge project.create' to fix",
   "AGENTS.md": "restore the root AGENTS.md — run 'forge agents.generate'",
   "PREFERENCES.md": "restore PREFERENCES.md — run 'forge init'",
   ".agents/skills/": "run 'forge init' or 'forge upgrade' to redeploy skills",
@@ -400,7 +400,7 @@ async function checkStaleKnowledgeFiles(
 
   const messages: string[] = [];
   if (stale.length > 0) {
-    messages.push(`${stale.length} stale knowledge file(s): ${stale.join(", ")} — run 'forge create' to sync`);
+    messages.push(`${stale.length} stale knowledge file(s): ${stale.join(", ")} — run 'forge project.create' to sync`);
   }
   if (conflicts.length > 0) {
     messages.push(
@@ -827,7 +827,7 @@ async function checkPackSkills(workspaceRoot: string, io: WorkspaceIO): Promise<
     message:
       issues.length === 0
         ? `${packSkills.length} pack skill(s) in sync`
-        : `${issues.length} issue(s): ${issues.join(", ")} — run 'forge create' to sync`,
+        : `${issues.length} issue(s): ${issues.join(", ")} — run 'forge project.create' to sync`,
   };
 }
 
@@ -1299,7 +1299,7 @@ function checkMemoryLayer(workspaceRoot: string): DoctorCheck {
     return {
       name: "memory-layer",
       status: "pass",
-      message: "Memory layer not initialized — run 'forge create' or 'forge upgrade' to scaffold .agents/memory/",
+      message: "Memory layer not initialized — run 'forge project.create' or 'forge upgrade' to scaffold .agents/memory/",
     };
   }
 
@@ -1422,7 +1422,7 @@ export async function runDoctor(
     status: forgeYamlExists ? "pass" : "warn",
     message: forgeYamlExists
       ? "forge.yaml found"
-      : "forge.yaml not found — run 'forge create' to create project configuration",
+      : "forge.yaml not found — run 'forge project.create' to create project configuration",
   });
 
   // Check AGENTS.md
@@ -1432,7 +1432,7 @@ export async function runDoctor(
     status: agentsMdExists ? "pass" : "warn",
     message: agentsMdExists
       ? "AGENTS.md found"
-      : "AGENTS.md not found — run 'forge create' to deploy agent instructions",
+      : "AGENTS.md not found — run 'forge project.create' to deploy agent instructions",
   });
 
   // Check PREFERENCES.md
@@ -1442,7 +1442,7 @@ export async function runDoctor(
     status: preferencesExists ? "pass" : "warn",
     message: preferencesExists
       ? "PREFERENCES.md found"
-      : "PREFERENCES.md not found — run 'forge create' to create preferences file",
+      : "PREFERENCES.md not found — run 'forge project.create' to create preferences file",
   });
 
   // Check .agents/skills/
@@ -1452,7 +1452,7 @@ export async function runDoctor(
     status: skillsDirExists ? "pass" : "fail",
     message: skillsDirExists
       ? ".agents/skills/ directory found"
-      : ".agents/skills/ directory not found — run 'forge create' to deploy skills",
+      : ".agents/skills/ directory not found — run 'forge project.create' to deploy skills",
   });
 
   // Check docs/rfcs/
@@ -1462,7 +1462,7 @@ export async function runDoctor(
     status: rfcsDirExists ? "pass" : "warn",
     message: rfcsDirExists
       ? "docs/rfcs/ directory found"
-      : "docs/rfcs/ directory not found — run 'forge create' to create RFC directory",
+      : "docs/rfcs/ directory not found — run 'forge project.create' to create RFC directory",
   });
 
   // Check docs/adrs/
@@ -1472,7 +1472,7 @@ export async function runDoctor(
     status: adrsDirExists ? "pass" : "warn",
     message: adrsDirExists
       ? "docs/adrs/ directory found"
-      : "docs/adrs/ directory not found — run 'forge create' to create ADR directory",
+      : "docs/adrs/ directory not found — run 'forge project.create' to create ADR directory",
   });
 
   // RFC-1125: re-verify the @warpgogol npm token post-install when the workshop
@@ -1700,7 +1700,7 @@ export async function runDoctor(
       const hints = new Set(
         finalChecks
           .filter((c) => c.status === "fail")
-          .map((c) => CHECK_FIX_HINTS[c.name] ?? "run 'forge create' to fix"),
+          .map((c) => CHECK_FIX_HINTS[c.name] ?? "run 'forge project.create' to fix"),
       );
       logger.error(`Some checks failed — ${[...hints].join("; ")}.`);
     } else {
