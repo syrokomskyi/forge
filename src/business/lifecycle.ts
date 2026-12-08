@@ -10,6 +10,9 @@
   <item>Managed products reuse scaffolding as an implementation detail, then have product-local runtime authority stripped and their role-specific instructions regenerated.</item>
   <item>Adoption refuses uncertain repository state before moving; interruption leaves a journal rather than silent partial registration.</item>
 </KEY_DECISIONS>
+<CHANGE_SUMMARY>
+  <item>RFC-0043: retrofit governance provenance for the business-control-plane implementation surface</item>
+</CHANGE_SUMMARY>
 </MODULE_CONTRACT>
 */
 
