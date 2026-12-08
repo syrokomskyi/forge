@@ -423,6 +423,10 @@
     "./internal/os/rfc/next-id": {
       "types": "./dist/os/rfc/next-id.d.ts",
       "default": "./dist/os/rfc/next-id.js"
+    },
+    "./internal/os/flow/handlers/flow-discard": {
+      "types": "./dist/os/flow/handlers/flow-discard.d.ts",
+      "default": "./dist/os/flow/handlers/flow-discard.js"
     }
   },
   "files": [
@@ -855,6 +859,10 @@
       "./internal/os/rfc/next-id": {
         "types": "./dist/os/rfc/next-id.d.ts",
         "default": "./dist/os/rfc/next-id.js"
+      },
+      "./internal/os/flow/handlers/flow-discard": {
+        "types": "./dist/os/flow/handlers/flow-discard.d.ts",
+        "default": "./dist/os/flow/handlers/flow-discard.js"
       }
     }
   }
