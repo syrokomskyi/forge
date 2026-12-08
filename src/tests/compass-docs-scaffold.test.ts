@@ -261,7 +261,7 @@ describe("compass.docs.scaffold — RFC-1253", () => {
       const result = await runCompassDocsScaffold(makeInput(), makeContext(empty));
       expect(result.exitCode).toBe(1);
       expect(result.data?.status).toBe("fail");
-      expect(result.nextSteps?.[0]?.action).toContain("forge init");
+      expect(result.nextSteps?.[0]?.action).toContain("forge project.create");
     } finally {
       await rm(empty, { recursive: true, force: true });
     }
