@@ -99,6 +99,7 @@ const TEMPLATES_DIR = path.join(
 );
 const BUSINESS_ROOT_TEMPLATE = path.join(TEMPLATES_DIR, "root-agents-business.md");
 const CREATIVE_ROOT_TEMPLATE = path.join(TEMPLATES_DIR, "root-agents-creative.md");
+const MANAGED_PRODUCT_ROOT_TEMPLATE = path.join(TEMPLATES_DIR, "root-agents-managed-product.md");
 
 // Behavioral layer template paths
 const BEHAVIORAL_LAYER_CORE_TEMPLATE = path.join(TEMPLATES_DIR, "behavioral-layer-core.md");
@@ -143,6 +144,26 @@ export function selectRootTemplate(
   }
 }
 
+type RepositoryBusinessBlock = {
+  role?: string;
+  mode?: string;
+  id?: string;
+  businessRoot?: string;
+};
+
+function repositoryBusinessBlock(config: ForgeConfig): RepositoryBusinessBlock | null {
+  const block = (config as unknown as Record<string, unknown>)["business"];
+  return block && typeof block === "object" ? block as RepositoryBusinessBlock : null;
+}
+
+function loadManagedProductRootTemplate(): string {
+  try {
+    return fs.readFileSync(MANAGED_PRODUCT_ROOT_TEMPLATE, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 function replaceProjectPlaceholders(
   template: string,
   config: ReturnType<typeof loadForgeConfig>,
@@ -159,6 +180,9 @@ function replaceProjectPlaceholders(
   result = result.replace(/\{\{specsDir\}\}/g, config.paths.specsDir);
   result = result.replace(/\{\{skillsDir\}\}/g, config.paths.skillsDir);
   result = result.replace(/\{\{dynamicSections\}\}/g, dynamicSections);
+  const business = repositoryBusinessBlock(config);
+  result = result.replace(/\{\{managedProductId\}\}/g, business?.id ?? config.project.name);
+  result = result.replace(/\{\{managedBusinessRoot\}\}/g, business?.businessRoot ?? "(unknown business root)");
   return result;
 }
 
@@ -342,6 +366,24 @@ export async function runAgentsGenerate(
 
   // Build dynamic sections (skills table, capabilities, behavioral layer)
   const dynamicLines: string[] = [];
+  const businessBlock = repositoryBusinessBlock(config);
+
+  // RFC-0043: repository role/mode is instruction-bearing topology. Direct
+  // control planes must not inherit the legacy autosession instructions, and
+  // standalone projects remain the explicit lightweight path.
+  if (businessBlock?.role === "business-control-plane") {
+    dynamicLines.push("## Forge topology");
+    dynamicLines.push("");
+    dynamicLines.push("This repository is the business control plane. It operates in direct mode: edit the primary checkout, validate before completion, and commit small atomic changes directly. Do not open Forge autosessions for control-plane work.");
+    dynamicLines.push("");
+    dynamicLines.push("Managed products live under `products/` and are governed centrally from this root with `--product <id>`. Product sessions, validation, correctness, integration, signing, push decisions, and runtime upgrades use the root-owned npm Forge runtime.");
+    dynamicLines.push("");
+  } else if (businessBlock?.role === "standalone-project") {
+    dynamicLines.push("## Forge topology");
+    dynamicLines.push("");
+    dynamicLines.push("This repository is a standalone Forge project. It owns its lightweight session-mode runtime unless and until it is adopted into a business control plane.");
+    dynamicLines.push("");
+  }
 
   // RFC-1253: Compass corpus read-first block — only when the binding
   // resolves non-empty (DNA-90: instructions live where agents read them).
@@ -442,7 +484,7 @@ export async function runAgentsGenerate(
     const { isFlowAdopted } = await import("../../os/flow/index.ts");
     const { topLevel } = await import("../../os/flow/git.ts");
     const repoRoot = (await topLevel(workspaceRoot, fio)) ?? workspaceRoot;
-    if (await isFlowAdopted(repoRoot, fio)) {
+    if (businessBlock?.role !== "business-control-plane" && await isFlowAdopted(repoRoot, fio)) {
       const prefix = resolveCommandPrefix(config);
       dynamicLines.push("## Branch model");
       dynamicLines.push("");
@@ -487,7 +529,9 @@ export async function runAgentsGenerate(
 
   // RFC-0643: Load root template, replace project placeholders, insert dynamic sections
   const profile = config.profile as StackProfile | undefined;
-  const rootTemplate = selectRootTemplate(register, profile);
+  const rootTemplate = businessBlock?.role === "managed-product"
+    ? loadManagedProductRootTemplate()
+    : selectRootTemplate(register, profile);
   const dynamicSections = dynamicLines.join("\n");
   let content = replaceProjectPlaceholders(rootTemplate, config, dynamicSections);
 

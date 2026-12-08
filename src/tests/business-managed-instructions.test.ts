@@ -14,6 +14,7 @@ import path from "node:path";
 import { runBusinessProjectCreate, managedProductInstructions } from "../business/lifecycle.ts";
 import { loadManagedProductManifest } from "../business/manifest.ts";
 import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
+import { runAgentsGenerate } from "../onboarding/agents-generate.ts";
 
 let tempDir: string;
 
@@ -49,3 +50,29 @@ test("created managed product instructions are generated from managed-product me
   expect(instructions).toContain(manifest!.id);
   expect(instructions).not.toContain("forge create --in-place");
 }, 180000);
+
+test("forge.agents.generate renders managed-product stop instructions instead of the generic routing surface", async () => {
+  await mkdir(tempDir, { recursive: true });
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const result = await runAgentsGenerate({ argv: [], flags: {} }, makeBusinessContext(productRoot));
+  expect(result.exitCode, result.summary).toBe(0);
+  const instructions = await readFile(path.join(productRoot, "AGENTS.md"), "utf8");
+  expect(instructions).toContain("This repository is managed product `alpha`");
+  expect(instructions).toContain("Stop and ask the operator to open the business folder");
+  expect(instructions).toContain("forge validate --product alpha");
+  expect(instructions).not.toContain("## Skills");
+  expect(instructions).not.toContain("Every session starts with");
+});
+
+test("forge.agents.generate renders direct-mode topology for a business control plane", async () => {
+  await mkdir(tempDir, { recursive: true });
+  await writeMinimalBusiness(tempDir, []);
+  const result = await runAgentsGenerate({ argv: [], flags: {} }, makeBusinessContext(tempDir));
+  expect(result.exitCode, result.summary).toBe(0);
+  const instructions = await readFile(path.join(tempDir, "AGENTS.md"), "utf8");
+  expect(instructions).toContain("This repository is the business control plane");
+  expect(instructions).toContain("direct mode");
+  expect(instructions).toContain("--product <id>");
+  expect(instructions).not.toContain("Every session starts with");
+});

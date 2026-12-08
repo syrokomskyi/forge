@@ -92,6 +92,7 @@ import { resolveWorkspaceTypes } from "./workspace-discovery.ts";
 import { scaffoldMemoryLayer } from "./memory-scaffold.ts";
 import { scaffoldTrustBoundary } from "./trust-boundary.ts";
 import type { SkippedSkill } from "./init.ts";
+import { loadManagedProductManifest } from "../business/manifest.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -848,8 +849,10 @@ async function updateSyncedVersion(
   // RFC-1224: patch the existing document — syncedVersion plus newly added
   // binding defaults — instead of re-serializing, so consumer-owned keys,
   // sections, comments and ordering survive the rewrite.
+  const businessBlock = (config as unknown as Record<string, unknown>)["business"] as { role?: unknown } | undefined;
   const patches: ForgeYamlPatch[] = [
     { path: ["forge", "syncedVersion"], value: version },
+    ...(businessBlock?.role === "business-control-plane" ? [{ path: ["business", "forgeVersion"], value: version }] : []),
     ...bindingsAdded.map((b) => ({
       path: ["bindings", ...b.key.split(".")],
       value: b.value,
@@ -979,6 +982,44 @@ export async function runUpgrade(
   const fio = resolveIo(context.io);
   const isDryRun = dryRun || input.flags["dry-run"] === true;
   const isUpdateNpm = input.flags["update-npm"] === true;
+
+  // RFC-0043: upgrade authority belongs to the business root. A managed
+  // product has no product-local npm runtime to upgrade; running the generic
+  // sync here would recreate exactly the authority the topology removed.
+  try {
+    const managed = await loadManagedProductManifest(workspaceRoot);
+    if (managed) {
+      return {
+        data: {
+          command: "forge.upgrade",
+          status: "fail",
+          fromVersion: "",
+          toVersion: "",
+          skillsUpdated: [],
+          bindingsAdded: [],
+          skippedSkills: [],
+          nestedAgentsGenerated: [],
+          nestedAgentsPlanned: [],
+          nestedAgentsPreserved: [],
+          nestedAgentsSkipped: [],
+          memoryScaffold: { created: [], gitignoreUpdated: false, skipped: [] },
+          npmUpdated: false,
+          npmUpdateSkipped: null,
+          latestNpmVersion: null,
+          npmVersionWarning: null,
+          doctorReport: null,
+          skillsPruned: [],
+          skillsKeptWithConsumerFiles: [],
+          prettierignore: "skipped",
+        },
+        nextSteps: [{ action: `open ${managed.businessRoot} and run forge.upgrade there`, kind: "required" }],
+        exitCode: 1,
+        summary: `forge.upgrade: refused — BIZ-UPGRADE-01 managed product '${managed.id}' is centrally governed`,
+      };
+    }
+  } catch (error) {
+    if ((error as { name?: string }).name === "BusinessManifestError") throw error;
+  }
 
   // Step 0: Check forge.yaml exists
   const forgeYamlPath = path.join(workspaceRoot, "forge.yaml");
