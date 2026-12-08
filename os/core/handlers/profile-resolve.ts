@@ -15,7 +15,8 @@ import * as fs from "../../../src/utils/sync-fs.ts";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { resolveForgeRoot } from "../../../src/config/forge-config.ts";
-import { listStackProfiles, type StackProfile } from "../../../src/profiles/stack-profile.ts";
+import { listStackProfiles, loadStackProfile, type StackProfile } from "../../../src/profiles/stack-profile.ts";
+import { parseProfileRef } from "../../../src/profiles/profile-ref.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../../../src/types.ts";
 
 export interface ResolvedProfile {
@@ -80,6 +81,13 @@ export function resolveActiveProfile(
 
   if (!profileId) {
     return null;
+  }
+
+  const parsedRef = parseProfileRef(profileId);
+  if (parsedRef.ok && parsedRef.ref.kind === "file") {
+    const profilePath = path.resolve(workspaceRoot, parsedRef.ref.path);
+    if (!fs.existsSync(profilePath)) return null;
+    return { profile: loadStackProfile(profilePath), profilePath };
   }
 
   const profile = profiles.find((p) => p.id === profileId);

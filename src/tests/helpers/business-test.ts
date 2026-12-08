@@ -129,3 +129,33 @@ export async function initGitRepo(root: string): Promise<void> {
   await gitFixture(root, ["add", "README.md"]);
   await gitFixture(root, ["commit", "-m", "chore: fixture"]);
 }
+
+/** Write a file-form proof profile whose validation command records the subprocess cwd. */
+export async function writeProofProfile(productRoot: string): Promise<string> {
+  const profilePath = path.join(productRoot, "proof-profile.yaml");
+  await writeFile(
+    profilePath,
+    stringifyYaml({
+      schema: "forge/stack-profile@1",
+      id: "business-proof",
+      displayName: "Business Proof",
+      detect: { anyOf: ["forge.yaml"] },
+      workspace: { dirs: ["docs"], files: [] },
+      install: [],
+      artifacts: [
+        {
+          id: "proof",
+          extensions: [".proof"],
+          validate: { command: "node -e \"console.log(process.cwd())\"" },
+        },
+      ],
+    }),
+    "utf8",
+  );
+  const forgeYamlPath = path.join(productRoot, "forge.yaml");
+  const { parse: parseYaml } = await import("yaml");
+  const config = parseYaml(await readFile(forgeYamlPath, "utf8")) as Record<string, unknown>;
+  config["profile"] = profilePath;
+  await writeFile(forgeYamlPath, stringifyYaml(config), "utf8");
+  return profilePath;
+}

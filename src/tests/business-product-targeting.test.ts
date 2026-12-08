@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolveProductTarget } from "../business/targeting.ts";
 import { runValidate } from "../../os/core/handlers/validate.ts";
-import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
+import { makeBusinessContext, writeMinimalBusiness, writeProofProfile } from "./helpers/business-test.ts";
 
 let tempDir: string;
 
@@ -47,15 +47,16 @@ test("unknown product refuses with BIZ-TARGET-02", async () => {
 
 test("validate --product resolves the product profile through the central invocation", async () => {
   await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  await writeProofProfile(path.join(tempDir, "products", "alpha"));
   const result = await runValidate(
-    { argv: [], flags: { product: "alpha", "dry-run": true } },
+    { argv: [], flags: { product: "alpha" } },
     makeBusinessContext(tempDir),
   );
-  expect(result.exitCode).toBe(1);
+  expect(result.exitCode, JSON.stringify(result.data)).toBe(0);
   expect(result.data?.product).toBe("alpha");
-  expect(result.data?.profileId).toBe("forge-shell");
-  // The command reached product validation; the minimal forge-shell fixture has no artifacts.
-  expect(result.data?.artifacts).toEqual([]);
+  expect(result.data?.profileId).toBe("business-proof");
+  expect(result.data?.artifacts[0]?.passed).toBe(true);
+  expect(result.data?.artifacts[0]?.stdout).toContain(path.join(tempDir, "products", "alpha"));
 });
 
 test("validate without --product at a business root refuses before validation", async () => {
