@@ -18,7 +18,7 @@ describe("plugin .ts source loading (project-local zero-build contract)", () => 
       `schema: forge:plugin-manifest/v1
 id: test-plugin
 version: 1.0.0
-forgeRange: ^10.0.0
+forgeRange: ">=10.0.0"
 capabilities:
   filesystem: read
   processSpawn: false

@@ -1,7 +1,7 @@
 /* RFC-1648 AC-1: forgeRange violation refuses load with a typed incompatibility error. */
 import { describe, expect, it } from "vitest";
 
-import { loadPlugin } from "../src/sdk/loader.ts";
+import { coreVersion, loadPlugin } from "../src/sdk/loader.ts";
 import { PluginLoadError } from "../src/sdk/types.ts";
 import { scaffoldPlugin } from "./helpers/plugin-fixture.ts";
 import { mkTmp } from "./helpers/queue-fixture.ts";
@@ -17,7 +17,7 @@ describe("plugin forgeRange (AC-1)", () => {
 
   it("compatible range loads cleanly", async () => {
     const root = mkTmp("forge-plug-ok-");
-    scaffoldPlugin(root, { forgeRange: "^10.0.0" });
+    scaffoldPlugin(root, { forgeRange: `^${coreVersion().split(".")[0]}.0.0` });
     const loaded = await loadPlugin(root, root, { workspaceRoot: root });
     expect(loaded.manifest.id).toBe("test-plugin");
     expect(loaded.commands).toHaveLength(1);

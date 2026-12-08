@@ -9,7 +9,7 @@ export function scaffoldPlugin(dir: string, overrides: { forgeRange?: string; ma
     `schema: forge:plugin-manifest/v1
 id: test-plugin
 version: 1.0.0
-forgeRange: ${overrides.forgeRange ?? "^10.0.0"}
+forgeRange: "${overrides.forgeRange ?? ">=10.0.0"}"
 capabilities:
   filesystem: read
   processSpawn: false
