@@ -286,8 +286,8 @@ export async function runBusinessCreate(
     const scaffold = await scaffoldWithCreate(root, "forge-shell", path.basename(root), context, false);
     if (!scaffold.ok) throw new Error(scaffold.errors.join("; "));
     await ensureGitRepository(root);
-    const pkg = await readPackageJson(root);
-    const version = typeof pkg?.["version"] === "string" ? (pkg["version"] as string) : "0.0.0";
+    const forgePackage = context.forgeRoot ? await readPackageJson(context.forgeRoot) : null;
+    const version = typeof forgePackage?.["version"] === "string" ? (forgePackage["version"] as string) : "0.0.0";
     await writeRepositoryBusinessBlock(root, {
       schema: "forge/business@1",
       role: "business-control-plane",

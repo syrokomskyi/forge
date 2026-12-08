@@ -634,7 +634,7 @@ export async function runFlowOpen(
         nextSteps: [{ action: data.diagnostics[0]!.fixHint!, kind: "required" }],
       };
     }
-    const target = await resolveProductTarget(workspaceRoot, productFlag);
+    const target = await resolveProductTarget(workspaceRoot, productFlag, { forgeRoot: context.forgeRoot });
     if (target.diagnostics.length > 0 || target.productRoot === null) {
       const first = target.diagnostics[0]!;
       const data = businessFlowRefusal(first.ruleId, first.message, first.fixHint ?? "choose an active managed product");

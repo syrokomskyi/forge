@@ -145,7 +145,7 @@ export async function runValidate(
   let workspaceRoot = context.workspaceRoot;
   let effectiveContext = context;
   let productId: string | undefined;
-  const productTarget = await resolveProductTarget(context.workspaceRoot, input.flags["product"]);
+  const productTarget = await resolveProductTarget(context.workspaceRoot, input.flags["product"], { forgeRoot: context.forgeRoot });
   if (productTarget.businessRoot !== null) {
     if (productTarget.diagnostics.length > 0) {
       return {

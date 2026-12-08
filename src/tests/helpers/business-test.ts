@@ -7,7 +7,7 @@
 </MODULE_CONTRACT>
 */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -39,6 +39,8 @@ export function makeBusinessContext(workspaceRoot: string): ForgeRuntimeContext 
 }
 
 export async function writeMinimalBusiness(root: string, products: Array<{ id: string; profile?: string }> = []): Promise<void> {
+  const runtimePackage = JSON.parse(await readFile(path.join(forgePackageRoot(), "package.json"), "utf8")) as { version?: string };
+  const runtimeVersion = runtimePackage.version ?? "1.2.3";
   await mkdir(path.join(root, "system"), { recursive: true });
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "business-fixture", version: "1.2.3" }, null, 2), "utf8");
   await writeFile(
@@ -59,7 +61,7 @@ export async function writeMinimalBusiness(root: string, products: Array<{ id: s
         schema: "forge/business@1",
         role: "business-control-plane",
         mode: "direct",
-        forgeVersion: "1.2.3",
+        forgeVersion: runtimeVersion,
         productsDir: "products",
         roster: "system/products.yaml",
       },

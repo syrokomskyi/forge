@@ -7,6 +7,8 @@
 </MODULE_CONTRACT>
 */
 
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { Diagnostic } from "../types.ts";
 import { BusinessManifestError, findBusinessRoot, loadBusinessRoster, resolveProductPath } from "./manifest.ts";
 import type { BusinessManifest, BusinessRosterEntry } from "./types.ts";
@@ -27,12 +29,39 @@ function diagnostic(ruleId: string, message: string, fixHint: string): Diagnosti
 export async function resolveProductTarget(
   workspaceRoot: string,
   productFlag: unknown,
+  options?: { forgeRoot?: string },
 ): Promise<ProductTargetResolution> {
   const empty = { businessRoot: null, business: null, product: null, productRoot: null, diagnostics: [] };
   const businessRoot = await findBusinessRoot(workspaceRoot);
   if (businessRoot === null) return empty;
   const business = await loadBusinessManifest(businessRoot);
   if (!business) return empty;
+
+  if (options?.forgeRoot) {
+    try {
+      const runtimePackage = JSON.parse(await readFile(path.join(options.forgeRoot, "package.json"), "utf8")) as {
+        version?: unknown;
+      };
+      const runtimeMajor = typeof runtimePackage.version === "string" ? runtimePackage.version.split(".")[0] : null;
+      const businessMajor = business.forgeVersion.split(".")[0];
+      if (runtimeMajor !== null && runtimeMajor !== businessMajor) {
+        return {
+          ...empty,
+          businessRoot,
+          business,
+          diagnostics: [
+            diagnostic(
+              "BIZ-TARGET-04",
+              `business control plane requires Forge major ${businessMajor}, but the runtime is ${String(runtimePackage.version)}`,
+              "upgrade the business control plane or run the npm-released Forge major declared in forge.yaml",
+            ),
+          ],
+        };
+      }
+    } catch {
+      // Development harnesses may omit a runtime package version; absence is not proof of incompatibility.
+    }
+  }
 
   if (typeof productFlag !== "string" || productFlag === "") {
     return {
