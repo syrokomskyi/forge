@@ -196,14 +196,6 @@ export { createForgeNotesModule } from "../os/notes/notes.module.ts";
 export { createForgeProgramModule } from "../os/program/program.module.ts";
 export { forgePluginModule } from "../os/plugin/plugin.module.ts";
 export { createForgeFlowModule } from "../os/flow/flow.module.ts";
-export { createForgeSystemModule } from "../os/system/system.module.ts";
-export {
-  assertSystemRepository,
-  edgeVerdict,
-  loadSystemMap,
-  validateSystemMap,
-} from "../os/system/repo.ts";
-export type { EdgeVerdict, SystemMap, SystemMapLoadResult } from "../os/system/repo.ts";
 export type {
   FlowBranchKind,
   ParsedFlowBranch,

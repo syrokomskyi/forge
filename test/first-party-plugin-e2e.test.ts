@@ -74,6 +74,13 @@ describe.skipIf(!isMonorepoLayout)("first-party plugin end-to-end (WP-5 proof-of
         expect(typeof cmd.run).toBe("function");
         expect(["repo", "workspace", "system"]).toContain(cmd.scope);
       }
+      if (loaded.manifest.id === "forge-system") {
+        const mapValidate = loaded.commands.find((cmd) => cmd.id === "system.map.validate");
+        expect(mapValidate).toBeTruthy();
+        const verdict = await mapValidate!.run(loaded.ctx, {});
+        expect(verdict.status).toBe("fail");
+        expect(verdict.violations?.some((v) => v.ruleId === "SYSTEM-01")).toBe(true);
+      }
     }
   });
 });
