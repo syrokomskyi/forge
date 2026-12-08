@@ -129,6 +129,26 @@ describe("commandMetadataProblems", () => {
     });
   });
 
+  it("requires an explicit targeting mechanism for require-product topology", () => {
+    expect(
+      commandMetadataProblems(
+        command({
+          topology: { controlPlane: "require-product", productTargeting: "context" },
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      commandMetadataProblems(
+        command({ topology: { controlPlane: "require-product" } }),
+      ).join("\n"),
+    ).toContain("topology.productTargeting is required");
+    expect(
+      commandMetadataProblems(
+        command({ topology: { controlPlane: "allow", productTargeting: "context" } }),
+      ).join("\n"),
+    ).toContain("meaningful only when controlPlane is require-product");
+  });
+
   it("requires a contract when rules are declared", () => {
     expect(
       commandMetadataProblems(
@@ -146,6 +166,15 @@ describe("plugin metadata in the CLI registry", () => {
     ).toEqual({
       writes: ["out/**"],
       mutatesState: true,
+    });
+    expect(
+      pluginMetadata(
+        command({
+          topology: { controlPlane: "require-product", productTargeting: "context" },
+        }),
+      ),
+    ).toEqual({
+      topology: { controlPlane: "require-product", productTargeting: "context" },
     });
   });
 

@@ -179,8 +179,18 @@ export type ForgeCommandScope = "app" | "workspace";
  */
 export type ForgeControlPlaneDisposition = "allow" | "require-product" | "deny" | "unknown";
 
+/**
+ * How a `require-product` command reaches the product when invoked from the
+ * business authority root. `command` means the implementation resolves the
+ * roster itself; `context` means the CLI re-enters the same root-owned runtime
+ * with the product checkout as cwd and removes the targeting flag.
+ */
+export type ForgeProductTargetingMode = "command" | "context";
+
 export interface ForgeCommandTopology {
   controlPlane: ForgeControlPlaneDisposition;
+  /** Product targeting mechanism; meaningful only with controlPlane require-product. */
+  productTargeting?: ForgeProductTargetingMode;
   /** Short operator-facing reason for non-allow dispositions. */
   reason?: string;
 }

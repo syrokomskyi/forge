@@ -769,9 +769,10 @@ export function loadForgeConfig(workspaceRoot: string, forgeRootOverride?: strin
       if (fs.existsSync(path.join(forgeRoot, "profiles"))) {
         catalogAvailable = true;
         // RFC-0026 wave 6: runtime resolution scans core plus the workspace's
-        // installed plugin namespaces (the post-create steady state — the
-        // profile resolves from the project's own pinned dependencies).
-        // Runtime never fetches: an uninstalled plugin resolves as unknown.
+        // activated plugin namespaces. Standalone projects resolve their own
+        // pinned dependencies; managed products resolve npm plugins through the
+        // business authority closure. Runtime never fetches: an uninstalled
+        // plugin resolves as unknown.
         const namespaces: ProfileNamespace[] = [scanNamespace("core", path.join(forgeRoot, "profiles"))];
         const pluginEntries = Array.isArray((config as unknown as Record<string, unknown>)["plugins"])
           ? ((config as unknown as Record<string, unknown>)["plugins"] as unknown[]).filter((e): e is string => typeof e === "string")

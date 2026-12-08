@@ -1,0 +1,372 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0043 context-targeting tests — argv re-entry shape, target existence checks, authority-closed plugin activation and central npm plugin resolution for managed products.</purpose>
+<non-goals>
+  <item>No command executor behavior — product commands own their semantics after re-entry.</item>
+</non-goals>
+</MODULE_CONTRACT>
+*/
+
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  readProductFlag,
+  resolveContextProductTarget,
+  stripProductFlag,
+} from "../business/context-target.ts";
+import { CONTROL_PLANE_COMMAND_TOPOLOGY } from "../business/command-topology.ts";
+import { discoverPluginEntries, loadConsumerPlugins } from "../sdk/cli-bridge.ts";
+import { resolvePluginDir } from "../sdk/loader.ts";
+import { scanWorkspaceNamespaces } from "../profiles/resolve.ts";
+import { writeMinimalBusiness } from "./helpers/business-test.ts";
+import { forgePackageRoot } from "./helpers/business-test.ts";
+
+const execFileAsync = promisify(execFile);
+
+interface CliResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function runCli(cwd: string, args: string[]): Promise<CliResult> {
+  const cli = path.join(forgePackageRoot(), "bin", "cli.js");
+  try {
+    const result = await execFileAsync(process.execPath, [cli, ...args], { cwd });
+    return { code: 0, stdout: result.stdout, stderr: result.stderr };
+  } catch (error) {
+    const failure = error as { code?: number; stdout?: string; stderr?: string };
+    return {
+      code: failure.code ?? 1,
+      stdout: failure.stdout ?? "",
+      stderr: failure.stderr ?? "",
+    };
+  }
+}
+
+async function writePassingPublicSurface(productRoot: string): Promise<void> {
+  await mkdir(path.join(productRoot, "docs", "concepts"), { recursive: true });
+  await mkdir(path.join(productRoot, "docs", "reference"), { recursive: true });
+  await writeFile(path.join(productRoot, "README.md"), "fixture product\n", "utf8");
+  await writeFile(
+    path.join(productRoot, "package.json"),
+    JSON.stringify({ name: "fixture-product", engines: { node: ">=20" } }, null, 2),
+    "utf8",
+  );
+  await writeFile(path.join(productRoot, "docs", "getting-started.md"), "# start\n", "utf8");
+  await writeFile(path.join(productRoot, "docs", "concepts", "why-forge.md"), "# why\n", "utf8");
+  await writeFile(path.join(productRoot, "docs", "reference", "cli.md"), "# cli\n", "utf8");
+}
+
+let tempDir: string;
+
+beforeEach(async () => {
+  tempDir = await mkdtemp(path.join(tmpdir(), "business-context-targeting-test-"));
+});
+
+afterEach(async () => {
+  await rm(tempDir, { recursive: true, force: true });
+});
+
+async function addPlugins(root: string, plugins: string[]): Promise<void> {
+  const forgeYaml = path.join(root, "forge.yaml");
+  const doc = parseYaml(await readFile(forgeYaml, "utf8")) as Record<string, unknown>;
+  doc["plugins"] = plugins;
+  await writeFile(forgeYaml, stringifyYaml(doc), "utf8");
+}
+
+test("readProductFlag accepts separate and inline forms and ignores positional text after --", () => {
+  expect(readProductFlag(["--product", "alpha", "--json"])).toBe("alpha");
+  expect(readProductFlag(["--product=beta"])).toBe("beta");
+  expect(readProductFlag(["--", "--product", "gamma"])).toBeUndefined();
+  expect(readProductFlag(["--product"])).toBeUndefined();
+});
+
+test("stripProductFlag removes separate and inline targeting forms without dropping other flags", () => {
+  expect(
+    stripProductFlag([
+      "--product",
+      "alpha",
+      "--json",
+      "--product=beta",
+      "--artifact",
+      "x",
+      "--product",
+    ]),
+  ).toEqual(["--json", "--artifact", "x"]);
+});
+
+test("context product target resolves an existing roster checkout and refuses a missing product", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const hit = await resolveContextProductTarget(tempDir, "alpha", { forgeRoot: forgePackageRoot() });
+  expect(hit.diagnostics).toEqual([]);
+  expect(hit.productRoot).toBe(path.join(tempDir, "products", "alpha"));
+
+  const missing = await resolveContextProductTarget(tempDir, "beta", { forgeRoot: forgePackageRoot() });
+  expect(missing.diagnostics[0]?.ruleId).toBe("BIZ-TARGET-02");
+});
+
+test("context product target proves checkout existence before re-entry", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  await rm(path.join(tempDir, "products", "alpha"), { recursive: true, force: true });
+  const missing = await resolveContextProductTarget(tempDir, "alpha", { forgeRoot: forgePackageRoot() });
+  expect(missing.diagnostics[0]?.ruleId).toBe("BIZ-TARGET-06");
+});
+
+test("first context-targeted batch is product-shaped validation/status surface", () => {
+  const contextTargeted = Object.entries(CONTROL_PLANE_COMMAND_TOPOLOGY)
+    .filter(([, topology]) => topology.controlPlane === "require-product" && topology.productTargeting === "context")
+    .map(([name]) => name)
+    .sort();
+  expect(contextTargeted).toEqual([
+    "astro.config.validate",
+    "astro.content-collections.validate",
+    "compass.audit.plan",
+    "compass.audit.validate",
+    "compass.docs.validate",
+    "compass.validate",
+    "forge.conformance.run",
+    "forge.conformance.validate",
+    "forge.package.health",
+    "forge.port.validate",
+    "forge.public-surface.validate",
+    "motion.status",
+    "repo.extract.plan.validate",
+    "repo.extract.provenance.validate",
+    "ts.barrel.validate",
+    "ts.import.boundaries.validate",
+    "ts.package.exports.validate",
+    "ts.phantom.deps.validate",
+    "ts.strict.mode.validate",
+    "ts.tsconfig.validate",
+  ]);
+});
+
+test("managed products activate only their own plugin entries; the authority closure does not activate itself product-wide", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await addPlugins(tempDir, ["forge-typescript", "./root-plugin"]);
+  await addPlugins(productRoot, ["packages/local-plugin"]);
+
+  expect(discoverPluginEntries(productRoot)).toEqual(["packages/local-plugin"]);
+});
+
+test("npm plugin resolution uses only the business authority closure in a managed product", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const centralPlugin = path.join(tempDir, "node_modules", "@warpgogol", "forge-typescript");
+  await mkdir(centralPlugin, { recursive: true });
+  await writeFile(path.join(centralPlugin, "package.json"), JSON.stringify({ name: "@warpgogol/forge-typescript" }), "utf8");
+
+  expect(resolvePluginDir("forge-typescript", productRoot)).toBe(centralPlugin);
+  expect(resolvePluginDir("@warpgogol/forge-typescript", productRoot)).toBe(centralPlugin);
+});
+
+
+test("plugin-shipped profile namespaces resolve through the business authority closure", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const centralPlugin = path.join(tempDir, "node_modules", "@warpgogol", "forge-typescript");
+  await mkdir(path.join(centralPlugin, "profiles"), { recursive: true });
+  await writeFile(
+    path.join(centralPlugin, "forge.plugin.yaml"),
+    stringifyYaml({
+      schema: "forge:plugin-manifest/v1",
+      id: "forge-typescript",
+      version: "1.0.0",
+      forgeRange: ">=10.0.0",
+      registers: { profiles: "profiles/" },
+    }),
+    "utf8",
+  );
+  await writeFile(path.join(centralPlugin, "package.json"), JSON.stringify({ name: "@warpgogol/forge-typescript", version: "1.0.0" }), "utf8");
+  await writeFile(
+    path.join(centralPlugin, "profiles", "typescript.yaml"),
+    stringifyYaml({
+      schema: "forge/stack-profile@1",
+      id: "typescript",
+      displayName: "TypeScript fixture",
+      detect: { anyOf: ["tsconfig.json"] },
+      workspace: { dirs: ["src"], files: [] },
+      install: [],
+    }),
+    "utf8",
+  );
+
+  const namespaces = scanWorkspaceNamespaces(productRoot, ["forge-typescript"]);
+  expect(namespaces).toHaveLength(1);
+  expect(namespaces[0]?.dir).toBe(path.join(centralPlugin, "profiles"));
+  expect(namespaces[0]?.profiles.map((profile) => profile.id)).toContain("typescript");
+});
+
+test("CLI re-enters a product-local plugin command that declares context targeting", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await addPlugins(productRoot, ["packages/local-plugin"]);
+  const pluginDir = path.join(productRoot, "packages", "local-plugin");
+  await mkdir(path.join(pluginDir, "dist"), { recursive: true });
+  await writeFile(
+    path.join(pluginDir, "forge.plugin.yaml"),
+    stringifyYaml({
+      schema: "forge:plugin-manifest/v1",
+      id: "local-fixture",
+      version: "0.1.0",
+      forgeRange: ">=10.0.0",
+      capabilities: { filesystem: "read" },
+      registers: { commands: ["dist/local-check.js"] },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(pluginDir, "dist", "local-check.js"),
+    `import { writeFileSync } from "node:fs";
+    writeFileSync(process.cwd() + "/context-load-marker", "loaded");
+    export default {
+      id: "local.check",
+      scope: "workspace",
+      description: "local fixture check",
+      topology: { controlPlane: "require-product", productTargeting: "context" },
+      async run(ctx) {
+        return { status: "pass", message: "local check", data: { root: ctx.paths.root() } };
+      },
+    };
+`,
+    "utf8",
+  );
+
+  const cli = path.join(forgePackageRoot(), "bin", "cli.js");
+  const result = await execFileAsync(
+    process.execPath,
+    [cli, "local.check", "--product", "alpha", "--json"],
+    { cwd: tempDir },
+  );
+  const output = JSON.parse(result.stdout) as { root?: string; exitCode?: number };
+  expect(output.root).toBe(productRoot);
+  expect(output.exitCode).toBe(0);
+  expect(existsSync(path.join(productRoot, "context-load-marker"))).toBe(true);
+  expect(existsSync(path.join(tempDir, "context-load-marker"))).toBe(false);
+}, 30000);
+
+
+
+test("CLI refuses a context-targeted command without --product before execution", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const result = await runCli(tempDir, ["public-surface.validate", "--json"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("BIZ-DISPATCH-01");
+  expect(result.stderr).toContain("requires --product");
+}, 30000);
+
+test("CLI context targeting refuses an unknown roster product before re-entry", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const result = await runCli(tempDir, ["public-surface.validate", "--product", "beta", "--json"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("BIZ-TARGET-02");
+  expect(result.stderr).toContain("unknown or inactive product");
+}, 30000);
+
+test("CLI re-enters a catalogued core validator inside the product checkout and strips --product", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await writePassingPublicSurface(productRoot);
+
+  const result = await runCli(tempDir, ["public-surface.validate", "--product", "alpha", "--json"]);
+  expect(result.stderr).toBe("");
+  expect(result.code).toBe(0);
+  const output = JSON.parse(result.stdout) as { status?: string; command?: string };
+  expect(output.command).toBe("forge.public-surface.validate");
+  expect(output.status).toBe("pass");
+}, 30000);
+
+test("CLI fails closed for a product plugin command without context topology", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await addPlugins(productRoot, ["packages/local-plugin"]);
+  const pluginDir = path.join(productRoot, "packages", "local-plugin");
+  await mkdir(path.join(pluginDir, "dist"), { recursive: true });
+  await writeFile(
+    path.join(pluginDir, "forge.plugin.yaml"),
+    stringifyYaml({
+      schema: "forge:plugin-manifest/v1",
+      id: "local-fixture",
+      version: "0.1.0",
+      forgeRange: ">=10.0.0",
+      capabilities: { filesystem: "read" },
+      registers: { commands: ["dist/local-check.js"] },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(pluginDir, "dist", "local-check.js"),
+    `import { writeFileSync } from "node:fs";
+    export default {
+      id: "local.unchecked",
+      scope: "workspace",
+      description: "local fixture without topology",
+      async run() {
+        writeFileSync(process.cwd() + "/unchecked-executed", "yes");
+        return { status: "pass" };
+      },
+    };
+`,
+    "utf8",
+  );
+
+  const result = await runCli(tempDir, ["local.unchecked", "--product", "alpha", "--json"]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("Unknown command: local.unchecked");
+  expect(existsSync(path.join(productRoot, "unchecked-executed"))).toBe(false);
+}, 30000);
+
+test("shorthand and scoped spellings of one authority plugin load as a single instance", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await addPlugins(tempDir, ["probe-plugin"]);
+  await addPlugins(productRoot, ["@warpgogol/probe-plugin", "probe-plugin"]);
+  const pluginDir = path.join(tempDir, "node_modules", "@warpgogol", "probe-plugin");
+  await mkdir(path.join(pluginDir, "dist"), { recursive: true });
+  await writeFile(
+    path.join(pluginDir, "forge.plugin.yaml"),
+    stringifyYaml({
+      schema: "forge:plugin-manifest/v1",
+      id: "probe-plugin",
+      version: "0.1.0",
+      forgeRange: ">=10.0.0",
+      capabilities: { filesystem: "read" },
+      registers: { commands: ["dist/probe.js"] },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(pluginDir, "dist", "probe.js"),
+    `export default { id: "probe.check", scope: "workspace", description: "probe", async run() { return { status: "pass" }; } };`,
+    "utf8",
+  );
+
+  const loaded = await loadConsumerPlugins(productRoot, {});
+  expect(loaded.report.failed).toEqual([]);
+  expect(loaded.plugins.map((plugin) => plugin.manifest.id)).toEqual(["probe-plugin"]);
+});
+
+
+test("business authority closure refuses product npm plugins it does not allow", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await addPlugins(tempDir, ["probe-plugin"]);
+  await addPlugins(productRoot, ["unlisted-plugin"]);
+
+  const loaded = await loadConsumerPlugins(productRoot, {});
+  expect(loaded.plugins).toEqual([]);
+  expect(loaded.report.failed).toEqual([
+    {
+      entry: "unlisted-plugin",
+      error: "plugin entry is not allowed by the business authority closure",
+    },
+  ]);
+});

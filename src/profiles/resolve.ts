@@ -13,6 +13,7 @@
 */
 
 import * as fs from "../utils/sync-fs.ts";
+import { findBusinessRootSync } from "../business/runtime.ts";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { loadStackProfile, type StackProfile } from "./stack-profile.ts";
@@ -145,7 +146,7 @@ export function resolveProfileRef(ref: ProfileRef, namespaces: ProfileNamespace[
 
 
 /**
- * Scan the profile namespaces of a workspace's installed plugins (wave 6).
+ * Scan the profile namespaces of a workspace's activated plugins (wave 6).
  * `pluginEntries` are forge.yaml `plugins[]` strings — npm names or local
  * paths. Each resolvable plugin carrying `registers.profiles` in its manifest
  * contributes a namespace. Unresolvable or profile-less entries are skipped —
@@ -189,10 +190,17 @@ function probePluginDir(entry: string, consumerRoot: string): string | null {
     const p = path.resolve(consumerRoot, entry);
     if (fs.existsSync(path.join(p, "forge.plugin.yaml")) || fs.existsSync(path.join(p, "package.json"))) return p;
   }
-  const nm = path.join(consumerRoot, "node_modules", entry);
-  if (fs.existsSync(nm)) return nm;
-  const scopedNm = path.join(consumerRoot, "node_modules", "@warpgogol", entry);
-  if (fs.existsSync(scopedNm)) return scopedNm;
+  const businessRoot = findBusinessRootSync(consumerRoot);
+  const resolutionRoots =
+    businessRoot !== null && businessRoot !== path.resolve(consumerRoot)
+      ? [businessRoot]
+      : [consumerRoot];
+  for (const root of resolutionRoots) {
+    const nm = path.join(root, "node_modules", entry);
+    if (fs.existsSync(nm)) return nm;
+    const scopedNm = path.join(root, "node_modules", "@warpgogol", entry);
+    if (fs.existsSync(scopedNm)) return scopedNm;
+  }
   return null;
 }
 

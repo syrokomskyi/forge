@@ -15,6 +15,7 @@ const FLAG_KINDS = new Set(["boolean", "string", "string[]"]);
 const RULE_SEVERITIES = new Set(["error", "warning"]);
 const COVERAGE = new Set(["operator", "ci", "delegated"]);
 const CONTROL_PLANE_DISPOSITIONS = new Set(["allow", "require-product", "deny", "unknown"]);
+const PRODUCT_TARGETING_MODES = new Set(["command", "context"]);
 const FLAG_NAME = /^[a-z][a-z0-9-]*$/;
 const RULE_ID = /^[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*$/;
 const PHASES = new Set(["build.prepare", "build.post", "on-demand"]);
@@ -148,6 +149,18 @@ export function commandMetadataProblems(cmd: CommandModule): string[] {
     } else {
       if (!CONTROL_PLANE_DISPOSITIONS.has(cmd.topology.controlPlane)) {
         field("topology.controlPlane", "must be allow|require-product|deny|unknown");
+      }
+      if (
+        cmd.topology.productTargeting !== undefined &&
+        !PRODUCT_TARGETING_MODES.has(cmd.topology.productTargeting)
+      ) {
+        field("topology.productTargeting", "must be command|context");
+      }
+      if (cmd.topology.controlPlane === "require-product" && cmd.topology.productTargeting === undefined) {
+        field("topology.productTargeting", "is required when controlPlane is require-product");
+      }
+      if (cmd.topology.productTargeting !== undefined && cmd.topology.controlPlane !== "require-product") {
+        field("topology.productTargeting", "is meaningful only when controlPlane is require-product");
       }
       if (cmd.topology.reason !== undefined && typeof cmd.topology.reason !== "string") {
         field("topology.reason", "must be a string");

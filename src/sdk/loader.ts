@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { createPluginContext, type ContextHostServices } from "./context.ts";
+import { findBusinessRootSync } from "../business/runtime.ts";
 import { commandMetadataProblems } from "./command-metadata.ts";
 import { LIFECYCLE_HOOKS, PluginLoadError, type CommandModule, type HookModule, type PluginContext, type PluginManifest } from "./types.ts";
 
@@ -123,11 +124,21 @@ export function resolvePluginDir(entry: string, consumerRoot: string): string {
     const p = resolve(consumerRoot, entry);
     if (existsSync(join(p, "forge.plugin.yaml")) || existsSync(join(p, "package.json"))) return p;
   }
-  // npm species: node_modules resolution — scoped or bare name.
-  const nm = join(consumerRoot, "node_modules", entry);
-  if (existsSync(nm)) return nm;
-  const scopedNm = join(consumerRoot, "node_modules", "@warpgogol", entry);
-  if (existsSync(scopedNm)) return scopedNm;
+  // npm species: in a managed product the authority root's node_modules is the
+  // only governed resolution closure. Product-local plugin development uses an
+  // explicit project-local path entry above; npm fallback inside a product would
+  // silently escape the pinned business runtime closure.
+  const businessRoot = findBusinessRootSync(consumerRoot);
+  const resolutionRoots =
+    businessRoot !== null && businessRoot !== resolve(consumerRoot)
+      ? [businessRoot]
+      : [consumerRoot];
+  for (const root of resolutionRoots) {
+    const nm = join(root, "node_modules", entry);
+    if (existsSync(nm)) return nm;
+    const scopedNm = join(root, "node_modules", "@warpgogol", entry);
+    if (existsSync(scopedNm)) return scopedNm;
+  }
   throw new PluginLoadError("manifest-invalid", `plugin entry unresolvable: ${entry}`, entry);
 }
 

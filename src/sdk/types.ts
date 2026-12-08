@@ -125,6 +125,11 @@ export interface PluginCommandMetadata {
    */
   topology?: {
     controlPlane: "allow" | "require-product" | "deny" | "unknown";
+    /**
+     * `command`: the implementation resolves --product itself.
+     * `context`: the CLI re-enters the root-owned runtime inside the product.
+     */
+    productTargeting?: "command" | "context";
     reason?: string;
   };
 }

@@ -55,12 +55,17 @@ test("require-product classifications are backed by a declared product flag", as
   const modules = await loadForgeCommandModules();
   const commands = new Map(modules.flatMap((module) => module.commands.map((command) => [command.name, command])));
   const targeted = Object.entries(CONTROL_PLANE_COMMAND_TOPOLOGY)
-    .filter(([, topology]) => topology.controlPlane === "require-product")
+    .filter(
+      ([, topology]) =>
+        topology.controlPlane === "require-product" && topology.productTargeting === "command",
+    )
     .map(([name]) => name);
   expect(targeted.sort()).toEqual([
     "flow.discard",
     "flow.open",
     "flow.status",
+    "forge.assets.check",
+    "forge.assets.list",
     "forge.build",
     "forge.dev",
     "forge.validate",
@@ -84,7 +89,7 @@ test("authority-root admission allows reviewed root commands and refuses unsafe 
     admitControlPlaneCommand(commandStub("flow.open"), { product: "alpha" }, tempDir).admitted,
   ).toBe(true);
 
-  const denied = admitControlPlaneCommand(commandStub("compass.validate"), {}, tempDir);
+  const denied = admitControlPlaneCommand(commandStub("compass.inventory"), {}, tempDir);
   expect(denied.admitted).toBe(false);
   expect(denied.ruleId).toBe("BIZ-DISPATCH-02");
 
@@ -100,13 +105,13 @@ test("managed product checkouts and governed session worktrees are outside root 
   await mkdir(sessionRoot, { recursive: true });
   expect(controlPlaneEnforcementActive(productRoot)).toBe(false);
   expect(controlPlaneEnforcementActive(sessionRoot)).toBe(false);
-  expect(admitControlPlaneCommand(commandStub("compass.validate"), {}, productRoot).enforced).toBe(false);
+  expect(admitControlPlaneCommand(commandStub("compass.inventory"), {}, productRoot).enforced).toBe(false);
 });
 
 test("command registry export surfaces effective topology and command-local declarations win", () => {
   const exported = buildRegistryExport([
     {
-      name: "compass.validate",
+      name: "compass.inventory",
       description: "fixture",
       scope: "workspace",
       provider: "workspace",
@@ -120,7 +125,7 @@ test("command registry export surfaces effective topology and command-local decl
       topology: { controlPlane: "allow" },
     },
   ]);
-  const compass = exported.commands.find((command) => command.name === "compass.validate");
+  const compass = exported.commands.find((command) => command.name === "compass.inventory");
   const custom = exported.commands.find((command) => command.name === "plug.custom");
   expect(compass?.topology?.controlPlane).toBe("deny");
   expect(custom?.topology?.controlPlane).toBe("allow");

@@ -12,8 +12,9 @@ import type { ForgeCommandTopology } from "../types.ts";
 
 /*
  * Topology is not approval. `allow` means the command is meaningful at the
- * business authority root; `require-product` means the implementation already
- * resolves `--product <id>`; `deny` means the current implementation is
+ * business authority root; `require-product` means either the implementation
+ * resolves `--product <id>` itself (`command`) or the CLI re-enters inside the
+ * product checkout (`context`); `deny` means the current implementation is
  * known-incorrect at the root even with a product flag; `unknown` fails closed
  * until reviewed.
  */
@@ -115,29 +116,48 @@ const REQUIRE_PRODUCT = [
   "flow.discard",
   "flow.open",
   "flow.status",
+  "forge.assets.check",
+  "forge.assets.list",
   "forge.build",
   "forge.dev",
   "forge.validate",
 ];
 
-const DENY = [
-  "agent.delegate",
+const REQUIRE_PRODUCT_CONTEXT = [
   "astro.config.validate",
   "astro.content-collections.validate",
+  "compass.audit.plan",
+  "compass.audit.validate",
+  "compass.docs.validate",
+  "compass.validate",
+  "forge.conformance.run",
+  "forge.conformance.validate",
+  "forge.package.health",
+  "forge.port.validate",
+  "forge.public-surface.validate",
+  "motion.status",
+  "repo.extract.plan.validate",
+  "repo.extract.provenance.validate",
+  "ts.barrel.validate",
+  "ts.import.boundaries.validate",
+  "ts.package.exports.validate",
+  "ts.phantom.deps.validate",
+  "ts.strict.mode.validate",
+  "ts.tsconfig.validate",
+];
+
+const DENY = [
+  "agent.delegate",
   "business.create",
   "compass.audit.baseline",
-  "compass.audit.plan",
   "compass.audit.record",
-  "compass.audit.validate",
   "compass.docs.scaffold",
-  "compass.docs.validate",
   "compass.header.scaffold",
   "compass.invariants.generate",
   "compass.inventory",
   "compass.migrate",
   "compass.summary.record",
   "compass.summary.trim",
-  "compass.validate",
   "flow.backmerge",
   "flow.check",
   "flow.cut",
@@ -155,16 +175,9 @@ const DENY = [
   "flow.version",
   "forge.agents.generate",
   "forge.init",
-  "forge.assets.check",
-  "forge.assets.list",
   "forge.batch.run",
-  "forge.conformance.run",
-  "forge.conformance.validate",
   "forge.determinism.check",
-  "forge.package.health",
   "forge.port.scaffold",
-  "forge.port.validate",
-  "forge.public-surface.validate",
   "forge.release.prepare",
   "forge.release.publish",
   "forge.scaffold",
@@ -174,19 +187,10 @@ const DENY = [
   "gate.probe",
   "knowledge.conflicts.resolve",
   "knowledge.rebuild",
-  "motion.status",
   "pinned.init",
   "project.create",
-  "repo.extract.plan.validate",
-  "repo.extract.provenance.validate",
   "rfc.evidence.sync",
   "scar.migrate",
-  "ts.barrel.validate",
-  "ts.import.boundaries.validate",
-  "ts.package.exports.validate",
-  "ts.phantom.deps.validate",
-  "ts.strict.mode.validate",
-  "ts.tsconfig.validate",
 ];
 
 const UNKNOWN = [
@@ -221,7 +225,20 @@ function topology(controlPlane: ForgeCommandTopology["controlPlane"], reason?: s
 
 const entries: Array<[string[], ForgeCommandTopology]> = [
   [ALLOW, topology("allow")],
-  [REQUIRE_PRODUCT, topology("require-product", "product-scoped command: pass --product <id> at the business control plane")],
+  [
+    REQUIRE_PRODUCT,
+    {
+      ...topology("require-product", "product-scoped command: pass --product <id> at the business control plane"),
+      productTargeting: "command",
+    },
+  ],
+  [
+    REQUIRE_PRODUCT_CONTEXT,
+    {
+      ...topology("require-product", "product-shaped command: pass --product <id> at the business control plane"),
+      productTargeting: "context",
+    },
+  ],
   [DENY, topology("deny", "known-incorrect or layout-unsafe at the business control-plane root")],
   [UNKNOWN, topology("unknown", "business control-plane topology has not been reviewed")],
 ];
@@ -233,6 +250,11 @@ export const CONTROL_PLANE_COMMAND_TOPOLOGY: Readonly<Record<string, ForgeComman
 export const UNKNOWN_COMMAND_TOPOLOGY: ForgeCommandTopology = Object.freeze(
   topology("unknown", "command has no business control-plane topology declaration"),
 );
+
+/** Catalog lookup for a raw CLI spelling, accepting the optional `forge.` qualification. */
+export function catalogTopologyForInvocation(name: string): ForgeCommandTopology | undefined {
+  return CONTROL_PLANE_COMMAND_TOPOLOGY[name] ?? CONTROL_PLANE_COMMAND_TOPOLOGY[`forge.${name}`];
+}
 
 /** Resolve the effective topology declaration. A command-local declaration wins; the reviewed first-party catalog is the fallback. */
 export function resolveCommandTopology(

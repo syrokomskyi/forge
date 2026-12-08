@@ -26,10 +26,9 @@ import type {
 import { loadPlugin, type LoadedPlugin } from "./loader.ts";
 import { resolveGitCommonDir, type ContextHostServices } from "./context.ts";
 import type { CommandModule, PluginContext, WorkspaceIOPort } from "./types.ts";
+import { findBusinessRootSync } from "../business/runtime.ts";
 
-/** Read consumer plugin entries from forge.yaml — absent section means no plugins. */
-export function discoverPluginEntries(workspaceRoot: string): string[] {
-  const configPath = join(workspaceRoot, "forge.yaml");
+function readPluginEntries(configPath: string): string[] {
   if (!existsSync(configPath)) return [];
   try {
     const config = parseYaml(readFileSync(configPath, "utf8")) as {
@@ -43,6 +42,33 @@ export function discoverPluginEntries(workspaceRoot: string): string[] {
   } catch {
     return [];
   }
+}
+
+function isProjectLocalPluginEntry(entry: string): boolean {
+  return entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/");
+}
+
+/**
+ * Read the plugin entries activated by this workspace. The business root does
+ * not activate its whole plugin closure inside every product: root plugins are
+ * the governed resolution/allowlist closure, while each product's own
+ * forge.yaml decides which of those plugins are active there.
+ */
+export function discoverPluginEntries(workspaceRoot: string): string[] {
+  return readPluginEntries(join(workspaceRoot, "forge.yaml"));
+}
+
+function npmPluginKey(entry: string): string {
+  return entry.startsWith("@warpgogol/") ? entry.slice("@warpgogol/".length) : entry;
+}
+
+/** True when an npm plugin entry is explicitly allowed by the business authority closure. */
+export function pluginAllowedByAuthority(entry: string, authorityEntries: string[]): boolean {
+  if (isProjectLocalPluginEntry(entry)) return true;
+  const key = npmPluginKey(entry);
+  return authorityEntries.some(
+    (candidate) => !isProjectLocalPluginEntry(candidate) && npmPluginKey(candidate) === key,
+  );
 }
 
 /**
@@ -219,12 +245,32 @@ export async function loadConsumerPlugins(
   const entries = discoverPluginEntries(workspaceRoot);
   const plugins: LoadedPlugin[] = [];
   const report: PluginLoadReport = { loaded: [], failed: [] };
+  const seenInstances = new Set<string>();
+  const businessRoot = findBusinessRootSync(workspaceRoot);
+  const authorityEntries =
+    businessRoot !== null && businessRoot !== resolve(workspaceRoot)
+      ? readPluginEntries(join(businessRoot, "forge.yaml"))
+      : null;
   for (const entry of entries) {
+    if (authorityEntries !== null && !pluginAllowedByAuthority(entry, authorityEntries)) {
+      report.failed.push({
+        entry,
+        error: "plugin entry is not allowed by the business authority closure",
+      });
+      continue;
+    }
     try {
       const loaded = await loadPlugin(entry, workspaceRoot, {
         ...host,
         workspaceRoot,
       });
+      // Root entries may use the first-party shorthand (`forge-typescript`)
+      // while product entries use the npm name (`@warpgogol/forge-typescript`).
+      // Both spellings resolve to one directory; loading it twice would double
+      // hooks and make command ownership order-dependent for no benefit.
+      const instanceKey = `${loaded.manifest.id}:${loaded.dir}`;
+      if (seenInstances.has(instanceKey)) continue;
+      seenInstances.add(instanceKey);
       plugins.push(loaded);
       report.loaded.push({
         pluginId: loaded.manifest.id,

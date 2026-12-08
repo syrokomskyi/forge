@@ -114,8 +114,22 @@ import { adaptCommand, loadConsumerPlugins } from "../src/sdk/cli-bridge.ts";
 import { createRegistryInvoke } from "../src/registry-invoke.ts";
 import { resolveIo } from "../src/utils/io.ts";
 import { commonGitDir } from "../os/flow/registry.ts";
-import { admitControlPlaneCommand } from "../src/business/dispatch.ts";
-import { resolveCommandTopology } from "../src/business/command-topology.ts";
+import {
+  admitControlPlaneCommand,
+  controlPlaneEnforcementActive,
+} from "../src/business/dispatch.ts";
+import {
+  catalogTopologyForInvocation,
+  resolveCommandTopology,
+} from "../src/business/command-topology.ts";
+import {
+  CONTEXT_TARGET_PROBE_ENV,
+  probeCliInProduct,
+  readProductFlag,
+  resolveContextProductTarget,
+  runCliInProduct,
+  stripProductFlag,
+} from "../src/business/context-target.ts";
 import {
   GATE_RUN_ID_ENV,
   detachPointerLines,
@@ -186,7 +200,8 @@ class ForgeCliRegistry implements ForgeModuleRegistry, CommandRegistry {
 // Module registration
 // ---------------------------------------------------------------------------
 
-async function buildRegistry(): Promise<ForgeCliRegistry> {
+async function buildRegistry(options: { workspaceRoot?: string } = {}): Promise<ForgeCliRegistry> {
+  const consumerRoot = options.workspaceRoot ?? process.cwd();
   const registry = new ForgeCliRegistry();
 
   const modules = await loadForgeCommandModules();
@@ -209,7 +224,7 @@ async function buildRegistry(): Promise<ForgeCliRegistry> {
       }
       return activeRuntimeContext;
     });
-    const { plugins, report } = await loadConsumerPlugins(process.cwd(), {
+    const { plugins, report } = await loadConsumerPlugins(consumerRoot, {
       hooks: { invoke },
     });
     for (const plugin of plugins) {
@@ -363,6 +378,29 @@ function resolveCommandName(
   return undefined;
 }
 
+async function reenterInProduct(
+  commandName: string,
+  rest: string[],
+  workspaceRoot: string,
+  productFlag: unknown,
+): Promise<number> {
+  const target = await resolveContextProductTarget(workspaceRoot, productFlag, {
+    forgeRoot: resolveForgeRootFromCli(),
+  });
+  if (target.diagnostics.length > 0) {
+    const first = target.diagnostics[0]!;
+    logger.error(`[${commandName}] ${first.ruleId} ${first.message}`);
+    if (first.fixHint) logger.error(`  fix: ${first.fixHint}`);
+    return 1;
+  }
+  return runCliInProduct({
+    cliEntry: fileURLToPath(import.meta.url),
+    commandName,
+    argv: stripProductFlag(rest),
+    productRoot: target.productRoot,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
@@ -404,12 +442,78 @@ async function main(): Promise<void> {
 
   const commandName = argv[0];
   const rest = argv.slice(1);
+  const workspaceRoot = resolve(process.cwd());
 
-  const registry = await buildRegistry();
+  // Internal metadata probe used by context targeting. It runs only in the
+  // re-entered child process inside the product checkout; operators never set
+  // this variable themselves.
+  if (process.env[CONTEXT_TARGET_PROBE_ENV] === "1") {
+    const probeRegistry = await buildRegistry({ workspaceRoot });
+    const probeResolved = resolveCommandName(commandName, probeRegistry);
+    const probeCommand = probeResolved ? probeRegistry.getCommand(probeResolved) : undefined;
+    const probeTopology = probeCommand
+      ? resolveCommandTopology(probeCommand.name, probeCommand.topology)
+      : undefined;
+    process.stdout.write(`${JSON.stringify({
+      known: probeCommand !== undefined,
+      resolved: probeResolved,
+      topology: probeTopology,
+    })}\n`);
+    process.exit(0);
+  }
+
+  // Catalogued context-targeted commands re-enter before the root registry is
+  // built: no product command scan or execution happens in authority territory.
+  const rawTopology = catalogTopologyForInvocation(commandName);
+  const rawProduct = readProductFlag(rest);
+  if (
+    controlPlaneEnforcementActive(workspaceRoot) &&
+    rawTopology?.controlPlane === "require-product" &&
+    rawTopology.productTargeting === "context" &&
+    rawProduct !== undefined
+  ) {
+    process.exit(await reenterInProduct(commandName, rest, workspaceRoot, rawProduct));
+  }
+
+  const registry = await buildRegistry({ workspaceRoot });
   const resolved = resolveCommandName(commandName, registry);
   const command = resolved ? registry.getCommand(resolved) : undefined;
 
   if (!command) {
+    // A product-local plugin is invisible to the root registry by construction.
+    // Probe it in a child process already rooted in the product; never import
+    // product plugin code into the authority-root process just for discovery.
+    if (rawProduct !== undefined && controlPlaneEnforcementActive(workspaceRoot)) {
+      const target = await resolveContextProductTarget(workspaceRoot, rawProduct, {
+        forgeRoot: resolveForgeRootFromCli(),
+      });
+      if (target.diagnostics.length > 0) {
+        const first = target.diagnostics[0]!;
+        logger.error(`[${commandName}] ${first.ruleId} ${first.message}`);
+        if (first.fixHint) logger.error(`  fix: ${first.fixHint}`);
+        process.exit(1);
+      }
+      const probe = await probeCliInProduct({
+        cliEntry: fileURLToPath(import.meta.url),
+        commandName,
+        productRoot: target.productRoot,
+      });
+      const lastLine = probe.stdout.trim().split("\n").filter(Boolean).at(-1) ?? "";
+      let metadata: { known?: boolean; resolved?: string; topology?: { controlPlane?: string; productTargeting?: string } } = {};
+      try {
+        metadata = JSON.parse(lastLine) as typeof metadata;
+      } catch {
+        metadata = {};
+      }
+      if (
+        metadata.known === true &&
+        metadata.topology?.controlPlane === "require-product" &&
+        metadata.topology.productTargeting === "context"
+      ) {
+        process.exit(await reenterInProduct(metadata.resolved ?? commandName, rest, workspaceRoot, rawProduct));
+      }
+      if (probe.stderr) process.stderr.write(probe.stderr);
+    }
     logger.error(`Unknown command: ${commandName}`);
     const hint = kernelCommandHint(commandName, process.cwd());
     if (hint) logger.info(hint);
@@ -437,12 +541,20 @@ async function main(): Promise<void> {
     return;
   }
 
-  const workspaceRoot = resolve(process.cwd());
   const admission = admitControlPlaneCommand(command, flags, workspaceRoot);
   if (!admission.admitted) {
     logger.error(`[${command.name}] ${admission.ruleId} ${admission.message}`);
     if (admission.fixHint) logger.error(`  fix: ${admission.fixHint}`);
     process.exit(1);
+  }
+
+  const topology = resolveCommandTopology(command.name, command.topology);
+  if (
+    admission.enforced &&
+    topology.controlPlane === "require-product" &&
+    topology.productTargeting === "context"
+  ) {
+    process.exit(await reenterInProduct(resolved!, rest, workspaceRoot, flags["product"]));
   }
 
   const outputFormat = flags["json"] === true ? "json" : "pretty";

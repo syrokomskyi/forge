@@ -126,9 +126,9 @@ export function resolveActiveProfile(
   if (!parsedRef.ok) return null;
 
   // Runtime resolution scans the core profile catalog plus profile namespaces
-  // contributed by the workspace's installed plugins. Managed products resolve
-  // those plugin paths relative to the product root while forgeRoot remains the
-  // central runtime package — authority and data stay in the right places.
+  // contributed by the workspace's activated plugins. Managed products resolve
+  // npm plugin paths through the business authority closure while forgeRoot
+  // remains the central runtime package — authority and data stay in the right places.
   const coreNamespace = scanNamespace("core", path.join(root, "profiles"));
   const namespaces = [coreNamespace, ...scanWorkspaceNamespaces(workspaceRoot, readPluginEntries(workspaceRoot))];
   const resolution = resolveProfileRef(parsedRef.ref, namespaces);
