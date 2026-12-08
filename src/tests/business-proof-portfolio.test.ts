@@ -8,7 +8,7 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -22,6 +22,7 @@ import {
 } from "../business/lifecycle.ts";
 import { loadBusinessManifest, loadBusinessRoster, loadManagedProductManifest } from "../business/manifest.ts";
 import { productLocalForgeBinary } from "../business/trust-boundary.ts";
+import { authoritativeForgeBinaryForSync } from "../business/runtime.ts";
 import { runValidate } from "../../os/core/handlers/validate.ts";
 import { runFlowOpen } from "../../os/flow/handlers/flow-open.ts";
 import {
@@ -29,6 +30,7 @@ import {
   initGitRepo,
   makeBusinessContext,
   writeProofProfile,
+  forgePackageRoot,
 } from "./helpers/business-test.ts";
 
 let tempDir: string;
@@ -116,6 +118,22 @@ test("RFC-0043 proof portfolio runs in a clean temporary business", async () => 
   await mkdir(forgeProductRoot, { recursive: true });
   await writeFile(path.join(forgeProductRoot, "package.json"), JSON.stringify({ name: "forge-product" }), "utf8");
   expect(productLocalForgeBinary(forgeProductRoot)).toBeNull();
+
+  // The special products/forge clone is governed by the root's npm-released
+  // Forge, never by a self-hosted build artifact inside the product. The
+  // fixture materializes the root binary as a thin executable launcher into
+  // the exact npm package installed in this monorepo as forge-stable.
+  const monorepoRoot = path.join(forgePackageRoot(), "..", "..");
+  const stableCli = path.join(monorepoRoot, "node_modules", "forge-stable", "bin", "cli.js");
+  const rootBin = path.join(businessRoot, "node_modules", ".bin", "forge");
+  await mkdir(path.dirname(rootBin), { recursive: true });
+  await writeFile(rootBin, `#!/bin/sh\nexec node ${JSON.stringify(stableCli)} "$@"\n`, "utf8");
+  await chmod(rootBin, 0o755);
+  expect(existsSync(stableCli)).toBe(true);
+  expect(authoritativeForgeBinaryForSync(forgeProductRoot)).toBe(rootBin);
+  expect(productLocalForgeBinary(forgeProductRoot)).toBeNull();
+  const versionOutput = execFileSync(rootBin, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  expect(versionOutput).toMatch(/10\.13\.3|forge/i);
 
   // 5. Managed instructions stop standalone agents and point them back to the business root.
   const instructions = await readFile(path.join(betaRoot, "AGENTS.md"), "utf8");
