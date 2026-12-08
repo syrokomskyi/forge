@@ -12,7 +12,6 @@ import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { runBusinessCreate, runBusinessProjectCreate } from "../business/lifecycle.ts";
 import { loadBusinessManifest, loadBusinessRoster, loadManagedProductManifest } from "../business/manifest.ts";
 import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";

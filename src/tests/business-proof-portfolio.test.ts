@@ -26,7 +26,6 @@ import { authoritativeForgeBinaryForSync } from "../business/runtime.ts";
 import { runValidate } from "../../os/core/handlers/validate.ts";
 import { runFlowOpen } from "../../os/flow/handlers/flow-open.ts";
 import {
-  gitFixture,
   initGitRepo,
   makeBusinessContext,
   writeProofProfile,

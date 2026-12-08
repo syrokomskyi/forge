@@ -16,7 +16,7 @@
 </MODULE_CONTRACT>
 */
 
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -47,12 +47,6 @@ import {
 import type { BusinessCommandResult, BusinessOperation } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
-
-interface LifecycleSuccess<T> {
-  status: "pass";
-  diagnostics: [];
-  result: T;
-}
 
 function pass<T>(result: T): BusinessCommandResult<T> {
   return { status: "pass", diagnostics: [], result };
