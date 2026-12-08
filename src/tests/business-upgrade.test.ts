@@ -9,6 +9,7 @@
 
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -52,7 +53,11 @@ test("business-root forge.upgrade advances business.forgeVersion with the root r
   const parsed = parseYaml(await readFile(path.join(tempDir, "forge.yaml"), "utf8")) as {
     forge?: { syncedVersion?: string };
     business?: { forgeVersion?: string };
+    policy?: unknown;
   };
   expect(parsed.forge?.syncedVersion).toBe("10.17.0");
   expect(parsed.business?.forgeVersion).toBe("10.17.0");
+  expect(parsed.policy).toBeUndefined();
+  expect(existsSync(path.join(tempDir, ".github", "workflows", "forge-policy.yml"))).toBe(false);
+  expect(existsSync(path.join(tempDir, ".github", "CODEOWNERS"))).toBe(false);
 }, 180000);

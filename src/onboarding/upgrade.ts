@@ -862,7 +862,7 @@ async function updateSyncedVersion(
     // tuned block, and without healing every gate run refuses CORR-GATE-01
     // with no in-repo forward path. A well-formed tuned block is never
     // rewritten.
-    ...(isPolicyWellFormed(config.policy)
+    ...(isBusinessControlPlaneConfig(config) || isPolicyWellFormed(config.policy)
       ? []
       : [{ path: ["policy"], value: DEFAULT_FORGE_POLICY }]),
   ];
@@ -916,6 +916,22 @@ function isPolicyWellFormed(policy: unknown): boolean {
   );
 }
 
+function isBusinessControlPlaneConfig(config: ForgeConfig): boolean {
+  const business = (config as unknown as Record<string, unknown>)["business"] as
+    | { role?: unknown }
+    | undefined;
+  return business?.role === "business-control-plane";
+}
+
+function emptyTrustBoundaryScaffold() {
+  return {
+    created: [] as string[],
+    skipped: [] as string[],
+    replaced: [] as string[],
+    conflicts: [] as string[],
+  };
+}
+
 async function applyPolicyScaffold(
   workspaceRoot: string,
   config: ForgeConfig,
@@ -923,7 +939,8 @@ async function applyPolicyScaffold(
   io: WorkspaceIO,
   warn: (msg: string) => void,
 ): Promise<boolean> {
-  if (dryRun || isPolicyWellFormed(config.policy)) return false;
+  if (dryRun || isBusinessControlPlaneConfig(config) || isPolicyWellFormed(config.policy))
+    return false;
   const forgeYamlPath = path.join(workspaceRoot, "forge.yaml");
   const raw = await io.readFile(forgeYamlPath).catch(() => null);
   if (raw === null) return false;
@@ -1223,13 +1240,8 @@ export async function runUpgrade(
     );
     // RFC-1616 (O-3): same boundary, same rule — adoption can't wait for a
     // version bump; operator files are never overwritten.
-    const noopTrust = isDryRun
-      ? {
-          created: [] as string[],
-          skipped: [] as string[],
-          replaced: [] as string[],
-          conflicts: [] as string[],
-        }
+    const noopTrust = isDryRun || isBusinessControlPlaneConfig(config)
+      ? emptyTrustBoundaryScaffold()
       : scaffoldTrustBoundary(workspaceRoot, config.project.owner);
     const noopConflictsReport = await reportKnowledgeConflicts(
       workspaceRoot,
@@ -1338,13 +1350,8 @@ export async function runUpgrade(
 
   // Step 5a: RFC-1616 (O-3) — scaffold the external trust boundary files
   // (write-when-absent; an operator-tuned workflow/CODEOWNERS is never touched).
-  const trustBoundary = isDryRun
-    ? {
-        created: [] as string[],
-        skipped: [] as string[],
-        replaced: [] as string[],
-        conflicts: [] as string[],
-      }
+  const trustBoundary = isDryRun || isBusinessControlPlaneConfig(config)
+    ? emptyTrustBoundaryScaffold()
     : scaffoldTrustBoundary(workspaceRoot, config.project.owner);
 
   // Step 5b: Generate nested AGENTS.md (RFC-0611). RFC-1153: the write path
@@ -1354,7 +1361,7 @@ export async function runUpgrade(
   const nestedAgentsPlanned: string[] = [];
   let nestedAgentsPreserved: string[] = [];
   const nestedAgentsSkipped: string[] = [];
-  try {
+  if (!isBusinessControlPlaneConfig(config)) try {
     const nestedResult = await generateNestedAgentsMd(
       workspaceRoot,
       config,
