@@ -16,6 +16,7 @@ import { runValidate } from "../../os/core/handlers/validate.ts";
 import { runDoctor } from "../onboarding/doctor.ts";
 import { resolveProductTarget } from "../business/targeting.ts";
 import { productLocalForgeBinary } from "../business/trust-boundary.ts";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
 
 let tempDir: string;
@@ -67,4 +68,64 @@ test("doctor treats absent .agents/skills as correct in a managed product", asyn
   const check = result.data?.checks.find((candidate) => candidate.name === ".agents/skills/");
   expect(check?.status).toBe("pass");
   expect(check?.message).toContain("absent as expected");
+});
+
+async function removeTopLevelProfile(productRoot: string): Promise<Record<string, unknown>> {
+  const forgeYamlPath = path.join(productRoot, "forge.yaml");
+  const config = parseYaml(await readFile(forgeYamlPath, "utf8")) as Record<string, unknown>;
+  delete config["profile"];
+  await writeFile(forgeYamlPath, stringifyYaml(config), "utf8");
+  return config;
+}
+
+test("managed product business.profile resolves when standalone top-level profile is absent", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await removeTopLevelProfile(productRoot);
+
+  const result = await runValidate(
+    { argv: [], flags: { product: "alpha", "dry-run": true } },
+    makeBusinessContext(tempDir),
+  );
+  expect(result.data?.product).toBe("alpha");
+  expect(result.data?.profileId).toBe("forge-shell");
+});
+
+test("managed product lifecycle resolution scans plugin-shipped profiles", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha", profile: "typescript" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const config = await removeTopLevelProfile(productRoot);
+  config["plugins"] = ["packages/pluginx"];
+  await mkdir(path.join(productRoot, "packages", "pluginx", "profiles"), { recursive: true });
+  await writeFile(
+    path.join(productRoot, "packages", "pluginx", "forge.plugin.yaml"),
+    stringifyYaml({
+      schema: "forge:plugin-manifest/v1",
+      id: "pluginx",
+      version: "1.0.0",
+      forgeRange: ">=11.0.0",
+      registers: { profiles: "profiles/" },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(productRoot, "packages", "pluginx", "profiles", "typescript.yaml"),
+    stringifyYaml({
+      schema: "forge/stack-profile@1",
+      id: "typescript",
+      displayName: "TypeScript fixture",
+      detect: { anyOf: ["tsconfig.json"] },
+      workspace: { dirs: ["src"], files: [] },
+      install: [],
+    }),
+    "utf8",
+  );
+  await writeFile(path.join(productRoot, "forge.yaml"), stringifyYaml(config), "utf8");
+
+  const result = await runValidate(
+    { argv: [], flags: { product: "alpha", "dry-run": true } },
+    makeBusinessContext(tempDir),
+  );
+  expect(result.data?.product).toBe("alpha");
+  expect(result.data?.profileId).toBe("typescript");
 });
