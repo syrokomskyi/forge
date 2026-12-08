@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.0] — 2026-12-08
+
+### Added (RFC-0043 — Forge as a business control plane)
+
+- Business lifecycle commands: `project.create`, `business.create`, `business.project.create/adopt/extract` with journal-backed interruption, resume, and rollback semantics.
+- Central runtime authority: `--product <id>` targeting for validation and `flow.open`; direct-mode refusal at the business root; root-owned hook, correctness, validation, signing, and push policy.
+- Managed-product instructions: role-aware `forge.agents.generate` topology blocks and the managed-product root template; `forge.upgrade` refuses product-local upgrades (BIZ-UPGRADE-01).
+- Optional `@warpgogol/forge-system` plugin boundary: the `system.*` federation command surface executes through the plugin loader.
+
+### Removed
+
+- The legacy `forge create` command surface and the core `os/system` module registration/exports (forward-only replacement; scaffolding engine survives internally for business lifecycle use).
+
+### Changed
+
+- Standalone extraction now installs the extracted npm forge runtime; npm-release authority proven over a fixture `products/forge`.
+
 ## [10.16.5] — 2026-12-07
 
 ### Fixed
