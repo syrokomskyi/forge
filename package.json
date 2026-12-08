@@ -340,13 +340,89 @@
       "types": "./dist/src/integration/enqueue.d.ts",
       "default": "./dist/src/integration/enqueue.js"
     },
-    "./internal/src/*": {
-      "types": "./dist/src/*.d.ts",
-      "default": "./dist/src/*.js"
+    "./internal/src/types": {
+      "types": "./dist/src/types.d.ts",
+      "default": "./dist/src/types.js"
     },
-    "./internal/os/*": {
-      "types": "./dist/os/*.d.ts",
-      "default": "./dist/os/*.js"
+    "./internal/src/forge-module": {
+      "types": "./dist/src/forge-module.d.ts",
+      "default": "./dist/src/forge-module.js"
+    },
+    "./internal/src/utils/io": {
+      "types": "./dist/src/utils/io.d.ts",
+      "default": "./dist/src/utils/io.js"
+    },
+    "./internal/src/utils/verifier-git": {
+      "types": "./dist/src/utils/verifier-git.d.ts",
+      "default": "./dist/src/utils/verifier-git.js"
+    },
+    "./internal/src/utils/repo-path": {
+      "types": "./dist/src/utils/repo-path.d.ts",
+      "default": "./dist/src/utils/repo-path.js"
+    },
+    "./internal/src/config/forge-config": {
+      "types": "./dist/src/config/forge-config.d.ts",
+      "default": "./dist/src/config/forge-config.js"
+    },
+    "./internal/src/conformance/index": {
+      "types": "./dist/src/conformance/index.d.ts",
+      "default": "./dist/src/conformance/index.js"
+    },
+    "./internal/src/onboarding/create": {
+      "types": "./dist/src/onboarding/create.d.ts",
+      "default": "./dist/src/onboarding/create.js"
+    },
+    "./internal/src/profiles/stack-profile": {
+      "types": "./dist/src/profiles/stack-profile.d.ts",
+      "default": "./dist/src/profiles/stack-profile.js"
+    },
+    "./internal/os/flow/git": {
+      "types": "./dist/os/flow/git.d.ts",
+      "default": "./dist/os/flow/git.js"
+    },
+    "./internal/os/flow/registry": {
+      "types": "./dist/os/flow/registry.d.ts",
+      "default": "./dist/os/flow/registry.js"
+    },
+    "./internal/os/flow/locks": {
+      "types": "./dist/os/flow/locks.d.ts",
+      "default": "./dist/os/flow/locks.js"
+    },
+    "./internal/os/flow/release-tags": {
+      "types": "./dist/os/flow/release-tags.d.ts",
+      "default": "./dist/os/flow/release-tags.js"
+    },
+    "./internal/os/flow/scripts": {
+      "types": "./dist/os/flow/scripts.d.ts",
+      "default": "./dist/os/flow/scripts.js"
+    },
+    "./internal/os/flow/tests/helpers": {
+      "types": "./dist/os/flow/tests/helpers.d.ts",
+      "default": "./dist/os/flow/tests/helpers.js"
+    },
+    "./internal/os/flow/handlers/flow-open": {
+      "types": "./dist/os/flow/handlers/flow-open.d.ts",
+      "default": "./dist/os/flow/handlers/flow-open.js"
+    },
+    "./internal/os/flow/handlers/flow-status": {
+      "types": "./dist/os/flow/handlers/flow-status.d.ts",
+      "default": "./dist/os/flow/handlers/flow-status.js"
+    },
+    "./internal/os/flow/handlers/flow-integrate": {
+      "types": "./dist/os/flow/handlers/flow-integrate.d.ts",
+      "default": "./dist/os/flow/handlers/flow-integrate.js"
+    },
+    "./internal/os/friction/store": {
+      "types": "./dist/os/friction/store.d.ts",
+      "default": "./dist/os/friction/store.js"
+    },
+    "./internal/os/friction/types": {
+      "types": "./dist/os/friction/types.d.ts",
+      "default": "./dist/os/friction/types.js"
+    },
+    "./internal/os/rfc/next-id": {
+      "types": "./dist/os/rfc/next-id.d.ts",
+      "default": "./dist/os/rfc/next-id.js"
     }
   },
   "files": [
@@ -696,13 +772,89 @@
         "types": "./dist/integration/enqueue.d.ts",
         "default": "./dist/integration/enqueue.js"
       },
-      "./internal/src/*": {
-        "types": "./dist/src/*.d.ts",
-        "default": "./dist/src/*.js"
+      "./internal/src/types": {
+        "types": "./dist/src/types.d.ts",
+        "default": "./dist/src/types.js"
       },
-      "./internal/os/*": {
-        "types": "./dist/os/*.d.ts",
-        "default": "./dist/os/*.js"
+      "./internal/src/forge-module": {
+        "types": "./dist/src/forge-module.d.ts",
+        "default": "./dist/src/forge-module.js"
+      },
+      "./internal/src/utils/io": {
+        "types": "./dist/src/utils/io.d.ts",
+        "default": "./dist/src/utils/io.js"
+      },
+      "./internal/src/utils/verifier-git": {
+        "types": "./dist/src/utils/verifier-git.d.ts",
+        "default": "./dist/src/utils/verifier-git.js"
+      },
+      "./internal/src/utils/repo-path": {
+        "types": "./dist/src/utils/repo-path.d.ts",
+        "default": "./dist/src/utils/repo-path.js"
+      },
+      "./internal/src/config/forge-config": {
+        "types": "./dist/src/config/forge-config.d.ts",
+        "default": "./dist/src/config/forge-config.js"
+      },
+      "./internal/src/conformance/index": {
+        "types": "./dist/src/conformance/index.d.ts",
+        "default": "./dist/src/conformance/index.js"
+      },
+      "./internal/src/onboarding/create": {
+        "types": "./dist/src/onboarding/create.d.ts",
+        "default": "./dist/src/onboarding/create.js"
+      },
+      "./internal/src/profiles/stack-profile": {
+        "types": "./dist/src/profiles/stack-profile.d.ts",
+        "default": "./dist/src/profiles/stack-profile.js"
+      },
+      "./internal/os/flow/git": {
+        "types": "./dist/os/flow/git.d.ts",
+        "default": "./dist/os/flow/git.js"
+      },
+      "./internal/os/flow/registry": {
+        "types": "./dist/os/flow/registry.d.ts",
+        "default": "./dist/os/flow/registry.js"
+      },
+      "./internal/os/flow/locks": {
+        "types": "./dist/os/flow/locks.d.ts",
+        "default": "./dist/os/flow/locks.js"
+      },
+      "./internal/os/flow/release-tags": {
+        "types": "./dist/os/flow/release-tags.d.ts",
+        "default": "./dist/os/flow/release-tags.js"
+      },
+      "./internal/os/flow/scripts": {
+        "types": "./dist/os/flow/scripts.d.ts",
+        "default": "./dist/os/flow/scripts.js"
+      },
+      "./internal/os/flow/tests/helpers": {
+        "types": "./dist/os/flow/tests/helpers.d.ts",
+        "default": "./dist/os/flow/tests/helpers.js"
+      },
+      "./internal/os/flow/handlers/flow-open": {
+        "types": "./dist/os/flow/handlers/flow-open.d.ts",
+        "default": "./dist/os/flow/handlers/flow-open.js"
+      },
+      "./internal/os/flow/handlers/flow-status": {
+        "types": "./dist/os/flow/handlers/flow-status.d.ts",
+        "default": "./dist/os/flow/handlers/flow-status.js"
+      },
+      "./internal/os/flow/handlers/flow-integrate": {
+        "types": "./dist/os/flow/handlers/flow-integrate.d.ts",
+        "default": "./dist/os/flow/handlers/flow-integrate.js"
+      },
+      "./internal/os/friction/store": {
+        "types": "./dist/os/friction/store.d.ts",
+        "default": "./dist/os/friction/store.js"
+      },
+      "./internal/os/friction/types": {
+        "types": "./dist/os/friction/types.d.ts",
+        "default": "./dist/os/friction/types.js"
+      },
+      "./internal/os/rfc/next-id": {
+        "types": "./dist/os/rfc/next-id.d.ts",
+        "default": "./dist/os/rfc/next-id.js"
       }
     }
   }
