@@ -10,6 +10,13 @@ pnpm exec forge adversarial.run              # replay all 12 scenarios
 pnpm exec forge flow.push --digest <id> --accept-verifier-trailers "<reason>"
 ```
 
+
+## Business control-plane authority (RFC-0043)
+
+In a Forge business, the authority-bearing closure is the business root's npm-released Forge executable, its dependency closure, root hooks, root policy, root plugins, and root-owned attestation logic. Managed-product `forge.yaml` files are data-only routing and metadata inputs.
+
+Product-controlled hooks, arbitrary shell strings, product-local plugin overrides, and product-local Forge binaries are never authority-bearing. Product build/test/validation commands may run only as untrusted subprocesses; their output is evidence. Attestation, integration, correctness, signing, and push decisions are computed by the root-owned runtime from root-owned policy. A product can invalidate its own evidence, but it cannot approve, integrate, sign, or push itself.
+
 ## The three layers
 
 1. **In-repo freeze (RFC-1615).** `correctness.gate` judges `forge.yaml` policy keys, `freezeFiles` globs, oracle files, manifest entries, and the `policy:` declaration itself against `--base`. Necessary — and sufficient only against a lazy adversary. An agent with repo write access could, in principle, edit the gate's own inputs and the evidence in one commit; the gate narrows that window to "everything the freeze covers" but cannot leave the repository.

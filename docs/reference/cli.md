@@ -1,9 +1,29 @@
 # CLI reference
 
-## Core commands
+## Core business commands
 
 ```sh
-forge create --in-place --profile <profile> [--name <name>]
+forge project.create --profile <profile> [--flow] [--dry-run] [--json]
+forge business.create --first-product <id> --profile <profile> [--dry-run] [--json]
+forge business.project.create --id <product> --profile <profile> [--dry-run] [--json]
+forge business.project.adopt --id <product> --from <path> [--dry-run] [--json]
+forge business.project.extract --id <product> --to <path> [--dry-run] [--json]
+```
+
+A business control plane has exactly one authoritative npm-released Forge runtime at its root. Managed products live under the ignored `products/` subtree, carry `forge/managed-product@1` metadata, and never execute a product-local Forge runtime. Product-scoped commands are invoked from the business root with `--product <id>`:
+
+```sh
+forge validate --product <product>
+forge flow.open --kind session --slug <slug> --product <product>
+```
+
+The control plane itself is direct-mode only: `flow.open` without `--product` refuses at a business root. Standalone projects remain the lightweight single-repository path and host their own npm-installed runtime.
+
+The legacy undotted `forge create` command is removed. Creation is in-place only: open or create the intended folder first; Forge never creates an outer target directory for you.
+
+## Other project commands
+
+```sh
 forge doctor
 forge upgrade [--dry-run]
 forge validate
@@ -59,7 +79,7 @@ forge compass.docs.validate
 
 The docs-corpus pair manages the six-document Compass semantic layer — `scaffold` materializes/merges it from repository state and writes `bindings.paths.compassDocs`; `validate` gates path/id/link resolution plus the `forge/compass-docs@1` schema marker. See [compass-docs.md](compass-docs.md).
 
-Lifecycle opt-in: `forge create`, `forge init`, and `forge upgrade` accept `--compass-docs` to run the scaffold after the primary operation.
+Lifecycle opt-in: `forge init` and `forge upgrade` accept `--compass-docs` to run the scaffold after the primary operation.
 
 ## Naming
 
