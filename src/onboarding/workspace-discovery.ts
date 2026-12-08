@@ -18,6 +18,7 @@ workspace type (app, service, package) by content markers.</purpose>
 
 import * as fs from "../utils/sync-fs.ts";
 import path from "node:path";
+import { parse as parseYaml } from "yaml";
 import { hasGeneratedMarker } from "../utils/index.ts";
 import type { ProfileWorkspaceType } from "../profiles/profile-schema.ts";
 import { listStackProfiles, type StackProfile } from "../profiles/stack-profile.ts";
@@ -147,6 +148,90 @@ function matchesWorkspaceType(dirPath: string, wt: ProfileWorkspaceType): boolea
   return false;
 }
 
+function readWorkspacePatterns(workspaceRoot: string): string[] | undefined {
+  const normalize = (values: unknown): string[] | undefined => {
+    if (!Array.isArray(values)) return undefined;
+    const patterns = values
+      .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+      .map((value) => value.trim().replace(/^\.\//, "").replace(/\/+$/, ""));
+    return patterns.length > 0 ? patterns : undefined;
+  };
+
+  const pnpmWorkspacePath = path.join(workspaceRoot, "pnpm-workspace.yaml");
+  if (fs.existsSync(pnpmWorkspacePath)) {
+    try {
+      const parsed = parseYaml(fs.readFileSync(pnpmWorkspacePath, "utf8")) as { packages?: unknown };
+      const patterns = normalize(parsed?.packages);
+      if (patterns) return patterns;
+    } catch {
+    }
+  }
+
+  const packageJsonPath = path.join(workspaceRoot, "package.json");
+  if (fs.existsSync(packageJsonPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as {
+        workspaces?: unknown;
+      };
+      const workspaces = parsed.workspaces;
+      if (Array.isArray(workspaces)) return normalize(workspaces);
+      if (workspaces && typeof workspaces === "object") {
+        return normalize((workspaces as { packages?: unknown }).packages);
+      }
+    } catch {
+    }
+  }
+
+  return undefined;
+}
+
+function workspaceGlobRegex(pattern: string): RegExp {
+  let out = "^";
+  let i = 0;
+  while (i < pattern.length) {
+    const char = pattern[i];
+    if (char === "*") {
+      if (pattern[i + 1] === "*") {
+        if (pattern[i + 2] === "/") {
+          out += "(?:.*/)?";
+          i += 3;
+        } else {
+          out += ".*";
+          i += 2;
+        }
+      } else {
+        out += "[^/]*";
+        i += 1;
+      }
+    } else if (char === "?") {
+      out += "[^/]";
+      i += 1;
+    } else {
+      out += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+      i += 1;
+    }
+  }
+  out += "$";
+  return new RegExp(out);
+}
+
+function matchesWorkspacePattern(relPath: string, pattern: string): boolean {
+  return workspaceGlobRegex(pattern).test(relPath);
+}
+
+function isWorkspaceMember(relPath: string, patterns: string[]): boolean {
+  let included = false;
+  let excluded = false;
+  for (const rawPattern of patterns) {
+    const negated = rawPattern.startsWith("!");
+    const pattern = negated ? rawPattern.slice(1) : rawPattern;
+    if (!matchesWorkspacePattern(relPath, pattern)) continue;
+    if (negated) excluded = true;
+    else included = true;
+  }
+  return included && !excluded;
+}
+
 export function discoverWorkspaces(
   workspaceRoot: string,
   workspaceTypes?: ProfileWorkspaceType[],
@@ -159,6 +244,7 @@ export function discoverWorkspaces(
     extraSkipDirs && extraSkipDirs.length > 0
       ? new Set([...SKIP_DIRS, ...extraSkipDirs])
       : SKIP_DIRS;
+  const workspacePatterns = readWorkspacePatterns(workspaceRoot);
 
   function scanDir(dirPath: string, depth: number): void {
     if (depth > 5) return;
@@ -175,7 +261,9 @@ export function discoverWorkspaces(
       if (skipDirs.has(entry.name)) continue;
 
       const childPath = path.join(dirPath, entry.name);
-      const type = detectWorkspaceType(childPath, workspaceTypes);
+      const relPath = path.relative(workspaceRoot, childPath).replace(/\\/g, "/");
+      const withinWorkspaceBoundary = !workspacePatterns || isWorkspaceMember(relPath, workspacePatterns);
+      const type = withinWorkspaceBoundary ? detectWorkspaceType(childPath, workspaceTypes) : null;
 
       if (type !== null) {
         const agentsMdPath = path.join(childPath, "AGENTS.md");
@@ -193,7 +281,7 @@ export function discoverWorkspaces(
         results.push({
           // Repo-relative logical path — always forward slashes so generated/
           // skipped/renderedFiles report keys are platform-stable.
-          path: path.relative(workspaceRoot, childPath).replace(/\\/g, "/"),
+          path: relPath,
           type,
           hasAgentsMd,
           isGenerated,

@@ -167,3 +167,44 @@ test("discoverWorkspaces returns empty for project with no workspaces", () => {
   const workspaces = discoverWorkspaces(tempDir);
   expect(workspaces).toHaveLength(0);
 });
+
+test("discoverWorkspaces honors pnpm workspace package boundaries", async () => {
+  await writeFile(join(tempDir, "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n');
+  await mkdir(join(tempDir, "packages", "real-pkg"), { recursive: true });
+  await writeFile(join(tempDir, "packages", "real-pkg", "package.json"), "{}");
+  await mkdir(join(tempDir, "packages", "real-pkg", "tests", "fixture"), { recursive: true });
+  await writeFile(join(tempDir, "packages", "real-pkg", "tests", "fixture", "package.json"), "{}");
+  await mkdir(join(tempDir, ".forge-selfhost"), { recursive: true });
+  await writeFile(join(tempDir, ".forge-selfhost", "package.json"), "{}");
+
+  const workspaces = discoverWorkspaces(tempDir);
+
+  expect(workspaces.map((w) => w.path)).toEqual(["packages/real-pkg"]);
+});
+
+test("discoverWorkspaces honors negative workspace patterns", async () => {
+  await writeFile(join(tempDir, "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n  - "!packages/experimental"\n');
+  await mkdir(join(tempDir, "packages", "real-pkg"), { recursive: true });
+  await writeFile(join(tempDir, "packages", "real-pkg", "package.json"), "{}");
+  await mkdir(join(tempDir, "packages", "experimental"), { recursive: true });
+  await writeFile(join(tempDir, "packages", "experimental", "package.json"), "{}");
+
+  const workspaces = discoverWorkspaces(tempDir);
+
+  expect(workspaces.map((w) => w.path)).toEqual(["packages/real-pkg"]);
+});
+
+test("discoverWorkspaces honors package.json workspace package boundaries", async () => {
+  await writeFile(
+    join(tempDir, "package.json"),
+    JSON.stringify({ workspaces: { packages: ["apps/*"] } }),
+  );
+  await mkdir(join(tempDir, "apps", "real-app"), { recursive: true });
+  await writeFile(join(tempDir, "apps", "real-app", "package.json"), "{}");
+  await mkdir(join(tempDir, "packages", "not-a-member"), { recursive: true });
+  await writeFile(join(tempDir, "packages", "not-a-member", "package.json"), "{}");
+
+  const workspaces = discoverWorkspaces(tempDir);
+
+  expect(workspaces.map((w) => w.path)).toEqual(["apps/real-app"]);
+});
