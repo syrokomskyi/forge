@@ -29,13 +29,15 @@ mutation.</item>
 // operating model text is the enforcement surface agents read.
 //
 // Independent check: the canonical source file under packages/forge/skills/
-// carries the policy, and the synced .agents mirror is byte-identical (the
-// documented sync contract — drift would silently un-teach agents).
+// carries the policy. Authority-bearing workspaces must keep the synced
+// .agents mirror byte-identical; centrally governed managed products must
+// not carry a product-local mirror at all.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import { EXPORT_ROOT, FORGE_ROOT } from "./support.ts";
 
@@ -43,6 +45,17 @@ const SRC = join(FORGE_ROOT, "skills/_shared/agent-operating-model.md");
 const MIRROR = join(EXPORT_ROOT, ".agents/skills/_shared/agent-operating-model.md");
 
 const sha = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
+
+function isManagedProductWorkspace(root: string): boolean {
+  try {
+    const parsed = parseYaml(readFileSync(join(root, "forge.yaml"), "utf8")) as {
+      business?: { role?: unknown };
+    };
+    return parsed.business?.role === "managed-product";
+  } catch {
+    return false;
+  }
+}
 
 describe("AC-10: operating model binds formal evidence to a mechanical checker verdict", () => {
   it("the source operating model states the policy", () => {
@@ -57,7 +70,11 @@ describe("AC-10: operating model binds formal evidence to a mechanical checker v
     expect(text).toMatch(/never does|never counts/i);
   });
 
-  it("the .agents mirror is byte-identical to the source (sync contract)", () => {
+  it("the .agents mirror contract matches the workspace topology", () => {
+    if (isManagedProductWorkspace(EXPORT_ROOT)) {
+      expect(existsSync(MIRROR)).toBe(false);
+      return;
+    }
     expect(sha(MIRROR)).toBe(sha(SRC));
   });
 });
