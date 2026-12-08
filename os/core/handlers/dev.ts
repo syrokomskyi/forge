@@ -18,10 +18,12 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
+import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
 
 export interface ForgeDevResult {
   command: "forge.dev";
   profileId: string;
+  product?: string;
   devServerCommand: string;
   port?: number;
   exitCode: number;
@@ -31,7 +33,20 @@ export async function runDev(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<ForgeDevResult>> {
-  const { workspaceRoot, logger } = context;
+  const { logger } = context;
+  const target = await resolveLifecycleTarget(input, context);
+  if (target.diagnostics.length > 0) {
+    return {
+      data: { command: "forge.dev", profileId: "", devServerCommand: "", exitCode: 1 },
+      exitCode: 1,
+      summary: lifecycleTargetSummary("forge.dev", target.diagnostics),
+      nextSteps: target.diagnostics[0]?.fixHint
+        ? [{ action: target.diagnostics[0].fixHint, kind: "required" }]
+        : [],
+    };
+  }
+  const workspaceRoot = target.workspaceRoot;
+  const productFields = target.product ? { product: target.product } : {};
   const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, context);
 
   const resolved = resolveActiveProfile(workspaceRoot, context.forgeRoot, profileIdOverride);
@@ -40,6 +55,7 @@ export async function runDev(
       data: {
         command: "forge.dev",
         profileId: "",
+        ...productFields,
         devServerCommand: "",
         exitCode: 1,
       },
@@ -56,6 +72,7 @@ export async function runDev(
       data: {
         command: "forge.dev",
         profileId: profile.id,
+        ...productFields,
         devServerCommand: "",
         exitCode: 1,
       },
@@ -75,6 +92,7 @@ export async function runDev(
       data: {
         command: "forge.dev",
         profileId: profile.id,
+        ...productFields,
         devServerCommand: command,
         port,
         exitCode: 0,
@@ -101,6 +119,7 @@ export async function runDev(
         data: {
           command: "forge.dev",
           profileId: profile.id,
+          ...productFields,
           devServerCommand: command,
           port,
           exitCode: code ?? 0,
@@ -115,6 +134,7 @@ export async function runDev(
         data: {
           command: "forge.dev",
           profileId: profile.id,
+          ...productFields,
           devServerCommand: command,
           port,
           exitCode: 1,

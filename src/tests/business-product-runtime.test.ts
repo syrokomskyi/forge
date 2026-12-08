@@ -13,6 +13,8 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runValidate } from "../../os/core/handlers/validate.ts";
+import { runBuild } from "../../os/core/handlers/build.ts";
+import { runDev } from "../../os/core/handlers/dev.ts";
 import { runDoctor } from "../onboarding/doctor.ts";
 import { resolveProductTarget } from "../business/targeting.ts";
 import { productLocalForgeBinary } from "../business/trust-boundary.ts";
@@ -128,4 +130,68 @@ test("managed product lifecycle resolution scans plugin-shipped profiles", async
   );
   expect(result.data?.product).toBe("alpha");
   expect(result.data?.profileId).toBe("typescript");
+});
+
+
+async function writeLifecycleProofProfile(productRoot: string): Promise<string> {
+  const profilePath = path.join(productRoot, "lifecycle-proof.yaml");
+  await writeFile(
+    profilePath,
+    stringifyYaml({
+      schema: "forge/stack-profile@1",
+      id: "lifecycle-proof",
+      displayName: "Lifecycle proof",
+      detect: { anyOf: ["forge.yaml"] },
+      workspace: { dirs: ["src"], files: [] },
+      install: [],
+      artifacts: [
+        {
+          id: "app",
+          extensions: [".ts"],
+          produce: { command: "node -e \"console.log('build-proof')\"", output: "dist/app.js" },
+        },
+      ],
+      devServer: { command: "node -e \"console.log('dev-proof')\"", port: 4321 },
+    }),
+    "utf8",
+  );
+  return profilePath;
+}
+
+test("forge.build and forge.dev honor central --product targeting", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const config = await removeTopLevelProfile(productRoot);
+  const profilePath = await writeLifecycleProofProfile(productRoot);
+  const business = config["business"] as Record<string, unknown>;
+  business["profile"] = profilePath;
+  await writeFile(path.join(productRoot, "forge.yaml"), stringifyYaml(config), "utf8");
+
+  const build = await runBuild(
+    { argv: [], flags: { product: "alpha", "dry-run": true } },
+    makeBusinessContext(tempDir),
+  );
+  expect(build.exitCode ?? 0).toBe(0);
+  expect(build.data?.product).toBe("alpha");
+  expect(build.data?.profileId).toBe("lifecycle-proof");
+  expect(build.data?.artifacts[0]?.command).toContain("build-proof");
+
+  const dev = await runDev(
+    { argv: [], flags: { product: "alpha", "dry-run": true } },
+    makeBusinessContext(tempDir),
+  );
+  expect(dev.exitCode ?? 0).toBe(0);
+  expect(dev.data?.product).toBe("alpha");
+  expect(dev.data?.profileId).toBe("lifecycle-proof");
+  expect(dev.data?.devServerCommand).toContain("dev-proof");
+});
+
+test("forge.build refuses an untargeted direct business control plane", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const result = await runBuild(
+    { argv: [], flags: { "dry-run": true } },
+    makeBusinessContext(tempDir),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.summary).toContain("BIZ-TARGET-01");
 });

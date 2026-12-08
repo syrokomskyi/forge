@@ -673,6 +673,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             kind: "string",
             description: "Override the active profile id.",
           },
+          product: {
+            kind: "string",
+            description: "Managed product id when invoking from a business control plane.",
+          },
         },
         reads: ["forge.yaml", "packages/forge/profiles/*.yaml"],
         cacheable: false,
@@ -695,6 +699,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           profile: {
             kind: "string",
             description: "Override the active profile id.",
+          },
+          product: {
+            kind: "string",
+            description: "Managed product id when invoking from a business control plane.",
           },
         },
         reads: ["forge.yaml", "packages/forge/profiles/*.yaml"],

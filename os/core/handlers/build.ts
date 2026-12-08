@@ -19,6 +19,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
+import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
 
 const execAsync = promisify(exec);
 
@@ -34,6 +35,7 @@ export interface ForgeBuildArtifactResult {
 export interface ForgeBuildResult {
   command: "forge.build";
   profileId: string;
+  product?: string;
   artifacts: ForgeBuildArtifactResult[];
 }
 
@@ -41,7 +43,20 @@ export async function runBuild(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<ForgeBuildResult>> {
-  const { workspaceRoot, logger } = context;
+  const { logger } = context;
+  const target = await resolveLifecycleTarget(input, context);
+  if (target.diagnostics.length > 0) {
+    return {
+      data: { command: "forge.build", profileId: "", artifacts: [] },
+      exitCode: 1,
+      summary: lifecycleTargetSummary("forge.build", target.diagnostics),
+      nextSteps: target.diagnostics[0]?.fixHint
+        ? [{ action: target.diagnostics[0].fixHint, kind: "required" }]
+        : [],
+    };
+  }
+  const workspaceRoot = target.workspaceRoot;
+  const productFields = target.product ? { product: target.product } : {};
   const { dryRun, profileIdOverride } = resolveLifecycleFlags(input, context);
 
   const resolved = resolveActiveProfile(workspaceRoot, context.forgeRoot, profileIdOverride);
@@ -50,6 +65,7 @@ export async function runBuild(
       data: {
         command: "forge.build",
         profileId: "",
+        ...productFields,
         artifacts: [],
       },
       exitCode: 1,
@@ -65,6 +81,7 @@ export async function runBuild(
       data: {
         command: "forge.build",
         profileId: profile.id,
+        ...productFields,
         artifacts: [],
       },
       exitCode: 1,
@@ -85,6 +102,7 @@ export async function runBuild(
       data: {
         command: "forge.build",
         profileId: profile.id,
+        ...productFields,
         artifacts: commands.map((c) => ({
           id: c.artifactId,
           command: c.command,
@@ -145,6 +163,7 @@ export async function runBuild(
     data: {
       command: "forge.build",
       profileId: profile.id,
+      ...productFields,
       artifacts: results,
     },
     exitCode: hasFailure ? 1 : 0,
