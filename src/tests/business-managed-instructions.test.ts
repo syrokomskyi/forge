@@ -76,3 +76,15 @@ test("forge.agents.generate renders direct-mode topology for a business control 
   expect(instructions).toContain("--product <id>");
   expect(instructions).not.toContain("Every session starts with");
 });
+
+test("shared agent operating model branches lifecycle behavior by repository role", async () => {
+  const operatingModel = await readFile(
+    path.join(import.meta.dirname, "..", "..", "skills", "_shared", "agent-operating-model.md"),
+    "utf8",
+  );
+  expect(operatingModel).toContain("## Forge topology role branch");
+  expect(operatingModel).toContain("role: business-control-plane");
+  expect(operatingModel).toContain("role: managed-product");
+  expect(operatingModel).toContain("role: standalone-project");
+  expect(operatingModel).toContain("--product <id>");
+});

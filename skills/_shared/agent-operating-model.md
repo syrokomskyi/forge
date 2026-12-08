@@ -85,3 +85,14 @@ Never claim a check you lack an actual run result for; never claim release or me
 ## 11. Change control
 
 Weakening this model or its enforcement mechanics requires a superseding RFC. Cost is a first-class concern: any new gate or workflow whose cost exceeds its measurable benefit and defended risk must be reviewed for simplification or removal.
+
+
+## Forge topology role branch
+
+Before using Forge lifecycle, validation, or flow commands, classify the current repository from the `business:` block in `forge.yaml`:
+
+- `role: business-control-plane` / `mode: direct` — work in the primary checkout, do not run `flow.open` for control-plane edits, validate before completion, and commit small atomic changes on the fixed branch. Product work is targeted from this root with `--product <id>`.
+- `role: managed-product` / `mode: session` — stop and ask the operator to open the enclosing business root. Do not install a product-local `@warpgogol/forge`, invent local hooks, or treat product scripts as approval authority. When already inside the business-root workspace, use the root runtime with `--product <id>`.
+- `role: standalone-project` / `mode: session` — use the repository's lightweight session model; `flow.open` remains valid here. Absence of a `business:` block means legacy/unknown topology: inspect before acting instead of assuming repo-local npm authority.
+
+These branches override older skill examples written for repo-local Forge installations. Command examples are invocation shapes, not permission to bypass the topology branch.
