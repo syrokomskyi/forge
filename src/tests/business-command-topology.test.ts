@@ -61,9 +61,14 @@ test("require-product classifications are backed by a declared product flag", as
     )
     .map(([name]) => name);
   expect(targeted.sort()).toEqual([
+    "flow.check",
     "flow.discard",
     "flow.open",
+    "flow.peers",
     "flow.status",
+    "flow.swept.gc",
+    "flow.swept.list",
+    "flow.version",
     "forge.assets.check",
     "forge.assets.list",
     "forge.build",

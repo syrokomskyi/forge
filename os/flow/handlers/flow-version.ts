@@ -32,7 +32,8 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
-import { git, requireGit, topLevel } from "../git.ts";
+import { git, requireGit } from "../git.ts";
+import { resolveFlowCommandTarget } from "../business-targeting.ts";
 import { deriveLineVersion } from "../line-version.ts";
 import { pendingLevel } from "../release-level.ts";
 import { discoverReleaseLines, readLineVersionFile, type ReleaseLine } from "../release-lines.ts";
@@ -148,14 +149,20 @@ export async function runFlowVersion(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<FlowVersionData & { diagnostics: Diagnostic[] }>> {
-  const { workspaceRoot, logger, outputFormat } = context;
+  const { logger, outputFormat } = context;
   const io = resolveIo(context.io);
   await requireGit(io);
 
-  const repoRoot = await topLevel(workspaceRoot, io);
-  if (repoRoot === null) {
-    throw new Error("flow.version must run inside a git repository");
+  const target = await resolveFlowCommandTarget(input, context, io, "flow.version");
+  if (target.diagnostics.length > 0 || target.repoRoot === null) {
+    const diagnostics = target.diagnostics;
+    return {
+      data: { lines: [], shallow: false, diagnostics },
+      exitCode: 1,
+      summary: `[flow.version] refused: ${diagnostics[0]?.ruleId ?? "FLOW-TARGET"} ${diagnostics[0]?.message ?? "target refusal"}`,
+    };
   }
+  const repoRoot = target.repoRoot;
 
   const onlyLine = typeof input.flags["line"] === "string" ? input.flags["line"] : null;
   const { data, diagnostics } = await collectFlowVersion(repoRoot, io, onlyLine);

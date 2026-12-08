@@ -30,7 +30,8 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
-import { git, requireGit, topLevel } from "../git.ts";
+import { git, requireGit } from "../git.ts";
+import { resolveFlowCommandTarget } from "../business-targeting.ts";
 
 const SWEPT_REF_PREFIX = "refs/forge/swept/";
 
@@ -94,14 +95,22 @@ async function enumerateSweptRefs(
 }
 
 export async function runFlowSweptList(
-  _input: ForgeCommandInput,
+  input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<FlowSweptListData>> {
-  const { workspaceRoot, logger, outputFormat } = context;
+  const { logger, outputFormat } = context;
   const io = resolveIo(context.io);
   await requireGit(io);
-  const repoRoot = await topLevel(workspaceRoot, io);
-  if (repoRoot === null) throw new Error("flow.swept.list must run inside a git repository");
+  const target = await resolveFlowCommandTarget(input, context, io, "flow.swept.list");
+  if (target.diagnostics.length > 0 || target.repoRoot === null) {
+    const diagnostics = target.diagnostics;
+    return {
+      data: { command: "flow.swept.list", refs: [], byWorktree: {}, diagnostics },
+      summary: `[flow.swept.list] refused: ${diagnostics[0]?.ruleId ?? "FLOW-TARGET"} ${diagnostics[0]?.message ?? "target refusal"}`,
+      exitCode: 1,
+    };
+  }
+  const repoRoot = target.repoRoot;
 
   const refs = await enumerateSweptRefs(repoRoot, io);
   const byWorktree: Record<string, number> = {};
@@ -131,11 +140,27 @@ export async function runFlowSweptGc(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<FlowSweptGcData>> {
-  const { workspaceRoot, logger, outputFormat } = context;
+  const { logger, outputFormat } = context;
   const io = resolveIo(context.io);
   await requireGit(io);
-  const repoRoot = await topLevel(workspaceRoot, io);
-  if (repoRoot === null) throw new Error("flow.swept.gc must run inside a git repository");
+  const target = await resolveFlowCommandTarget(input, context, io, "flow.swept.gc");
+  if (target.diagnostics.length > 0 || target.repoRoot === null) {
+    const diagnostics = target.diagnostics;
+    return {
+      data: {
+        command: "flow.swept.gc",
+        applied: false,
+        keepDays: 30,
+        deleted: [],
+        kept: [],
+        plan: [],
+        diagnostics,
+      },
+      summary: `[flow.swept.gc] refused: ${diagnostics[0]?.ruleId ?? "FLOW-TARGET"} ${diagnostics[0]?.message ?? "target refusal"}`,
+      exitCode: 1,
+    };
+  }
+  const repoRoot = target.repoRoot;
 
   const keepDaysRaw = input.flags["keep-days"];
   const keepDays =

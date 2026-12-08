@@ -14,6 +14,10 @@ import path from "node:path";
 import { runFlowOpen } from "../handlers/flow-open.ts";
 import { runFlowStatus } from "../handlers/flow-status.ts";
 import { runFlowDiscard } from "../handlers/flow-discard.ts";
+import { runFlowCheck } from "../handlers/flow-check.ts";
+import { runFlowVersion } from "../handlers/flow-version.ts";
+import { runFlowPeers } from "../handlers/flow-peers.ts";
+import { runFlowSweptList, runFlowSweptGc } from "../handlers/flow-swept.ts";
 import {
   gitFixture,
   initGitRepo,
@@ -90,4 +94,96 @@ test("flow.discard refuses the direct business root without --product before bra
   );
   expect(result.exitCode).toBe(1);
   expect(result.data?.diagnostics[0]?.ruleId).toBe("BIZ-DIRECT-01");
+});
+
+
+test("read-only flow inquiry commands refuse the direct business root without --product", async () => {
+  await initGitRepo(businessRoot);
+  const context = makeBusinessContext(businessRoot);
+
+  const check = await runFlowCheck({ argv: [], flags: {} }, context);
+  expect(check.exitCode).toBe(1);
+  expect(check.data?.diagnostics[0]?.ruleId).toBe("BIZ-DIRECT-01");
+
+  const version = await runFlowVersion({ argv: [], flags: {} }, context);
+  expect(version.exitCode).toBe(1);
+  expect(version.data?.diagnostics[0]?.ruleId).toBe("BIZ-DIRECT-01");
+
+  const peers = await runFlowPeers({ argv: [], flags: {} }, context);
+  expect(peers.exitCode).toBe(1);
+  expect(peers.data?.diagnostics?.[0]?.ruleId).toBe("BIZ-DIRECT-01");
+
+  const swept = await runFlowSweptList({ argv: [], flags: {} }, context);
+  expect(swept.exitCode).toBe(1);
+  expect(swept.data?.diagnostics[0]?.ruleId).toBe("BIZ-DIRECT-01");
+});
+
+test("flow.check --product uses central guard semantics for a managed product", async () => {
+  await initGitRepo(businessRoot);
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  await initGitRepo(productRoot);
+  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+
+  const result = await runFlowCheck(
+    { argv: [], flags: { product: "alpha" } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.data?.guardMode).toBe("business-central");
+  expect(result.data?.guardInstalled).toBe(true);
+  expect(result.data?.diagnostics.some((d) => d.ruleId === "FLOW-03")).toBe(false);
+});
+
+test("flow.version and flow.peers accept explicit managed product targets", async () => {
+  await initGitRepo(businessRoot);
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  await initGitRepo(productRoot);
+  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+
+  const context = makeBusinessContext(businessRoot);
+  const version = await runFlowVersion({ argv: [], flags: { product: "alpha" } }, context);
+  expect(version.data?.diagnostics.some((d) => d.ruleId.startsWith("BIZ-"))).toBe(false);
+  expect(version.data?.lines.some((line) => line.id === "repo")).toBe(true);
+
+  const peers = await runFlowPeers({ argv: [], flags: { product: "alpha" } }, context);
+  expect(peers.exitCode).toBe(0);
+  expect(peers.data?.schema).toBe("forge/peers@1");
+});
+
+test("flow.peers reports registry branches from the targeted product common git dir", async () => {
+  await initGitRepo(businessRoot);
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  await initGitRepo(productRoot);
+  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+  const context = makeBusinessContext(businessRoot);
+
+  const opened = await runFlowOpen(
+    { argv: [], flags: { kind: "session", slug: "peers-proof", product: "alpha" } },
+    context,
+  );
+  expect(opened.exitCode, JSON.stringify(opened.data?.diagnostics)).toBe(0);
+
+  const peers = await runFlowPeers({ argv: [], flags: { product: "alpha" } }, context);
+  expect(peers.exitCode).toBe(0);
+  expect(peers.data?.branchesInFlight).toContain(opened.data?.branch);
+});
+
+test("flow.swept list and gc inspect the targeted product repository", async () => {
+  await initGitRepo(businessRoot);
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  await initGitRepo(productRoot);
+  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+  await gitFixture(productRoot, ["update-ref", "refs/forge/swept/alpha-session/20260101T000000Z", "HEAD"]);
+
+  const context = makeBusinessContext(businessRoot);
+  const listed = await runFlowSweptList({ argv: [], flags: { product: "alpha" } }, context);
+  expect(listed.exitCode).toBe(0);
+  expect(listed.data?.refs.map((r) => r.worktree)).toEqual(["alpha-session"]);
+
+  const planned = await runFlowSweptGc(
+    { argv: [], flags: { product: "alpha", "keep-days": "1" } },
+    context,
+  );
+  expect(planned.exitCode).toBe(0);
+  expect(planned.data?.applied).toBe(false);
+  expect(planned.data?.kept).toEqual(["refs/forge/swept/alpha-session/20260101T000000Z"]);
 });

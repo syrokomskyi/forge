@@ -17,6 +17,7 @@ waits or refuses on it.</purpose>
 
 import { join } from "node:path";
 import type {
+  Diagnostic,
   ForgeCommandInput,
   ForgeCommandResult,
   ForgeRuntimeContext,
@@ -24,7 +25,8 @@ import type {
 import { resolveIo } from "../../../src/utils/io.ts";
 import { openMissionsIn } from "../open-missions.ts";
 import { commonGitDir, INTEGRATE_LOCK_RELATIVE_PATH, readRegistry } from "../registry.ts";
-import { requireGit, topLevel } from "../git.ts";
+import { requireGit } from "../git.ts";
+import { resolveFlowCommandTarget } from "../business-targeting.ts";
 import { describeHeldLock } from "../locks.ts";
 import { lockReleaseMarkerExists } from "../../core/lock-holder.ts";
 import { isClaimLive, liveClaimsReadOnly, type OpClaim } from "../ops-registry.ts";
@@ -44,6 +46,7 @@ export interface PeersReport {
   claimsByCheckout: { workspaceRoot: string; claims: OpClaim[] }[];
   openMissions: string[];
   branchesInFlight: string[];
+  diagnostics?: Diagnostic[];
 }
 
 /** Read + liveness-check the integrate.lock holder — shared with ops sweeps. */
@@ -82,24 +85,37 @@ async function integrateLockHolder(
 }
 
 export async function runFlowPeers(
-  _input: ForgeCommandInput,
+  input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<PeersReport>> {
-  const { workspaceRoot, logger, outputFormat } = context;
+  const { logger, outputFormat } = context;
   const io = resolveIo(context.io);
   await requireGit(io);
 
-  const repoRoot = await topLevel(workspaceRoot, io);
-  if (repoRoot === null) {
-    throw new Error("flow.peers must run inside a git repository");
+  const target = await resolveFlowCommandTarget(input, context, io, "flow.peers");
+  if (target.diagnostics.length > 0 || target.repoRoot === null) {
+    const diagnostics = target.diagnostics;
+    return {
+      data: {
+        schema: PEERS_SCHEMA,
+        integrateLock: null,
+        claimsByCheckout: [],
+        openMissions: [],
+        branchesInFlight: [],
+        diagnostics,
+      },
+      exitCode: 1,
+      summary: `[flow.peers] refused: ${diagnostics[0]?.ruleId ?? "FLOW-TARGET"} ${diagnostics[0]?.message ?? "target refusal"}`,
+    };
   }
+  const repoRoot = target.repoRoot;
 
   const common = await commonGitDir(io, repoRoot);
   const [lock, claims, openMissions, registry] = await Promise.all([
     integrateLockHolder(io, common),
     liveClaimsReadOnly(repoRoot, io),
     openMissionsIn(repoRoot, io),
-    readRegistry(io, repoRoot).catch(() => null),
+    readRegistry(io, common).catch(() => null),
   ]);
 
   const byRoot = new Map<string, OpClaim[]>();

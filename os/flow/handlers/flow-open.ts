@@ -650,6 +650,19 @@ export async function runFlowOpen(
 
   const repoRoot = await topLevel(targetWorkspaceRoot, io);
   if (repoRoot === null) {
+    if (businessRoot !== null) {
+      const data = businessFlowRefusal(
+        "BIZ-TARGET-05",
+        "managed product target is not inside a git repository",
+        "restore or clone the product repository before opening a session",
+      );
+      return {
+        data,
+        exitCode: 1,
+        summary: `[flow.open] refused: BIZ-TARGET-05 ${data.diagnostics[0]!.message}`,
+        nextSteps: [{ action: data.diagnostics[0]!.fixHint!, kind: "required" }],
+      };
+    }
     throw new Error("flow.open must run inside a git repository");
   }
 

@@ -48,7 +48,6 @@ import {
   requireGit,
   revListCount,
   statusTracked,
-  topLevel,
 } from "../git.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import {
@@ -66,6 +65,8 @@ import { discoverReleaseLines, readLineVersionFile, type ReleaseLine } from "../
 import { listLineTags } from "../release-tags.ts";
 import { compareVersions, parseVersion } from "../semver.ts";
 import { STALE_AFTER_HOURS } from "../registry.ts";
+import { findBusinessRoot, loadManagedProductManifest } from "../../../src/business/manifest.ts";
+import { resolveFlowCommandTarget } from "../business-targeting.ts";
 
 export interface FlowCheckBranches {
   protected: string[];
@@ -79,6 +80,8 @@ export interface FlowCheckData {
   marker?: { schema: string; generator: string; source: string };
   branches: FlowCheckBranches;
   guardInstalled: boolean;
+  /** repository = product-local fixed-branch hooks; business-central = hook authority intentionally moved to the enclosing control plane. */
+  guardMode?: "repository" | "business-central";
   /** Commits in main not in develop; null when either side is absent. */
   mainAheadOfDevelop: number | null;
   /** Discovered release-line ids (RFC-1488); absent on exempt/ungoverned verdicts. */
@@ -91,6 +94,16 @@ export interface FlowCheckOutcome {
 }
 
 const EMPTY_BRANCHES: FlowCheckBranches = { protected: [], flow: [], nonconforming: [] };
+
+/** Managed products deliberately have no product-local hook authority; their flow hooks execute from the enclosing business root. */
+async function usesBusinessCentralGuard(repoRoot: string): Promise<boolean> {
+  try {
+    if ((await loadManagedProductManifest(repoRoot)) === null) return false;
+    return (await findBusinessRoot(repoRoot)) !== null;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Evaluate FLOW-01..05 over `repoRoot` (a git top level). Purely read-only;
@@ -196,41 +209,44 @@ export async function collectFlowCheck(
     });
   }
 
+  const centralGuard = await usesBusinessCentralGuard(repoRoot);
   const guardReasons: string[] = [];
-  const hooksPath = await configGet(repoRoot, io, "core.hooksPath");
-  if (hooksPath !== "hooks") {
-    guardReasons.push(
-      hooksPath === null
-        ? "core.hooksPath is not set to 'hooks'"
-        : `core.hooksPath is '${hooksPath}', expected 'hooks'`,
-    );
-  }
-  const preCommit = await readRepoRootFile(repoRoot, PRECOMMIT_FILE, io, bare);
-  if (preCommit === null || !hasManagedBlock(preCommit)) {
-    guardReasons.push(
-      preCommit === null
-        ? "hooks/pre-commit is missing"
-        : "hooks/pre-commit does not carry the managed flow-guard block",
-    );
-  }
-  const preMerge = await readRepoRootFile(repoRoot, PREMERGE_FILE, io, bare);
-  if (preMerge === null || !hasManagedBlock(preMerge, "pre-merge-commit")) {
-    guardReasons.push(
-      preMerge === null
-        ? "hooks/pre-merge-commit is missing"
-        : "hooks/pre-merge-commit does not carry the managed flow-guard block",
-    );
-  }
-  const prePush = await readRepoRootFile(repoRoot, PREPUSH_FILE, io, bare);
-  if (prePush === null || !hasManagedBlock(prePush, "pre-push")) {
-    guardReasons.push(
-      prePush === null
-        ? "hooks/pre-push is missing"
-        : "hooks/pre-push does not carry the managed flow-guard block",
-    );
-  }
-  if (!(await guardFileMatches(() => readRepoRootFile(repoRoot, GUARD_FILE, io, bare)))) {
-    guardReasons.push("hooks/flow-guard.sh is missing or differs from the shipped asset");
+  if (!centralGuard) {
+    const hooksPath = await configGet(repoRoot, io, "core.hooksPath");
+    if (hooksPath !== "hooks") {
+      guardReasons.push(
+        hooksPath === null
+          ? "core.hooksPath is not set to 'hooks'"
+          : `core.hooksPath is '${hooksPath}', expected 'hooks'`,
+      );
+    }
+    const preCommit = await readRepoRootFile(repoRoot, PRECOMMIT_FILE, io, bare);
+    if (preCommit === null || !hasManagedBlock(preCommit)) {
+      guardReasons.push(
+        preCommit === null
+          ? "hooks/pre-commit is missing"
+          : "hooks/pre-commit does not carry the managed flow-guard block",
+      );
+    }
+    const preMerge = await readRepoRootFile(repoRoot, PREMERGE_FILE, io, bare);
+    if (preMerge === null || !hasManagedBlock(preMerge, "pre-merge-commit")) {
+      guardReasons.push(
+        preMerge === null
+          ? "hooks/pre-merge-commit is missing"
+          : "hooks/pre-merge-commit does not carry the managed flow-guard block",
+      );
+    }
+    const prePush = await readRepoRootFile(repoRoot, PREPUSH_FILE, io, bare);
+    if (prePush === null || !hasManagedBlock(prePush, "pre-push")) {
+      guardReasons.push(
+        prePush === null
+          ? "hooks/pre-push is missing"
+          : "hooks/pre-push does not carry the managed flow-guard block",
+      );
+    }
+    if (!(await guardFileMatches(() => readRepoRootFile(repoRoot, GUARD_FILE, io, bare)))) {
+      guardReasons.push("hooks/flow-guard.sh is missing or differs from the shipped asset");
+    }
   }
   diagnostics.push(
     ...guardReasons.map((reason) => ({
@@ -335,6 +351,7 @@ export async function collectFlowCheck(
       exempt: false,
       branches,
       guardInstalled: guardReasons.length === 0,
+      guardMode: centralGuard ? "business-central" : "repository",
       mainAheadOfDevelop,
       releaseLines: lines.map((l) => l.id),
     },
@@ -418,6 +435,7 @@ export interface FlowCheckResult extends CheckResult {
   exempt: boolean;
   branches: FlowCheckBranches;
   guardInstalled: boolean;
+  guardMode?: "repository" | "business-central";
   mainAheadOfDevelop: number | null;
   releaseLines?: string[];
 }
@@ -426,14 +444,30 @@ export async function runFlowCheck(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<FlowCheckResult>> {
-  const { workspaceRoot, logger, outputFormat } = context;
+  const { logger, outputFormat } = context;
   const io = resolveIo(context.io);
   await requireGit(io);
 
-  const repoRoot = await topLevel(workspaceRoot, io);
-  if (repoRoot === null) {
-    throw new Error("flow.check must run inside a git repository");
+  const target = await resolveFlowCommandTarget(input, context, io, "flow.check");
+  if (target.diagnostics.length > 0 || target.repoRoot === null) {
+    const refusalDiagnostics = target.diagnostics;
+    return {
+      data: {
+        command: "flow.check",
+        status: "fail",
+        repoKind: "ungoverned",
+        exempt: false,
+        branches: EMPTY_BRANCHES,
+        guardInstalled: false,
+        mainAheadOfDevelop: null,
+        diagnostics: refusalDiagnostics,
+        summary: { error: refusalDiagnostics.length, warning: 0, info: 0 },
+      },
+      exitCode: 1,
+      summary: `[flow.check] refused: ${refusalDiagnostics[0]?.ruleId ?? "FLOW-TARGET"} ${refusalDiagnostics[0]?.message ?? "target refusal"}`,
+    };
   }
+  const repoRoot = target.repoRoot;
 
   const { data, diagnostics } = await collectFlowCheck(repoRoot, io);
   const errors = diagnostics.filter((d) => d.severity === "error");
@@ -447,7 +481,7 @@ export async function runFlowCheck(
       logger.info(
         `  branches: ${data.branches.protected.length} protected, ${data.branches.flow.length} flow, ${data.branches.nonconforming.length} non-conforming`,
       );
-      logger.info(`  guardInstalled: ${data.guardInstalled}`);
+      logger.info(`  guardInstalled: ${data.guardInstalled}${data.guardMode === "business-central" ? " (business-central)" : ""}`);
     }
     for (const d of diagnostics) {
       if (d.severity === "error") logger.error(`  ${d.ruleId}: ${d.message}`);
@@ -463,6 +497,7 @@ export async function runFlowCheck(
       exempt: data.exempt,
       branches: data.branches,
       guardInstalled: data.guardInstalled,
+      guardMode: data.guardMode,
       mainAheadOfDevelop: data.mainAheadOfDevelop,
       releaseLines: data.releaseLines,
       diagnostics,
