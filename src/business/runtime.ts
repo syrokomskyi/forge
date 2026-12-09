@@ -11,7 +11,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import { businessManifestSchema, standaloneProjectManifestSchema } from "./types.ts";
+import { businessManifestSchema, managedProductManifestSchema, standaloneProjectManifestSchema } from "./types.ts";
 
 /**
  * Best-effort synchronous business-root discovery for execution seams.
@@ -90,16 +90,25 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
       // cleanly (no error, no control-plane misread), so extraction-restored
       // standalone projects must not fail closed. An INVALID standalone-ish
       // block stays uncertain like every other unprovable business shape.
+      // Valid declarations are PROVEN topology evidence, in strict parity
+      // with the async loader, which skips them cleanly while walking for a
+      // control plane: a valid standalone-project or managed-product block
+      // is not ambiguity — it states exactly what the topology is. Only
+      // business-shaped content that FAILS validation is uncertain.
+      const businessBlock = (parsed as Record<string, unknown>)?.["business"];
+      const validManaged =
+        carriesBusinessKey &&
+        typeof businessBlock === "object" &&
+        businessBlock !== null &&
+        (businessBlock as Record<string, unknown>)["schema"] === "forge/managed-product@1" &&
+        managedProductManifestSchema.safeParse(businessBlock).success;
       const standaloneClean =
         carriesBusinessKey &&
-        (parsed as Record<string, unknown>)["business"] !== null &&
-        typeof (parsed as Record<string, unknown>)["business"] === "object" &&
-        ((parsed as Record<string, unknown>)["business"] as Record<string, unknown>)["schema"] ===
-          "forge/standalone-project@1" &&
-        standaloneProjectManifestSchema.safeParse(
-          (parsed as Record<string, unknown>)["business"],
-        ).success;
-      if (!parseable || !isMapping || (carriesBusinessKey && !standaloneClean)) {
+        typeof businessBlock === "object" &&
+        businessBlock !== null &&
+        (businessBlock as Record<string, unknown>)["schema"] === "forge/standalone-project@1" &&
+        standaloneProjectManifestSchema.safeParse(businessBlock).success;
+      if (!parseable || !isMapping || (carriesBusinessKey && !standaloneClean && !validManaged)) {
         uncertain = true;
       }
     }

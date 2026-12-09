@@ -619,7 +619,7 @@ export async function runFlowOpen(
 
   let targetWorkspaceRoot = workspaceRoot;
   const discovery = businessDiscoverySync(workspaceRoot);
-  if (discovery.root === null && discovery.uncertain) {
+  if (discovery.uncertain) {
     const data = businessFlowRefusal(
       "BIZ-TARGET-07",
       "business discovery is uncertain here — malformed declaration evidence means the workspace may lie inside business territory, so flow.open refuses rather than treating it as standalone",

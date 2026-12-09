@@ -71,7 +71,12 @@ export function controlPlaneEnforcementActive(cwd: string): boolean {
   // apply rather than admit unreviewed topology. A genuinely standalone
   // workspace carries no business-shaped evidence and stays unenforced.
   const discovery = businessDiscoverySync(cwd);
-  if (discovery.root === null) return discovery.uncertain;
+  // Any uncertainty — with or without a proven enclosing root — activates
+  // enforcement: the managed-product classification itself is built on the
+  // same workspace evidence that failed validation, so it cannot be trusted
+  // to admit unreviewed or denied topology.
+  if (discovery.uncertain) return true;
+  if (discovery.root === null) return false;
   return !insideManagedProductTerritory(discovery.root, cwd);
 }
 

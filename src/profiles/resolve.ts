@@ -186,13 +186,16 @@ export function scanWorkspaceNamespaces(workspaceRoot: string, pluginEntries: st
 
 /** Minimal plugin-dir probe mirroring sdk/loader.ts resolvePluginDir without the sdk dependency chain. */
 function probePluginDir(entry: string, consumerRoot: string): string | null {
-  if (entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/")) {
+  // Discovery gates every species, local paths included: on unproven ground
+  // the plugin entries themselves are unproven, so nothing resolves — a
+  // malformed intermediate declaration must not pick which plugin tree runs.
+  const discovery = businessDiscoverySync(consumerRoot);
+  const businessRoot = discovery.root;
+  const unproven = discovery.uncertain;
+  if (!unproven && (entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/"))) {
     const p = path.resolve(consumerRoot, entry);
     if (fs.existsSync(path.join(p, "forge.plugin.yaml")) || fs.existsSync(path.join(p, "package.json"))) return p;
   }
-  const discovery = businessDiscoverySync(consumerRoot);
-  const businessRoot = discovery.root;
-  const unproven = businessRoot === null && discovery.uncertain;
   const resolutionRoots = unproven
     ? []
     : businessRoot !== null && businessRoot !== physicalPath(consumerRoot)

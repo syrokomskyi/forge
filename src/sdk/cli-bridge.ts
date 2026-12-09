@@ -252,7 +252,7 @@ export async function loadConsumerPlugins(
   // no entries load from unproven ground.
   const discovery = businessDiscoverySync(workspaceRoot);
   const businessRoot = discovery.root;
-  const unproven = businessRoot === null && discovery.uncertain;
+  const unproven = discovery.uncertain;
   const authorityEntries =
     businessRoot !== null && businessRoot !== physicalPath(workspaceRoot)
       ? readPluginEntries(join(businessRoot, "forge.yaml"))

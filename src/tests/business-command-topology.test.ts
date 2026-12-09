@@ -153,6 +153,48 @@ test("uncertain discovery activates enforcement fail-closed even with no proven 
   expect(admitControlPlaneCommand(commandStub("forge.doctor"), {}, nested).admitted).toBe(true);
 });
 
+test("uncertainty WITH a proven enclosing root still activates enforcement (round-5 root+uncertain)", async () => {
+  // Valid control plane at tempDir, but a malformed intermediate declaration
+  // sits between it and the nested cwd — discovery returns { root, uncertain }.
+  await writeFile(
+    path.join(tempDir, "forge.yaml"),
+    "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n  mode: direct\n  forgeVersion: 11.0.0\n  productsDir: products\n  roster: system/business-products.yaml\n",
+    "utf8",
+  );
+  const intermediate = path.join(tempDir, "products", "broken-hub");
+  await mkdir(intermediate, { recursive: true });
+  await writeFile(path.join(intermediate, "forge.yaml"), "- not\n- a\n- mapping\n", "utf8");
+  const nested = path.join(intermediate, "deep");
+  await mkdir(nested, { recursive: true });
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(nested);
+  expect(discovery.root).not.toBeNull();
+  expect(discovery.uncertain).toBe(true);
+  // Enforcement is active despite the proven root — the managed-product
+  // classification stands on the same unproven evidence.
+  expect(controlPlaneEnforcementActive(nested)).toBe(true);
+  const denied = admitControlPlaneCommand(commandStub("compass.inventory"), {}, nested);
+  expect(denied.admitted).toBe(false);
+});
+
+test("a valid managed product declaration beneath a valid root is proven, not uncertain (round-5 managed-clean parity)", async () => {
+  await writeFile(
+    path.join(tempDir, "forge.yaml"),
+    "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n  mode: direct\n  forgeVersion: 11.0.0\n  productsDir: products\n  roster: system/business-products.yaml\n",
+    "utf8",
+  );
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    "schema: forge/config@1\nbusiness:\n  schema: forge/managed-product@1\n  role: managed-product\n  mode: session\n  id: alpha\n  profile: system\n  businessRoot: ../../\n  generatedAt: 2026-12-09T00:00:00.000Z\n",
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(product);
+  expect(discovery.uncertain).toBe(false);
+});
+
 test("genuinely standalone workspaces stay unenforced (no false positives)", async () => {
   await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
   expect(controlPlaneEnforcementActive(tempDir)).toBe(false);

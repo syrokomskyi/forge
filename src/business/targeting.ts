@@ -35,19 +35,22 @@ export async function resolveProductTarget(
   const empty = { businessRoot: null, business: null, product: null, productRoot: null, diagnostics: [] };
   const discovery = businessDiscoverySync(workspaceRoot);
   const businessRoot = discovery.root;
+  // Uncertainty refuses with or without a proven enclosing root: a malformed
+  // intermediate declaration means product roster resolution and target-path
+  // classification stand on unproven ground, so no targeting proceeds.
+  if (discovery.uncertain) {
+    return {
+      ...empty,
+      diagnostics: [
+        diagnostic(
+          "BIZ-TARGET-07",
+          "business discovery is uncertain here — malformed declaration evidence means the workspace may lie inside business territory, so targeting refuses rather than treating it as standalone",
+          "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command",
+        ),
+      ],
+    };
+  }
   if (businessRoot === null) {
-    if (discovery.uncertain) {
-      return {
-        ...empty,
-        diagnostics: [
-          diagnostic(
-            "BIZ-TARGET-07",
-            "business discovery is uncertain here — malformed declaration evidence means the workspace may lie inside business territory, so targeting refuses rather than treating it as standalone",
-            "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command",
-          ),
-        ],
-      };
-    }
     return empty;
   }
   const business = await loadBusinessManifest(businessRoot);

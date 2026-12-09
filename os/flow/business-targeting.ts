@@ -58,7 +58,7 @@ export async function resolveFlowCommandTarget(
   }
 
   const discovery = businessDiscoverySync(context.workspaceRoot);
-  if (discovery.root === null && discovery.uncertain) {
+  if (discovery.uncertain) {
     return {
       repoRoot: null,
       product: null,

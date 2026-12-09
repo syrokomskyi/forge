@@ -119,8 +119,10 @@ export interface LoadResult {
  * directory. One code path for both species: locality is discovery, never capability.
  */
 export function resolvePluginDir(entry: string, consumerRoot: string): string {
-  // Project-local: path entries starting with ./ or packages/.
-  if (entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/")) {
+  // Discovery gates every species, local paths included — on unproven ground
+  // the plugin entries are themselves unproven, so nothing resolves.
+  const discoveryEarly = businessDiscoverySync(consumerRoot);
+  if (!discoveryEarly.uncertain && (entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/"))) {
     const p = resolve(consumerRoot, entry);
     if (existsSync(join(p, "forge.plugin.yaml")) || existsSync(join(p, "package.json"))) return p;
   }
@@ -131,9 +133,9 @@ export function resolvePluginDir(entry: string, consumerRoot: string): string {
   // Fail-closed resolution: on unproven ground (uncertain, no proven root)
   // the consumer's own node_modules is not authority-free — resolution is
   // confined to nothing rather than escaping the pinned business closure.
-  const discovery = businessDiscoverySync(consumerRoot);
+  const discovery = discoveryEarly;
   const businessRoot = discovery.root;
-  const unproven = businessRoot === null && discovery.uncertain;
+  const unproven = discovery.uncertain;
   const resolutionRoots = unproven
     ? []
     : businessRoot !== null && businessRoot !== physicalPath(consumerRoot)
