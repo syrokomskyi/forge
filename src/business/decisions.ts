@@ -65,6 +65,15 @@ export const decisionRecordSchema = z
         message: `resolution choice ${JSON.stringify(record.resolution.choice)} is not one of the declared options`,
       });
     }
+    // Duplicate option labels make resolution ambiguous — the choice is by
+    // label alone, so a repeated label can never identify one decision.
+    const labels = record.options.map((o) => o.label);
+    if (new Set(labels).size !== labels.length) {
+      ctx.addIssue({
+        code: "custom",
+        message: "duplicate option labels — a resolution by label cannot identify one unambiguous choice",
+      });
+    }
   });
 export type DecisionRecord = z.infer<typeof decisionRecordSchema>;
 
@@ -216,6 +225,9 @@ export async function runBusinessDecisionCreate(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<DecisionCommandResult> {
+  // Host-provided io wins — kernel invocations must flow through the
+  // recording adapter, never bypass it onto the ambient filesystem.
+  const io = context.io ?? fs;
   const resolved = await decisionsRoot(context.workspaceRoot);
   if ("error" in resolved) return resolved.error;
   const id = flag(input, "id");
@@ -290,13 +302,23 @@ export async function runBusinessDecisionCreate(
   try {
     // Exclusive write: a concurrent create of the same id fails rather than
     // silently winning the last write — blocking state must never fork.
-    await fs.writeFileExclusive(filePath, yamlStringify(parsed.data));
-  } catch {
+    await io.writeFileExclusive(filePath, yamlStringify(parsed.data));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+      return blocked(
+        "business.decision.create",
+        "BIZ-DEC-02",
+        `decision record ${id} already exists (exclusive write refused) — records are append-only`,
+        "choose the next free D-id",
+      );
+    }
+    // Permission, space, and I/O failures are not duplicates — misreporting
+    // them as "already exists" would send the operator hunting phantom ids.
     return blocked(
       "business.decision.create",
-      "BIZ-DEC-02",
-      `decision record ${id} already exists (exclusive write refused) — records are append-only`,
-      "choose the next free D-id",
+      "BIZ-DEC-13",
+      `decision record ${id} could not be written: ${(error as Error).message}`,
+      "restore write access to the decisions directory and retry",
     );
   }
   return {
@@ -315,24 +337,18 @@ export async function runBusinessDecisionCreate(
  * EEXIST when the lock is held. A lock older than the stale horizon is broken
  * deliberately (a crashed resolver must not wedge the decision forever), and
  * the break is honest because resolution is a rare operator action. */
-const RESOLUTION_LOCK_STALE_MS = 60_000;
-
 async function acquireResolutionLock(dir: string, id: string): Promise<(() => Promise<void>) | null> {
   const lockPath = path.join(dir, `.${id}.resolve.lock`);
   const fsNode = await import("node:fs/promises");
   try {
     await fsNode.mkdir(lockPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") return null;
-    // Held — or stale. Break deliberately stale locks only.
-    try {
-      const stat = await fsNode.stat(lockPath);
-      if (Date.now() - stat.mtimeMs < RESOLUTION_LOCK_STALE_MS) return null;
-      await fsNode.rmdir(lockPath);
-      await fsNode.mkdir(lockPath);
-    } catch {
-      return null;
-    }
+  } catch {
+    // Held or unraisable — no automatic stale breaking. Breaking is a
+    // remove-then-create sequence that cannot serialize against a competing
+    // breaker: one can delete the other's FRESH lock and both enter the
+    // critical section. Resolution is a rare operator action — fail-closed
+    // refusal with manual remediation is the race-free semantics.
+    return null;
   }
   return async () => {
     await fsNode.rmdir(lockPath).catch(() => {});
@@ -343,6 +359,9 @@ export async function runBusinessDecisionResolve(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<DecisionCommandResult> {
+  // Host-provided io wins — kernel invocations must flow through the
+  // recording adapter, never bypass it onto the ambient filesystem.
+  const io = context.io ?? fs;
   const resolved = await decisionsRoot(context.workspaceRoot);
   if ("error" in resolved) return resolved.error;
   const id = flag(input, "id");
@@ -367,7 +386,7 @@ export async function runBusinessDecisionResolve(
       "business.decision.resolve",
       "BIZ-DEC-12",
       `a concurrent resolution of ${id} is in progress — wait for it to complete and retry`,
-      "retry once the concurrent resolution completes; if the lock is genuinely stale it clears after 60 seconds",
+      `retry once the concurrent resolution completes; if a crashed resolver left it behind, remove the .${id}.resolve.lock directory manually`,
     );
   }
   // readRecord is total by construction (every failure is a typed variant),
@@ -420,8 +439,11 @@ export async function runBusinessDecisionResolve(
       ...(rationale !== undefined ? { rationale } : {}),
     },
   };
-  await fs.writeFile(filePath, yamlStringify(resolvedRecord));
-  await release();
+  try {
+    await io.writeFile(filePath, yamlStringify(resolvedRecord));
+  } finally {
+    await release();
+  }
   return {
     data: { command: "business.decision.resolve", status: "pass", id },
     exitCode: 0,
@@ -436,6 +458,9 @@ export async function runBusinessDecisionList(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<DecisionCommandResult> {
+  // Host-provided io wins — kernel invocations must flow through the
+  // recording adapter, never bypass it onto the ambient filesystem.
+  const io = context.io ?? fs;
   void input;
   const resolved = await decisionsRoot(context.workspaceRoot);
   if ("error" in resolved) return resolved.error;

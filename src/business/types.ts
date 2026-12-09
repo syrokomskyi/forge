@@ -81,7 +81,9 @@ export type BusinessDocuments = z.infer<typeof businessDocumentsSchema>;
 export const businessValidationSurfaceSchema = z
   .object({
     id: z.string().min(1),
-    run: z.string().min(1),
+    // Trimmed-nonempty: a whitespace-only command is a no-op the shell would
+    // execute as success — a vacuous surface must not pass the gate.
+    run: z.string().refine((v) => v.trim().length > 0, { message: "run must not be empty or whitespace-only" }),
   })
   .strict();
 export type BusinessValidationSurface = z.infer<typeof businessValidationSurfaceSchema>;
