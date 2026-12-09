@@ -74,6 +74,25 @@ export const businessDocumentsSchema = z
   .strict();
 export type BusinessDocuments = z.infer<typeof businessDocumentsSchema>;
 
+/** RFC-0045 contract 3: one declared validation surface — a consumer-owned
+ * command the root artifact gate executes. The command is data declared by
+ * the consumer and runs with the consumer's own authority, exactly like an
+ * npm script; the engine never interprets its content. */
+export const businessValidationSurfaceSchema = z
+  .object({
+    id: z.string().min(1),
+    run: z.string().min(1),
+  })
+  .strict();
+export type BusinessValidationSurface = z.infer<typeof businessValidationSurfaceSchema>;
+
+export const businessValidationSchema = z
+  .object({
+    surfaces: z.array(businessValidationSurfaceSchema).min(1),
+  })
+  .strict();
+export type BusinessValidation = z.infer<typeof businessValidationSchema>;
+
 export const businessManifestSchema = z
   .object({
     schema: z.literal("forge/business@1"),
@@ -83,6 +102,8 @@ export const businessManifestSchema = z
     productsDir: z.literal("products"),
     roster: businessRosterPathSchema,
     documents: businessDocumentsSchema.optional(),
+    validation: businessValidationSchema.optional(),
+    decisionsDir: rootContainedPathSchema.optional(),
   })
   .strict();
 export type BusinessManifest = z.infer<typeof businessManifestSchema>;

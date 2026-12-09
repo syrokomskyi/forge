@@ -1,0 +1,144 @@
+/*
+<MODULE_CONTRACT>
+<purpose>AC-8 (RFC-0045 phase 3): when an orchestration task blocks on an
+operator decision, the blocking state is recoverable from committed decision
+records alone — decision windows are records, not conversation.</purpose>
+</MODULE_CONTRACT>
+*/
+
+import { afterEach, describe, expect, test } from "vitest";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+
+import { runBusinessDecisionCreate, runBusinessDecisionResolve, runBusinessDecisionList } from "../business/decisions.ts";
+import type { ForgeRuntimeContext } from "../types.ts";
+
+let root: string;
+
+const context = (): ForgeRuntimeContext => ({
+  workspaceRoot: root,
+  dryRun: false,
+  logger: {
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    success: () => {},
+    section: () => {},
+    getEvents: () => [],
+  } as never,
+  outputFormat: "json",
+  io: undefined as never,
+});
+
+const MANIFEST = `schema: forge/config@1
+business:
+  schema: forge/business@1
+  role: business-control-plane
+  mode: direct
+  forgeVersion: 11.0.0
+  productsDir: products
+  roster: system/business-products.yaml
+`;
+
+async function seed() {
+  root = await mkdtemp(join(tmpdir(), "bizdec-"));
+  execFileSync("git", ["init", "-b", "develop"], { cwd: root, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
+  await mkdir(join(root, "system"), { recursive: true });
+  await writeFile(join(root, "forge.yaml"), MANIFEST, "utf8");
+  await writeFile(
+    join(root, "system", "business-products.yaml"),
+    "schema: forge/business-roster@1\nproducts: []\n",
+    "utf8",
+  );
+  execFileSync("git", ["add", "-A"], { cwd: root });
+  execFileSync("git", ["commit", "-qm", "seed"], { cwd: root, stdio: "ignore" });
+}
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("AC-8: serializable operator decision records", () => {
+  test("create writes a committed-shape decision record recoverable from files alone", async () => {
+    await seed();
+    const created = await runBusinessDecisionCreate(
+      {
+        flags: {
+          id: "D-0001",
+          question: "Retire the verbund hub?",
+          option: ["keep:keep the hub read-only", "retire:record retirement and archive"],
+          "resolution-path": "operator",
+        },
+      } as never,
+      context(),
+    );
+    expect(created.exitCode, JSON.stringify(created.data)).toBe(0);
+    // Recovery from committed files alone: a fresh list in a new invocation
+    // reads the pending blocking state without any session memory.
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean }> })?.records ?? [];
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ id: "D-0001", resolved: false });
+  });
+
+  test("resolve writes the resolution into the record and blocking state clears from files alone", async () => {
+    await seed();
+    await runBusinessDecisionCreate(
+      {
+        flags: {
+          id: "D-0001",
+          question: "Retire the verbund hub?",
+          option: ["keep:keep the hub read-only", "retire:record retirement and archive"],
+          "resolution-path": "operator",
+        },
+      } as never,
+      context(),
+    );
+    const resolved = await runBusinessDecisionResolve(
+      { flags: { id: "D-0001", choice: "retire", by: "operator", rationale: "split-brain risk" } } as never,
+      context(),
+    );
+    expect(resolved.exitCode, JSON.stringify(resolved.data)).toBe(0);
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean; resolution?: { choice?: string } }> })?.records ?? [];
+    expect(records[0]).toMatchObject({ id: "D-0001", resolved: true });
+    expect(records[0]?.resolution?.choice).toBe("retire");
+  });
+
+  test("resolve refuses a choice outside the declared options", async () => {
+    await seed();
+    await runBusinessDecisionCreate(
+      {
+        flags: {
+          id: "D-0001",
+          question: "Retire the verbund hub?",
+          option: ["keep:keep the hub read-only"],
+          "resolution-path": "operator",
+        },
+      } as never,
+      context(),
+    );
+    const resolved = await runBusinessDecisionResolve(
+      { flags: { id: "D-0001", choice: "nonexistent", by: "operator" } } as never,
+      context(),
+    );
+    expect(resolved.exitCode).toBe(1);
+  });
+
+  test("create refuses duplicate ids typed", async () => {
+    await seed();
+    const flags = {
+      id: "D-0001",
+      question: "q?",
+      option: ["a:x"],
+      "resolution-path": "operator",
+    };
+    await runBusinessDecisionCreate({ flags } as never, context());
+    const dupe = await runBusinessDecisionCreate({ flags } as never, context());
+    expect(dupe.exitCode).toBe(1);
+  });
+});

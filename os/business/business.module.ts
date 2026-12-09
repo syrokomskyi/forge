@@ -9,6 +9,12 @@
 */
 
 import type { ForgeModule } from "../../src/forge-module.ts";
+import { runBusinessValidate } from "../../src/business/validate.ts";
+import {
+  runBusinessDecisionCreate,
+  runBusinessDecisionList,
+  runBusinessDecisionResolve,
+} from "../../src/business/decisions.ts";
 import {
   runBusinessCreate,
   runBusinessProjectAdopt,
@@ -36,6 +42,82 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
     declarations: [],
     pipelines: [],
     commands: [
+      {
+        name: "business.decision.create",
+        description:
+          "Record a serializable operator decision window (RFC-0045). The blocking state of any orchestration task referencing the record is recoverable from committed files alone.",
+        scope: "workspace",
+        mutatesState: true,
+        idempotency: "not-idempotent",
+        idempotencyNote: "records are append-only — a duplicate id refuses",
+        writes: ["system/decisions/**"],
+        generates: [],
+        coverage: "operator",
+        coverageNote: "operator decision recording",
+        reads: ["forge.yaml"],
+        cacheable: false,
+        flags: {
+          id: { kind: "string", required: true, description: "Decision id (D-NNNN)." },
+          question: { kind: "string", required: true, description: "The decision question." },
+          option: { kind: "string", required: true, description: "Option as <label>:<consequence>; repeatable." },
+          "resolution-path": { kind: "string", description: "Resolution path vocabulary (default operator)." },
+        },
+        execute: runBusinessDecisionCreate,
+      },
+      {
+        name: "business.decision.resolve",
+        description:
+          "Write the operator's resolution into a decision record (RFC-0045). The choice must be one of the declared options.",
+        scope: "workspace",
+        mutatesState: true,
+        idempotency: "not-idempotent",
+        idempotencyNote: "resolution rewrites the record file",
+        writes: ["system/decisions/**"],
+        generates: [],
+        coverage: "operator",
+        coverageNote: "operator decision resolution",
+        reads: ["forge.yaml", "system/decisions/**"],
+        cacheable: false,
+        flags: {
+          id: { kind: "string", required: true, description: "Decision id (D-NNNN)." },
+          choice: { kind: "string", required: true, description: "The chosen option label." },
+          by: { kind: "string", required: true, description: "The decider." },
+          rationale: { kind: "string", description: "Optional rationale." },
+        },
+        execute: runBusinessDecisionResolve,
+      },
+      {
+        name: "business.decision.list",
+        description:
+          "List decision records and their pending/resolved blocking state (RFC-0045) — recovered from committed files alone.",
+        scope: "workspace",
+        mutatesState: false,
+        idempotency: "rerun-safe",
+        writes: [],
+        generates: [],
+        coverage: "operator",
+        coverageNote: "operator decision recovery",
+        reads: ["forge.yaml", "system/decisions/**"],
+        cacheable: false,
+        flags: {},
+        execute: runBusinessDecisionList,
+      },
+      {
+        name: "business.validate",
+        description:
+          "Direct-mode root artifact gate (RFC-0045). Executes the validation surfaces declared in business.validation.surfaces and aggregates them into one verdict; fails closed when no surfaces are declared or a declared surface cannot execute.",
+        scope: "workspace",
+        mutatesState: false,
+        idempotency: "rerun-safe",
+        writes: [],
+        generates: [],
+        coverage: "operator",
+        coverageNote: "direct-mode root validation gate",
+        reads: ["forge.yaml"],
+        cacheable: false,
+        flags: {},
+        execute: runBusinessValidate,
+      },
       {
         name: "project.create",
         description:
