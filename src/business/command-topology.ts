@@ -1,11 +1,13 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0043 business control-plane command topology catalog — the reviewed dispatch classification for the first-party Forge command surface. The CLI enforces it fail-closed at the authority root; absent commands are unknown.</purpose>
+<purpose>RFC-0043 business control-plane command topology catalog — the reviewed dispatch classification for the first-party Forge command surface. The CLI enforces it fail-closed at the authority root; absent commands are unknown. RFC-0045 adds the dual-scope (optional-context) classification.</purpose>
 <non-goals>
   <item>No operator approval policy — mutating commands can still require review in the control plane.</item>
   <item>No product-local permission model — this catalog only decides business-root dispatch.</item>
 </non-goals>
-</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>RFC-0045: dual-scope optional-context classification for forge.doctor</item>
+</CHANGE_SUMMARY>
 */
 
 import type { ForgeCommandTopology } from "../types.ts";
@@ -41,7 +43,6 @@ const ALLOW = [
   "exploration.list",
   "exploration.show",
   "forge.command.registry.export",
-  "forge.doctor",
   "forge.plugin.discover",
   "forge.plugin.validate",
   "forge.profile.validate",
@@ -126,6 +127,17 @@ const REQUIRE_PRODUCT = [
   "forge.build",
   "forge.dev",
   "forge.validate",
+];
+
+/*
+ * Dual-scope commands (RFC-0045): meaningful at the root AND honestly
+ * product-targeted. Without --product they execute root-scope unchanged;
+ * with --product the CLI re-enters the product checkout instead of accepting
+ * the token cosmetically — the 2026-12-09 Warpgogol proof showed root
+ * diagnostics emitted for `forge.doctor --product lagebild` (CTP-10).
+ */
+const ALLOW_OPTIONAL_CONTEXT: Array<[string, string]> = [
+  ["forge.doctor", "dual-scope diagnostic: root scope without flags, product re-entry with --product"],
 ];
 
 const REQUIRE_PRODUCT_CONTEXT = [
@@ -239,6 +251,10 @@ const entries: Array<[string[], ForgeCommandTopology]> = [
       productTargeting: "context",
     },
   ],
+  ...ALLOW_OPTIONAL_CONTEXT.map(([name, reason]): [string[], ForgeCommandTopology] => [
+    [name],
+    { ...topology("allow", reason), productTargeting: "optional-context" },
+  ]),
   [DENY, topology("deny", "known-incorrect or layout-unsafe at the business control-plane root")],
   [UNKNOWN, topology("unknown", "business control-plane topology has not been reviewed")],
 ];

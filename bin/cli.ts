@@ -475,6 +475,19 @@ async function main(): Promise<void> {
     process.exit(await reenterInProduct(commandName, rest, workspaceRoot, rawProduct));
   }
 
+  // RFC-0045 dual scope: an optional-context command runs at the root by
+  // default, but a present --product re-enters the product honestly rather
+  // than being accepted cosmetically (CTP-10 evidence: forge.doctor emitted
+  // root diagnostics for a product token before this classification).
+  if (
+    controlPlaneEnforcementActive(workspaceRoot) &&
+    rawTopology?.controlPlane === "allow" &&
+    rawTopology.productTargeting === "optional-context" &&
+    rawProduct !== undefined
+  ) {
+    process.exit(await reenterInProduct(commandName, rest, workspaceRoot, rawProduct));
+  }
+
   const registry = await buildRegistry({ workspaceRoot });
   const resolved = resolveCommandName(commandName, registry);
   const command = resolved ? registry.getCommand(resolved) : undefined;

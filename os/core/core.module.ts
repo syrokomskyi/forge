@@ -391,6 +391,11 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             description:
               "Apply safe remediations for warn/fail checks (RFC-1151).",
           },
+          product: {
+            kind: "string",
+            description:
+              "RFC-0045 dual scope: re-enter and diagnose the named managed product instead of the current workspace.",
+          },
         },
         cacheable: false,
         execute: doctorWrapper,

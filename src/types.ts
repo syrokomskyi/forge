@@ -185,11 +185,13 @@ export type ForgeControlPlaneDisposition = "allow" | "require-product" | "deny" 
  * roster itself; `context` means the CLI re-enters the same root-owned runtime
  * with the product checkout as cwd and removes the targeting flag.
  */
-export type ForgeProductTargetingMode = "command" | "context";
+export type ForgeProductTargetingMode = "command" | "context" | "optional-context";
 
 export interface ForgeCommandTopology {
   controlPlane: ForgeControlPlaneDisposition;
-  /** Product targeting mechanism; meaningful only with controlPlane require-product. */
+  /** Product targeting mechanism. `command`/`context` pair with require-product;
+   * `optional-context` pairs with allow — the command runs at the root by default
+   * and honestly re-enters the product when --product is passed (dual scope). */
   productTargeting?: ForgeProductTargetingMode;
   /** Short operator-facing reason for non-allow dispositions. */
   reason?: string;

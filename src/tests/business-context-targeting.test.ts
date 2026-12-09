@@ -4,7 +4,9 @@
 <non-goals>
   <item>No command executor behavior — product commands own their semantics after re-entry.</item>
 </non-goals>
-</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>RFC-0045: dual-scope doctor regression coverage (CTP-10)</item>
+</CHANGE_SUMMARY>
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
@@ -154,6 +156,24 @@ test("context-targeted batch covers product-shaped validation, status, and revie
     "ts.tsconfig.validate",
   ]);
 });
+
+test("dual-scope catalog classifies forge.doctor as allow + optional-context (CTP-10 regression)", () => {
+  const doctorTopology = CONTROL_PLANE_COMMAND_TOPOLOGY["forge.doctor"];
+  expect(doctorTopology?.controlPlane).toBe("allow");
+  expect(doctorTopology?.productTargeting).toBe("optional-context");
+});
+
+test("CLI dual scope: doctor --product re-enters the product checkout instead of diagnosing the root (CTP-10 regression)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+
+  const targeted = await runCli(tempDir, ["doctor", "--product", "alpha"]);
+  expect(targeted.stdout).toContain(`Forge Doctor — ${productRoot}`);
+  expect(targeted.stdout).not.toContain(`Forge Doctor — ${tempDir}\n`);
+
+  const rootScoped = await runCli(tempDir, ["doctor"]);
+  expect(rootScoped.stdout).toContain(`Forge Doctor — ${tempDir}`);
+}, 30000);
 
 test("managed products activate only their own plugin entries; the authority closure does not activate itself product-wide", async () => {
   await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
