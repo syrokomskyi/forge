@@ -189,9 +189,7 @@ export async function runRfcCreate(
   const amendsRaw = input.flags["amends"];
   const amendsId =
     typeof amendsRaw === "string" ? amendsRaw.trim().toUpperCase() || undefined : undefined;
-  if (amendsId !== undefined && !/^RFC-\d{4}$/.test(amendsId)) {
-    throw new Error(`rfc.create: --amends must match RFC-NNNN, got "${amendsRaw as string}"`);
-  }
+
   // RFC-1482: seed commands.proposed/commands.added at authoring time so the
   // draft's acceptance block can carry reachable-probe stubs (V-45) instead of
   // discovering the breach on the first validate cycle.
@@ -285,6 +283,36 @@ export async function runRfcCreate(
     }
     templatePath = resolveContainedPhysicalPath(businessRoot as string, declared.template);
     declaredSchema = declared.schema;
+  }
+  if (declaredSchema !== undefined && (proposed.length > 0 || added.length > 0)) {
+    // --proposed/--added seed product acceptance-probe doctrine (V-45):
+    // commands.* buckets, reachable-probe stubs, the ecosystem manifest regen
+    // trigger. A declared business document has no product acceptance block —
+    // silently dropping the flags would be a creation-time lie, so creation
+    // refuses typed and names the doctrine boundary.
+    return {
+      data: {
+        command: "rfc.create",
+        status: "blocked",
+        blocked: true,
+        diagnostics: [
+          {
+            ruleId: "BIZ-DOC-02",
+            severity: "error",
+            message: "--proposed/--added are product acceptance-probe doctrine (RFC-1482) — declared business schemas carry no product acceptance block, so the flags cannot be honoured honestly",
+            fixHint: "drop --proposed/--added for declared-schema documents, or express acceptance in the declared rulebook itself",
+          },
+        ] as never,
+      } as RfcCreateResult,
+      exitCode: 1,
+      summary: "[rfc.create] refused: BIZ-DOC-02 product acceptance-probe flags in declared territory",
+      nextSteps: [
+        {
+          action: "drop --proposed/--added or encode acceptance in the declared rulebook",
+          kind: "required",
+        },
+      ],
+    };
   }
   let templateContent: string;
   try {
@@ -454,6 +482,14 @@ export async function runRfcCreate(
     idPrefix = patMatch[1]!;
     idDigits = parseInt(patMatch[2]!, 10);
   }
+  // --amends format validation is doctrine-aware: product doctrine keeps the
+  // RFC-NNNN shape; declared territory validates against the declared
+  // prefix/width — an identity the corpus cannot carry must be refused before
+  // allocation rather than written as a dangling reference.
+  const amendsShape = new RegExp(`^${idPrefix}-\\d{${idDigits}}$`);
+  if (amendsId !== undefined && !amendsShape.test(amendsId)) {
+    throw new Error(`rfc.create: --amends must match ${idPrefix}-${"N".repeat(idDigits)} (${idDigits} digits), got "${amendsRaw as string}"`);
+  }
   const scanPattern = new RegExp(`^${idPrefix.toLowerCase()}-(\\d{${idDigits}})(?!\\d)`);
   // Frontmatter-carried identity: declared schemas bind the id value, not the
   // filename — a corpus file named arbitrarily still holds allocated identity.
@@ -511,19 +547,19 @@ export async function runRfcCreate(
     if (amendsId) {
       content = content.replace(/^amends: \[\]$/m, `amends:\n  - ${amendsId}`);
     }
-    if (proposed.length > 0) {
+    if (proposed.length > 0 && declaredSchema === undefined) {
       content = content.replace(
         /^  proposed: \[\]$/m,
         `  proposed:\n${proposed.map((name) => `    - ${name}`).join("\n")}`,
       );
     }
-    if (added.length > 0) {
+    if (added.length > 0 && declaredSchema === undefined) {
       content = content.replace(
         /^  added: \[\]$/m,
         `  added:\n${added.map((name) => `    - ${name}`).join("\n")}`,
       );
     }
-    const probeSeeds = [...proposed, ...added];
+    const probeSeeds = declaredSchema === undefined ? [...proposed, ...added] : [];
     if (probeSeeds.length > 0) {
       const stubs = probeSeeds
         .map((name) => `  - probe: reachable\n    criterion: AC-1\n    command: "${name}"`)
@@ -649,9 +685,22 @@ export async function runRfcCreate(
       }
     }
     let wrote = false;
+    let counterpartAdmissible = true;
+    if (declaredSchema !== undefined) {
+      try {
+        const { loadDocumentRulebook } = await import("../../../src/business/document-rulebook.ts");
+        const rbRoot = businessDiscoverySync(workspaceRoot).root as string;
+        const rbEntry = (await loadBusinessManifest(rbRoot))?.documents?.rfc;
+        const rb = await loadDocumentRulebook(resolveContainedPhysicalPath(rbRoot, rbEntry?.rulebook ?? ""));
+        counterpartAdmissible = rb.frontmatter.allowed.includes("amendedBy");
+      } catch {
+        counterpartAdmissible = false;
+      }
+    }
     try {
       wrote =
         amendedFile !== undefined &&
+        counterpartAdmissible &&
         (await appendRfcFrontmatterListEntry(
           path.join(rfcDirPath, amendedFile),
           "amendedBy",

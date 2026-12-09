@@ -765,3 +765,64 @@ describe("OBS-P2-2: schema-aware stamping in declared business territory", () =>
     expect(after).toMatch(/^status: accepted$/m);
   });
 });
+
+describe("OBS-P2-3: creation residue — product doctrine must not leak into declared territory", () => {
+  const RULEBOOK_WITH_AMENDS = RULEBOOK.replace("    - schema\n", "    - schema\n    - amends\n    - amendedBy\n");
+  beforeEach(async () => {
+    await seed(MANIFEST_WITH_DOCS);
+    await mkdir(join(root, "system", "templates"), { recursive: true });
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.md"),
+      "---\nid: BRFC-0000\ntitle: \"placeholder\"\nstatus: draft\nschema: warpgogol/business-rfc@1\namends: []\n---\n\n## Context\n\n## Decision\n",
+      "utf8",
+    );
+    await writeFile(join(root, "system", "templates", "business-rfc.rulebook.yaml"), RULEBOOK_WITH_AMENDS, "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "templates"], { cwd: root, stdio: "ignore" });
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("--amends accepts the declared id shape in declared territory", async () => {
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status, JSON.stringify(first.data)).toBe("ok");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "first"], { cwd: root, stdio: "ignore" });
+    const second = await runRfcCreate(
+      { flags: createFlags({ title: "second decision", amends: "BRFC-0001" }) } as never,
+      context(),
+    );
+    expect((second.data as { status?: string })?.status, JSON.stringify(second.data)).toBe("ok");
+    const { readFile } = await import("node:fs/promises");
+    const created = await readFile(join(root, "docs", "rfcs", "brfc-0002-second-decision.md"), "utf8");
+    expect(created).toMatch(/amends:\n  - BRFC-0001/);
+  });
+
+  test("--amends refuses a wrong-width id typed in declared territory", async () => {
+    await expect(
+      runRfcCreate({ flags: createFlags({ amends: "BRFC-001" }) } as never, context()),
+    ).rejects.toThrow(/BRFC-NNNN|4 digits/);
+    // And the corpus must be empty — refusal precedes any allocation.
+    const { readdir } = await import("node:fs/promises");
+    expect((await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md"))).toHaveLength(0);
+  });
+
+  test("--proposed refuses typed as product doctrine in declared territory", async () => {
+    const result = await runRfcCreate(
+      { flags: createFlags({ proposed: "forge x" }) } as never,
+      context(),
+    );
+    expect(result.exitCode).toBe(1);
+    const diagnostics = (result.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DOC-02"), JSON.stringify(result.data)).toBe(true);
+  });
+
+  test("--added refuses typed as product doctrine in declared territory", async () => {
+    const result = await runRfcCreate(
+      { flags: createFlags({ added: "forge y" }) } as never,
+      context(),
+    );
+    expect(result.exitCode).toBe(1);
+  });
+});
