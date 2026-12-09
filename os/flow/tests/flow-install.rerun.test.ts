@@ -153,7 +153,7 @@ describe("flow.install rerun-safety (AC-8)", () => {
     expect(plan.refusal).toBeNull();
     await executeInstall(plan, ambientIo);
     const hooksPath = await gitExec(repo, ["config", "--get", "core.hooksPath"]);
-    expect(hooksPath.stdout.trim()).toBe("hooks");
+    expect(hooksPath.stdout.trim()).toBe(join(repo, "hooks"));
   }, 90_000);
 
   it("repairs a drifted committed guard on an adopted repo", async () => {

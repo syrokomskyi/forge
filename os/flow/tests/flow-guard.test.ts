@@ -48,6 +48,40 @@ function expectRefusal(result: { exitCode: number | null; stderr: string }, rule
 }
 
 describe("flow-guard.sh via core.hooksPath", () => {
+  it("pins core.hooksPath to the ABSOLUTE primary hooks dir — never the relative per-worktree form (item 9 surface 3)", async () => {
+    const repo = await repoWithGuard();
+    const result = await gitExec(repo, ["config", "--get", "core.hooksPath"]);
+    expect(result.stdout.trim()).toBe(join(repo, "hooks"));
+    expect(result.stdout.trim()).not.toBe("hooks");
+  });
+
+  it("a commit inside a linked worktree executes the PRIMARY guard bytes, not the worktree's substituted hooks (item 9 surface 3)", async () => {
+    const repo = await repoWithGuard();
+    await gitExec(repo, ["switch", "-c", "develop"]);
+    // Seed develop so the worktree branch can be created from it.
+    await gitExec(repo, ["config", "core.hooksPath", "/dev/null"]);
+    await gitExec(repo, ["commit", "--allow-empty", "-m", "seed"]);
+    await gitExec(repo, ["config", "core.hooksPath", join(repo, "hooks")]);
+    // Open a linked worktree on a conforming auto branch.
+    const wt = join(repo, "..", `${repo.split("/").pop()}-wt-pin`);
+    dirs.push(wt);
+    const add = await gitExec(repo, ["worktree", "add", wt, "-b", "auto/session-261209-03-pin"]);
+    expect(add.exitCode).toBe(0);
+    // Substitute the worktree's own hook bytes with a neutered guard that
+    // would allow EVERYTHING — before the primary-anchored design this is
+    // exactly what a session controlled: its own copy of hooks/.
+    await mkdir(join(wt, "hooks"), { recursive: true });
+    await writeFile(join(wt, "hooks", "flow-guard.sh"), "#!/bin/sh\nexit 0\n");
+    await writeFile(join(wt, "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n");
+    // A commit that violates the guard (forged op vocabulary) must STILL
+    // refuse — proof the executed bytes come from the primary checkout.
+    const result = await gitExec(wt, ["commit", "--allow-empty", "-m", "probe"], { FORGE_FLOW_OP: "forged-op" });
+    expectRefusal(result, "FLOW-GUARD-04");
+    // Positive control: a conforming commit in the same worktree passes.
+    const ok = await gitExec(wt, ["commit", "--allow-empty", "-m", "probe-ok"], { FORGE_FLOW_OP: "" });
+    expect(ok.exitCode).toBe(0);
+  });
+
   it("refuses a commit on develop with FLOW-GUARD-01 (AC-2)", async () => {
     const repo = await repoWithGuard();
     await gitExec(repo, ["switch", "-c", "develop"]);

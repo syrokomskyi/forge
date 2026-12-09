@@ -37,6 +37,7 @@ import type {
   ForgeRuntimeContext,
   WorkspaceIO,
 } from "../../../src/types.ts";
+import { join } from "node:path";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { classifyBranch } from "../branch-name.ts";
 import { FOREIGN_PRIMARY_DIRT_HINT } from "../dirty-classify.ts";
@@ -48,6 +49,7 @@ import {
   requireGit,
   revListCount,
   statusTracked,
+  worktreeList,
 } from "../git.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import {
@@ -224,12 +226,19 @@ export async function collectFlowCheck(
   const centralGuard = await usesBusinessCentralGuard(repoRoot);
   const guardReasons: string[] = [];
   if (!centralGuard) {
+    // RFC-0045 item 9 surface 3: the expected pin is the ABSOLUTE primary
+    // hooks dir — worktreeList orders the primary first, matching install.
+    // A relative 'hooks' resolves per-worktree at execution time and lets
+    // every linked worktree substitute its own branch-controlled hook bytes.
+    const wtList = await worktreeList(repoRoot, io);
+    const primary = wtList[0]?.path ?? repoRoot;
+    const expectedHooksPath = join(primary, "hooks");
     const hooksPath = await configGet(repoRoot, io, "core.hooksPath");
-    if (hooksPath !== "hooks") {
+    if (hooksPath !== expectedHooksPath) {
       guardReasons.push(
         hooksPath === null
-          ? "core.hooksPath is not set to 'hooks'"
-          : `core.hooksPath is '${hooksPath}', expected 'hooks'`,
+          ? `core.hooksPath is not set to the absolute primary hooks dir`
+          : `core.hooksPath is '${hooksPath}', expected '${expectedHooksPath}'`,
       );
     }
     const preCommit = await readRepoRootFile(repoRoot, PRECOMMIT_FILE, io, bare);

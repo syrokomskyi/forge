@@ -32,7 +32,14 @@ export const GUARD_END_MARKER = "# <<< forge flow guard <<<";
 export type GuardMode = "pre-commit" | "pre-merge-commit" | "pre-push";
 
 export function guardInvokeLine(mode: GuardMode): string {
-  return `sh "$(git rev-parse --show-toplevel)/hooks/flow-guard.sh" ${mode} || exit 1`;
+  // RFC-0045 item 9 surface 3: the guard script resolves against the PRIMARY
+  // checkout, never the invoking worktree — `--show-toplevel` is worktree-
+  // relative, so a session commit would execute the branch's own hook bytes.
+  // `git rev-parse --git-common-dir` is worktree-independent (absolute inside
+  // linked worktrees, `.git` in the primary where hooks run with cwd at the
+  // worktree root); canonicalizing through cd/pwd yields the primary root in
+  // both shapes, and `<primary>/.git/..` is the primary checkout.
+  return `sh "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/hooks/flow-guard.sh" ${mode} || exit 1`;
 }
 
 export const GUARD_INVOKE_LINE = guardInvokeLine("pre-commit");

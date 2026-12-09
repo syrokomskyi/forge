@@ -263,13 +263,20 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // adoption-commit subject on develop (survives hooksPath drift). Working-
   // tree guard bytes are deliberately NOT a signal — a drifted guard is the
   // state the remedy re-runs install to repair.
+  // RFC-0045 item 9 surface 3: the pinned hooksPath is the ABSOLUTE primary
+  // hooks directory. A relative 'hooks' resolves per-worktree at execution
+  // time, so every linked worktree would execute its own branch-controlled
+  // hook bytes — the guard a session runs under must be develop-territory
+  // content instead. `primary` is absolute (worktreeList/git evidence), so
+  // the join is absolute without further resolution.
+  const expectedHooksPath = join(primary, "hooks");
   const earlyHooksPath = await configGet(repoRoot, io, "core.hooksPath");
 
   // 3. develop — resolve its shape relative to main (or an unborn HEAD).
   const developExists = await branchExists(repoRoot, io, "develop");
   const mainExists = await branchExists(repoRoot, io, "main");
   const adoptedBefore =
-    earlyHooksPath === "hooks" ||
+    earlyHooksPath === expectedHooksPath ||
     (developExists && (await revListHasSubject(repoRoot, io, "develop", ADOPTION_COMMIT_SUBJECT)));
   let developAction: DevelopAction | undefined;
   {
@@ -364,19 +371,28 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // 4. hooksPath — shared repository config, never --worktree.
   const hooksPath = earlyHooksPath;
   let hooksPathAction: InstallPlan["hooksPathAction"];
-  if (hooksPath === null) {
-    hooksPathAction = "set";
-    steps.push({ step: "hooksPath", status: "planned", detail: "set core.hooksPath to 'hooks'" });
-  } else if (hooksPath === "hooks") {
+  if (hooksPath === expectedHooksPath) {
     hooksPathAction = "already";
-    steps.push({ step: "hooksPath", status: "planned", detail: "core.hooksPath already 'hooks'" });
+    steps.push({ step: "hooksPath", status: "planned", detail: "core.hooksPath already the absolute primary hooks dir" });
+  } else if (hooksPath === null || hooksPath === "hooks") {
+    // 'hooks' is recognizably forge-owned prior form — install owns this
+    // config and repairs it to the absolute pin. A genuinely foreign value
+    // is someone else's hook machinery and never gets hijacked silently.
+    hooksPathAction = "set";
+    steps.push({
+      step: "hooksPath",
+      status: "planned",
+      detail: hooksPath === null
+        ? "set core.hooksPath to the absolute primary hooks dir"
+        : "repair core.hooksPath from relative 'hooks' to the absolute primary pin (per-worktree resolution closes the guard-bypass surface)",
+    });
   } else {
     return refuse(
       "hooksPath",
       refusalDiagnostic(
         "FLOW-ADOPT-02",
-        `core.hooksPath is '${hooksPath}', expected 'hooks' or unset`,
-        `repoint core.hooksPath to 'hooks' and move existing hooks under hooks/`,
+        `core.hooksPath is '${hooksPath}', expected '${expectedHooksPath}' or unset`,
+        `repoint core.hooksPath to '${expectedHooksPath}' and move existing hooks under hooks/`,
       ),
     );
   }
@@ -871,15 +887,17 @@ export async function executeInstall(
     }
   }
 
-  // 4. hooksPath — shared config only.
+  // 4. hooksPath — shared config only; the pin is the ABSOLUTE primary
+  // hooks dir so no linked worktree ever resolves hook bytes per-worktree.
+  const applyHooksPath = join(plan.primary, "hooks");
   if (plan.hooksPathAction === "set") {
-    const r = await git(repoRoot, io, ["config", "core.hooksPath", "hooks"]);
+    const r = await git(repoRoot, io, ["config", "core.hooksPath", applyHooksPath]);
     if (r.exitCode !== 0) {
-      return failStep("hooksPath", `git config core.hooksPath hooks failed: ${r.stderr.trim()}`);
+      return failStep("hooksPath", `git config core.hooksPath failed: ${r.stderr.trim()}`);
     }
-    setStep(plan, "hooksPath", "done", "core.hooksPath set to 'hooks'");
+    setStep(plan, "hooksPath", "done", `core.hooksPath set to ${applyHooksPath}`);
   } else {
-    setStep(plan, "hooksPath", "skipped", "core.hooksPath already 'hooks'");
+    setStep(plan, "hooksPath", "skipped", `core.hooksPath already ${applyHooksPath}`);
   }
 
   // 4b. rerere — ADR-0124 shared config repair.

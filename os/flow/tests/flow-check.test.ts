@@ -31,6 +31,7 @@ import { formatFlowBranch } from "../branch-name.ts";
 import { collectFlowCheck } from "../handlers/flow-check.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { gitExec, initRepo, installGuard, MANAGED_BLOCK, rmrfSettled } from "./helpers.ts";
+import { guardInvokeLine } from "../guard-files.ts";
 
 const dirs: string[] = [];
 
@@ -197,7 +198,7 @@ describe("collectFlowCheck", () => {
     const preCommitPath = join(repo, "hooks", "pre-commit");
     const content = await ambientIo.readFile(preCommitPath);
     const corrupt = content.replace(
-      'sh "$(git rev-parse --show-toplevel)/hooks/flow-guard.sh" pre-commit || exit 1\n',
+      `${guardInvokeLine("pre-commit")}\n`,
       "",
     );
     expect(corrupt).not.toContain("flow-guard.sh");

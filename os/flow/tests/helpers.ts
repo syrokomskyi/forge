@@ -348,7 +348,7 @@ export async function installGuard(repo: string): Promise<void> {
   await chmod(join(hooksDir, "pre-commit"), 0o755);
   await chmod(join(hooksDir, "pre-merge-commit"), 0o755);
   await chmod(join(hooksDir, "pre-push"), 0o755);
-  const hooksPath = await gitExec(repo, ["config", "core.hooksPath", "hooks"]);
+  const hooksPath = await gitExec(repo, ["config", "core.hooksPath", join(repo, "hooks")]);
   if (hooksPath.exitCode !== 0) {
     throw new Error(`core.hooksPath failed: ${hooksPath.stderr}`);
   }

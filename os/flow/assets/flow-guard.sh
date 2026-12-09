@@ -5,7 +5,7 @@
 # managed blocks in hooks/pre-commit and hooks/pre-merge-commit:
 #
 #   # >>> forge flow guard (managed by flow.install) >>>
-#   sh "$(git rev-parse --show-toplevel)/hooks/flow-guard.sh" <mode> || exit 1
+#   sh "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/hooks/flow-guard.sh" <mode> || exit 1
 #   # <<< forge flow guard <<<
 #
 # POSIX sh only — no node, no pnpm, no bashisms — so it runs in a fresh

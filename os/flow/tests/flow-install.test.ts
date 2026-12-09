@@ -202,7 +202,7 @@ describe("flow.install — adoption", () => {
       expect(line.startsWith("100755")).toBe(true);
     }
     const hooksPath = await gitExec(repo, ["config", "--get", "core.hooksPath"]);
-    expect(hooksPath.stdout.trim()).toBe("hooks");
+    expect(hooksPath.stdout.trim()).toBe(join(repo, "hooks"));
     // The guard file on disk is executable too — POSIX probe only: NTFS
     // reports no user/group/other exec bits, the index mode 100755 above
     // is the contract that survives cross-platform.
