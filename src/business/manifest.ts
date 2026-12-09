@@ -8,7 +8,7 @@
 </MODULE_CONTRACT>
 */
 
-import { physicalPath } from "./runtime.ts";
+import { businessDiscoverySync, physicalPath } from "./runtime.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -157,21 +157,13 @@ export async function removeRosterProduct(root: string, id: string): Promise<boo
 }
 
 export async function findBusinessRoot(start: string): Promise<string | null> {
-  // Physical-parity with businessDiscoverySync: containment must classify a
-  // symlinked alias identically in both discovery implementations.
-  let dir = physicalPath(start);
-  for (;;) {
-    if (existsSync(path.join(dir, "forge.yaml"))) {
-      try {
-        if ((await loadBusinessManifest(dir)) !== null) return dir;
-      } catch {
-        return null;
-      }
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
+  // Single source of truth: the sync tri-state walk. The historical async
+  // walk diverged twice — it stopped at the first malformed declaration
+  // (losing enclosing roots the sync walk still surfaces) and conflated
+  // discovery failure with absence. One implementation makes divergence
+  // impossible by construction; consumers that must distinguish uncertainty
+  // from genuine absence use businessDiscoverySync directly.
+  return businessDiscoverySync(start).root;
 }
 
 export function assertProductId(id: string): void {

@@ -290,3 +290,36 @@ test("discovery parity: a schema/role-matching but otherwise invalid business ma
   expect(discovery.uncertain).toBe(true);
   expect(discovery.root).toBeNull();
 });
+
+test("async discovery parity: a malformed intermediate declaration no longer hides an enclosing valid root (round-3)", async () => {
+  const { findBusinessRoot } = await import("../business/manifest.ts");
+  await writeMinimalBusiness(tempDir, []);
+  // Malformed intermediate hub: business-shaped but unprovable, beneath the valid root.
+  const hub = path.join(tempDir, "products", "hub");
+  await mkdir(hub, { recursive: true });
+  await writeFile(path.join(hub, "forge.yaml"), "- a\n- sequence\n", "utf8");
+  const nested = path.join(hub, "deep");
+  await mkdir(nested, { recursive: true });
+  const root = await findBusinessRoot(nested);
+  expect(root).toBe(tempDir);
+});
+
+test("targeting fail-closed: uncertain discovery with no proven root yields typed BIZ-TARGET-05, not silent standalone treatment (round-3)", async () => {
+  const { resolveProductTarget } = await import("../business/targeting.ts");
+  // Non-mapping forge.yaml — malformed in both discovery implementations, no root anywhere.
+  await writeFile(path.join(tempDir, "forge.yaml"), "- a\n- sequence\n", "utf8");
+  const nested = path.join(tempDir, "deep");
+  await mkdir(nested, { recursive: true });
+  const resolution = await resolveProductTarget(nested, "alpha");
+  expect(resolution.businessRoot).toBeNull();
+  const diag = resolution.diagnostics.find((d) => d.ruleId === "BIZ-TARGET-05");
+  expect(diag, JSON.stringify(resolution.diagnostics)).toBeDefined();
+});
+
+test("targeting stays clean for genuinely non-business workspaces (no false uncertainty)", async () => {
+  const { resolveProductTarget } = await import("../business/targeting.ts");
+  await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
+  const resolution = await resolveProductTarget(tempDir, "alpha");
+  expect(resolution.businessRoot).toBeNull();
+  expect(resolution.diagnostics.find((d) => d.ruleId === "BIZ-TARGET-05")).toBeUndefined();
+});

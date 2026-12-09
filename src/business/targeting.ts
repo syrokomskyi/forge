@@ -10,7 +10,8 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Diagnostic } from "../types.ts";
-import { BusinessManifestError, findBusinessRoot, loadBusinessRoster, resolveProductPath } from "./manifest.ts";
+import { BusinessManifestError, loadBusinessRoster, resolveProductPath } from "./manifest.ts";
+import { businessDiscoverySync } from "./runtime.ts";
 import type { BusinessManifest, BusinessRosterEntry } from "./types.ts";
 import { loadBusinessManifest } from "./manifest.ts";
 
@@ -32,8 +33,23 @@ export async function resolveProductTarget(
   options?: { forgeRoot?: string },
 ): Promise<ProductTargetResolution> {
   const empty = { businessRoot: null, business: null, product: null, productRoot: null, diagnostics: [] };
-  const businessRoot = await findBusinessRoot(workspaceRoot);
-  if (businessRoot === null) return empty;
+  const discovery = businessDiscoverySync(workspaceRoot);
+  const businessRoot = discovery.root;
+  if (businessRoot === null) {
+    if (discovery.uncertain) {
+      return {
+        ...empty,
+        diagnostics: [
+          diagnostic(
+            "BIZ-TARGET-05",
+            "business discovery is uncertain here — malformed declaration evidence means the workspace may lie inside business territory, so targeting refuses rather than treating it as standalone",
+            "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command",
+          ),
+        ],
+      };
+    }
+    return empty;
+  }
   const business = await loadBusinessManifest(businessRoot);
   if (!business) return empty;
 
