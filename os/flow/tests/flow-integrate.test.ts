@@ -808,7 +808,7 @@ describe("flow.integrate — RFC-1538 post-lock revalidation, session engine, au
     );
   }, 20_000);
 
-  it("a generated-only conflict without an invoke port engages the standalone adapter — spawn failure escalates FLOW-INT-02 (RFC-1545 AC-2/AC-4)", async () => {
+  it("a generated-only conflict without an invoke port engages the standalone adapter — self-binary generation auto-resolves and lands (RFC-1545 AC-2, RFC-0045)", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "standalone");
     await mkdir(join(session.worktree!, "docs", "rfcs"), { recursive: true });
@@ -824,18 +824,20 @@ describe("flow.integrate — RFC-1538 post-lock revalidation, session engine, au
       "command: rfc.index.generate\ngeneratedAt: 2026-11-08\ncount: 9\n",
     );
 
-    // No invoke port — the adapter spawns `pnpm exec forge …` in the
-    // bare fixture worktree where no werkstatt binary resolves; the failure
-    // escalates as FLOW-INT-02, proving the standalone path engaged.
+    // No invoke port — RFC-0045 made validation/generation authority
+    // always resolvable through the self-binary fallback: the standalone
+    // adapter engages the executing forge CLI itself, the generator really
+    // runs in the worktree, and the generated-only conflict auto-resolves.
+    // (Failure escalation coverage lives in the sibling test below — spawn
+    // failure is no longer engineerable by binary absence alone.)
     const data = await integrateFlowBranch(repo, ambientIo, {
       branch: session.branch!,
       dryRun: false,
       now: NOW,
     });
 
-    expect(data.integrated).toBe(false);
-    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-02");
-    expect(data.diagnostics[0]?.message).toContain("auto-resolve of generated conflict");
+    expect(data.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(data.integrated).toBe(true);
   }, 20_000);
 
   it("a failing generator escalates to FLOW-INT-02 with its stderr in diagnostics (RFC-1545 AC-4)", async () => {

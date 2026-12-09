@@ -16,8 +16,18 @@ import { parse as parseYaml } from "yaml";
  * Validation remains fail-closed in async manifest loaders; this helper only
  * decides whether an already schema-shaped control-plane declaration exists.
  */
-export function findBusinessRootSync(start: string): string | null {
+export interface BusinessDiscovery {
+  root: string | null;
+  /** True when a forge.yaml on the walk could not be parsed — discovery
+   * cannot prove whether the path lies inside business territory, so
+   * containment decisions must treat it as inside (fail closed). */
+  uncertain: boolean;
+}
+
+/** Tri-state discovery: the root when proven, plus an uncertainty marker for unparseable intermediate declarations. */
+export function businessDiscoverySync(start: string): BusinessDiscovery {
   let dir = path.resolve(start);
+  let uncertain = false;
   for (;;) {
     const forgeYaml = path.join(dir, "forge.yaml");
     if (existsSync(forgeYaml)) {
@@ -30,16 +40,24 @@ export function findBusinessRootSync(start: string): string | null {
           (business as Record<string, unknown>)["schema"] === "forge/business@1" &&
           (business as Record<string, unknown>)["role"] === "business-control-plane"
         ) {
-          return dir;
+          return { root: dir, uncertain };
         }
       } catch {
-        return null;
+        // A malformed forge.yaml proves nothing in either direction — keep
+        // walking so an enclosing valid control plane still surfaces, but
+        // mark the discovery uncertain so containment refuses fail-closed
+        // instead of treating the path as proven outside territory.
+        uncertain = true;
       }
     }
     const parent = path.dirname(dir);
-    if (parent === dir) return null;
+    if (parent === dir) return { root: null, uncertain };
     dir = parent;
   }
+}
+
+export function findBusinessRootSync(start: string): string | null {
+  return businessDiscoverySync(start).root;
 }
 
 /** The authority-bearing root for a repository path: enclosing business root when present, otherwise the repository itself. */

@@ -525,6 +525,16 @@ async function main(): Promise<void> {
       ) {
         process.exit(await reenterInProduct(metadata.resolved ?? commandName, rest, workspaceRoot, rawProduct));
       }
+      // RFC-0045 dual scope: plugin-declared optional-context commands
+      // re-enter exactly like first-party catalogued ones — a present
+      // --product must never be accepted cosmetically.
+      if (
+        metadata.known === true &&
+        metadata.topology?.controlPlane === "allow" &&
+        metadata.topology.productTargeting === "optional-context"
+      ) {
+        process.exit(await reenterInProduct(metadata.resolved ?? commandName, rest, workspaceRoot, rawProduct));
+      }
       if (probe.stderr) process.stderr.write(probe.stderr);
     }
     logger.error(`Unknown command: ${commandName}`);

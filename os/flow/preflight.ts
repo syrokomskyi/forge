@@ -48,8 +48,8 @@ import { currentBranch, git, statusTracked, worktreeList, type DirtyStatus } fro
 import { computeForeignDirt, type ForeignDirtEntry } from "./primary-dirt.ts";
 import { commonGitDir } from "./registry.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
-import { standaloneInvoke } from "./standalone-invoke.ts";
-import { authoritativeForgeBinaryForSync, findBusinessRootSync } from "../../src/business/runtime.ts";
+import { standaloneInvoke, selfForgeCliEntry } from "./standalone-invoke.ts";
+import { authoritativeForgeBinaryForSync, businessDiscoverySync } from "../../src/business/runtime.ts";
 import { claimCoversPath, liveClaims, type OpClaim } from "./ops-registry.ts";
 import { EVIDENCE_REFUSED_PREFIX } from "../../src/utils/verifier-git.ts";
 
@@ -923,7 +923,10 @@ export async function runIntegratePreflight(
   let contentInvoke = opts.invoke;
   if (!invokeBoundToWorktree) {
     const authorityBin = authoritativeForgeBinaryForSync(opts.branchWorktree);
-    const inBusinessTerritory = findBusinessRootSync(opts.branchWorktree) !== null;
+    const discovery = businessDiscoverySync(opts.branchWorktree);
+    // Uncertain discovery fails closed toward containment: an unparseable
+    // intermediate forge.yaml proves nothing in either direction.
+    const inBusinessTerritory = discovery.root !== null || discovery.uncertain;
     // Reduced io harnesses may lack exists — treat as absent rather than
     // crashing on a missing capability (cx canon).
     const localBin =
@@ -937,13 +940,24 @@ export async function runIntegratePreflight(
     // governance. When neither authority is resolvable the caller binding
     // must NOT stand: validating the wrong tree or skipping silently both
     // weaken the gate, so the preflight refuses fail-closed below.
-    if (authorityBin !== null || (localBin && !inBusinessTerritory)) {
+    // Outside business territory the executing forge CLI itself is always
+    // available validation authority (self-binary spawn inside
+    // standaloneInvoke) — validation capability never depends on a worktree
+    // install; inside territory only the authority binary qualifies.
+    const selfAvailable = !inBusinessTerritory && selfForgeCliEntry() !== null;
+    if (authorityBin !== null || (localBin && !inBusinessTerritory) || selfAvailable) {
       contentInvoke = (opts.standaloneInvokeFactory ?? standaloneInvoke)(
         io,
         opts.branchWorktree,
         CONTENT_VALIDATORS,
       );
-    } else if (opts.invoke !== undefined) {
+    } else if (CONTENT_VALIDATORS.some((v) => commandNames.has(v))) {
+      // Refuse only when validation capability is actually required: a
+      // product whose inventory carries no content validators has nothing
+      // to mis-target — the skip path journals honestly either way. But
+      // when validators ARE resolvable and no authority binary can observe
+      // the candidate, proceeding would validate the wrong tree or skip
+      // silently — both weaken the gate.
       return {
         ok: false,
         checked,

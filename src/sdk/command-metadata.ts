@@ -159,8 +159,14 @@ export function commandMetadataProblems(cmd: CommandModule): string[] {
       if (cmd.topology.controlPlane === "require-product" && cmd.topology.productTargeting === undefined) {
         field("topology.productTargeting", "is required when controlPlane is require-product");
       }
-      if (cmd.topology.productTargeting !== undefined && cmd.topology.controlPlane !== "require-product") {
-        field("topology.productTargeting", "is meaningful only when controlPlane is require-product");
+      if (
+        (cmd.topology.productTargeting === "command" || cmd.topology.productTargeting === "context") &&
+        cmd.topology.controlPlane !== "require-product"
+      ) {
+        field("topology.productTargeting", "command|context targeting is meaningful only when controlPlane is require-product");
+      }
+      if (cmd.topology.productTargeting === "optional-context" && cmd.topology.controlPlane !== "allow") {
+        field("topology.productTargeting", "optional-context pairs with controlPlane allow (dual scope)");
       }
       if (cmd.topology.reason !== undefined && typeof cmd.topology.reason !== "string") {
         field("topology.reason", "must be a string");

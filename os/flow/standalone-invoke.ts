@@ -14,6 +14,7 @@ worktree, allowlisted to the declared generated-path owners only.</purpose>
   <item>The allowlist is caller-derived (verdict.owners) — classifyRebaseConflicts names only recovered/generated-marker owners.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0045: self-binary fallback — the executing forge CLI is always-available validation authority outside business territory</item>
   <item>RFC-0045: trust-boundary containment — no product-local authority fallback inside business territory</item>
   <item>RFC-1545: standalone invoke adapter for declared-generated rebase conflict regeneration under the forge CLI</item>
   <item>RFC-1545: standalone generated-conflict regeneration in flow.integrate</item>
@@ -26,7 +27,30 @@ import type {
   ForgeInvokeCommand,
   WorkspaceIO,
 } from "../../src/types.ts";
-import { authoritativeForgeBinaryForSync, findBusinessRootSync } from "../../src/business/runtime.ts";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { authoritativeForgeBinaryForSync, businessDiscoverySync } from "../../src/business/runtime.ts";
+
+/**
+ * Self-binary fallback (RFC-0045): the forge CLI already executing is always
+ * an available authority — exactly as authoritative as the in-process kernel
+ * invoke — so validation capability never depends on a worktree install.
+ * Resolves `<packageRoot>/bin/cli.js` relative to this module (published
+ * layout: dist/os/flow → package root); null when unresolvable.
+ */
+export function selfForgeCliEntry(): string | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  // Layout-dependent: dist/os/flow → ../../../bin/cli.js (published and
+  // workspace build), src-layout os/flow → ../../bin/cli.js (vitest direct).
+  for (const rel of [
+    path.join(here, "..", "..", "..", "bin", "cli.js"),
+    path.join(here, "..", "..", "bin", "cli.js"),
+  ]) {
+    if (existsSync(rel)) return rel;
+  }
+  return null;
+}
 
 /** Serialize the flag record to argv — `true` → `--key`, `false` → `--no-key`, strings/arrays → `--key value`. */
 function flagArgs(flags?: Record<string, ForgeFlagValue>): string[] {
@@ -64,26 +88,44 @@ export function standaloneInvoke(
     }
     let result: ExecResult;
     try {
-      const businessRoot = findBusinessRootSync(worktreePath);
+      const discovery = businessDiscoverySync(worktreePath);
+      const businessRoot = discovery.root;
       const authorityBinary = businessRoot === null ? null : authoritativeForgeBinaryForSync(worktreePath);
-      // Trust boundary (RFC-0045 review round-0): inside business territory a
-      // product's own dependency graph is never authority. `pnpm exec forge`
-      // there would resolve a product-local binary — forbidden — so the
-      // fallback exists only outside business territory.
-      if (businessRoot !== null && authorityBinary === null) {
+      // Trust boundary (RFC-0045 review rounds 0-1): inside business territory
+      // a product's own dependency graph is never authority, and UNCERTAIN
+      // discovery (an unparseable forge.yaml on the walk) proves nothing —
+      // both fail closed. `pnpm exec forge` there would resolve a
+      // product-local binary — forbidden — so the fallback exists only when
+      // the path is proven outside business territory.
+      if ((businessRoot !== null || discovery.uncertain) && authorityBinary === null) {
         return {
           exitCode: 1,
           ok: false,
-          summary: `standalone invoke of ${commandName} refused: inside business territory but no authority forge binary resolves at the business root`,
+          summary: `standalone invoke of ${commandName} refused: business territory is present or unprovable and no authority forge binary resolves at the business root`,
         };
       }
+      const localBin = path.join(worktreePath, "node_modules", ".bin", "forge");
+      const selfEntry = selfForgeCliEntry();
+      // Outside business territory the authority order is: the worktree's own
+      // install (product-pinned version, spawned directly — `pnpm exec` would
+      // rewrite pnpm-lock.yaml as a side effect, F-0201), then the executing
+      // CLI itself (never install-dependent), then pnpm resolution as the
+      // legacy last resort.
       result = authorityBinary
         ? await io.exec(authorityBinary, [commandName, ...flagArgs(flags)], { cwd: worktreePath })
-        : await io.exec(
-            "pnpm",
-            ["exec", "forge", commandName, ...flagArgs(flags)],
-            { cwd: worktreePath },
-          );
+        : existsSync(localBin)
+          ? await io.exec(localBin, [commandName, ...flagArgs(flags)], { cwd: worktreePath })
+          : selfEntry !== null
+            ? await io.exec(
+                process.execPath,
+                [selfEntry, commandName, ...flagArgs(flags)],
+                { cwd: worktreePath },
+              )
+            : await io.exec(
+                "pnpm",
+                ["exec", "forge", commandName, ...flagArgs(flags)],
+                { cwd: worktreePath },
+              );
     } catch (error) {
       return {
         exitCode: 1,

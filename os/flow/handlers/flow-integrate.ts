@@ -543,6 +543,8 @@ interface IntegrateAttemptOpts {
    * elsewhere lands generated output in the wrong checkout. Read-only
    * preflight validators keep the bound root regardless. */
   invokeRoot?: string;
+  /** Test seam — overrides the standalone spawn adapter used when the invoke port is mis-bound (RFC-0045). */
+  standaloneInvokeFactory?: typeof import("../standalone-invoke.ts").standaloneInvoke;
   /** RFC-1598 (F-0243): generator port bound to a checked-out conflict side.
    * The rebase auto-resolver materializes `theirs`/`ours` into a detached
    * side checkout and invokes owner commands THERE — never against the
@@ -1362,6 +1364,7 @@ async function integrateFlowBranchAttempt(
             commandRegistry: opts.commandRegistry,
             waitForeignSeconds: opts.waitForeignSeconds,
             onProgress: opts.onProgress,
+            standaloneInvokeFactory: opts.standaloneInvokeFactory,
           }),
         (result) => !result.ok,
       );

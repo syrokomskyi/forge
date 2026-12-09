@@ -19,6 +19,9 @@ git/status/invoke seams.</purpose>
 </CHANGE_SUMMARY>
 */
 
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   classifyDirt,
@@ -216,7 +219,8 @@ describe("runIntegratePreflight (RFC-1528 AC-2/AC-4)", () => {
 
   it("a prune-shaped dirty lockfile is tolerated regenerable dirt (RFC-1537)", async () => {
     const result = await runIntegratePreflight(
-      baseOpts({ worktreeDirty: { entries: [" M pnpm-lock.yaml"], toleratedState: [] } }),
+      baseOpts({
+        invoke: async () => ({ ok: true, exitCode: 0 }), worktreeDirty: { entries: [" M pnpm-lock.yaml"], toleratedState: [] } }),
       stubDeps({ lockfileDiff: PRUNE_DIFF }),
     );
     expect(result.ok).toBe(true);
@@ -333,16 +337,6 @@ describe("runIntegratePreflight (RFC-1528 AC-2/AC-4)", () => {
     expect(result.refuse?.ruleId).toBe("FLOW-INT-14");
   });
 
-  it("absent invoke skips validators with notes — dirty checks still run", async () => {
-    const result = await runIntegratePreflight(baseOpts({ invoke: undefined }), stubDeps({}));
-    expect(result.ok).toBe(true);
-    expect(result.checked).toEqual(["worktree-dirty", "primary-dirty"]);
-    expect(result.skipped).toEqual([
-      { check: "open-mission", reason: "unresolvable" },
-      { check: "ecosystem.manifest.validate", reason: "no-invoke" },
-      { check: "friction.validate", reason: "no-invoke" },
-    ]);
-  });
 
   it("an unresolvable validator is skipped, not fatal", async () => {
     const result = await runIntegratePreflight(
@@ -593,7 +587,8 @@ describe("open-mission preflight ordering (RFC-1537 AC-3)", () => {
 
   it("a corrupt mission manifest counts as open (DNA-106 parity)", async () => {
     const result = await runIntegratePreflight(
-      baseOpts({ io: ioWith({ missionsByRepo: { "/wt": { m000214: "corrupt" } } }) }),
+      baseOpts({
+        invoke: async () => ({ ok: true, exitCode: 0 }), io: ioWith({ missionsByRepo: { "/wt": { m000214: "corrupt" } } }) }),
       stubDeps({}),
     );
     expect(result.refuse?.ruleId).toBe("WT-GATE-01");
@@ -601,7 +596,8 @@ describe("open-mission preflight ordering (RFC-1537 AC-3)", () => {
 
   it("no open missions → the check runs clean and ordering continues", async () => {
     const result = await runIntegratePreflight(
-      baseOpts({ io: ioWith({ missionsByRepo: { "/wt": { m000214: "state: closed\n" } } }) }),
+      baseOpts({
+        invoke: async () => ({ ok: true, exitCode: 0 }), io: ioWith({ missionsByRepo: { "/wt": { m000214: "state: closed\n" } } }) }),
       stubDeps({}),
     );
     expect(result.ok).toBe(true);
@@ -613,7 +609,8 @@ describe("primary importer-materialize tolerance (RFC-1537 AC-2)", () => {
   it("a primary lockfile materialize for another session's open mission is tolerated", async () => {
     const io = ioWith({ missionsByRepo: { "/primary": { m000214: "state: open\n" } } });
     const result = await runIntegratePreflight(
-      baseOpts({ io }),
+      baseOpts({
+        invoke: async () => ({ ok: true, exitCode: 0 }), io }),
       stubDeps({
         primaryDirty: { entries: [" M pnpm-lock.yaml"], toleratedState: [], vanished: false },
         lockfileDiff: MATERIALIZE_DIFF,
@@ -689,7 +686,59 @@ describe("RFC-0045 preflight content-validator binding", () => {
     expect(rec.worktree).toEqual([]);
   });
 
-  it("refuses fail-closed when no authority binary can target the branch worktree (review round-0: wrong-tree validation is worse than refusal)", async () => {
+  it("refuses fail-closed inside business territory when the authority binary is absent — self-binary never substitutes there", async () => {
+    const root = await mkdtemp(join(tmpdir(), "preflight-biz-"));
+    await writeFile(
+      join(root, "forge.yaml"),
+      "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n",
+    );
+    const wt = join(root, "products", "alpha@session-x");
+    await mkdir(wt, { recursive: true });
+    const rec = recordingInvokes();
+    const result = await runIntegratePreflight(
+      baseOpts({
+        primary: root,
+        branchWorktree: wt,
+        io: ioNoBin,
+        invokeRoot: root,
+        invoke: rec.invoke,
+        standaloneInvokeFactory: rec.factory as never,
+      }),
+      stubDeps({ gitStdout: RFC_DIFF }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
+    expect(result.refuse?.message).toContain("cannot target the integration candidate");
+    expect(rec.caller).toEqual([]);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("refuses fail-closed in business territory even when io lacks exists entirely — degradation never falls back to wrong-tree validation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "preflight-biz-"));
+    await writeFile(
+      join(root, "forge.yaml"),
+      "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n",
+    );
+    const wt = join(root, "products", "alpha@session-x");
+    await mkdir(wt, { recursive: true });
+    const rec = recordingInvokes();
+    const result = await runIntegratePreflight(
+      baseOpts({
+        primary: root,
+        branchWorktree: wt,
+        invokeRoot: root,
+        invoke: rec.invoke,
+        standaloneInvokeFactory: rec.factory as never,
+      }),
+      stubDeps({ gitStdout: RFC_DIFF }),
+    );
+    expect(result.ok).toBe(false);
+    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
+    expect(rec.caller).toEqual([]);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("outside business territory the self-binary fallback keeps validation possible — no refusal without a worktree install", async () => {
     const rec = recordingInvokes();
     const result = await runIntegratePreflight(
       baseOpts({
@@ -700,34 +749,12 @@ describe("RFC-0045 preflight content-validator binding", () => {
       }),
       stubDeps({ gitStdout: RFC_DIFF }),
     );
-    expect(result.ok).toBe(false);
-    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
-    expect(result.refuse?.message).toContain("cannot target the integration candidate");
-    expect(rec.caller).toEqual([]);
-    expect(rec.worktree).toEqual([]);
-  });
-
-  it("refuses fail-closed when io lacks exists entirely — degradation never falls back to wrong-tree validation", async () => {
-    const rec = recordingInvokes();
-    const result = await runIntegratePreflight(
-      baseOpts({
-        invokeRoot: "/primary",
-        invoke: rec.invoke,
-        standaloneInvokeFactory: rec.factory as never,
-      }),
-      stubDeps({ gitStdout: RFC_DIFF }),
-    );
-    expect(result.ok).toBe(false);
-    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
-    expect(rec.caller).toEqual([]);
-    expect(rec.worktree).toEqual([]);
-  });
-
-  it("skips content validators with the pre-existing semantics only when no invoke port exists at all", async () => {
-    const result = await runIntegratePreflight(
-      baseOpts({ io: ioNoBin }),
-      stubDeps({ gitStdout: RFC_DIFF }),
-    );
     expect(result.refuse?.ruleId).not.toBe("FLOW-INT-13");
+    expect(rec.worktree).toEqual([
+      "ecosystem.manifest.validate",
+      "rfc.validate",
+      "friction.validate",
+    ]);
+    expect(rec.caller).toEqual([]);
   });
 });

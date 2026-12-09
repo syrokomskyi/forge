@@ -52,6 +52,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
+
+/** Validators are not the subject of these prelock gate tests — the stub
+ * stands in for the standalone spawn adapter the way the invoke fakes stand
+ * in for the kernel port. */
+const stubStandaloneFactory = () => async () => ({ ok: true, exitCode: 0 });
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { readJournal, commonGitDir } from "../registry.ts";
 import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
@@ -187,6 +192,7 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     await commitIn(session.worktree!, "a.txt", "a");
 
     const data = await integrateFlowBranch(repo, ambientIo, {
+      standaloneInvokeFactory: stubStandaloneFactory as never,
       branch: session.branch!,
       dryRun: false,
       now: NOW,
@@ -262,6 +268,7 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
       { manifestReceiptV1: true as const },
     );
     const data = await integrateFlowBranch(repo, ambientIo, {
+      standaloneInvokeFactory: stubStandaloneFactory as never,
       branch: session.branch!,
       dryRun: false,
       now: NOW,
@@ -285,6 +292,7 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     await writeFile(join(repo, ".move-develop"), "go");
 
     const data = await integrateFlowBranch(repo, ambientIo, {
+      standaloneInvokeFactory: stubStandaloneFactory as never,
       branch: session.branch!,
       dryRun: false,
       now: NOW,
@@ -330,6 +338,7 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     await writeFile(join(repo, ".move-develop"), "go");
 
     const data = await integrateFlowBranch(repo, ambientIo, {
+      standaloneInvokeFactory: stubStandaloneFactory as never,
       branch: session.branch!,
       dryRun: false,
       now: NOW,
@@ -365,6 +374,7 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     await writeFile(join(repo, ".move-develop"), "go");
 
     const data = await integrateFlowBranch(repo, ambientIo, {
+      standaloneInvokeFactory: stubStandaloneFactory as never,
       branch: session.branch!,
       dryRun: false,
       now: NOW,
