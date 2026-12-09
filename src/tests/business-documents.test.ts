@@ -940,6 +940,47 @@ describe("OBS-P2-3: creation residue — product doctrine must not leak into dec
     expect(counterpart).toMatch(/amendedBy/);
   });
 
+  test("the document heading is substituted from the declared prefix, not product RFC-0000 (round-4)", async () => {
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.md"),
+      "---\nid: BRFC-0000\ntitle: \"placeholder\"\nstatus: draft\nschema: warpgogol/business-rfc@1\n---\n\n# BRFC-0000: placeholder\n\n## Context\n\n## Decision\n",
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "heading-template"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((result.data as { status?: string })?.status, JSON.stringify(result.data)).toBe("ok");
+    const { readFile } = await import("node:fs/promises");
+    const created = await readFile(
+      join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"),
+      "utf8",
+    );
+    expect(created).toMatch(/^# BRFC-0001: serializable operator decision windows$/m);
+    expect(created).not.toMatch(/^# BRFC-0000/m);
+  });
+
+  test("--amends never writes a counterpart on a foreign-schema document with a colliding id (round-4)", async () => {
+    // A document carrying id BRFC-0001 but a DIFFERENT schema marker — the
+    // overlapping id space must not pull it under this rulebook's mutation.
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-0001-foreign.md"),
+      "---\nid: BRFC-0001\ntitle: foreign\nstatus: accepted\nschema: foreign/other-schema@1\n---\n\n## Context\n\n## Decision\n",
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "foreign"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcCreate(
+      { flags: createFlags({ amends: "BRFC-0001" }) } as never,
+      context(),
+    );
+    expect((result.data as { status?: string })?.status, JSON.stringify(result.data)).toBe("ok");
+    const sync = (result.data as { amendsSync?: { wroteCounterpart?: boolean } })?.amendsSync;
+    expect(sync?.wroteCounterpart ?? false, JSON.stringify(result.data)).toBe(false);
+    const { readFile } = await import("node:fs/promises");
+    const foreign = await readFile(join(root, "docs", "rfcs", "brfc-0001-foreign.md"), "utf8");
+    expect(foreign).not.toMatch(/amendedBy/);
+  });
+
   test("--amends accepts a lowercase typed input through case-insensitive shape validation (round-1)", async () => {
     const first = await runRfcCreate({ flags: createFlags() } as never, context());
     expect((first.data as { status?: string })?.status).toBe("ok");

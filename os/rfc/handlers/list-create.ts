@@ -590,7 +590,11 @@ export async function runRfcCreate(
         : `> NEEDS CLARIFICATION: near-duplicate precedent(s) ${reviewBandIds.join(", ")} scored in the review band — cite them or distinguish scope in the Decision.`;
       content = content.replace(/^## Decision$/m, `## Decision\n\n${marker}\n`);
     }
-    return content.replace(/^# RFC-0000: .+$/m, `# ${rfcId}: ${title}`);
+    // The heading placeholder derives from the id conventions in force —
+    // hardcoding the product RFC-0000 shape would leave declared-schema
+    // documents carrying their template's placeholder heading forever.
+    const headingPlaceholder = new RegExp(`^# ${idPrefix}-0+: .+$`, "m");
+    return content.replace(headingPlaceholder, `# ${rfcId}: ${title}`);
   };
 
   const allocation = await reserveNextGovernanceId(
@@ -685,7 +689,12 @@ export async function runRfcCreate(
       if (
         r &&
         "parsed" in r &&
-        String(r.parsed.frontmatter["id"] ?? "").toUpperCase() === amendsId
+        String(r.parsed.frontmatter["id"] ?? "").toUpperCase() === amendsId &&
+        // Declared territory: only a document of the SAME declared schema is a
+        // legitimate counterpart — an overlapping id space must never pull a
+        // foreign-schema document (or a product RFC) under this rulebook's
+        // judgment and mutation.
+        (declaredSchema === undefined || r.parsed.frontmatter["schema"] === declaredSchema)
       ) {
         amendedFile = f;
         break;
@@ -721,12 +730,26 @@ export async function runRfcCreate(
         if (merged !== undefined) {
           let introduced = true;
           let mergedRaw: string | undefined;
+          let mergePresent = false;
           try {
             mergedRaw = await fs.readFile(counterpartPath);
             const after = await keyViolations(mergedRaw);
             introduced = ![...after].every((v) => before.has(v));
+            // Race honesty: the content validated must actually carry the
+            // merge — a concurrent overwrite can validate clean while lacking
+            // nextId entirely, and claiming the write then would be a lie.
+            const m = mergedRaw.match(/^---\n([\s\S]*?)\n---/);
+            if (m) {
+              const { parse: parseYaml } = await import("yaml");
+              const fmNow = (parseYaml(m[1] ?? "") ?? {}) as Record<string, unknown>;
+              const entries = Array.isArray(fmNow["amendedBy"]) ? fmNow["amendedBy"] : [];
+              mergePresent = entries.map(String).includes(nextId);
+            }
           } catch {
             introduced = true;
+          }
+          if (!introduced && !mergePresent) {
+            rollbackWarning = "counterpart write validation read foreign content — a concurrent edit raced the merge; amendedBy counterpart pending";
           }
           if (introduced) {
             // Compare-then-rollback: restore the snapshot only when the file
@@ -738,14 +761,21 @@ export async function runRfcCreate(
               const current = await fs.readFile(counterpartPath);
               if (mergedRaw !== undefined && current === mergedRaw) {
                 await fs.writeFile(counterpartPath, snapshot);
-                rollbackWarning = "counterpart write rolled back: the merge introduced a declared-rulebook violation — amendedBy counterpart pending";
+                // Verify-after-restore: the rollback is only honest when the
+                // file now carries the snapshot byte-identical — a concurrent
+                // writer racing the restore is reported, not hidden.
+                const restored = await fs.readFile(counterpartPath);
+                rollbackWarning =
+                  restored === snapshot
+                    ? "counterpart write rolled back: the merge introduced a declared-rulebook violation — amendedBy counterpart pending"
+                    : "counterpart rollback raced a concurrent writer — the file state is unknown and needs manual reconciliation";
               } else {
                 rollbackWarning = "counterpart write introduced a declared-rulebook violation but a concurrent edit intervened — the file was left as-is and needs manual reconciliation";
               }
             } catch {
               rollbackWarning = "counterpart rollback itself failed — the counterpart may carry a declared-rulebook violation and needs manual reconciliation";
             }
-          } else {
+          } else if (mergePresent) {
             wrote = true;
           }
         }
