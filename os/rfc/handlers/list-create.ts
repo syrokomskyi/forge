@@ -45,7 +45,7 @@ import { controlPlaneEnforcementActive } from "../../../src/business/dispatch.ts
 import { resolveContainedPhysicalPath } from "../../../src/business/document-rulebook.ts";
 import { businessDiscoverySync } from "../../../src/business/runtime.ts";
 import { loadBusinessManifest } from "../../../src/business/manifest.ts";
-import { reserveNextGovernanceId, writeGovernanceFileExclusive } from "../next-id.ts";
+import { reserveNextGovernanceId, writeGovernanceFileExclusive, frontmatterIdValues } from "../next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { REGEN_FLAGS } from "../../core/archive-regen.ts";
 import {
@@ -287,14 +287,20 @@ export async function runRfcCreate(
   // RFC-0329: consult decision log before scaffolding. RFC-1467: scoring
   // runs untruncated for the collision bands — the `consultedDecisions`
   // payload stays capped at the display limit.
+  // The near-duplicate/revisit machinery is product RFC doctrine: it decides
+  // whether creation is allowed and injects product related/Decision content.
+  // Declared business schemas do not inherit it — their governance semantics
+  // belong to the declared rulebook, not to RFC-1467 reproposal bands.
   let consultedDecisions: ConsultedDecision[] = [];
   let scoredAll: ConsultedDecision[] = [];
-  try {
-    const logEntries = await collectDecisionLog(rfcDirPath);
-    scoredAll = scoreDecisions(title, logEntries, Number.MAX_SAFE_INTEGER);
-    consultedDecisions = scoredAll.slice(0, 5);
-  } catch {
-    // graceful degradation — never block creation
+  if (declaredSchema === undefined) {
+    try {
+      const logEntries = await collectDecisionLog(rfcDirPath);
+      scoredAll = scoreDecisions(title, logEntries, Number.MAX_SAFE_INTEGER);
+      consultedDecisions = scoredAll.slice(0, 5);
+    } catch {
+      // graceful degradation — never block creation
+    }
   }
 
   if (outputFormat === "pretty") {
@@ -315,7 +321,9 @@ export async function runRfcCreate(
   // CLARIFICATION marker. rejected-alternative stays informational.
   const revisitRaw = input.flags["revisit"];
   const revisit =
-    typeof revisitRaw === "string" ? revisitRaw.trim().toUpperCase() || undefined : undefined;
+    declaredSchema === undefined && typeof revisitRaw === "string"
+      ? revisitRaw.trim().toUpperCase() || undefined
+      : undefined;
   // Best-score-per-id — the same RFC can collide via multiple log entries.
   const byId = (hits: ConsultedDecision[]): ConsultedDecision[] => {
     const best = new Map<string, ConsultedDecision>();
@@ -449,17 +457,10 @@ export async function runRfcCreate(
       if (num > maxId) maxId = num;
     }
     if (declaredSchema !== undefined) {
-      try {
-        const content = await fs.readFile(f);
-        const fmId = content.match(/^---\r?\n[\s\S]*?^id:\s*(?:'([^'\s]+)'|"([^"\s]+)"|([^'"\s]+))\s*$/m);
-        const idValue = fmId ? (fmId[1] ?? fmId[2] ?? fmId[3]) : undefined;
-        const idMatch = idValue !== undefined ? String(idValue).match(idValuePattern) : null;
-        if (idMatch) {
-          const num = parseInt(idMatch[1]!, 10);
-          if (num > maxId) maxId = num;
-        }
-      } catch {
-        // Unreadable files surface in validation, not allocation.
+      const absolute = path.join(rfcDirPath, f);
+      const content = await fs.readFile(absolute);
+      for (const num of frontmatterIdValues(content, idValuePattern, f)) {
+        if (num > maxId) maxId = num;
       }
     }
   }
@@ -477,7 +478,8 @@ export async function runRfcCreate(
 
   const buildContent = (rfcId: string): string => {
     let content = templateContent;
-    content = content.replace(/^id: [A-Z]+-0+$/m, `id: ${rfcId}`);
+    const idPlaceholder = new RegExp(`^id: ${idPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-0+$`, "m");
+    content = content.replace(idPlaceholder, `id: ${rfcId}`);
     content = content.replace(/^title: ".*"$/m, `title: "${title}"`);
     if (declaredSchema === undefined) {
       // Product doctrine substitution — declared templates own their fields;

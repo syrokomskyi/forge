@@ -379,6 +379,40 @@ describe("round-3 regression pins", () => {
     expect(created).toMatch(/^id: BRFC-0002$/m);
   });
 
+  test("inline-commented frontmatter ids are visible to allocation (round-6)", async () => {
+    // YAML scalar semantics: the comment is not part of the id value.
+    await writeFile(
+      join(root, "docs", "rfcs", "notes.md"),
+      CONFORMING_DOC.replace("id: BRFC-0001", "id: BRFC-0001 # note"),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "notes"], { cwd: root, stdio: "ignore" });
+    await runRfcCreate(
+      { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+      context(),
+    );
+    const { readdir, readFile } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md") && f !== "notes.md");
+    expect(files.length).toBe(1);
+    const created = await readFile(join(root, "docs", "rfcs", files[0]!), "utf8");
+    expect(created).toMatch(/^id: BRFC-0002$/m);
+  });
+
+  test("the product near-duplicate machinery is inert for declared-schema creation (round-6)", async () => {
+    // Under product doctrine --revisit against a non-colliding precedent is a
+    // typed refusal; for declared schemas the whole machinery is inert, so
+    // creation proceeds — the flag is meaningless outside RFC-1467 semantics.
+    const result = await runRfcCreate(
+      { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace", revisit: "BRFC-0001" } } as never,
+      context(),
+    );
+    expect((result.data as { status?: string })?.status).not.toBe("blocked");
+    const { readdir } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md"));
+    expect(files.length).toBe(1);
+  });
+
   test("creation refuses up front when the declared fixed-width id space is exhausted", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),

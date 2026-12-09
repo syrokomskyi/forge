@@ -183,13 +183,25 @@ async function scanDirIds(dir: string, pattern: RegExp, io: WorkspaceIO): Promis
  * content. Filenames are not identity evidence for declared schemas — the
  * rulebook binds the frontmatter id, so allocation must see documents like
  * `notes.md` carrying `id: BRFC-0001`. */
-function frontmatterIdValues(content: string, idValuePattern: RegExp): number[] {
+export function frontmatterIdValues(content: string, idValuePattern: RegExp, evidenceLabel?: string): number[] {
   const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!fmMatch) return [];
-  const idLine = (fmMatch[1] ?? "").match(/^id:\s*(?:'([^'\s]+)'|"([^"\s]+)"|([^'"\s]+))\s*$/m);
-  if (!idLine) return [];
-  const value = idLine[1] ?? idLine[2] ?? idLine[3];
-  const m = String(value).match(idValuePattern);
+  // Regex extraction cannot safely interpret YAML scalar shapes — inline
+  // comments, quoting, and whitespace are YAML semantics, so the frontmatter
+  // is parsed. Unparseable evidence fails CLOSED: allocation cannot prove
+  // identity uniqueness over a corpus it cannot read.
+  let fm: unknown;
+  try {
+    fm = yamlParse(fmMatch[1] ?? "");
+  } catch (error) {
+    throw new Error(
+      `governance id allocation: unparseable frontmatter${evidenceLabel ? ` in ${evidenceLabel}` : ""} — allocation cannot prove identity uniqueness over uninterpretable evidence: ${(error as Error).message}`,
+    );
+  }
+  if (fm === null || typeof fm !== "object") return [];
+  const raw = (fm as Record<string, unknown>)["id"];
+  if (raw === undefined || raw === null) return [];
+  const m = String(raw).match(idValuePattern);
   return m ? [parseInt(m[1]!, 10)] : [];
 }
 
