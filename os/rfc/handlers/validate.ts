@@ -34,6 +34,14 @@ import {
   type ParsedRfc,
   type RfcCorpusEntry,
 } from "../frontmatter-io.ts";
+import { controlPlaneEnforcementActive } from "../../../src/business/dispatch.ts";
+import { businessDiscoverySync } from "../../../src/business/runtime.ts";
+import { loadBusinessManifest } from "../../../src/business/manifest.ts";
+import {
+  loadDocumentRulebook,
+  validateAgainstRulebook,
+  type DocumentRulebook,
+} from "../../../src/business/document-rulebook.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -154,9 +162,51 @@ export async function runRfcValidate(
     return committedReviewsPromise;
   };
 
+  // RFC-0045 contract 1: schema-aware dispatch. In business-root territory a
+  // document whose frontmatter schema matches the declared documents.rfc
+  // schema validates against the declared rulebook — never against product
+  // template doctrine. The rulebook is loaded once per run; an unreadable or
+  // invalid rulebook fails closed as violations on every dispatched document.
+  let declaredSchemaId: string | undefined;
+  let declaredRulebook: DocumentRulebook | undefined;
+  let rulebookLoadError: string | undefined;
+  if (controlPlaneEnforcementActive(workspaceRoot)) {
+    const discovery = businessDiscoverySync(workspaceRoot);
+    if (discovery.root !== null) {
+      const business = await loadBusinessManifest(discovery.root);
+      const declared = business?.documents?.rfc;
+      if (declared) {
+        declaredSchemaId = declared.schema;
+        try {
+          declaredRulebook = await loadDocumentRulebook(path.join(discovery.root, declared.rulebook));
+        } catch (error) {
+          rulebookLoadError = (error as Error).message;
+        }
+      }
+    }
+  }
+
   for (const fileName of filesToValidate) {
     const result = allParsedByFile.get(fileName);
     if (!result) continue;
+
+    // Schema-dispatched documents bypass the product doctrine entirely.
+    const docSchema = result.parsed.frontmatter["schema"];
+    if (typeof docSchema === "string" && declaredSchemaId !== undefined && docSchema === declaredSchemaId) {
+      const rfcId = String(result.parsed.frontmatter["id"] ?? "");
+      if (rulebookLoadError !== undefined) {
+        addViolation(rfcId, fileName, "BIZ-DOC-V0", `declared rulebook cannot be interpreted — ${rulebookLoadError}`);
+        continue;
+      }
+      for (const violation of validateAgainstRulebook(
+        result.parsed.frontmatter as Record<string, unknown>,
+        result.parsed.body,
+        declaredRulebook as DocumentRulebook,
+      )) {
+        addViolation(rfcId, fileName, violation.rule, violation.message, violation.severity);
+      }
+      continue;
+    }
 
     const markers = await validateSingleRfc(
       fileName,

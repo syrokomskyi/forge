@@ -41,6 +41,23 @@ const businessRosterPathSchema = z.string().min(1).refine(
   { message: "roster must be a repository-relative path inside the business root" },
 );
 
+/** RFC-0045 contract 1: declared document schema for one document kind. Paths are repository-relative inside the business root. */
+export const businessDocumentSchemaEntrySchema = z
+  .object({
+    schema: z.string().min(1),
+    template: z.string().min(1),
+    rulebook: z.string().min(1),
+  })
+  .strict();
+export type BusinessDocumentSchemaEntry = z.infer<typeof businessDocumentSchemaEntrySchema>;
+
+export const businessDocumentsSchema = z
+  .object({
+    rfc: businessDocumentSchemaEntrySchema.optional(),
+  })
+  .strict();
+export type BusinessDocuments = z.infer<typeof businessDocumentsSchema>;
+
 export const businessManifestSchema = z
   .object({
     schema: z.literal("forge/business@1"),
@@ -49,6 +66,7 @@ export const businessManifestSchema = z
     forgeVersion: z.string().min(1),
     productsDir: z.literal("products"),
     roster: businessRosterPathSchema,
+    documents: businessDocumentsSchema.optional(),
   })
   .strict();
 export type BusinessManifest = z.infer<typeof businessManifestSchema>;

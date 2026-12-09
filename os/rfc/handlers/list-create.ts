@@ -41,6 +41,9 @@ import type {
 } from "../types.ts";
 import { RFC_DIR, RFC_KINDS, RFC_SCOPES, RFC_METADATA_CUTOFF } from "../types.ts";
 import { DNA_DOCS, loadInvariantIds, toIsoDate, resolveRfcTemplate } from "./shared.ts";
+import { controlPlaneEnforcementActive } from "../../../src/business/dispatch.ts";
+import { businessDiscoverySync } from "../../../src/business/runtime.ts";
+import { loadBusinessManifest } from "../../../src/business/manifest.ts";
 import { reserveNextGovernanceId, writeGovernanceFileExclusive } from "../next-id.ts";
 import { currentBranch } from "../../flow/git.ts";
 import { REGEN_FLAGS } from "../../core/archive-regen.ts";
@@ -212,7 +215,48 @@ export async function runRfcCreate(
   }
   await assertSatisfiesIdsExist(workspaceRoot, satisfies);
 
-  const templatePath = resolveRfcTemplate(workspaceRoot);
+  // RFC-0045 contract 1: in business-root territory (direct mode) document
+  // creation requires a declared documents registry — a schema-less root must
+  // never admit a shape the downstream lifecycle cannot execute. Products are
+  // unaffected: controlPlaneEnforcementActive is false inside managed product
+  // territory, where product doctrine owns the template.
+  let templatePath = resolveRfcTemplate(workspaceRoot);
+  let declaredSchema: string | undefined;
+  if (controlPlaneEnforcementActive(workspaceRoot)) {
+    const discovery = businessDiscoverySync(workspaceRoot);
+    const businessRoot = discovery.root;
+    const business = businessRoot !== null ? await loadBusinessManifest(businessRoot) : null;
+    const declared = business?.documents?.rfc;
+    if (!declared) {
+      return {
+        data: {
+          command: "rfc.create",
+          status: "blocked",
+          blocked: true,
+          diagnostics: [
+            {
+              ruleId: "BIZ-DOC-01",
+              severity: "error",
+              message:
+                "business control plane has no declared documents.rfc registry — document creation at this topology lacks the schema capability the downstream lifecycle requires",
+              fixHint:
+                "declare business.documents.rfc (schema, template, rulebook) in the root forge.yaml, then re-run rfc.create",
+            },
+          ] as never,
+        } as RfcCreateResult,
+        exitCode: 1,
+        summary: "[rfc.create] refused: BIZ-DOC-01 no declared documents.rfc registry at business root",
+        nextSteps: [
+          {
+            action: "declare business.documents.rfc in the root forge.yaml",
+            kind: "required",
+          },
+        ],
+      };
+    }
+    templatePath = path.join(businessRoot as string, declared.template);
+    declaredSchema = declared.schema;
+  }
   let templateContent: string;
   try {
     templateContent = await fs.readFile(templatePath);
@@ -348,11 +392,37 @@ export async function runRfcCreate(
   let allocated = false;
   let amendsSync: { amended: string; wroteCounterpart: boolean } | undefined;
 
+  // Declared-schema creation derives its id conventions from the rulebook's
+  // idPattern rather than the product RFC-NNNN doctrine. Only the simple
+  // ^PREFIX-\d{N}$ shape is supported — anything richer refuses honestly
+  // rather than misallocating governance identity.
+  let idPrefix = "RFC";
+  let idDigits = 4;
+  if (declaredSchema !== undefined) {
+    const discoveryRb = businessDiscoverySync(workspaceRoot);
+    const rulebookPath = path.join(discoveryRb.root as string, (await loadBusinessManifest(discoveryRb.root as string))?.documents?.rfc?.rulebook ?? "");
+    let idPattern: unknown;
+    try {
+      const { parse: parseYaml } = await import("yaml");
+      idPattern = (parseYaml(await fs.readFile(rulebookPath)) as { idPattern?: unknown })?.idPattern;
+    } catch {
+      idPattern = undefined;
+    }
+    const patMatch = typeof idPattern === "string" ? idPattern.match(/^\^([A-Za-z]+)-\\d\{(\d+)\}\$$/) : null;
+    if (!patMatch) {
+      throw new Error(
+        `rfc.create: declared rulebook idPattern ${JSON.stringify(idPattern)} is not the supported ^PREFIX-\\d{N}$ shape — schema-aware allocation refuses rather than misallocating governance identity`,
+      );
+    }
+    idPrefix = patMatch[1]!;
+    idDigits = parseInt(patMatch[2]!, 10);
+  }
+  const scanPattern = new RegExp(`^${idPrefix.toLowerCase()}-(\\d{${idDigits}})`);
   const files = await listRfcFiles(rfcDirPath);
   let maxId = 0;
   for (const f of files) {
     const basename = path.basename(f);
-    const match = basename.match(/^rfc-(\d{4})/);
+    const match = basename.match(scanPattern);
     if (match) {
       const num = parseInt(match[1]!, 10);
       if (num > maxId) maxId = num;
@@ -364,7 +434,7 @@ export async function runRfcCreate(
 
   const buildContent = (rfcId: string): string => {
     let content = templateContent;
-    content = content.replace(/^id: RFC-0000$/m, `id: ${rfcId}`);
+    content = content.replace(/^id: [A-Z]+-0+$/m, `id: ${rfcId}`);
     content = content.replace(/^title: ".*"$/m, `title: "${title}"`);
     content = content.replace(/^kind: \w+$/m, `kind: ${kind}`);
     content = content.replace(/^scope: \w+$/m, `scope: ${scope}`);
@@ -430,9 +500,9 @@ export async function runRfcCreate(
     session,
     undefined,
     async (candidate) => {
-      const paddedNum = String(candidate).padStart(4, "0");
-      const nextSlug = `rfc-${paddedNum}`;
-      nextId = `RFC-${paddedNum}`;
+      const paddedNum = String(candidate).padStart(idDigits, "0");
+      const nextSlug = `${idPrefix.toLowerCase()}-${paddedNum}`;
+      nextId = `${idPrefix}-${paddedNum}`;
       const fileName = `${nextSlug}-${kebabTitle}.md`;
       const targetPath = path.join(rfcDirPath, fileName);
       await writeGovernanceFileExclusive(io, targetPath, buildContent(nextId));
