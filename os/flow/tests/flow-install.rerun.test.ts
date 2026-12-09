@@ -162,10 +162,17 @@ describe("flow.install rerun-safety (AC-8)", () => {
     await writeFile(join(repo, "forge.yaml"), 'schema: "forge/workspace@1"\n');
     await executeInstall(await planInstall(repo, ambientIo), ambientIo);
 
-    // Committed drift on develop — model-normal operation: the drift lands
-    // through a session branch + the integration gate (RFC-1490 retires the
-    // FORGE_FLOW_OP=backmerge escape).
-    await landThroughSession(repo, "drift-guard", "hooks/flow-guard.sh", "# drifted\n");
+    // Committed drift on develop. Hook bytes can never transit a session
+    // branch — flow.integrate refuses them (FLOW-INT-22, RFC-0045 item 9):
+    // drift arrives outside the governed model (operator-scope edits,
+    // pre-adoption history), mirrored here by a direct operator-scope commit,
+    // the same fixture pattern the wave-1 test below uses.
+    await writeFile(join(repo, "hooks/flow-guard.sh"), "# drifted\n");
+    await gitExec(repo, ["add", "hooks/flow-guard.sh"]);
+    const drift = await gitExec(repo, ["commit", "-m", "drifted guard"], {
+      FORGE_FLOW_OP: "install",
+    });
+    expect(drift.exitCode).toBe(0);
 
     const plan = await planInstall(repo, ambientIo);
     expect(plan.refusal).toBeNull();

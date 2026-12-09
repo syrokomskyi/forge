@@ -49,9 +49,15 @@ esac
 # are session-controlled evidence. develop-committed bytes only enter through
 # the integration gate. A missing/unreadable develop ref or absent marker
 # reads as non-generated — fail toward enforcement, never toward exemption.
+# Validity mirrors generatedMarkerSchema in os/flow/repo-kind.ts within what
+# grep can express: schema is precisely forge/generated@1 line-anchored — a
+# prefix lookalike (forge/generatedX) never exempts — and generator/source
+# are non-empty scalar values. The strict-mode extra-key rejection is not
+# expressible in grep; the authoritative parse lives in flow.check.
 if marker_content=$(git show develop:forge.generated.yaml 2>/dev/null); then
-  if printf '%s\n' "$marker_content" | grep -Eq '^schema:[ \t]*"?forge/generated' &&
-    printf '%s\n' "$marker_content" | grep -Eq '^generator:[ \t]*"?[A-Za-z]'; then
+  if printf '%s\n' "$marker_content" | grep -Eq '^schema:[ \t]*["'"'"']?forge/generated@1["'"'"']?[ \t]*$' &&
+    printf '%s\n' "$marker_content" | grep -Eq '^generator:[ \t]*["'"'"']?[^ \t"'"'"']' &&
+    printf '%s\n' "$marker_content" | grep -Eq '^source:[ \t]*["'"'"']?[^ \t"'"'"']'; then
     exit 0
   fi
 fi

@@ -124,7 +124,7 @@ describe("flow-guard pre-push (RFC-1491)", () => {
     const { writeFile } = await import("node:fs/promises");
     await writeFile(
       join(repo, "forge.generated.yaml"),
-      "schema: forge/generated@1\ngenerator: repo-extract\n",
+      "schema: forge/generated@1\ngenerator: repo-extract\nsource: werkstatt\n",
     );
     await gitExec(repo, ["add", "forge.generated.yaml"]);
     await gitExec(repo, ["commit", "-m", "marker"], { FORGE_FLOW_OP: "install" });

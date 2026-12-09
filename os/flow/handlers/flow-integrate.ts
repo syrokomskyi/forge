@@ -1830,6 +1830,43 @@ async function integrateFlowBranchAttempt(
         );
       }
     }
+    // RFC-0045 item 9 round-1: ownership authenticity at the merge point.
+    // Two transitions never enter develop through session integration:
+    // (a) the managed hook bytes — hooks/flow-guard.sh and the three hook
+    //     entry points are install/upgrade-owned artifacts; branch-authored
+    //     hook bytes would execute under the absolute primary pin exactly
+    //     because the pin is trustworthy, so their provenance must be the
+    //     owned regeneration path, never branch content;
+    // (b) the governed→exempt transition — a forge.generated.yaml appearing
+    //     where develop carries none flips the repository out of branch-model
+    //     enforcement; that is an operator-scope adoption decision, never a
+    //     session side effect. (Marker removal or modification on an already
+    //     exempt repository tightens or preserves enforcement and stays free.)
+    const integrateDiff = await git(primary, io, ["diff", "--name-only", "develop", branch]);
+    if (integrateDiff.exitCode === 0) {
+      const touched = integrateDiff.stdout.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
+      const OWNED_HOOK_PATHS = ["hooks/flow-guard.sh", "hooks/pre-commit", "hooks/pre-merge-commit", "hooks/pre-push"];
+      const hookHits = touched.filter((f) => OWNED_HOOK_PATHS.includes(f));
+      if (hookHits.length > 0) {
+        return refuse(
+          "FLOW-INT-22",
+          `the branch modifies install-owned hook bytes: ${hookHits.join(", ")} — hook content enters develop only through flow.install/upgrade regeneration, never session branches`,
+          "drop the hook-file changes from the branch; regenerate hooks with flow.install after integrating the asset/source change they derive from",
+          { branch, developBefore, rebased: entry.port === null, gate },
+        );
+      }
+      if (touched.includes("forge.generated.yaml")) {
+        const developMarker = await git(primary, io, ["show", "develop:forge.generated.yaml"]);
+        if (developMarker.exitCode !== 0) {
+          return refuse(
+            "FLOW-INT-23",
+            "the branch introduces forge.generated.yaml where develop carries none — the governed→exempt transition is an operator-scope adoption decision, never session scope",
+            "drop the marker from the branch; if the repository is genuinely generator-owned, the operator adopts that explicitly at control-plane scope",
+            { branch, developBefore, rebased: entry.port === null, gate },
+          );
+        }
+      }
+    }
     const merge = await git(primary, io, ["merge", "--ff-only", branch]);
     if (merge.exitCode !== 0) {
       return refuse(

@@ -116,6 +116,10 @@ describe("collectFlowCheck", () => {
     const repo = await initRepo({ prefix: "flow-check-exempt-" });
     dirs.push(repo);
     await writeFile(join(repo, "forge.generated.yaml"), VALID_MARKER);
+    // Exemption evidence is authority-anchored: the marker counts only as
+    // committed on develop/main — never as working-tree or branch content.
+    await gitExec(repo, ["add", "forge.generated.yaml"]);
+    await gitExec(repo, ["commit", "-m", "marker"]);
     const { data, diagnostics } = await collectFlowCheck(repo, ambientIo);
     expect(data.repoKind).toBe("exempt");
     expect(data.exempt).toBe(true);

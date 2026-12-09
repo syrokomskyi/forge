@@ -281,7 +281,10 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // ownership (round-0 F6) — a coincidental or foreign pin proves nothing.
   const adoptionSubjectPresent =
     developExists && (await revListHasSubject(repoRoot, io, "develop", ADOPTION_COMMIT_SUBJECT));
-  const adoptedBefore = adoptionSubjectPresent || earlyHooksPath === expectedHooksPath;
+  // The config value NEVER participates in the adoption decision (round-1):
+  // a coincidental, hand-set, or half-finished pin in an unadopted repo must
+  // not unlock the FLOW-ADOPT-01 exemption — only committed evidence does.
+  const adoptedBefore = adoptionSubjectPresent;
   let developAction: DevelopAction | undefined;
   {
     if (!mainExists && !developExists) {
