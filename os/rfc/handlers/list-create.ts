@@ -688,17 +688,34 @@ export async function runRfcCreate(
     }
     let wrote = false;
     let counterpartAdmissible = true;
-    if (declaredSchema !== undefined) {
+    if (declaredSchema !== undefined && amendedFile !== undefined) {
       try {
-        const { loadDocumentRulebook } = await import("../../../src/business/document-rulebook.ts");
+        const { loadDocumentRulebook, validateAgainstRulebook } = await import("../../../src/business/document-rulebook.ts");
         const rbRoot = businessDiscoverySync(workspaceRoot).root as string;
         const rbEntry = (await loadBusinessManifest(rbRoot))?.documents?.rfc;
         const rb = await loadDocumentRulebook(resolveContainedPhysicalPath(rbRoot, rbEntry?.rulebook ?? ""));
-        // Mirror the rulebook validator exactly: an empty allowed list is
-        // unrestricted (validateAgainstRulebook only constrains keys when
-        // allowed.length > 0), so absence must not read as disallowance.
-        counterpartAdmissible =
-          rb.frontmatter.allowed.length === 0 || rb.frontmatter.allowed.includes("amendedBy");
+        // Differential in-memory validation: the append is admissible only
+        // when the would-be counterpart carries no NEW rulebook violations.
+        // Allowed-list membership alone is insufficient — a values constraint
+        // on amendedBy (or any other key constraint) could turn a conforming
+        // document nonconforming through the write itself. Pre-existing
+        // violations do not block: the write is not their cause.
+        const counterpartRaw = await fs.readFile(path.join(rfcDirPath, amendedFile));
+        const fmMatch = counterpartRaw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+        if (!fmMatch) {
+          counterpartAdmissible = false;
+        } else {
+          const { parse: parseYaml } = await import("yaml");
+          const fmBefore = (parseYaml(fmMatch[1] ?? "") ?? {}) as Record<string, unknown>;
+          const body = fmMatch[2] ?? "";
+          const existing = Array.isArray(fmBefore["amendedBy"]) ? (fmBefore["amendedBy"] as unknown[]) : [];
+          const fmAfter = { ...fmBefore, amendedBy: [...existing, nextId] };
+          const keyViolations = (fm: Record<string, unknown>) =>
+            new Set(validateAgainstRulebook(fm, body, rb).map((v) => `${v.rule}:${v.message}`));
+          const before = keyViolations(fmBefore);
+          const after = keyViolations(fmAfter);
+          counterpartAdmissible = [...after].every((v) => before.has(v));
+        }
       } catch {
         counterpartAdmissible = false;
       }

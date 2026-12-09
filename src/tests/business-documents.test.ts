@@ -848,6 +848,70 @@ describe("OBS-P2-3: creation residue — product doctrine must not leak into dec
     expect(counterpart).toMatch(/amendedBy/);
   });
 
+  test("counterpart amendedBy write respects empty-allowed unrestricted semantics (round-1)", async () => {
+    // Rulebook WITHOUT an allowed list at all — the validator treats that as
+    // unrestricted, so the counterpart write must happen.
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.rulebook.yaml"),
+      RULEBOOK_WITH_AMENDS.replace(/^  allowed:\n(    - \w+\n)+/m, ""),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "rulebook-no-allowed"], { cwd: root, stdio: "ignore" });
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status, JSON.stringify(first.data)).toBe("ok");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "first"], { cwd: root, stdio: "ignore" });
+    const second = await runRfcCreate(
+      { flags: createFlags({ title: "second decision", amends: "BRFC-0001" }) } as never,
+      context(),
+    );
+    const sync = (second.data as { amendsSync?: { wroteCounterpart?: boolean } })?.amendsSync;
+    expect(sync?.wroteCounterpart, JSON.stringify(second.data)).toBe(true);
+  });
+
+  test("counterpart write is skipped when it would introduce a NEW rulebook violation (round-1)", async () => {
+    // The rulebook allows amendedBy but constrains its values to a scalar enum
+    // the list-append can never satisfy — writing would make a conforming
+    // document nonconforming, so the sync must skip honestly.
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.rulebook.yaml"),
+      RULEBOOK_WITH_AMENDS.replace("    status:\n", "    amendedBy:\n      - impossible-scalar\n    status:\n"),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "rulebook-constrained"], { cwd: root, stdio: "ignore" });
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status, JSON.stringify(first.data)).toBe("ok");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "first"], { cwd: root, stdio: "ignore" });
+    const second = await runRfcCreate(
+      { flags: createFlags({ title: "second decision", amends: "BRFC-0001" }) } as never,
+      context(),
+    );
+    expect((second.data as { status?: string })?.status, JSON.stringify(second.data)).toBe("ok");
+    const sync = (second.data as { amendsSync?: { wroteCounterpart?: boolean } })?.amendsSync;
+    expect(sync?.wroteCounterpart, JSON.stringify(second.data)).toBe(false);
+    const { readFile } = await import("node:fs/promises");
+    const counterpart = await readFile(
+      join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"),
+      "utf8",
+    );
+    expect(counterpart).not.toMatch(/amendedBy/);
+  });
+
+  test("--amends accepts a lowercase typed input through case-insensitive shape validation (round-1)", async () => {
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status).toBe("ok");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "first"], { cwd: root, stdio: "ignore" });
+    const second = await runRfcCreate(
+      { flags: createFlags({ title: "second decision", amends: "brfc-0001" }) } as never,
+      context(),
+    );
+    expect((second.data as { status?: string })?.status, JSON.stringify(second.data)).toBe("ok");
+  });
+
   test("--added refuses typed as product doctrine in declared territory", async () => {
     const result = await runRfcCreate(
       { flags: createFlags({ added: "forge y" }) } as never,
