@@ -709,6 +709,41 @@ describe("OBS-P2-2: schema-aware stamping in declared business territory", () =>
     expect(after).toMatch(/^status: accepted$/m);
   });
 
+  test("a malformed-frontmatter file never shadows the fallback candidate set (round-3)", async () => {
+    // malformed.md parses to a probe failure — it must not enter the fallback
+    // even though its filename shape does not collide; the legitimate unnamed
+    // candidate must still be the one selected (and then refused only because
+    // it carries no identity, not because malformed evidence shadowed it).
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-0001-malformed.md"),
+      "---\nschema: brfc\nid: \"unterminated\nstatus: accepted\n---\n\nbody\n",
+      "utf8",
+    );
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), ACCEPTED_DOC, "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "docs"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    expect(result.exitCode).toBe(0);
+    const { readFile } = await import("node:fs/promises");
+    const stamped = await readFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), "utf8");
+    expect(stamped).toMatch(/^status: implemented$/m);
+  });
+
+  test("no-registry business-shaped corpus falls through to product doctrine (documented RFC-0045 fallback)", async () => {
+    // RFC-0045 documents the fallback: without a declared documents.rfc registry
+    // the product rulebook governs. This pin fixes the behavior explicitly so a
+    // future design change is a deliberate contract edit, not silent drift.
+    // We probe only that the product path is reached: the product refusal for
+    // non-accepted/custom-id evidence differs from every BIZ-DOC-S* signal.
+    await writeFile(join(root, "forge.yaml"), BUSINESS_MANIFEST, "utf8");
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), ACCEPTED_DOC, "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "docs"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string }> })?.violations ?? [];
+    expect(violations.every((v) => !(v.rule ?? "").startsWith("BIZ-DOC-S")), JSON.stringify(violations)).toBe(true);
+  });
+
   test("stamp refuses typed when the declared rulebook does not admit the implemented status", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),
