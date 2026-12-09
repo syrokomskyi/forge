@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.2] — 2026-12-09
+
+### Fixed
+
+- Business-control-plane upgrades no longer scaffold product trust-boundary workflows, CODEOWNERS, generic policy blocks, or nested AGENTS guidance across the superfolder.
+- Managed-product topology is honored consistently: centrally governed products do not require product-local `.agents/skills`, hooks, or Forge binaries; nested workspace discovery respects package-manager workspace boundaries; session-close and verifier logic branch by topology.
+- Business command dispatch now carries explicit fail-closed topology metadata. Product-shaped validators can re-enter the target product context through the root-owned runtime, while product-local plugin code is not imported into the authority-root process merely for discovery.
+- Lifecycle commands resolve managed-product profiles, plugin namespaces, and exact `ref(bindings.commands.<key>)` artifact/dev-server references centrally instead of treating binding references as shell text.
+- Read-only flow inquiry commands (`flow.check`, `flow.version`, `flow.peers`, `flow.swept.list`, and plan-gated `flow.swept.gc`) can target managed products with `--product`; central hook authority is recognized as the correct managed-product guard and adoption model.
+- `flow.peers` now reads the branch registry from the common git directory, so it reports live session branches correctly.
+- Managed-product creation no longer installs the authority-bearing `@warpgogol/forge` runtime into the product before stripping it; only the exact Forge runtime specifier is omitted while plugin and toolchain dependencies remain.
+
 ## [11.0.1] — 2026-12-08
 
 ### Fixed
