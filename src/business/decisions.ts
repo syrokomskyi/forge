@@ -20,6 +20,7 @@ import { parse as yamlParse, stringify as yamlStringify } from "yaml";
 import { ambientIo as fs } from "../utils/io.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../types.ts";
 import { controlPlaneEnforcementActive } from "./dispatch.ts";
+import { resolveContainedPhysicalPath } from "./document-rulebook.ts";
 import { businessDiscoverySync } from "./runtime.ts";
 import { loadBusinessManifest } from "./manifest.ts";
 
@@ -51,7 +52,20 @@ export const decisionRecordSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((record, ctx) => {
+    // A stored resolution outside the declared options is not a resolution of
+    // THIS decision — reading it as one would certify a different question.
+    if (
+      record.resolution !== undefined &&
+      !record.options.some((o) => o.label === record.resolution?.choice)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: `resolution choice ${JSON.stringify(record.resolution.choice)} is not one of the declared options`,
+      });
+    }
+  });
 export type DecisionRecord = z.infer<typeof decisionRecordSchema>;
 
 export interface DecisionCommandResult {
@@ -112,25 +126,53 @@ async function decisionsRoot(
   const root = discovery.root as string;
   const business = await loadBusinessManifest(root);
   const declared = business?.decisionsDir ?? "system/decisions";
-  return { root, dir: path.join(root, declared) };
+  // Physical containment, not just lexical: a symlinked decisions dir inside
+  // the root must not carry blocking-state writes outside the root's authority.
+  try {
+    return { root, dir: resolveContainedPhysicalPath(root, declared) };
+  } catch {
+    return {
+      error: blocked(
+        "business.decision",
+        "BIZ-DEC-11",
+        `declared decisionsDir ${JSON.stringify(declared)} escapes the business root through a symlink — declared authority is root-contained`,
+        "redeclare business.decisionsDir to a path physically inside the business root",
+      ),
+    };
+  }
 }
 
+const DECISION_ID_SHAPE = /^D-\d{4,}$/;
+
 function recordPath(dir: string, id: string): string {
+  // The id is path-bearing input: it is validated before every use, so this
+  // join can never escape the decisions directory.
+  if (!DECISION_ID_SHAPE.test(id)) {
+    throw new Error(`decision id ${JSON.stringify(id)} is not the D-NNNN shape — refusing path construction`);
+  }
   return path.join(dir, `${id}.yaml`);
 }
 
-async function readRecord(filePath: string): Promise<DecisionRecord | undefined> {
+type RecordRead =
+  | { kind: "absent" }
+  | { kind: "malformed" }
+  | { kind: "ok"; record: DecisionRecord };
+
+/** Three-state read: absence and malformedness are different evidence — a
+ * malformed record is blocking state that cannot be interpreted, never a
+ * writable empty slot. */
+async function readRecord(filePath: string): Promise<RecordRead> {
   let raw: string;
   try {
     raw = await fs.readFile(filePath);
   } catch {
-    return undefined;
+    return { kind: "absent" };
   }
   try {
     const parsed = decisionRecordSchema.safeParse(yamlParse(raw));
-    return parsed.success ? parsed.data : undefined;
+    return parsed.success ? { kind: "ok", record: parsed.data } : { kind: "malformed" };
   } catch {
-    return undefined;
+    return { kind: "malformed" };
   }
 }
 
@@ -179,7 +221,16 @@ export async function runBusinessDecisionCreate(
     options.push({ label: raw.slice(0, sep).trim(), consequence: raw.slice(sep + 1).trim() });
   }
   const filePath = recordPath(resolved.dir, id);
-  if ((await readRecord(filePath)) !== undefined) {
+  const existing = await readRecord(filePath);
+  if (existing.kind === "malformed") {
+    return blocked(
+      "business.decision.create",
+      "BIZ-DEC-07",
+      `decision record ${id} exists but is malformed — uninterpretable blocking state is never overwritten silently`,
+      `inspect ${path.relative(resolved.root, filePath)}: repair it to the forge/decision-record@1 shape or remove it deliberately`,
+    );
+  }
+  if (existing.kind === "ok") {
     return blocked(
       "business.decision.create",
       "BIZ-DEC-02",
@@ -204,7 +255,18 @@ export async function runBusinessDecisionCreate(
       "use --id D-NNNN (four or more digits) and non-empty question/options",
     );
   }
-  await fs.writeFile(filePath, yamlStringify(parsed.data));
+  try {
+    // Exclusive write: a concurrent create of the same id fails rather than
+    // silently winning the last write — blocking state must never fork.
+    await fs.writeFileExclusive(filePath, yamlStringify(parsed.data));
+  } catch {
+    return blocked(
+      "business.decision.create",
+      "BIZ-DEC-02",
+      `decision record ${id} already exists (exclusive write refused) — records are append-only`,
+      "choose the next free D-id",
+    );
+  }
   return {
     data: { command: "business.decision.create", status: "pass", id },
     exitCode: 0,
@@ -234,13 +296,30 @@ export async function runBusinessDecisionResolve(
     );
   }
   const filePath = recordPath(resolved.dir, id);
-  const record = await readRecord(filePath);
-  if (record === undefined) {
+  const read = await readRecord(filePath);
+  if (read.kind !== "ok") {
     return blocked(
       "business.decision.resolve",
       "BIZ-DEC-03",
-      `decision record ${id} does not exist or is malformed — blocking state cannot resolve against missing evidence`,
+      `decision record ${id} ${read.kind === "malformed" ? "is malformed" : "does not exist"} — blocking state cannot resolve against missing or uninterpretable evidence`,
       "create the record first with business.decision.create, or fix the malformed file",
+    );
+  }
+  const record = read.record;
+  if (record.id !== id) {
+    return blocked(
+      "business.decision.resolve",
+      "BIZ-DEC-08",
+      `record file ${id}.yaml carries embedded id ${record.id} — resolving through mismatched identity would certify the wrong decision`,
+      "repair the record file or rename it to match its embedded id",
+    );
+  }
+  if (record.resolution !== undefined) {
+    return blocked(
+      "business.decision.resolve",
+      "BIZ-DEC-09",
+      `decision record ${id} is already resolved as ${JSON.stringify(record.resolution.choice)} — records are append-only; a changed decision is a new record, not a rewrite`,
+      "supersede with a new decision record if the question genuinely reopened",
     );
   }
   if (!record.options.some((o) => o.label === choice)) {
@@ -279,18 +358,45 @@ export async function runBusinessDecisionList(
   const resolved = await decisionsRoot(context.workspaceRoot);
   if ("error" in resolved) return resolved.error;
   const records: Array<DecisionRecord & { resolved: boolean }> = [];
-  let entries: string[] = [];
+  let entries: string[];
   try {
     entries = (await fs.readdir(resolved.dir)).map((e) => e.name).filter((e) => e.endsWith(".yaml")).sort();
   } catch {
-    entries = [];
+    // A directory that cannot be read is not an empty decision state — it is
+    // unverifiable blocking state, and reporting clean recovery would be a lie.
+    return {
+      data: {
+        command: "business.decision.list",
+        status: "fail",
+        diagnostics: [
+          {
+            ruleId: "BIZ-DEC-10",
+            severity: "error",
+            message: "decisions directory cannot be read — blocking state is unverifiable, not empty",
+            fixHint: "restore read access to the decisions directory or re-create it if it never existed",
+          },
+        ],
+      },
+      exitCode: 1,
+      summary: "business.decision.list: fail — decisions directory unreadable",
+    };
   }
   for (const entry of entries) {
-    const record = await readRecord(path.join(resolved.dir, entry));
-    // A malformed record is not silently dropped: silence would hide blocking
-    // state. It surfaces as an unresolved phantom so the operator fixes it.
-    if (record !== undefined) {
-      records.push({ ...record, resolved: record.resolution !== undefined });
+    const read = await readRecord(path.join(resolved.dir, entry));
+    if (read.kind === "ok") {
+      records.push({ ...read.record, resolved: read.record.resolution !== undefined });
+    } else if (read.kind === "malformed") {
+      // Malformed records surface as unresolved phantoms — silence would hide
+      // blocking state behind a clean-looking recovery report.
+      records.push({
+        schema: "forge/decision-record@1",
+        id: entry.replace(/\.yaml$/, "") as never,
+        question: `(malformed record at ${entry} — repair or remove deliberately)`,
+        options: [{ label: "repair", consequence: "interpretable blocking state" }],
+        resolutionPath: "operator",
+        createdAt: "malformed-record",
+        resolved: false,
+      });
     }
   }
   const pending = records.filter((r) => !r.resolved);

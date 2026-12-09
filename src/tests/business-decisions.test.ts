@@ -129,6 +129,58 @@ describe("AC-8: serializable operator decision records", () => {
     expect(resolved.exitCode).toBe(1);
   });
 
+  test("resolve refuses an already-resolved record — append-only integrity (round-0)", async () => {
+    await seed();
+    const flags = {
+      id: "D-0001",
+      question: "q?",
+      option: ["a:x", "b:y"],
+      "resolution-path": "operator",
+    };
+    await runBusinessDecisionCreate({ flags } as never, context());
+    await runBusinessDecisionResolve({ flags: { id: "D-0001", choice: "a", by: "op" } } as never, context());
+    const second = await runBusinessDecisionResolve({ flags: { id: "D-0001", choice: "b", by: "op" } } as never, context());
+    expect(second.exitCode).toBe(1);
+    // And the original resolution survives untouched.
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ resolution?: { choice?: string } }> })?.records ?? [];
+    expect(records[0]?.resolution?.choice).toBe("a");
+  });
+
+  test("a malformed record surfaces as unresolved in list — never silently clean (round-0)", async () => {
+    await seed();
+    await mkdir(join(root, "system", "decisions"), { recursive: true });
+    await writeFile(join(root, "system", "decisions", "D-0007.yaml"), "schema: forge/decision-record@1\nid: [broken", "utf8");
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean }> })?.records ?? [];
+    const phantom = records.find((r) => r.id === "D-0007");
+    expect(phantom, JSON.stringify(listed.data)).toBeTruthy();
+    expect(phantom?.resolved).toBe(false);
+  });
+
+  test("create refuses to overwrite a malformed record (round-0)", async () => {
+    await seed();
+    await mkdir(join(root, "system", "decisions"), { recursive: true });
+    await writeFile(join(root, "system", "decisions", "D-0007.yaml"), "not: a decision record\n", "utf8");
+    const created = await runBusinessDecisionCreate(
+      { flags: { id: "D-0007", question: "q?", option: ["a:x"], "resolution-path": "operator" } } as never,
+      context(),
+    );
+    expect(created.exitCode).toBe(1);
+    const diagnostics = (created.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-07"), JSON.stringify(created.data)).toBe(true);
+  });
+
+  test("a path-shaped id is refused before any path construction (round-0)", async () => {
+    await seed();
+    await expect(
+      runBusinessDecisionResolve(
+        { flags: { id: "../../../etc/passwd", choice: "a", by: "op" } } as never,
+        context(),
+      ),
+    ).rejects.toThrow(/D-NNNN/);
+  });
+
   test("create refuses duplicate ids typed", async () => {
     await seed();
     const flags = {

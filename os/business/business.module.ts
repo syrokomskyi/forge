@@ -50,10 +50,13 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
         mutatesState: true,
         idempotency: "not-idempotent",
         idempotencyNote: "records are append-only — a duplicate id refuses",
+        // Writes land in the consumer-declared business.decisionsDir (default
+        // system/decisions) — the static surface names the default; the
+        // coverage note carries the configurability.
         writes: ["system/decisions/**"],
         generates: [],
         coverage: "operator",
-        coverageNote: "operator decision recording",
+        coverageNote: "operator decision recording — writes follow the consumer-declared business.decisionsDir (default system/decisions)",
         reads: ["forge.yaml"],
         cacheable: false,
         flags: {
