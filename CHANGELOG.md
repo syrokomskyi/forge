@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.5] — 2026-12-09
+
+### Fixed
+
+- `flow.integrate` now has reviewed business control-plane topology: with `--product <id>` the root-owned CLI re-enters inside the managed product checkout instead of being refused at the authority root or requiring a product-local Forge installation. Central integration remains explicit about the session branch (`--branch <auto/…>`), preserving product-local execution semantics and hook authority.
+
 ## [11.0.4] — 2026-12-09
 
 ### Fixed
