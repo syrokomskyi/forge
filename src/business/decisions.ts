@@ -199,13 +199,23 @@ async function decisionsRoot(
       }
     }
     return { root, dir: resolveContainedPhysicalPath(root, declared) };
-  } catch {
+  } catch (error) {
+    // Fail-closed either way, but the diagnostic must not misdirect recovery:
+    // a symlink escape and an inspection failure (EACCES/EIO) have different
+    // remediations, and calling everything an escape sends the operator
+    // hunting symlinks that do not exist.
+    const cause = (error as Error)?.message ?? "unknown";
+    const isEscape = cause.includes("escapes root") || cause.includes("dangling symlink");
     return {
       error: blocked(
         "business.decision",
         "BIZ-DEC-11",
-        `declared decisionsDir ${JSON.stringify(declared)} escapes the business root through a symlink — declared authority is root-contained`,
-        "redeclare business.decisionsDir to a path physically inside the business root",
+        isEscape
+          ? `declared decisionsDir ${JSON.stringify(declared)} escapes the business root through a symlink — declared authority is root-contained`
+          : `declared decisionsDir ${JSON.stringify(declared)} cannot prove physical containment: ${cause} — unverifiable authority refuses fail-closed`,
+        isEscape
+          ? "redeclare business.decisionsDir to a path physically inside the business root"
+          : "restore inspectability of the decisions path components, then re-run",
       ),
     };
   }
