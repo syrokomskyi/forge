@@ -31,22 +31,31 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
   for (;;) {
     const forgeYaml = path.join(dir, "forge.yaml");
     if (existsSync(forgeYaml)) {
+      let parsed: Record<string, unknown> | null = null;
+      let parseable = true;
       try {
-        const parsed = parseYaml(readFileSync(forgeYaml, "utf8")) as Record<string, unknown> | null;
-        const business = parsed?.["business"];
-        if (
-          typeof business === "object" &&
-          business !== null &&
-          (business as Record<string, unknown>)["schema"] === "forge/business@1" &&
-          (business as Record<string, unknown>)["role"] === "business-control-plane"
-        ) {
-          return { root: dir, uncertain };
-        }
+        parsed = parseYaml(readFileSync(forgeYaml, "utf8")) as Record<string, unknown> | null;
       } catch {
-        // A malformed forge.yaml proves nothing in either direction — keep
-        // walking so an enclosing valid control plane still surfaces, but
-        // mark the discovery uncertain so containment refuses fail-closed
-        // instead of treating the path as proven outside territory.
+        parseable = false;
+      }
+      const business = parseable ? parsed?.["business"] : undefined;
+      if (
+        typeof business === "object" &&
+        business !== null &&
+        (business as Record<string, unknown>)["schema"] === "forge/business@1" &&
+        (business as Record<string, unknown>)["role"] === "business-control-plane"
+      ) {
+        return { root: dir, uncertain };
+      }
+      // Fail-closed uncertainty: an unparseable forge.yaml proves nothing in
+      // either direction, and a parseable one carrying ANY business key that
+      // is not a valid control-plane declaration is business-shaped but
+      // unprovable (a managed-product declaration or a malformed control
+      // plane — the operator intended business topology). Both keep the walk
+      // going so an enclosing valid control plane still surfaces, but
+      // containment must not treat the path as proven outside territory.
+      // Absence of the business key is the only clean non-business signal.
+      if (!parseable || (parsed !== null && typeof parsed === "object" && "business" in parsed)) {
         uncertain = true;
       }
     }
