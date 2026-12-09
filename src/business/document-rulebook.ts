@@ -126,12 +126,29 @@ export function validateAgainstRulebook(
     }
   }
 
+  // Headings live outside fenced code blocks — a sample document quoted in
+  // a fence is prose evidence, not a section of this document. Strip fence
+  // interiors (``` or ~~~ runs) before the line-anchored heading test.
+  const bodyLines = body.split("\n");
+  const unfenced: string[] = [];
+  let fenceMarker: string | null = null;
+  for (const line of bodyLines) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]![0]!;
+      if (fenceMarker === null) fenceMarker = marker;
+      else if (marker === fenceMarker) fenceMarker = null;
+      continue;
+    }
+    if (fenceMarker === null) unfenced.push(line);
+  }
+  const headingText = unfenced.join("\n");
   for (const section of rulebook.sections.required) {
     // Section means a markdown heading line, not a substring — prose or code
     // fences mentioning the text must not satisfy the requirement.
     const escaped = section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const heading = new RegExp(`^${escaped}\\s*$`, "m");
-    if (!heading.test(body)) {
+    if (!heading.test(headingText)) {
       violations.push({
         rule: "BIZ-DOC-V5",
         message: `required section heading ${JSON.stringify(section)} is missing from the document body`,

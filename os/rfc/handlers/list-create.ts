@@ -422,7 +422,7 @@ export async function runRfcCreate(
   let idDigits = 4;
   if (declaredSchema !== undefined) {
     const discoveryRb = businessDiscoverySync(workspaceRoot);
-    const rulebookPath = path.join(discoveryRb.root as string, (await loadBusinessManifest(discoveryRb.root as string))?.documents?.rfc?.rulebook ?? "");
+    const rulebookPath = resolveContainedPhysicalPath(discoveryRb.root as string, (await loadBusinessManifest(discoveryRb.root as string))?.documents?.rfc?.rulebook ?? "");
     let idPattern: unknown;
     try {
       const { parse: parseYaml } = await import("yaml");
@@ -439,7 +439,7 @@ export async function runRfcCreate(
     idPrefix = patMatch[1]!;
     idDigits = parseInt(patMatch[2]!, 10);
   }
-  const scanPattern = new RegExp(`^${idPrefix.toLowerCase()}-(\\d{${idDigits}})`);
+  const scanPattern = new RegExp(`^${idPrefix.toLowerCase()}-(\\d{${idDigits}})(?!\\d)`);
   const files = await listRfcFiles(rfcDirPath);
   let maxId = 0;
   for (const f of files) {
@@ -450,6 +450,14 @@ export async function runRfcCreate(
       if (num > maxId) maxId = num;
     }
   }
+  if (declaredSchema !== undefined && String(maxId + 1).length > idDigits) {
+    // Fixed-width identity space exhausted: the next number cannot fit the
+    // declared N-digit pattern, so allocation refuses up front instead of
+    // burning a durable reservation on a document its own rulebook rejects.
+    throw new Error(
+      `rfc.create: declared id space ${idPrefix}-\\d{${idDigits}} is exhausted at ${maxId} — the next number does not fit the declared width; widen the rulebook idPattern deliberately`,
+    );
+  }
   const io = resolveIo(context.io);
   assertWriteFileExclusive(io, "rfc.create");
   const session = await currentBranch(workspaceRoot, io).catch(() => null);
@@ -458,8 +466,13 @@ export async function runRfcCreate(
     let content = templateContent;
     content = content.replace(/^id: [A-Z]+-0+$/m, `id: ${rfcId}`);
     content = content.replace(/^title: ".*"$/m, `title: "${title}"`);
-    content = content.replace(/^kind: \w+$/m, `kind: ${kind}`);
-    content = content.replace(/^scope: \w+$/m, `scope: ${scope}`);
+    if (declaredSchema === undefined) {
+      // Product doctrine substitution — declared templates own their fields;
+      // rewriting kind/scope there would be residual product doctrine inside
+      // schema-aware creation.
+      content = content.replace(/^kind: \w+$/m, `kind: ${kind}`);
+      content = content.replace(/^scope: \w+$/m, `scope: ${scope}`);
+    }
     content = content.replace(/^createdAt: YYYY-MM-DD$/m, `createdAt: ${today}`);
     content = content.replace(/^updatedAt: YYYY-MM-DD$/m, `updatedAt: ${today}`);
     if (satisfies.length > 0) {
@@ -546,6 +559,14 @@ export async function runRfcCreate(
         // rewrite (quoted, differently shaped placeholder) would otherwise
         // materialize a stale or duplicate governance identity that still
         // matches the rulebook pattern.
+        // Schema binding: the materialized document must declare the schema
+        // it was created under — otherwise it is born failing BIZ-DOC-V6 in
+        // validation, a creation-time lie about conformance.
+        if (fm["schema"] !== declaredSchema) {
+          throw new Error(
+            `rfc.create: generated schema ${JSON.stringify(fm["schema"])} does not equal the declared schema ${declaredSchema} — the declared template must carry \`schema: ${declaredSchema}\``,
+          );
+        }
         if (fm["id"] !== nextId) {
           throw new Error(
             `rfc.create: generated id ${JSON.stringify(fm["id"])} does not equal the allocated id ${nextId} — the declared template's id placeholder must be an unquoted \`id: ${idPrefix}-0000\`-style line for substitution`,

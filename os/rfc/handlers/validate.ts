@@ -209,7 +209,7 @@ export async function runRfcValidate(
   // never runs (dispatched or V6-refused documents skip it), so corpus-level
   // detection is the only guard. Product doctrine keeps its own target-aware
   // rule without double-reporting.
-  if (declaredSchemaId !== undefined || topologyUncertain) {
+  if (declaredSchemaId !== undefined && !topologyUncertain) {
     for (const [dupId, firstFile, secondFile] of corpusDuplicatePairs) {
       addViolation(dupId, secondFile, "BIZ-DOC-V7", `duplicate id — already used by ${firstFile}`);
     }
@@ -297,7 +297,7 @@ export async function runRfcValidate(
   // Product command-lifecycle doctrine interprets the RFC-specific commands
   // fields — schema-dispatched business documents are governed by their
   // rulebook instead and must not receive product violations.
-  const lifecycleFiles = filesToValidate.filter((fileName) => {
+  const lifecycleFiles = topologyUncertain ? [] : filesToValidate.filter((fileName) => {
     if (declaredSchemaId === undefined) return true;
     const parsed = allParsedByFile.get(fileName);
     if (!parsed) return true;

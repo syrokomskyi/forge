@@ -272,3 +272,74 @@ describe("AC-2: declared schema validates against its declared rulebook", () => 
     expect(content).toContain("schema: warpgogol/business-rfc@1");
   });
 });
+
+describe("round-3 regression pins", () => {
+  beforeEach(async () => {
+    await seed(MANIFEST_WITH_DOCS);
+    await mkdir(join(root, "system", "templates"), { recursive: true });
+    await writeFile(join(root, "system", "templates", "business-rfc.rulebook.yaml"), RULEBOOK, "utf8");
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.md"),
+      "---\nid: BRFC-0000\ntitle: template\nstatus: draft\nschema: warpgogol/business-rfc@1\n---\n\n## Context\n\n## Decision\n",
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "templates"], { cwd: root, stdio: "ignore" });
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("a required heading inside a code fence does not satisfy the section requirement", async () => {
+    // The heading exists ONLY inside a fenced sample — it is prose evidence,
+    // not a section of this document.
+    const fenced = CONFORMING_DOC.replace("## Decision\n", "notes follow\n\n```markdown\n## Decision\n```\n");
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), fenced, "utf8");
+    const result = await runRfcValidate({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-V5" && /Decision/.test(v.message ?? "")),
+      JSON.stringify(violations),
+    ).toBe(true);
+  });
+
+  test("creation refuses when the template does not bind the declared schema", async () => {
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.md"),
+      "---\nid: BRFC-0000\ntitle: template\nstatus: draft\n---\n\n## Context\n\n## Decision\n",
+      "utf8",
+    );
+    await expect(
+      runRfcCreate(
+        { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+        context(),
+      ),
+    ).rejects.toThrow(/schema/);
+  });
+
+  test("creation refuses up front when the declared fixed-width id space is exhausted", async () => {
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.rulebook.yaml"),
+      RULEBOOK.replace("\\\\d{4}", "\\\\d{1}"),
+      "utf8",
+    );
+    // BRFC-9 already exists — the next number 10 cannot fit the 1-digit width.
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-9-existing.md"),
+      CONFORMING_DOC.replace("BRFC-0001", "BRFC-9"),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "brfc9"], { cwd: root, stdio: "ignore" });
+    await expect(
+      runRfcCreate(
+        { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+        context(),
+      ),
+    ).rejects.toThrow(/exhausted/);
+    // No new document materialized.
+    const { readdir } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md"));
+    expect(files).toEqual(["brfc-9-existing.md"]);
+  });
+});
