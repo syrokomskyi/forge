@@ -11,6 +11,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
+import { businessManifestSchema } from "./types.ts";
+
 /**
  * Best-effort synchronous business-root discovery for execution seams.
  * Validation remains fail-closed in async manifest loaders; this helper only
@@ -45,7 +47,16 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
         (business as Record<string, unknown>)["schema"] === "forge/business@1" &&
         (business as Record<string, unknown>)["role"] === "business-control-plane"
       ) {
-        return { root: dir, uncertain };
+        // Proof requires the SAME validation the strict async loader applies:
+        // a control-plane block matching schema+role but failing the full
+        // manifest contract (wrong mode, missing forgeVersion, extra keys)
+        // is rejected by findBusinessRoot downstream, so honouring it here
+        // would split the two discovery implementations — business-shaped
+        // but unprovable, therefore uncertain rather than proven.
+        if (businessManifestSchema.safeParse(business).success) {
+          return { root: dir, uncertain };
+        }
+        uncertain = true;
       }
       // Fail-closed uncertainty: an unparseable forge.yaml proves nothing in
       // either direction, and a parseable one carrying ANY business key that
