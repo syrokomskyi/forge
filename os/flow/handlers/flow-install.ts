@@ -381,18 +381,21 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   if (hooksPath === expectedHooksPath) {
     hooksPathAction = "already";
     steps.push({ step: "hooksPath", status: "planned", detail: "core.hooksPath already the absolute primary hooks dir" });
-  } else if (hooksPath === null || (hooksPath === "hooks" && adoptionSubjectPresent)) {
-    // A literal relative 'hooks' is overwritten ONLY when committed adoption
-    // evidence already marks this repository as forge-owned — without it the
-    // value may be the repo's own hook machinery and FLOW-ADOPT-02 protects
-    // it from silent hijack (round-0 F6).
+  } else if (hooksPath === null || adoptionSubjectPresent) {
+    // Committed adoption evidence marks this repository as forge-owned — the
+    // pin is install-owned configuration, so ANY value here is drift to
+    // repair: the legacy relative 'hooks' (round-0 F6), and crucially a
+    // STALE ABSOLUTE pin left behind when the primary checkout moved — the
+    // documented repair path flow.check points at (round-6 F3). Without
+    // adoption evidence the value may be the repo's own hook machinery and
+    // FLOW-ADOPT-02 protects it from silent hijack.
     hooksPathAction = "set";
     steps.push({
       step: "hooksPath",
       status: "planned",
       detail: hooksPath === null
         ? "set core.hooksPath to the absolute primary hooks dir"
-        : "repair core.hooksPath from relative 'hooks' to the absolute primary pin (per-worktree resolution closes the guard-bypass surface)",
+        : `repair core.hooksPath from '${hooksPath}' to the absolute primary pin (drifted forge-owned config)`,
     });
   } else {
     return refuse(

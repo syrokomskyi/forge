@@ -1844,7 +1844,10 @@ async function integrateFlowBranchAttempt(
     //     enforcement; that is an operator-scope adoption decision, never a
     //     session side effect. (Marker removal or modification on an already
     //     exempt repository tightens or preserves enforcement and stays free.)
-    const integrateDiff = await git(primary, io, ["diff", "--name-only", "develop", branch]);
+    // Round-6 F2: rename detection MUST stay off — with it, --name-only
+    // reports only the rename destination, so renaming an owned hook out of
+    // hooks/ would erase the source path from the evidence entirely.
+    const integrateDiff = await git(primary, io, ["diff", "--name-only", "--no-renames", "develop", branch]);
     // Round-2 F3: the ownership evidence is mandatory — a diff that cannot be
     // established never reads as a clean branch. Fail closed.
     if (integrateDiff.exitCode !== 0) {
@@ -1874,7 +1877,12 @@ async function integrateFlowBranchAttempt(
       // the subject and bypass the FLOW-ADOPT-01 leveling protection on a
       // later install. `--grep` matching is substring-based, so substring
       // scanning here covers exactly the detection class.
-      const integrateLog = await git(primary, io, ["log", "--format=%s", `develop..${branch}`]);
+      // Round-6 F1: the forgery scan must use the detection's own primitive
+      // — rev-list --grep matches the FULL commit message, not only the
+      // subject, so a %-only scan would miss body-carried vocabulary. Same
+      // grep, same range semantics: anything the adoption check would later
+      // accept is exactly what this scan refuses.
+      const integrateLog = await git(primary, io, ["rev-list", "-1", `--grep=${ADOPTION_COMMIT_SUBJECT}`, `develop..${branch}`]);
       if (integrateLog.exitCode !== 0) {
         return refuse(
           "FLOW-INT-24",
@@ -1883,7 +1891,7 @@ async function integrateFlowBranchAttempt(
           { branch, developBefore, rebased: entry.port === null, gate },
         );
       }
-      if (integrateLog.stdout.split("\n").some((subject) => subject.includes(ADOPTION_COMMIT_SUBJECT))) {
+      if (integrateLog.stdout.trim().length > 0) {
         return refuse(
           "FLOW-INT-25",
           `the branch carries a commit whose subject contains the install-owned adoption vocabulary '${ADOPTION_COMMIT_SUBJECT}' — adoption evidence enters develop only through flow.install itself, never session branches`,

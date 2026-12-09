@@ -198,6 +198,44 @@ describe("flow.integrate hook authenticity ownership (RFC-0045 item 9 round-1)",
     expect(JSON.stringify(result)).toContain("FLOW-INT-25");
   });
 
+  it("refuses FLOW-INT-25 when the adoption vocabulary hides in the commit BODY (round-6 F1)", async () => {
+    // rev-list --grep matches the full commit message — a body-only carrier
+    // would pass a subject-only scan yet authenticate as adoption later.
+    const repo = await plainRepo();
+    const session = await sessionWithFiles(repo, "forged-adoption-body", {
+      "docs/note.txt": "ordinary content\n",
+    });
+    const reword = await gitExec(session.worktree!, [
+      "commit",
+      "--amend",
+      "-m",
+      "docs: ordinary note\n\nchore(flow): install the fixed branch model guard",
+    ]);
+    expect(reword.exitCode).toBe(0);
+    const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).not.toBe(true);
+    expect(JSON.stringify(result)).toContain("FLOW-INT-25");
+  });
+
+  it("refuses FLOW-INT-22 when an owned hook is RENAMED out of hooks/ (round-6 F2)", async () => {
+    // With rename detection, --name-only reports only the destination — the
+    // source path would vanish from the evidence. --no-renames expands the
+    // rename into deletion + addition, so the owned path always appears.
+    // The hook itself is seeded on develop the install way (operator-scope,
+    // never through a session), so ONLY the rename is branch-authored.
+    const repo = await plainRepo();
+    await mkdir(join(repo, "hooks"), { recursive: true });
+    await writeFile(join(repo, "hooks/pre-commit"), "#!/bin/sh\nexit 0\n");
+    await gitExec(repo, ["add", "hooks/pre-commit"]);
+    expect((await gitExec(repo, ["-c", "core.hooksPath=/dev/null", "commit", "-m", "install-owned hook bytes"])).exitCode).toBe(0);
+    const session = await openOnly(repo, "hook-rename");
+    await gitExec(session.worktree!, ["mv", "hooks/pre-commit", "hooks/pre-commit.disabled"]);
+    expect((await gitExec(session.worktree!, ["commit", "-m", "rename hook"])).exitCode).toBe(0);
+    const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).not.toBe(true);
+    expect(JSON.stringify(result)).toContain("FLOW-INT-22");
+  });
+
   it("a clean branch with neither violation integrates normally (control)", async () => {
     const repo = await plainRepo();
     const session = await sessionWithFiles(repo, "clean-control", {

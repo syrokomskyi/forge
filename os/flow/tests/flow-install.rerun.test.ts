@@ -156,6 +156,25 @@ describe("flow.install rerun-safety (AC-8)", () => {
     expect(hooksPath.stdout.trim()).toBe(join(repo, "hooks"));
   }, 90_000);
 
+  it("repairs a STALE ABSOLUTE core.hooksPath on an adopted repo — the documented moved-primary repair path (round-6 F3)", async () => {
+    const repo = await initRepo({ prefix: "flow-drift-stale-pin-" });
+    dirs.push(repo);
+    await writeFile(join(repo, "forge.yaml"), 'schema: "forge/workspace@1"\n');
+    await executeInstall(await planInstall(repo, ambientIo), ambientIo);
+
+    // The primary checkout moved: the pin still points at the old absolute
+    // location — forge-owned drift, not foreign config. FLOW-ADOPT-02 must
+    // not block the documented repair on a repository whose committed
+    // adoption evidence is present.
+    await gitExec(repo, ["config", "core.hooksPath", "/old/moved-checkout/hooks"]);
+    const plan = await planInstall(repo, ambientIo);
+    expect(plan.refusal).toBeNull();
+    expect(plan.hooksPathAction).toBe("set");
+    await executeInstall(plan, ambientIo);
+    const hooksPath = await gitExec(repo, ["config", "--get", "core.hooksPath"]);
+    expect(hooksPath.stdout.trim()).toBe(join(repo, "hooks"));
+  }, 90_000);
+
   it("repairs a drifted committed guard on an adopted repo", async () => {
     const repo = await initRepo({ prefix: "flow-drift-guard-" });
     dirs.push(repo);
