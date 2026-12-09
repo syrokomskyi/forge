@@ -105,12 +105,13 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
             // physically resolve as agreement — fail closed instead.
             // Kernel-order resolution, never lexical pre-normalization:
             // path.resolve would collapse `missing/..` textually before the
-            // filesystem ever sees it, treating a non-existent intermediate
-            // as agreement. Concatenation preserves the written component
-            // order so realpath resolves each component physically — an
-            // intermediate that does not exist fails ENOENT, and a `..`
-            // after a symlink ascends from the TARGET's parent, which is
-            // the physically honest meaning of the declaration.
+            // filesystem ever sees it. Concatenation preserves the written
+            // component order for realpath — though note (round-1 review)
+            // libc realpath implementations may themselves collapse `..`
+            // lexically in userspace, so this does not prove every textual
+            // intermediate exists; the fail-closed guarantee is narrower and
+            // exact: any realpath FAILURE is uncertainty, never agreement,
+            // and no lexical fallback path can masquerade as physical proof.
             const declaredInput = path.isAbsolute(entry.businessRoot)
               ? entry.businessRoot
               : `${entry.declaredAt}/${entry.businessRoot}`;

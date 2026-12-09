@@ -49,7 +49,12 @@ function readGitdirPointer(filePath: string): string | null {
  * metadata, and that metadata links BACK at the candidate. The back-link
  * half lives inside git-metadata authority, so a planted directory cannot
  * forge it without already owning the product's .git — at which point no
- * filesystem boundary was ever going to hold. A full clone (`.git` directory)
+ * filesystem boundary was ever going to hold. The linkage is filesystem
+ * evidence rather than a `git worktree list` registration query (the
+ * classification path is synchronous), so a hand-crafted bidirectional pair
+ * written directly into .git/worktrees would authenticate without git ever
+ * registering the worktree — accepted, because writing there already
+ * requires exactly the git-metadata ownership the threat model excludes. A full clone (`.git` directory)
  * is not a session worktree and never authenticates.
  *
  * Accepted residual (round-0 F3, scope limit): authentication is a point-in-
