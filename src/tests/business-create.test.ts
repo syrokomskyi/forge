@@ -15,6 +15,8 @@ import path from "node:path";
 import { runBusinessCreate, runBusinessProjectCreate } from "../business/lifecycle.ts";
 import { loadBusinessManifest, loadBusinessRoster, loadManagedProductManifest } from "../business/manifest.ts";
 import { makeBusinessContext, writeMinimalBusiness } from "./helpers/business-test.ts";
+import { ambientIo } from "../utils/io.ts";
+import type { ExecOptions, ExecResult } from "../types.ts";
 
 let tempDir: string;
 
@@ -58,6 +60,42 @@ test("business.create creates a git control plane and first managed product with
 
   const roster = await loadBusinessRoster(businessRoot);
   expect(roster.products.map((p) => p.id)).toEqual(["alpha"]);
+}, 180000);
+
+
+test("managed product scaffolding does not install product-local Forge authority", async () => {
+  const businessRoot = path.join(tempDir, "business-managed-install");
+  await mkdir(businessRoot, { recursive: true });
+  const execCalls: Array<{ command: string; args: string[]; cwd: string | undefined }> = [];
+  const recordingIo = {
+    ...ambientIo,
+    exec: async (command: string, args: string[], opts?: ExecOptions): Promise<ExecResult> => {
+      execCalls.push({ command, args, cwd: opts?.cwd });
+      if (command === "pnpm" || command === "npm") return { exitCode: 0, stdout: "", stderr: "" };
+      return ambientIo.exec(command, args, opts);
+    },
+  };
+
+  const result = await runBusinessCreate(
+    { argv: [], flags: { "first-product": "alpha", profile: "forge-shell" } },
+    { ...makeBusinessContext(businessRoot), io: recordingIo },
+  );
+  expect(result.exitCode, JSON.stringify(result.data)).toBe(0);
+
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  const rootDependencyMutations = execCalls.filter(
+    (call) => call.cwd === businessRoot && call.command === "pnpm" && call.args[0] === "add",
+  );
+  const productDependencyMutations = execCalls.filter(
+    (call) => call.cwd === productRoot && call.command === "pnpm" && call.args[0] === "add",
+  );
+  const installsForgeRuntime = (args: string[]) =>
+    args.some((arg) => arg === "@warpgogol/forge" || arg.startsWith("@warpgogol/forge@"));
+
+  expect(rootDependencyMutations.some((call) => installsForgeRuntime(call.args))).toBe(true);
+  expect(productDependencyMutations.length).toBeGreaterThan(0);
+  expect(productDependencyMutations.some((call) => installsForgeRuntime(call.args))).toBe(false);
+  expect(productDependencyMutations.some((call) => call.args.includes("prettier"))).toBe(true);
 }, 180000);
 
 test("business.project.create registers a second managed product", async () => {

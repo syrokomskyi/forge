@@ -23,7 +23,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../types.ts";
-import { runCreate } from "../onboarding/create.ts";
+import { runCreate, type CreateOptions } from "../onboarding/create.ts";
 import { writeFileAtomic } from "../utils/fs-atomic.ts";
 import {
   assertProductId,
@@ -192,6 +192,7 @@ async function scaffoldWithCreate(
   name: string,
   context: ForgeRuntimeContext,
   flow: boolean,
+  createOptions: CreateOptions = {},
 ): Promise<{ ok: boolean; errors: string[] }> {
   await mkdir(targetRoot, { recursive: true });
   const result = await runCreate(
@@ -205,6 +206,7 @@ async function scaffoldWithCreate(
       },
     },
     childContext(context, targetRoot),
+    createOptions,
   );
   return { ok: (result.exitCode ?? 1) === 0, errors: result.data?.errors ?? [] };
 }
@@ -229,7 +231,9 @@ async function createManagedProductInternal(
     if (existsSync(productRoot) && (await readdir(productRoot)).length > 0) {
       return refuse("BIZ-CREATE-03", `target product directory is not empty: ${productRoot}`, "remove the directory or choose another id");
     }
-    const scaffold = await scaffoldWithCreate(productRoot, profile, id, context, false);
+    const scaffold = await scaffoldWithCreate(productRoot, profile, id, context, false, {
+      omitForgeRuntimeDependency: true,
+    });
     if (!scaffold.ok) {
       await rm(productRoot, { recursive: true, force: true }).catch(() => undefined);
       return refuse("BIZ-CREATE-04", `product scaffold failed: ${scaffold.errors.join("; ")}`, "fix the scaffold input and retry");

@@ -164,9 +164,58 @@ export function correctnessBindingPatch(raw: string, manifestRel: string): strin
   return applyForgeYamlPatches(raw, patches);
 }
 
+export interface CreateOptions {
+  /** Managed products are governed by the business-root runtime; their scaffold must not install a competing product-local Forge authority. */
+  omitForgeRuntimeDependency?: boolean;
+}
+
+const FORGE_RUNTIME_SPECIFIER = /^@warpgogol\/forge(?:@.+)?$/;
+
+function stripForgeRuntimeSpecifier(cmd: string): string | null {
+  const tokens = cmd.trim().split(/\s+/).filter(Boolean);
+  const originalDependencies = tokens.slice(2).filter((token) => !token.startsWith("-"));
+  if (originalDependencies.length === 0) return cmd;
+  const filtered = tokens.filter((token, index) => index < 2 || !FORGE_RUNTIME_SPECIFIER.test(token));
+  const remainingDependencies = filtered.slice(2).filter((token) => !token.startsWith("-"));
+  return remainingDependencies.length > 0 ? filtered.join(" ") : null;
+}
+
+function stripForgeRuntimeInstalls(commands: string[]): string[] {
+  return commands
+    .map(stripForgeRuntimeSpecifier)
+    .filter((cmd): cmd is string => cmd !== null);
+}
+
+function omitForgeRuntimeFromProfile(profile: StackProfile): StackProfile {
+  return {
+    ...profile,
+    install: stripForgeRuntimeInstalls(profile.install),
+    ...(profile.firstWorkspace
+      ? {
+          firstWorkspace: {
+            ...profile.firstWorkspace,
+            install: stripForgeRuntimeInstalls(profile.firstWorkspace.install),
+          },
+        }
+      : {}),
+    ...(profile.templates
+      ? {
+          templates: profile.templates.map((template) => ({
+            ...template,
+            firstWorkspace: {
+              ...template.firstWorkspace,
+              install: stripForgeRuntimeInstalls(template.firstWorkspace.install),
+            },
+          })),
+        }
+      : {}),
+  };
+}
+
 export async function runCreate(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
+  options: CreateOptions = {},
 ): Promise<ForgeCommandResult<CreateCommandResult>> {
   const { logger, outputFormat } = context;
   const fio = resolveIo(context.io);
@@ -494,6 +543,9 @@ export async function runCreate(
             .join(""),
         ),
       };
+    }
+    if (options.omitForgeRuntimeDependency === true) {
+      resolvedProfile = omitForgeRuntimeFromProfile(resolvedProfile);
     }
     if (!profileSource) {
       profileSource = resolution.owner === "core" ? { kind: "core" } : resolution.owner === "file" ? { kind: "file", path: profile } : { kind: "workspace-plugin", pluginId: resolution.owner };
