@@ -128,7 +128,26 @@ async function decisionsRoot(
   const declared = business?.decisionsDir ?? "system/decisions";
   // Physical containment, not just lexical: a symlinked decisions dir inside
   // the root must not carry blocking-state writes outside the root's authority.
+  // resolveContainedPhysicalPath alone is insufficient for a target that does
+  // not exist yet — realpath fails and the lexical join is trusted. So the
+  // nearest EXISTING ancestor is what must prove containment: if `system` is
+  // a symlink out of the root and system/decisions is yet to be created, the
+  // escape is still caught here.
   try {
+    const { realpathSync, existsSync } = await import("node:fs");
+    const physicalRoot = realpathSync(root);
+    const joined = path.join(root, declared);
+    let ancestor = joined;
+    while (!existsSync(ancestor)) {
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+    const physicalAncestor = realpathSync(ancestor);
+    const rel = path.relative(physicalRoot, physicalAncestor);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw new Error("ancestor escapes root");
+    }
     return { root, dir: resolveContainedPhysicalPath(root, declared) };
   } catch {
     return {
@@ -165,8 +184,12 @@ async function readRecord(filePath: string): Promise<RecordRead> {
   let raw: string;
   try {
     raw = await fs.readFile(filePath);
-  } catch {
-    return { kind: "absent" };
+  } catch (error) {
+    // Only ENOENT is absence. EACCES/EISDIR/EIO and friends mean evidence
+    // EXISTS but cannot be interpreted — treating it as absent would hide
+    // blocking state behind a clean-looking recovery report.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { kind: "absent" };
+    return { kind: "malformed" };
   }
   try {
     const parsed = decisionRecordSchema.safeParse(yamlParse(raw));
@@ -277,6 +300,36 @@ export async function runBusinessDecisionCreate(
   };
 }
 
+/** Serializable resolution needs a real mutex: writeFileExclusive refuses
+ * overwrites by design, but resolution IS an overwrite — so check+write must
+ * be serialized instead. mkdir is the atomic primitive: creation fails with
+ * EEXIST when the lock is held. A lock older than the stale horizon is broken
+ * deliberately (a crashed resolver must not wedge the decision forever), and
+ * the break is honest because resolution is a rare operator action. */
+const RESOLUTION_LOCK_STALE_MS = 60_000;
+
+async function acquireResolutionLock(dir: string, id: string): Promise<(() => Promise<void>) | null> {
+  const lockPath = path.join(dir, `.${id}.resolve.lock`);
+  const fsNode = await import("node:fs/promises");
+  try {
+    await fsNode.mkdir(lockPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") return null;
+    // Held — or stale. Break deliberately stale locks only.
+    try {
+      const stat = await fsNode.stat(lockPath);
+      if (Date.now() - stat.mtimeMs < RESOLUTION_LOCK_STALE_MS) return null;
+      await fsNode.rmdir(lockPath);
+      await fsNode.mkdir(lockPath);
+    } catch {
+      return null;
+    }
+  }
+  return async () => {
+    await fsNode.rmdir(lockPath).catch(() => {});
+  };
+}
+
 export async function runBusinessDecisionResolve(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -296,8 +349,24 @@ export async function runBusinessDecisionResolve(
     );
   }
   const filePath = recordPath(resolved.dir, id);
+  // The unresolved-check and the resolution write are one critical section:
+  // without serialization two concurrent resolutions could both pass the
+  // check and the last write would win, forking the operator's decision.
+  const release = await acquireResolutionLock(resolved.dir, id);
+  if (release === null) {
+    return blocked(
+      "business.decision.resolve",
+      "BIZ-DEC-12",
+      `a concurrent resolution of ${id} is in progress — wait for it to complete and retry`,
+      "retry once the concurrent resolution completes; if the lock is genuinely stale it clears after 60 seconds",
+    );
+  }
+  // readRecord is total by construction (every failure is a typed variant),
+  // so the critical section cannot exit early here — the release paths below
+  // cover every refusal, and the write path releases explicitly.
   const read = await readRecord(filePath);
   if (read.kind !== "ok") {
+    await release();
     return blocked(
       "business.decision.resolve",
       "BIZ-DEC-03",
@@ -307,6 +376,7 @@ export async function runBusinessDecisionResolve(
   }
   const record = read.record;
   if (record.id !== id) {
+    await release();
     return blocked(
       "business.decision.resolve",
       "BIZ-DEC-08",
@@ -315,6 +385,7 @@ export async function runBusinessDecisionResolve(
     );
   }
   if (record.resolution !== undefined) {
+    await release();
     return blocked(
       "business.decision.resolve",
       "BIZ-DEC-09",
@@ -323,6 +394,7 @@ export async function runBusinessDecisionResolve(
     );
   }
   if (!record.options.some((o) => o.label === choice)) {
+    await release();
     return blocked(
       "business.decision.resolve",
       "BIZ-DEC-04",
@@ -340,6 +412,7 @@ export async function runBusinessDecisionResolve(
     },
   };
   await fs.writeFile(filePath, yamlStringify(resolvedRecord));
+  await release();
   return {
     data: { command: "business.decision.resolve", status: "pass", id },
     exitCode: 0,
