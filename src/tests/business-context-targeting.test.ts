@@ -173,6 +173,13 @@ test("CLI dual scope: doctor --product re-enters the product checkout instead of
 
   const rootScoped = await runCli(tempDir, ["doctor"]);
   expect(rootScoped.stdout).toContain(`Forge Doctor — ${tempDir}`);
+
+  // AC-3/OBS-1: root scope is byte-stable — a targeted run must not perturb
+  // subsequent bare invocations, and the bare output repeats byte-identically.
+  const bare1 = await runCli(tempDir, ["doctor"]);
+  await runCli(tempDir, ["doctor", "--product", "alpha"]);
+  const bare2 = await runCli(tempDir, ["doctor"]);
+  expect(bare2.stdout).toBe(bare1.stdout);
 }, 30000);
 
 test("managed products activate only their own plugin entries; the authority closure does not activate itself product-wide", async () => {
