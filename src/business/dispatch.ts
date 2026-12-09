@@ -8,7 +8,7 @@
 </MODULE_CONTRACT>
 */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, lstatSync} from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { ForgeCommandDefinition } from "../types.ts";
@@ -50,14 +50,34 @@ function readGitdirPointer(filePath: string): string | null {
  * half lives inside git-metadata authority, so a planted directory cannot
  * forge it without already owning the product's .git — at which point no
  * filesystem boundary was ever going to hold. A full clone (`.git` directory)
- * is not a session worktree and never authenticates. */
+ * is not a session worktree and never authenticates.
+ *
+ * Accepted residual (round-0 F3, scope limit): authentication is a point-in-
+ * time filesystem read; a concurrent writer already able to rewrite the
+ * candidate's `.git` between classification and command execution races any
+ * read-based check, and no user-space re-read closes that window — the same
+ * asymptotic class as the POSIX lock evidence in the decision-record design.
+ * The enforcement model assumes the operator-controlled machine is not under
+ * active concurrent attack within the products/ tree; the guarantee made
+ * here is that STATIC planted evidence cannot authenticate. */
 function authenticateSessionWorktree(productRootInput: string, candidateInput: string): boolean {
   const productRoot = physicalPath(productRootInput);
   const candidate = physicalPath(candidateInput);
   try {
-    // The candidate's .git must be a FILE — a directory means full clone.
+    // The candidate's .git must be a regular FILE — a directory means full
+    // clone, and a SYMLINK means borrowed identity: existsSync/readFileSync
+    // follow links, so a symlinked .git would authenticate with the TARGET's
+    // genuine linkage while the planted directory wears the session's name.
+    // lstat sees the entry itself; parent-directory symlinks stay legitimate
+    // (physicalPath canonicalizes them), the final component may not be one.
     const dotGit = path.join(candidate, ".git");
-    if (!existsSync(dotGit)) return false;
+    let stat;
+    try {
+      stat = lstatSync(dotGit);
+    } catch {
+      return false;
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) return false;
     const forward = readGitdirPointer(dotGit);
     if (forward === null) return false;
     const metaDir = physicalPath(path.resolve(candidate, forward));

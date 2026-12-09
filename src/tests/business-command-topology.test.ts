@@ -220,6 +220,52 @@ test("a managed declaration whose businessRoot disagrees with the proven topolog
   expect(controlPlaneEnforcementActive(nested)).toBe(true);
 });
 
+test("a symlinked .git borrowing a genuine session identity does not authenticate (round-0 F1)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const genuine = path.join(tempDir, "products", "alpha@genuine");
+  const planted = path.join(tempDir, "products", "alpha@planted");
+  const metaDir = path.join(productRoot, ".git", "worktrees", "alpha@genuine");
+  await mkdir(metaDir, { recursive: true });
+  await mkdir(genuine, { recursive: true });
+  await mkdir(planted, { recursive: true });
+  // The genuine session authenticates.
+  await writeFile(path.join(genuine, ".git"), `gitdir: ${metaDir}\n`, "utf8");
+  await writeFile(path.join(metaDir, "gitdir"), `${genuine}/.git\n`, "utf8");
+  expect(controlPlaneEnforcementActive(genuine)).toBe(false);
+  // The planted directory borrows the genuine identity through a symlink —
+  // before the fix this authenticated because every read followed the link.
+  const { symlink } = await import("node:fs/promises");
+  await symlink(path.join(genuine, ".git"), path.join(planted, ".git"));
+  expect(controlPlaneEnforcementActive(planted)).toBe(true);
+});
+
+test("an unresolvable declared businessRoot never counts as agreement (round-0 F2)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await mkdir(productRoot, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(productRoot, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        // The declared root does not physically exist as written — evidence
+        // that cannot resolve is uncertainty, never agreement, even when
+        // lexical normalization might collapse it toward the proven root.
+        businessRoot: `${tempDir}/nonexistent-intermediate/alpha`,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  expect(controlPlaneEnforcementActive(productRoot)).toBe(true);
+});
+
 test("command registry export surfaces effective topology and command-local declarations win", () => {
   const exported = buildRegistryExport([
     {

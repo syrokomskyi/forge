@@ -98,12 +98,29 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
           // moved, or planted) is contradictory evidence about the very
           // topology containment depends on — uncertain, never clean.
           for (const entry of declaredBusinessRoots) {
-            const declaredResolved = physicalPath(
-              path.isAbsolute(entry.businessRoot)
-                ? entry.businessRoot
-                : path.resolve(entry.declaredAt, entry.businessRoot),
-            );
-            if (declaredResolved !== physicalPath(dir)) {
+            // Strict physical agreement: realpath must SUCCEED for the
+            // declared pointer. The lexical fallback inside physicalPath
+            // normalizes unresolvable paths (`<root>/missing/..` collapses
+            // to the root itself), which would treat evidence that cannot
+            // physically resolve as agreement — fail closed instead.
+            // Kernel-order resolution, never lexical pre-normalization:
+            // path.resolve would collapse `missing/..` textually before the
+            // filesystem ever sees it, treating a non-existent intermediate
+            // as agreement. Concatenation preserves the written component
+            // order so realpath resolves each component physically — an
+            // intermediate that does not exist fails ENOENT, and a `..`
+            // after a symlink ascends from the TARGET's parent, which is
+            // the physically honest meaning of the declaration.
+            const declaredInput = path.isAbsolute(entry.businessRoot)
+              ? entry.businessRoot
+              : `${entry.declaredAt}/${entry.businessRoot}`;
+            let declaredPhysical: string | null = null;
+            try {
+              declaredPhysical = realpathSync(declaredInput);
+            } catch {
+              declaredPhysical = null;
+            }
+            if (declaredPhysical === null || declaredPhysical !== physicalPath(dir)) {
               uncertain = true;
               break;
             }
