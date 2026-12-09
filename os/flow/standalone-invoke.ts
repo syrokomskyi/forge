@@ -14,6 +14,7 @@ worktree, allowlisted to the declared generated-path owners only.</purpose>
   <item>The allowlist is caller-derived (verdict.owners) — classifyRebaseConflicts names only recovered/generated-marker owners.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0045: trust-boundary containment — no product-local authority fallback inside business territory</item>
   <item>RFC-1545: standalone invoke adapter for declared-generated rebase conflict regeneration under the forge CLI</item>
   <item>RFC-1545: standalone generated-conflict regeneration in flow.integrate</item>
 </CHANGE_SUMMARY>
@@ -65,6 +66,17 @@ export function standaloneInvoke(
     try {
       const businessRoot = findBusinessRootSync(worktreePath);
       const authorityBinary = businessRoot === null ? null : authoritativeForgeBinaryForSync(worktreePath);
+      // Trust boundary (RFC-0045 review round-0): inside business territory a
+      // product's own dependency graph is never authority. `pnpm exec forge`
+      // there would resolve a product-local binary — forbidden — so the
+      // fallback exists only outside business territory.
+      if (businessRoot !== null && authorityBinary === null) {
+        return {
+          exitCode: 1,
+          ok: false,
+          summary: `standalone invoke of ${commandName} refused: inside business territory but no authority forge binary resolves at the business root`,
+        };
+      }
       result = authorityBinary
         ? await io.exec(authorityBinary, [commandName, ...flagArgs(flags)], { cwd: worktreePath })
         : await io.exec(

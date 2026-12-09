@@ -1127,6 +1127,10 @@ describe("flow.integrate — recoverable manifest drift (RFC-1546 AC-1)", () => 
       primary: repo,
       branchWorktree: session.worktree!,
       branch: session.branch!,
+      // Canonical in-worktree integration binding — the subject under test is
+      // manifest-drift deferral, not invoke routing (routing regression lives
+      // in flow-integrate.preflight.test.ts).
+      invokeRoot: session.worktree!,
       io: ambientIo,
       worktreeDirty: { entries: [], toleratedState: [] },
       commands: [
@@ -1169,6 +1173,10 @@ describe("flow.integrate — recoverable manifest drift (RFC-1546 AC-1)", () => 
       primary: repo,
       branchWorktree: session.worktree!,
       branch: session.branch!,
+      // Canonical in-worktree integration binding — the subject under test is
+      // manifest-drift deferral, not invoke routing (routing regression lives
+      // in flow-integrate.preflight.test.ts).
+      invokeRoot: session.worktree!,
       io: ambientIo,
       worktreeDirty: { entries: [], toleratedState: [] },
       commands: [

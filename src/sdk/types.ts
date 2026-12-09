@@ -129,7 +129,7 @@ export interface PluginCommandMetadata {
      * `command`: the implementation resolves --product itself.
      * `context`: the CLI re-enters the root-owned runtime inside the product.
      */
-    productTargeting?: "command" | "context";
+    productTargeting?: "command" | "context" | "optional-context";
     reason?: string;
   };
 }

@@ -49,7 +49,7 @@ import { computeForeignDirt, type ForeignDirtEntry } from "./primary-dirt.ts";
 import { commonGitDir } from "./registry.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
 import { standaloneInvoke } from "./standalone-invoke.ts";
-import { authoritativeForgeBinaryForSync } from "../../src/business/runtime.ts";
+import { authoritativeForgeBinaryForSync, findBusinessRootSync } from "../../src/business/runtime.ts";
 import { claimCoversPath, liveClaims, type OpClaim } from "./ops-registry.ts";
 import { EVIDENCE_REFUSED_PREFIX } from "../../src/utils/verifier-git.ts";
 
@@ -923,18 +923,41 @@ export async function runIntegratePreflight(
   let contentInvoke = opts.invoke;
   if (!invokeBoundToWorktree) {
     const authorityBin = authoritativeForgeBinaryForSync(opts.branchWorktree);
-    // Reduced io harnesses may lack exists — degrade to the caller binding
-    // (the pre-fix behavior) rather than crashing on a missing capability.
+    const inBusinessTerritory = findBusinessRootSync(opts.branchWorktree) !== null;
+    // Reduced io harnesses may lack exists — treat as absent rather than
+    // crashing on a missing capability (cx canon).
     const localBin =
       typeof io.exists === "function"
         ? await io.exists(join(opts.branchWorktree, "node_modules", ".bin", "forge"))
         : false;
-    if (authorityBin !== null || localBin) {
+    // Trust boundary (review round-0 hard-block): inside business territory a
+    // managed product's own dependency graph is never authority — only the
+    // business-root binary rebinds content validation there. Outside business
+    // territory the worktree's own install stays legitimate self-host
+    // governance. When neither authority is resolvable the caller binding
+    // must NOT stand: validating the wrong tree or skipping silently both
+    // weaken the gate, so the preflight refuses fail-closed below.
+    if (authorityBin !== null || (localBin && !inBusinessTerritory)) {
       contentInvoke = (opts.standaloneInvokeFactory ?? standaloneInvoke)(
         io,
         opts.branchWorktree,
         CONTENT_VALIDATORS,
       );
+    } else if (opts.invoke !== undefined) {
+      return {
+        ok: false,
+        checked,
+        skipped,
+        tolerated,
+        refuse: {
+          ruleId: "FLOW-INT-13",
+          message:
+            "content validators cannot target the integration candidate: the invoke port is bound outside the branch worktree and no authority forge binary resolves for it",
+          fixHint:
+            "install the worktree dependencies or integrate from inside the session worktree so validation observes the candidate content",
+          data: { branchWorktree: opts.branchWorktree },
+        },
+      };
     }
   }
   const resolvable = (name: string) => contentInvoke !== undefined && commandNames.has(name);

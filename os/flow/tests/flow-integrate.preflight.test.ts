@@ -150,6 +150,9 @@ function baseOpts(overrides: Partial<Parameters<typeof runIntegratePreflight>[0]
     primary: "/primary",
     branchWorktree: "/wt",
     branch: "auto/session-260107-01-x",
+    // Canonical in-worktree integration binding — central re-entry tests
+    // override invokeRoot explicitly to exercise the mis-bound shape.
+    invokeRoot: "/wt",
     io,
     worktreeDirty: cleanDirty(),
     commandRegistry: registryWith(ALL_VALIDATORS),
@@ -686,7 +689,7 @@ describe("RFC-0045 preflight content-validator binding", () => {
     expect(rec.worktree).toEqual([]);
   });
 
-  it("keeps the caller binding when no forge binary can run in the branch worktree", async () => {
+  it("refuses fail-closed when no authority binary can target the branch worktree (review round-0: wrong-tree validation is worse than refusal)", async () => {
     const rec = recordingInvokes();
     const result = await runIntegratePreflight(
       baseOpts({
@@ -697,12 +700,14 @@ describe("RFC-0045 preflight content-validator binding", () => {
       }),
       stubDeps({ gitStdout: RFC_DIFF }),
     );
-    expect(result.ok).toBe(true);
-    expect(rec.caller).toContain("rfc.validate");
+    expect(result.ok).toBe(false);
+    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
+    expect(result.refuse?.message).toContain("cannot target the integration candidate");
+    expect(rec.caller).toEqual([]);
     expect(rec.worktree).toEqual([]);
   });
 
-  it("degrades to the caller binding when io lacks exists entirely", async () => {
+  it("refuses fail-closed when io lacks exists entirely — degradation never falls back to wrong-tree validation", async () => {
     const rec = recordingInvokes();
     const result = await runIntegratePreflight(
       baseOpts({
@@ -712,8 +717,17 @@ describe("RFC-0045 preflight content-validator binding", () => {
       }),
       stubDeps({ gitStdout: RFC_DIFF }),
     );
-    expect(result.ok).toBe(true);
-    expect(rec.caller).toContain("rfc.validate");
+    expect(result.ok).toBe(false);
+    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
+    expect(rec.caller).toEqual([]);
     expect(rec.worktree).toEqual([]);
+  });
+
+  it("skips content validators with the pre-existing semantics only when no invoke port exists at all", async () => {
+    const result = await runIntegratePreflight(
+      baseOpts({ io: ioNoBin }),
+      stubDeps({ gitStdout: RFC_DIFF }),
+    );
+    expect(result.refuse?.ruleId).not.toBe("FLOW-INT-13");
   });
 });
