@@ -12,6 +12,7 @@ pattern, in place of the product template doctrine.</purpose>
 */
 
 import { readFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -126,10 +127,14 @@ export function validateAgainstRulebook(
   }
 
   for (const section of rulebook.sections.required) {
-    if (!body.includes(section)) {
+    // Section means a markdown heading line, not a substring — prose or code
+    // fences mentioning the text must not satisfy the requirement.
+    const escaped = section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const heading = new RegExp(`^${escaped}\\s*$`, "m");
+    if (!heading.test(body)) {
       violations.push({
         rule: "BIZ-DOC-V5",
-        message: `required section ${JSON.stringify(section)} is missing from the document body`,
+        message: `required section heading ${JSON.stringify(section)} is missing from the document body`,
         severity: "error",
       });
     }
@@ -141,4 +146,31 @@ export function validateAgainstRulebook(
 /** Resolve the declared documents.rfc entry for a business root, or null when undeclared/invalid. Paths resolve against the business root. */
 export function resolveRulebookPath(businessRoot: string, rulebookRel: string): string {
   return path.join(businessRoot, rulebookRel);
+}
+
+/**
+ * Resolve a declared registry path to its PHYSICAL location, verifying real
+ * containment: lexical checks stop `..` and absolute spellings, but an in-root
+ * symlink can still direct the read outside the business root — declared
+ * authority must not be escapable through the filesystem. Throws when the
+ * resolved target escapes the physical root.
+ */
+export function resolveContainedPhysicalPath(businessRoot: string, declaredRel: string): string {
+  const physicalRoot = realpathSync(businessRoot);
+  const joined = path.join(businessRoot, declaredRel);
+  let physicalTarget: string;
+  try {
+    physicalTarget = realpathSync(joined);
+  } catch {
+    // Unreadable or dangling — the caller's own read failure path reports it;
+    // return the lexical join so the error message names the declared path.
+    return joined;
+  }
+  const rel = path.relative(physicalRoot, physicalTarget);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new DocumentRulebookError(
+      `declared path ${declaredRel} resolves outside the business root through a symlink — declared authority is root-contained`,
+    );
+  }
+  return physicalTarget;
 }

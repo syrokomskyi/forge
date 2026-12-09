@@ -42,6 +42,7 @@ import type {
 import { RFC_DIR, RFC_KINDS, RFC_SCOPES, RFC_METADATA_CUTOFF } from "../types.ts";
 import { DNA_DOCS, loadInvariantIds, toIsoDate, resolveRfcTemplate } from "./shared.ts";
 import { controlPlaneEnforcementActive } from "../../../src/business/dispatch.ts";
+import { resolveContainedPhysicalPath } from "../../../src/business/document-rulebook.ts";
 import { businessDiscoverySync } from "../../../src/business/runtime.ts";
 import { loadBusinessManifest } from "../../../src/business/manifest.ts";
 import { reserveNextGovernanceId, writeGovernanceFileExclusive } from "../next-id.ts";
@@ -201,12 +202,17 @@ export async function runRfcCreate(
   // declared business schema governs creation, template substitution and the
   // rulebook conformance gate below are the constraints — the product enum
   // vocabulary is not the business document's vocabulary.
+  // Doctrine is topology-first: inside business enforcement territory the
+  // business registry owns creation whether or not it exists yet — a missing
+  // registry is the BIZ-DOC-01 refusal below, never a silent fallthrough to
+  // product rules (which would demand product DNA metadata before the typed
+  // diagnostic AC-1 requires). Outside enforcement, product doctrine governs.
   const enforcementActive = controlPlaneEnforcementActive(workspaceRoot);
   const discoveryEarly = enforcementActive ? businessDiscoverySync(workspaceRoot) : null;
   const declaredEarly = enforcementActive && discoveryEarly?.root
     ? (await loadBusinessManifest(discoveryEarly.root))?.documents?.rfc
     : undefined;
-  const productDoctrine = declaredEarly === undefined;
+  const productDoctrine = !enforcementActive;
   if (productDoctrine && !RFC_KINDS.includes(kind as RfcKind)) {
     throw new Error(`Invalid kind: ${kind}. Must be one of: ${RFC_KINDS.join(", ")}`);
   }
@@ -270,7 +276,7 @@ export async function runRfcCreate(
         ],
       };
     }
-    templatePath = path.join(businessRoot as string, declared.template);
+    templatePath = resolveContainedPhysicalPath(businessRoot as string, declared.template);
     declaredSchema = declared.schema;
   }
   let templateContent: string;
@@ -534,7 +540,17 @@ export async function runRfcCreate(
         const body = fmMatch?.[2] ?? built;
         const rbRoot = businessDiscoverySync(workspaceRoot).root as string;
         const rbEntry = (await loadBusinessManifest(rbRoot))?.documents?.rfc;
-        const rulebook = await loadDocumentRulebook(path.join(rbRoot, rbEntry?.rulebook ?? ""));
+        const rulebook = await loadDocumentRulebook(resolveContainedPhysicalPath(rbRoot, rbEntry?.rulebook ?? ""));
+        // Identity integrity: the generated frontmatter id must BE the
+        // allocated id — a template whose id line the substitution did not
+        // rewrite (quoted, differently shaped placeholder) would otherwise
+        // materialize a stale or duplicate governance identity that still
+        // matches the rulebook pattern.
+        if (fm["id"] !== nextId) {
+          throw new Error(
+            `rfc.create: generated id ${JSON.stringify(fm["id"])} does not equal the allocated id ${nextId} — the declared template's id placeholder must be an unquoted \`id: ${idPrefix}-0000\`-style line for substitution`,
+          );
+        }
         const violations = validateAgainstRulebook(fm, body, rulebook);
         if (violations.length > 0) {
           throw new Error(

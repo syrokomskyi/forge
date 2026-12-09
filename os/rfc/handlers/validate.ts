@@ -41,6 +41,7 @@ import {
   loadDocumentRulebook,
   validateAgainstRulebook,
   type DocumentRulebook,
+  resolveContainedPhysicalPath,
 } from "../../../src/business/document-rulebook.ts";
 import type {
   ForgeCommandInput,
@@ -96,6 +97,8 @@ export async function runRfcValidate(
   // read non-target bodies. Full `parsed` (with body) exists only for targets.
   const allParsed: Map<string, RfcCorpusEntry> = new Map();
   const allParsedByFile: Map<string, { fileName: string; parsed: ParsedRfc }> = new Map();
+  const corpusIdFiles = new Map<string, string>();
+  const corpusDuplicatePairs: Array<[string, string, string]> = [];
 
   const violations: RfcValidationViolation[] = [];
   const allMarkers: Marker[] = [];
@@ -122,6 +125,11 @@ export async function runRfcValidate(
         continue;
       }
       const id = String(result.parsed.frontmatter["id"] ?? "");
+      // Corpus-wide identity tracking: duplicates must surface even when a
+      // targeted --id run selects only one of the colliding files.
+      const priorCorpus = corpusIdFiles.get(id);
+      if (priorCorpus === undefined) corpusIdFiles.set(id, f);
+      else corpusDuplicatePairs.push([id, priorCorpus, f]);
       allParsed.set(id, { fileName: f, frontmatter: result.parsed.frontmatter });
       if (targetSet.has(f)) {
         allParsedByFile.set(f, { fileName: f, parsed: result.parsed });
@@ -171,15 +179,21 @@ export async function runRfcValidate(
   let declaredSchemaId: string | undefined;
   let declaredRulebook: DocumentRulebook | undefined;
   let rulebookLoadError: string | undefined;
+  let topologyUncertain = false;
   if (controlPlaneEnforcementActive(workspaceRoot)) {
     const discovery = businessDiscoverySync(workspaceRoot);
-    if (discovery.root !== null) {
+    // Uncertainty fails closed in either direction: with no proven root the
+    // product doctrine itself may be the wrong authority; beneath a proven
+    // root the declarations were read through the same unproven evidence
+    // chain creation already refuses. Validation reports, never executes.
+    topologyUncertain = discovery.uncertain;
+    if (!topologyUncertain && discovery.root !== null) {
       const business = await loadBusinessManifest(discovery.root);
       const declared = business?.documents?.rfc;
       if (declared) {
         declaredSchemaId = declared.schema;
         try {
-          declaredRulebook = await loadDocumentRulebook(path.join(discovery.root, declared.rulebook));
+          declaredRulebook = await loadDocumentRulebook(resolveContainedPhysicalPath(discovery.root, declared.rulebook));
         } catch (error) {
           rulebookLoadError = (error as Error).message;
         }
@@ -187,9 +201,34 @@ export async function runRfcValidate(
     }
   }
 
+  // Corpus-wide duplicate identity — emitted once per colliding pair. In
+  // declared business territory duplicate governance ids violate regardless
+  // of target selection; outside it the legacy V-rule inside validateSingleRfc
+  // covers target files, so this only adds the pairs a targeted run would miss.
+  // Scoped to declared business territory: there the legacy uniqueness rule
+  // never runs (dispatched or V6-refused documents skip it), so corpus-level
+  // detection is the only guard. Product doctrine keeps its own target-aware
+  // rule without double-reporting.
+  if (declaredSchemaId !== undefined || topologyUncertain) {
+    for (const [dupId, firstFile, secondFile] of corpusDuplicatePairs) {
+      addViolation(dupId, secondFile, "BIZ-DOC-V7", `duplicate id — already used by ${firstFile}`);
+    }
+  }
+
   for (const fileName of filesToValidate) {
     const result = allParsedByFile.get(fileName);
     if (!result) continue;
+
+    if (topologyUncertain) {
+      const rfcId = String(result.parsed.frontmatter["id"] ?? "");
+      addViolation(
+        rfcId,
+        fileName,
+        "BIZ-DOC-V8",
+        "business-territory discovery is uncertain — malformed declaration evidence means no doctrine (product or declared) can be proven authoritative for validation here",
+      );
+      continue;
+    }
 
     // Fail-closed schema discipline in declared business territory: a document
     // whose schema is missing, absent, or foreign to the declared registry is
@@ -224,15 +263,6 @@ export async function runRfcValidate(
         declaredRulebook as DocumentRulebook,
       )) {
         addViolation(rfcId, fileName, violation.rule, violation.message, violation.severity);
-      }
-      // Rulebook-dispatched documents skip the legacy corpus checks, so id
-      // uniqueness is enforced here: duplicate governance identity is a
-      // violation in any doctrine.
-      const priorFile = seenRulebookIds.get(rfcId);
-      if (priorFile !== undefined && priorFile !== fileName) {
-        addViolation(rfcId, fileName, "BIZ-DOC-V7", `duplicate id — already used by ${priorFile}`);
-      } else {
-        seenRulebookIds.set(rfcId, fileName);
       }
       continue;
     }
