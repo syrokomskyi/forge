@@ -863,7 +863,14 @@ export type RfcImplementStampRule =
   | "EVIDENCE-SYNC-02"
   // RFC-1322: --check-criteria — an unchecked criterion carries no resolvable
   // (evidence: ...) annotation; the stamp refuses rather than blank-checking.
-  | "STAMP-CHECK-01";
+  | "STAMP-CHECK-01"
+  // RFC-0045 phase 2: schema-dispatched stamping in declared business
+  // territory — the transition is validated against the rulebook's declared
+  // status values rather than product doctrine.
+  | "BIZ-DOC-S1"
+  | "BIZ-DOC-S2"
+  | "BIZ-DOC-S3"
+  | "BIZ-DOC-S4";
 
 export interface RfcImplementStampViolation {
   rule: RfcImplementStampRule;

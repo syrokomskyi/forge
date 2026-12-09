@@ -507,7 +507,7 @@ async function certificationRfcIndexCurrent(
 // convention, so recognition generalizes over the prefix rather than binding
 // the product RFC doctrine. The id reconstruction preserves the file's own
 // upper-case prefix, matching what schema-aware validation and stamping key on.
-const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?([a-z]+)-(\d{4,})-[^/]+\.md$/;
+const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?([a-z]+)-(\d+)-[^/]+\.md$/;
 
 function certificationRfcId(path: string): string | null {
   const match = RFC_CERTIFICATION_PATH.exec(path);
@@ -519,12 +519,15 @@ function certificationPathAllowed(path: string, allowedRfcIds: ReadonlySet<strin
   return (
     rfcId !== null &&
     allowedRfcIds.has(rfcId) &&
-    /^docs\/rfcs\/(?:archive\/implemented\/)?[a-z]+-\d{4,}-[^/]+\.md$/.test(path)
+    /^docs\/rfcs\/(?:archive\/implemented\/)?[a-z]+-\d+-[^/]+\.md$/.test(path)
   );
 }
 
 function implementedArchivePath(path: string): boolean {
-  return /^docs\/rfcs\/archive\/implemented\/rfc-\d{4}-[^/]+\.md$/.test(path);
+  // Declared business schemas share the governance relocation convention with
+  // their own prefix and width — recognition generalizes over both rather than
+  // binding the product rfc-NNNN doctrine.
+  return /^docs\/rfcs\/archive\/implemented\/[a-z]+-\d+-[^/]+\.md$/.test(path);
 }
 
 interface NameStatusEntry {

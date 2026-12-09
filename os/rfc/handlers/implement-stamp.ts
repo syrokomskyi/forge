@@ -69,6 +69,10 @@ import type { StampLockHeld, StampLockOptions } from "../../core/stamp-lock.ts";
 
 import { writeFileAtomic } from "../../../src/utils/fs-atomic.ts";
 import { parse as yamlParse } from "yaml";
+import { controlPlaneEnforcementActive } from "../../../src/business/dispatch.ts";
+import { businessDiscoverySync } from "../../../src/business/runtime.ts";
+import { loadBusinessManifest } from "../../../src/business/manifest.ts";
+import { loadDocumentRulebook, resolveContainedPhysicalPath } from "../../../src/business/document-rulebook.ts";
 import { generateRfcMetrics } from "../../session/handlers/metrics-rfc.ts";
 
 import {
@@ -1011,8 +1015,24 @@ export async function runRfcImplementStamp(
   const repaired: StampRepair[] = [];
 
   // ── Find the target RFC ───────────────────────────────────────────────────
+  // Identity-first resolution: declared business schemas bind the frontmatter
+  // id, not the filename — an arbitrarily named document (notes.md carrying
+  // BRFC-0001) must be stampable by identity. Filename-prefix stays the fast
+  // path for product-shaped corpora.
   const files = await listRfcFiles(rfcDirPath);
-  const targetFile = files.find((f) => rfcFileMatchesId(f, targetId));
+  let targetFile = files.find((f) => rfcFileMatchesId(f, targetId));
+  if (targetFile === undefined) {
+    for (const f of files) {
+      const parsedProbe = await readAndParseRfc(rfcDirPath, f);
+      if (parsedProbe && !("error" in parsedProbe)) {
+        const probeId = String(parsedProbe.parsed.frontmatter["id"] ?? "");
+        if (probeId !== "" && probeId.toUpperCase() === targetId) {
+          targetFile = f;
+          break;
+        }
+      }
+    }
+  }
 
   if (!targetFile) {
     violations.push({
@@ -1041,6 +1061,73 @@ export async function runRfcImplementStamp(
   const fm = targetParsed.parsed.frontmatter;
   const body = targetParsed.parsed.body;
   const currentStatus = String(fm["status"] ?? "") as RfcStatus;
+
+  // ── RFC-0045 phase 2: schema-dispatched stamping ─────────────────────────
+  // In enforced business territory a document of the declared schema is
+  // stamped by declared semantics: the status transition is validated against
+  // the rulebook's declared values, and the product evidence gates
+  // (RFC-IMP-06..17 — probes, envelopes, correctness manifests, independent
+  // product review doctrine) do not apply, because they certify product
+  // artifacts that do not exist in this topology. What certifies business
+  // implementation evidence is RFC-0045 phase 3 scope; phase 2 guarantees the
+  // lifecycle is executable rather than product-shaped.
+  if (controlPlaneEnforcementActive(workspaceRoot)) {
+    const discovery = businessDiscoverySync(workspaceRoot);
+    const docSchema = typeof fm["schema"] === "string" ? fm["schema"] : undefined;
+    const declaredEntry = discovery.root !== null && !discovery.uncertain
+      ? (await loadBusinessManifest(discovery.root))?.documents?.rfc
+      : undefined;
+    if (declaredEntry !== undefined && docSchema === declaredEntry.schema) {
+      const rulebook = await loadDocumentRulebook(resolveContainedPhysicalPath(discovery.root as string, declaredEntry.rulebook));
+      const declaredStatuses = rulebook.frontmatter.values["status"] ?? [];
+      if (!declaredStatuses.includes("implemented")) {
+        violations.push({
+          rule: "BIZ-DOC-S1",
+          message: `declared rulebook does not admit the "implemented" status (declared: ${declaredStatuses.join(", ") || "none"}) — stamping has no target state in this schema`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
+      }
+      if (!declaredStatuses.includes(currentStatus)) {
+        violations.push({
+          rule: "BIZ-DOC-S2",
+          message: `current status ${JSON.stringify(currentStatus)} is not a declared rulebook value (declared: ${declaredStatuses.join(", ") || "none"}) — the document violates its own schema before any transition`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
+      }
+      if (currentStatus === "implemented") {
+        violations.push({
+          rule: "BIZ-DOC-S3",
+          message: `${targetId} is already implemented`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
+      }
+      const rawSource = await io.readFile(join(rfcDirPath, targetFile));
+      const mutated = rawSource.replace(/^status:.*$/m, "status: implemented");
+      if (mutated === rawSource) {
+        violations.push({
+          rule: "BIZ-DOC-S4",
+          message: `no substitutable status line found in ${targetFile} — the document shape cannot carry the transition`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
+      }
+      const rfcFilePathBusiness = join(rfcDirPath, targetFile);
+      if (!isDryRun) {
+        await writeFileAtomic(rfcFilePathBusiness, mutated);
+      }
+      return {
+        data: {
+          command: "rfc.implement.stamp",
+          status: isDryRun ? "dry-run" : "pass",
+          rfcId: targetId,
+          violations: [],
+        } as RfcImplementStampResult,
+        exitCode: 0,
+        summary: isDryRun
+          ? `rfc.implement.stamp: dry-run — ${targetId} would be stamped per the declared rulebook`
+          : `rfc.implement.stamp: ${targetId} stamped as implemented per the declared rulebook`,
+      };
+    }
+  }
 
   // ── RFC-IMP-01: must be in accepted status ────────────────────────────────
   if (currentStatus !== "accepted") {
