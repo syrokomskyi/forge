@@ -8,7 +8,7 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadForgeCommandModules } from "../command-modules.ts";
@@ -135,4 +135,25 @@ test("command registry export surfaces effective topology and command-local decl
   expect(compass?.topology?.controlPlane).toBe("deny");
   expect(custom?.topology?.controlPlane).toBe("allow");
   expect(resolveCommandTopology("absent.command").controlPlane).toBe("unknown");
+});
+
+test("uncertain discovery activates enforcement fail-closed even with no proven root (round-4 systemic)", async () => {
+  // Non-mapping forge.yaml — malformed in both discovery implementations.
+  await writeFile(path.join(tempDir, "forge.yaml"), "- a\n- sequence\n", "utf8");
+  const nested = path.join(tempDir, "deep");
+  await mkdir(nested, { recursive: true });
+  expect(controlPlaneEnforcementActive(nested)).toBe(true);
+  // Unreviewed topology refuses — admission never proceeds unenforced.
+  const unknown = admitControlPlaneCommand(commandStub("correctness.gate"), {}, nested);
+  expect(unknown.admitted).toBe(false);
+  expect(unknown.ruleId).toBe("BIZ-DISPATCH-03");
+  const denied = admitControlPlaneCommand(commandStub("compass.inventory"), {}, nested);
+  expect(denied.admitted).toBe(false);
+  // Reviewed allow-topology commands still admit — enforcement, not paralysis.
+  expect(admitControlPlaneCommand(commandStub("forge.doctor"), {}, nested).admitted).toBe(true);
+});
+
+test("genuinely standalone workspaces stay unenforced (no false positives)", async () => {
+  await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
+  expect(controlPlaneEnforcementActive(tempDir)).toBe(false);
 });

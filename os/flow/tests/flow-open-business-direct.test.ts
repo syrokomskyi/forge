@@ -8,7 +8,7 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runFlowOpen } from "../handlers/flow-open.ts";
@@ -186,4 +186,20 @@ test("flow.swept list and gc inspect the targeted product repository", async () 
   expect(planned.exitCode).toBe(0);
   expect(planned.data?.applied).toBe(false);
   expect(planned.data?.kept).toEqual(["refs/forge/swept/alpha-session/20260101T000000Z"]);
+});
+
+test("flow.open refuses uncertain discovery fail-closed instead of treating the workspace as standalone (round-4)", async () => {
+  // A workspace whose only forge.yaml evidence is non-mapping: topology
+  // unproven — never a standalone open.
+  const ws = path.join(tempDir, "broken");
+  await mkdir(ws, { recursive: true });
+  await initGitRepo(ws);
+  await writeFile(path.join(ws, "forge.yaml"), "- a\n- sequence\n", "utf8");
+  const result = await runFlowOpen(
+    { argv: [], flags: { kind: "session", slug: "uncertain-refusal" } },
+    makeBusinessContext(ws),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data?.diagnostics[0]?.ruleId).toBe("BIZ-TARGET-07");
+  expect(result.data?.opened).toBe(false);
 });

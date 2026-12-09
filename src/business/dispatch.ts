@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { ForgeCommandDefinition } from "../types.ts";
-import { physicalPath, findBusinessRootSync } from "./runtime.ts";
+import { physicalPath, businessDiscoverySync } from "./runtime.ts";
 import { resolveCommandTopology } from "./command-topology.ts";
 
 export interface ControlPlaneDispatchDecision {
@@ -66,9 +66,13 @@ function insideManagedProductTerritory(businessRoot: string, cwdInput: string): 
  * managed product checkouts or their session worktrees.
  */
 export function controlPlaneEnforcementActive(cwd: string): boolean {
-  const businessRoot = findBusinessRootSync(cwd);
-  if (businessRoot === null) return false;
-  return !insideManagedProductTerritory(businessRoot, cwd);
+  // Fail-closed admission: uncertainty means the workspace may lie inside
+  // business territory behind a malformed declaration — enforcement must
+  // apply rather than admit unreviewed topology. A genuinely standalone
+  // workspace carries no business-shaped evidence and stays unenforced.
+  const discovery = businessDiscoverySync(cwd);
+  if (discovery.root === null) return discovery.uncertain;
+  return !insideManagedProductTerritory(discovery.root, cwd);
 }
 
 /** Fail-closed topology admission for a command about to execute in business authority territory. */

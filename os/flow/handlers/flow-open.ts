@@ -70,7 +70,7 @@ import {
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { collectFlowStatus } from "./flow-status.ts";
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
-import { findBusinessRoot } from "../../../src/business/manifest.ts";
+import { businessDiscoverySync } from "../../../src/business/runtime.ts";
 import { resolveProductTarget } from "../../../src/business/targeting.ts";
 
 const OPEN_MAX_ATTEMPTS = 3;
@@ -618,7 +618,21 @@ export async function runFlowOpen(
   await requireGit(io);
 
   let targetWorkspaceRoot = workspaceRoot;
-  const businessRoot = await findBusinessRoot(workspaceRoot);
+  const discovery = businessDiscoverySync(workspaceRoot);
+  if (discovery.root === null && discovery.uncertain) {
+    const data = businessFlowRefusal(
+      "BIZ-TARGET-07",
+      "business discovery is uncertain here — malformed declaration evidence means the workspace may lie inside business territory, so flow.open refuses rather than treating it as standalone",
+      "repair the malformed business declaration surface so discovery can prove the topology, then re-run flow.open",
+    );
+    return {
+      data,
+      exitCode: 1,
+      summary: `[flow.open] refused: BIZ-TARGET-07 ${data.diagnostics[0]!.message}`,
+      nextSteps: [{ action: data.diagnostics[0]!.fixHint!, kind: "required" }],
+    };
+  }
+  const businessRoot = discovery.root;
   if (businessRoot !== null) {
     const productFlag = input.flags["product"];
     if (typeof productFlag !== "string" || productFlag === "") {

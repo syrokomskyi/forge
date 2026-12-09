@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { findBusinessRootSync } from "../../src/business/runtime.ts";
+import { businessDiscoverySync } from "../../src/business/runtime.ts";
 
 export interface RootOwnedPushConfig {
   businessRoot: string;
@@ -29,7 +29,13 @@ export interface RootOwnedPushConfig {
  * a fallback authority-bearing substitute.
  */
 export async function readRootOwnedPushConfig(repoRoot: string): Promise<RootOwnedPushConfig | null> {
-  const businessRoot = findBusinessRootSync(repoRoot);
+  const discovery = businessDiscoverySync(repoRoot);
+  if (!discovery.root && discovery.uncertain) {
+    throw new Error(
+      "business-territory discovery is uncertain — push policy cannot be proven absent, so pushing is refused rather than treated as policy-free",
+    );
+  }
+  const businessRoot = discovery.root;
   if (!businessRoot) return null;
   const filePath = join(businessRoot, "forge.yaml");
   if (!existsSync(filePath)) throw new Error(`business control-plane forge.yaml is missing: ${filePath}`);

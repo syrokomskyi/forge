@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { createPluginContext, type ContextHostServices } from "./context.ts";
-import { findBusinessRootSync } from "../business/runtime.ts";
+import { businessDiscoverySync, physicalPath } from "../business/runtime.ts";
 import { commandMetadataProblems } from "./command-metadata.ts";
 import { LIFECYCLE_HOOKS, PluginLoadError, type CommandModule, type HookModule, type PluginContext, type PluginManifest } from "./types.ts";
 
@@ -128,9 +128,15 @@ export function resolvePluginDir(entry: string, consumerRoot: string): string {
   // only governed resolution closure. Product-local plugin development uses an
   // explicit project-local path entry above; npm fallback inside a product would
   // silently escape the pinned business runtime closure.
-  const businessRoot = findBusinessRootSync(consumerRoot);
-  const resolutionRoots =
-    businessRoot !== null && businessRoot !== resolve(consumerRoot)
+  // Fail-closed resolution: on unproven ground (uncertain, no proven root)
+  // the consumer's own node_modules is not authority-free — resolution is
+  // confined to nothing rather than escaping the pinned business closure.
+  const discovery = businessDiscoverySync(consumerRoot);
+  const businessRoot = discovery.root;
+  const unproven = businessRoot === null && discovery.uncertain;
+  const resolutionRoots = unproven
+    ? []
+    : businessRoot !== null && businessRoot !== physicalPath(consumerRoot)
       ? [businessRoot]
       : [consumerRoot];
   for (const root of resolutionRoots) {

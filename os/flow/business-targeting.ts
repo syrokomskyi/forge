@@ -12,7 +12,8 @@
 
 import path from "node:path";
 import type { Diagnostic, ForgeCommandInput, ForgeRuntimeContext, WorkspaceIO } from "../../src/types.ts";
-import { findBusinessRoot } from "../../src/business/manifest.ts";
+
+import { businessDiscoverySync } from "../../src/business/runtime.ts";
 import { resolveProductTarget } from "../../src/business/targeting.ts";
 import { topLevel } from "./git.ts";
 
@@ -56,7 +57,21 @@ export async function resolveFlowCommandTarget(
     };
   }
 
-  const businessRoot = await findBusinessRoot(context.workspaceRoot);
+  const discovery = businessDiscoverySync(context.workspaceRoot);
+  if (discovery.root === null && discovery.uncertain) {
+    return {
+      repoRoot: null,
+      product: null,
+      diagnostics: [
+        diagnostic(
+          "BIZ-TARGET-07",
+          "business discovery is uncertain here — malformed declaration evidence means the workspace may lie inside business territory, so targeting refuses rather than treating it as standalone",
+          "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command",
+        ),
+      ],
+    };
+  }
+  const businessRoot = discovery.root;
   if (businessRoot === null) {
     return { repoRoot: initialRepoRoot, product: null, diagnostics: [] };
   }

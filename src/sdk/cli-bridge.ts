@@ -26,7 +26,7 @@ import type {
 import { loadPlugin, type LoadedPlugin } from "./loader.ts";
 import { resolveGitCommonDir, type ContextHostServices } from "./context.ts";
 import type { CommandModule, PluginContext, WorkspaceIOPort } from "./types.ts";
-import { findBusinessRootSync } from "../business/runtime.ts";
+import { businessDiscoverySync, physicalPath } from "../business/runtime.ts";
 
 function readPluginEntries(configPath: string): string[] {
   if (!existsSync(configPath)) return [];
@@ -246,12 +246,25 @@ export async function loadConsumerPlugins(
   const plugins: LoadedPlugin[] = [];
   const report: PluginLoadReport = { loaded: [], failed: [] };
   const seenInstances = new Set<string>();
-  const businessRoot = findBusinessRootSync(workspaceRoot);
+  // Fail-closed authority: uncertainty means territory is unproven, so the
+  // workspace's own plugin entries cannot count as authority-free either —
+  // resolution is confined to whatever a proven root declares; absent proof,
+  // no entries load from unproven ground.
+  const discovery = businessDiscoverySync(workspaceRoot);
+  const businessRoot = discovery.root;
+  const unproven = businessRoot === null && discovery.uncertain;
   const authorityEntries =
-    businessRoot !== null && businessRoot !== resolve(workspaceRoot)
+    businessRoot !== null && businessRoot !== physicalPath(workspaceRoot)
       ? readPluginEntries(join(businessRoot, "forge.yaml"))
       : null;
   for (const entry of entries) {
+    if (unproven) {
+      report.failed.push({
+        entry,
+        error: "business-territory discovery is uncertain — plugin entries on unproven ground are not authority-free and fail closed",
+      });
+      continue;
+    }
     if (authorityEntries !== null && !pluginAllowedByAuthority(entry, authorityEntries)) {
       report.failed.push({
         entry,

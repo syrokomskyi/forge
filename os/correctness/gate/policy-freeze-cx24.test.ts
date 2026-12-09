@@ -178,7 +178,7 @@ describe("r23 — CX-131 regression: failed reads are unreadable, never absent",
     await gitExec(repo, ["commit", "-qm", "gitlink"]);
     const res = await step(repo);
     expect(res.warning).toBeUndefined();
-    expect(res.refusal?.message).toMatch(/could not be read|unreadable|adopted/);
+    expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain|could not be read|unreadable/);
   });
   // The hardened boundary channel (gitEvidence) deliberately bypasses
   // io.exec — failure injection lands on real git failures (dangling blob,
@@ -291,8 +291,11 @@ describe("r23 — legit bootstrap must still degrade (other failure direction)",
 });
 
 describe("r23 — non-plain/tree/symlink forge.yaml git-object forms", () => {
-  it("CX-143a forge.yaml as a directory → adopted (listing is a scalar)", async () => {
-    await adopted("dir", null, { dir: true });
+  it("CX-143a forge.yaml as a directory → uncertain-discovery refusal", async () => {
+    const repo = await repoWith(null, { dir: true });
+    const res = await step(repo);
+    expect(res.warning).toBeUndefined();
+    expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain/);
   });
   it("CX-143b forge.yaml as a symlink → adopted (target text is a scalar)", async () => {
     const repo = await repoWith("x: 1\n");

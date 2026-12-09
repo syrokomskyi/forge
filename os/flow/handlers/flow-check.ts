@@ -65,7 +65,8 @@ import { discoverReleaseLines, readLineVersionFile, type ReleaseLine } from "../
 import { listLineTags } from "../release-tags.ts";
 import { compareVersions, parseVersion } from "../semver.ts";
 import { STALE_AFTER_HOURS } from "../registry.ts";
-import { findBusinessRoot, loadManagedProductManifest } from "../../../src/business/manifest.ts";
+import { loadManagedProductManifest } from "../../../src/business/manifest.ts";
+import { businessDiscoverySync } from "../../../src/business/runtime.ts";
 import { resolveFlowCommandTarget } from "../business-targeting.ts";
 
 export interface FlowCheckBranches {
@@ -97,12 +98,18 @@ const EMPTY_BRANCHES: FlowCheckBranches = { protected: [], flow: [], nonconformi
 
 /** Managed products deliberately have no product-local hook authority; their flow hooks execute from the enclosing business root. */
 async function usesBusinessCentralGuard(repoRoot: string): Promise<boolean> {
+  // Fail-closed guard selection: unproven topology never selects repo-local
+  // hook authority. A malformed local declaration or uncertain discovery
+  // selects the central outcome even when no valid root can execute it —
+  // hook execution then fails or skips rather than trusting product-local.
   try {
     if ((await loadManagedProductManifest(repoRoot)) === null) return false;
-    return (await findBusinessRoot(repoRoot)) !== null;
   } catch {
-    return false;
+    return true;
   }
+  const discovery = businessDiscoverySync(repoRoot);
+  if (discovery.uncertain) return true;
+  return discovery.root !== null;
 }
 
 /**

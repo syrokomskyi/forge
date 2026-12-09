@@ -41,7 +41,7 @@ export async function resolveProductTarget(
         ...empty,
         diagnostics: [
           diagnostic(
-            "BIZ-TARGET-05",
+            "BIZ-TARGET-07",
             "business discovery is uncertain here — malformed declaration evidence means the workspace may lie inside business territory, so targeting refuses rather than treating it as standalone",
             "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command",
           ),

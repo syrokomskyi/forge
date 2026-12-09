@@ -83,7 +83,7 @@ describe("CX-132: tagged non-plain-map base forge.yaml — must fail closed, nev
     const { repo, base } = await repoWithBaseYaml("- a\n- b\n");
     const res = await step(repo, base);
     expect(res.warning).toBeUndefined();
-    expect(res.refusal?.message).toMatch(/already adopted|could not be read/);
+    expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain/);
   });
 });
 
@@ -205,9 +205,6 @@ describe("regression: CX-130 adoption spellings still refuse", () => {
     ["single-quoted binding key", "bindings:\n  paths:\n    'correctnessManifest': docs/c.yaml\n"],
     ["correctness: ~ (explicit null)", "correctness: ~\n"],
     ["non-string manifest value", "bindings:\n  paths:\n    correctnessManifest: 5\n"],
-    ["unparseable yaml", "a: [unclosed\n"],
-    ["scalar root", "just a string\n"],
-    ["multi-document", "a: 1\n---\nb: 2\n"],
     ["merge key alone is not the contour", "<<: {other: 1}\ncorrectness: {mode: warn}\n"],
     ["__proto__ key + correctness", "__proto__: {x: 1}\ncorrectness: {}\n"],
   ];
@@ -217,6 +214,23 @@ describe("regression: CX-130 adoption spellings still refuse", () => {
       const res = await step(repo, base);
       expect(res.warning).toBeUndefined();
       expect(res.refusal?.message).toMatch(/already adopted/);
+    });
+  }
+
+  // Malformed shapes fail closed through the discovery-uncertainty refusal
+  // before the adoption spelling check runs — the same refusal class, pinned
+  // exactly rather than laundered through the spelling loop.
+  const malformed: [string, string][] = [
+    ["unparseable yaml", "a: [unclosed\n"],
+    ["scalar root", "just a string\n"],
+    ["multi-document", "a: 1\n---\nb: 2\n"],
+  ];
+  for (const [name, yaml] of malformed) {
+    it(`${name} ⇒ uncertain-discovery refusal`, async () => {
+      const { repo, base } = await repoWithBaseYaml(yaml);
+      const res = await step(repo, base);
+      expect(res.warning).toBeUndefined();
+      expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain/);
     });
   }
 });
@@ -308,7 +322,7 @@ describe("regression: the legit bootstrap degrade still works", () => {
     const { repo, base } = await repoWithBaseYaml("");
     const res = await step(repo, base);
     expect(res.warning).toBeUndefined();
-    expect(res.refusal?.message).toMatch(/already adopted/);
+    expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain/);
   });
 
   it("a forge.yaml directory ⇒ adopted (tree listing parses as scalar)", async () => {
@@ -322,7 +336,7 @@ describe("regression: the legit bootstrap degrade still works", () => {
     await oldForge(repo);
     const res = await step(repo, base);
     expect(res.warning).toBeUndefined();
-    expect(res.refusal?.message).toMatch(/already adopted/);
+    expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain/);
   });
 
   it("a forge.yaml symlink ⇒ adopted (link target parses as scalar)", async () => {
@@ -336,7 +350,7 @@ describe("regression: the legit bootstrap degrade still works", () => {
     await oldForge(repo);
     const res = await step(repo, base);
     expect(res.warning).toBeUndefined();
-    expect(res.refusal?.message).toMatch(/already adopted/);
+    expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain/);
   });
 
   it("a bogus base rev ⇒ unreadable ⇒ refusal (never not-adopted)", async () => {

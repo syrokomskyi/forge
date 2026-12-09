@@ -312,7 +312,7 @@ test("targeting fail-closed: uncertain discovery with no proven root yields type
   await mkdir(nested, { recursive: true });
   const resolution = await resolveProductTarget(nested, "alpha");
   expect(resolution.businessRoot).toBeNull();
-  const diag = resolution.diagnostics.find((d) => d.ruleId === "BIZ-TARGET-05");
+  const diag = resolution.diagnostics.find((d) => d.ruleId === "BIZ-TARGET-07");
   expect(diag, JSON.stringify(resolution.diagnostics)).toBeDefined();
 });
 
@@ -321,5 +321,5 @@ test("targeting stays clean for genuinely non-business workspaces (no false unce
   await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
   const resolution = await resolveProductTarget(tempDir, "alpha");
   expect(resolution.businessRoot).toBeNull();
-  expect(resolution.diagnostics.find((d) => d.ruleId === "BIZ-TARGET-05")).toBeUndefined();
+  expect(resolution.diagnostics.find((d) => d.ruleId === "BIZ-TARGET-07")).toBeUndefined();
 });

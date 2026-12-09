@@ -13,7 +13,7 @@
 */
 
 import * as fs from "../utils/sync-fs.ts";
-import { findBusinessRootSync } from "../business/runtime.ts";
+import { businessDiscoverySync, physicalPath } from "../business/runtime.ts";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { loadStackProfile, type StackProfile } from "./stack-profile.ts";
@@ -190,9 +190,12 @@ function probePluginDir(entry: string, consumerRoot: string): string | null {
     const p = path.resolve(consumerRoot, entry);
     if (fs.existsSync(path.join(p, "forge.plugin.yaml")) || fs.existsSync(path.join(p, "package.json"))) return p;
   }
-  const businessRoot = findBusinessRootSync(consumerRoot);
-  const resolutionRoots =
-    businessRoot !== null && businessRoot !== path.resolve(consumerRoot)
+  const discovery = businessDiscoverySync(consumerRoot);
+  const businessRoot = discovery.root;
+  const unproven = businessRoot === null && discovery.uncertain;
+  const resolutionRoots = unproven
+    ? []
+    : businessRoot !== null && businessRoot !== physicalPath(consumerRoot)
       ? [businessRoot]
       : [consumerRoot];
   for (const root of resolutionRoots) {
