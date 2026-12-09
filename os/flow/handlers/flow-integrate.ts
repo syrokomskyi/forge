@@ -45,6 +45,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
+import { ADOPTION_COMMIT_SUBJECT } from "../guard-files.ts";
 import { EVIDENCE_REFUSED_PREFIX } from "../../../src/utils/verifier-git.ts";
 import {
   AUTO_CLEAN_PASS_CLASSES,
@@ -1863,6 +1864,30 @@ async function integrateFlowBranchAttempt(
           "FLOW-INT-22",
           `the branch modifies install-owned hook bytes: ${hookHits.join(", ")} — hook content enters develop only through flow.install/upgrade regeneration, never session branches`,
           "drop the hook-file changes from the branch; regenerate hooks with flow.install after integrating the asset/source change they derive from",
+          { branch, developBefore, rebased: entry.port === null, gate },
+        );
+      }
+      // Round-5: install-owned vocabulary is reserved at the merge point,
+      // not only install-owned paths. The adoption signal keys on a commit
+      // SUBJECT substring-search across develop's history — a session could
+      // otherwise forge adoption evidence with an ordinary commit carrying
+      // the subject and bypass the FLOW-ADOPT-01 leveling protection on a
+      // later install. `--grep` matching is substring-based, so substring
+      // scanning here covers exactly the detection class.
+      const integrateLog = await git(primary, io, ["log", "--format=%s", `develop..${branch}`]);
+      if (integrateLog.exitCode !== 0) {
+        return refuse(
+          "FLOW-INT-24",
+          `the ownership log develop..${branch} could not be established: ${integrateLog.stderr.trim()} — integration cannot proceed without authenticating what the branch carries`,
+          "investigate the git error (corrupt ref? missing object?) and re-run; the merge is refused while ownership evidence is unavailable",
+          { branch, developBefore, rebased: entry.port === null, gate },
+        );
+      }
+      if (integrateLog.stdout.split("\n").some((subject) => subject.includes(ADOPTION_COMMIT_SUBJECT))) {
+        return refuse(
+          "FLOW-INT-25",
+          `the branch carries a commit whose subject contains the install-owned adoption vocabulary '${ADOPTION_COMMIT_SUBJECT}' — adoption evidence enters develop only through flow.install itself, never session branches`,
+          "reword the commit to drop the reserved subject; the adoption commit is created by flow.install directly on develop",
           { branch, developBefore, rebased: entry.port === null, gate },
         );
       }

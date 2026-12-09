@@ -161,6 +161,43 @@ describe("flow.integrate hook authenticity ownership (RFC-0045 item 9 round-1)",
     expect(result.integrated).toBe(true);
   });
 
+  it("refuses FLOW-INT-25 when the branch forges the install-owned adoption subject (round-5)", async () => {
+    const repo = await plainRepo();
+    const session = await sessionWithFiles(repo, "forged-adoption", {
+      "docs/note.txt": "ordinary content\n",
+    });
+    // Reword the payload commit into the exact reserved subject — adoption
+    // evidence is keyed on a substring search across develop's history, so
+    // this ordinary session commit would otherwise authenticate as install's.
+    const reword = await gitExec(session.worktree!, [
+      "commit",
+      "--amend",
+      "-m",
+      "chore(flow): install the fixed branch model guard",
+    ]);
+    expect(reword.exitCode).toBe(0);
+    const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).not.toBe(true);
+    expect(JSON.stringify(result)).toContain("FLOW-INT-25");
+  });
+
+  it("refuses FLOW-INT-25 for substring-superset subjects, matching the detection class exactly", async () => {
+    const repo = await plainRepo();
+    const session = await sessionWithFiles(repo, "forged-adoption-superset", {
+      "docs/note.txt": "ordinary content\n",
+    });
+    const reword = await gitExec(session.worktree!, [
+      "commit",
+      "--amend",
+      "-m",
+      "revert: chore(flow): install the fixed branch model guard (take two)",
+    ]);
+    expect(reword.exitCode).toBe(0);
+    const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).not.toBe(true);
+    expect(JSON.stringify(result)).toContain("FLOW-INT-25");
+  });
+
   it("a clean branch with neither violation integrates normally (control)", async () => {
     const repo = await plainRepo();
     const session = await sessionWithFiles(repo, "clean-control", {
