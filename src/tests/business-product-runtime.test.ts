@@ -85,6 +85,21 @@ async function removeTopLevelProfile(productRoot: string): Promise<Record<string
   return config;
 }
 
+
+test("doctor uses the executing authority forge root in a managed product", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const result = await runDoctor({ argv: [], flags: {} }, makeBusinessContext(productRoot));
+
+  const profileCheck = result.data?.checks.find((candidate) => candidate.name === "profile-id-known");
+  expect(profileCheck?.status).toBe("pass");
+  expect(profileCheck?.message).toContain("resolved");
+
+  const versionCheck = result.data?.checks.find((candidate) => candidate.name === "forge-version-sync");
+  expect(versionCheck?.status).toBe("pass");
+  expect(versionCheck?.message).toContain("business-root Forge authority");
+});
+
 test("managed product business.profile resolves when standalone top-level profile is absent", async () => {
   await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
   const productRoot = path.join(tempDir, "products", "alpha");
