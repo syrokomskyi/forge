@@ -413,6 +413,42 @@ describe("round-3 regression pins", () => {
     expect(files.length).toBe(1);
   });
 
+  test("generated documents carry the requested title, not the stale template title (round-7)", async () => {
+    await runRfcCreate(
+      { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+      context(),
+    );
+    const { readdir, readFile } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md"));
+    expect(files.length).toBe(1);
+    const created = await readFile(join(root, "docs", "rfcs", files[0]!), "utf8");
+    expect(created).toMatch(/^title: "serializable operator decision windows"$/m);
+    expect(created).not.toMatch(/^title: template$/m);
+  });
+
+  test("unterminated frontmatter fails allocation closed (round-7)", async () => {
+    // An opening fence without a close is malformed evidence — allocation must
+    // refuse rather than risk duplicating an uninterpretable claimed identity.
+    await writeFile(join(root, "docs", "rfcs", "broken.md"), "---\nid: BRFC-0007\nno closing fence\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "broken"], { cwd: root, stdio: "ignore" });
+    await expect(
+      runRfcCreate(
+        { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+        context(),
+      ),
+    ).rejects.toThrow(/unterminated|unparseable|uniqueness/);
+  });
+
+  test("rfc.validate --id targets frontmatter-carried identity in arbitrarily named files (round-7)", async () => {
+    await writeFile(join(root, "docs", "rfcs", "notes.md"), CONFORMING_DOC, "utf8");
+    const result = await runRfcValidate({ flags: { id: "BRFC-0001" } } as never, context());
+    // The file is FOUND by identity — no "No RFC file found" throw, and the
+    // conforming document validates clean of rulebook violations.
+    const violations = (result.data as { violations?: Array<{ rule?: string }> })?.violations ?? [];
+    expect(violations.filter((v) => v.rule === "BIZ-DOC-V5")).toEqual([]);
+  });
+
   test("creation refuses up front when the declared fixed-width id space is exhausted", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),

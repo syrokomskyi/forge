@@ -185,7 +185,17 @@ async function scanDirIds(dir: string, pattern: RegExp, io: WorkspaceIO): Promis
  * `notes.md` carrying `id: BRFC-0001`. */
 export function frontmatterIdValues(content: string, idValuePattern: RegExp, evidenceLabel?: string): number[] {
   const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!fmMatch) return [];
+  if (!fmMatch) {
+    // An opening frontmatter fence without a closing one is malformed evidence,
+    // not absent evidence — a claimed id inside it cannot be interpreted, so
+    // allocation fails closed rather than risking a duplicate identity.
+    if (/^---\r?\n/.test(content)) {
+      throw new Error(
+        `governance id allocation: unterminated frontmatter${evidenceLabel ? ` in ${evidenceLabel}` : ""} — allocation cannot prove identity uniqueness over malformed evidence`,
+      );
+    }
+    return [];
+  }
   // Regex extraction cannot safely interpret YAML scalar shapes — inline
   // comments, quoting, and whitespace are YAML semantics, so the frontmatter
   // is parsed. Unparseable evidence fails CLOSED: allocation cannot prove
@@ -519,6 +529,7 @@ export async function reserveNextGovernanceId(
   retireMatching?: (entry: ReservationEntry) => boolean,
   scanPatternOverride?: RegExp,
   frontmatterIdPatternOverride?: RegExp,
+  idWidthLimit?: number,
 ): Promise<GovernanceIdAllocation> {
   if (originRef !== undefined && !originRefValid(originRef)) {
     throw new Error(`shared reservation originRef '${originRef}' is not a canonical routing key`);
@@ -605,6 +616,15 @@ export async function reserveNextGovernanceId(
         ];
         const [maxId, source] = candidates.reduce((a, b) => (b[0] > a[0] ? b : a));
         allocation = { id: maxId + 1, source, warnings };
+        if (idWidthLimit !== undefined && String(allocation.id).length > idWidthLimit) {
+          // Fixed-width identity space exhausted across EVERY shared surface
+          // (primary, develop, reservations, worktree): refuse BEFORE the
+          // claim becomes durable — nothing is burned, no reconciliation
+          // residue, and the error names the real constraint.
+          throw new Error(
+            `declared id width ${idWidthLimit} is exhausted: next shared allocation would be ${allocation.id} — widen the declared rulebook idPattern deliberately rather than burning reservations`,
+          );
+        }
         kept.push({
           kind,
           id: allocation.id,

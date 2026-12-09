@@ -24,6 +24,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 */
 
 import path from "node:path";
+import * as fs from "node:fs/promises";
 
 import {
   appendRfcFrontmatterListEntry,
@@ -78,9 +79,33 @@ export async function runRfcValidate(
   const targetId = rawId as string | undefined;
 
   const allFiles = await listRfcFiles(rfcDirPath);
-  const filesToValidate = targetId
-    ? allFiles.filter((f) => rfcFileMatchesId(f, targetId))
-    : allFiles;
+  // Targeting is identity-first, not filename-first: declared schemas bind the
+  // frontmatter id, and arbitrarily named files (notes.md carrying BRFC-0001)
+  // must be selectable by it. Filename-prefix matching stays the fast path.
+  let filesToValidate = allFiles;
+  if (targetId) {
+    const byName = allFiles.filter((f) => rfcFileMatchesId(f, targetId));
+    if (byName.length > 0) {
+      filesToValidate = byName;
+    } else {
+      const targetUpper = targetId.toUpperCase();
+      const matched: string[] = [];
+      const { parse: parseYamlForTarget } = await import("yaml");
+      for (const f of allFiles) {
+        try {
+          const content = await fs.readFile(path.join(rfcDirPath, f), "utf8");
+          const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+          if (!fmMatch) continue;
+          const fm = parseYamlForTarget(fmMatch[1] ?? "") as Record<string, unknown> | null;
+          const fmId = fm !== null && typeof fm === "object" ? String(fm["id"] ?? "") : "";
+          if (fmId !== "" && fmId.toUpperCase() === targetUpper) matched.push(f);
+        } catch {
+          // Unreadable or unparseable targeting evidence simply does not match.
+        }
+      }
+      filesToValidate = matched;
+    }
+  }
 
   if (filesToValidate.length === 0) {
     if (targetId) {

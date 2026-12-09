@@ -480,7 +480,7 @@ export async function runRfcCreate(
     let content = templateContent;
     const idPlaceholder = new RegExp(`^id: ${idPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-0+$`, "m");
     content = content.replace(idPlaceholder, `id: ${rfcId}`);
-    content = content.replace(/^title: ".*"$/m, `title: "${title}"`);
+    content = content.replace(/^title:.*$/m, `title: "${title.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
     if (declaredSchema === undefined) {
       // Product doctrine substitution — declared templates own their fields;
       // rewriting kind/scope there would be residual product doctrine inside
@@ -490,7 +490,8 @@ export async function runRfcCreate(
     }
     content = content.replace(/^createdAt: YYYY-MM-DD$/m, `createdAt: ${today}`);
     content = content.replace(/^updatedAt: YYYY-MM-DD$/m, `updatedAt: ${today}`);
-    if (satisfies.length > 0) {
+    if (satisfies.length > 0 && declaredSchema === undefined) {
+      // satisfies is product DNA doctrine — declared schemas do not inherit it.
       content = content.replace(
         /^satisfies: \[\]$/m,
         `satisfies:\n${satisfies.map((id) => `  - ${id}`).join("\n")}`,
@@ -582,6 +583,13 @@ export async function runRfcCreate(
             `rfc.create: generated schema ${JSON.stringify(fm["schema"])} does not equal the declared schema ${declaredSchema} — the declared template must carry \`schema: ${declaredSchema}\``,
           );
         }
+        // Title integrity: substitution over arbitrary declared templates is
+        // best-effort; a stale template title must never reach the corpus.
+        if (fm["title"] !== title) {
+          throw new Error(
+            `rfc.create: generated title ${JSON.stringify(fm["title"])} does not equal the requested title ${JSON.stringify(title)} — the declared template's title line could not be substituted`,
+          );
+        }
         if (fm["id"] !== nextId) {
           throw new Error(
             `rfc.create: generated id ${JSON.stringify(fm["id"])} does not equal the allocated id ${nextId} — the declared template's id placeholder must be an unquoted \`id: ${idPrefix}-0000\`-style line for substitution`,
@@ -604,6 +612,7 @@ export async function runRfcCreate(
     // from this checkout could be allocated twice under a different slug.
     declaredSchema !== undefined ? scanPattern : undefined,
     declaredSchema !== undefined ? idValuePattern : undefined,
+    declaredSchema !== undefined ? idDigits : undefined,
   );
   if (allocation.warnings.length > 0) {
     throw new Error(
