@@ -259,10 +259,11 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // the model's normal state (the adoption commit and later integrated work
   // live there); the FLOW-ADOPT-01 leveling refusal only guards the
   // not-yet-adopted bootstrap. Two committed-state signals mark a previous
-  // adoption: core.hooksPath === "hooks" (only install sets it), or the
-  // adoption-commit subject on develop (survives hooksPath drift). Working-
-  // tree guard bytes are deliberately NOT a signal — a drifted guard is the
-  // state the remedy re-runs install to repair.
+  // adoption: core.hooksPath pinned at the absolute primary hooks dir (only
+  // install sets it), or the adoption-commit subject on develop (survives
+  // hooksPath drift). Working-tree guard bytes are deliberately NOT a
+  // signal — a drifted guard is the state the remedy re-runs install to
+  // repair.
   // RFC-0045 item 9 surface 3: the pinned hooksPath is the ABSOLUTE primary
   // hooks directory. A relative 'hooks' resolves per-worktree at execution
   // time, so every linked worktree would execute its own branch-controlled
@@ -275,9 +276,12 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // 3. develop — resolve its shape relative to main (or an unborn HEAD).
   const developExists = await branchExists(repoRoot, io, "develop");
   const mainExists = await branchExists(repoRoot, io, "main");
-  const adoptedBefore =
-    earlyHooksPath === expectedHooksPath ||
-    (developExists && (await revListHasSubject(repoRoot, io, "develop", ADOPTION_COMMIT_SUBJECT)));
+  // The committed adoption subject is the only committed-evidence signal;
+  // the machine-local config value alone never authenticates prior forge
+  // ownership (round-0 F6) — a coincidental or foreign pin proves nothing.
+  const adoptionSubjectPresent =
+    developExists && (await revListHasSubject(repoRoot, io, "develop", ADOPTION_COMMIT_SUBJECT));
+  const adoptedBefore = adoptionSubjectPresent || earlyHooksPath === expectedHooksPath;
   let developAction: DevelopAction | undefined;
   {
     if (!mainExists && !developExists) {
@@ -374,10 +378,11 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   if (hooksPath === expectedHooksPath) {
     hooksPathAction = "already";
     steps.push({ step: "hooksPath", status: "planned", detail: "core.hooksPath already the absolute primary hooks dir" });
-  } else if (hooksPath === null || hooksPath === "hooks") {
-    // 'hooks' is recognizably forge-owned prior form — install owns this
-    // config and repairs it to the absolute pin. A genuinely foreign value
-    // is someone else's hook machinery and never gets hijacked silently.
+  } else if (hooksPath === null || (hooksPath === "hooks" && adoptionSubjectPresent)) {
+    // A literal relative 'hooks' is overwritten ONLY when committed adoption
+    // evidence already marks this repository as forge-owned — without it the
+    // value may be the repo's own hook machinery and FLOW-ADOPT-02 protects
+    // it from silent hijack (round-0 F6).
     hooksPathAction = "set";
     steps.push({
       step: "hooksPath",

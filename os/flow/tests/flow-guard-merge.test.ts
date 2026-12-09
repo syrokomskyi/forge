@@ -52,7 +52,7 @@ async function repoWithMergeGuard(): Promise<string> {
     await chmod(join(hooksDir, mode), 0o755);
   }
   await chmod(join(hooksDir, "flow-guard.sh"), 0o755);
-  const hooksPath = await gitExec(dir, ["config", "core.hooksPath", "hooks"]);
+  const hooksPath = await gitExec(dir, ["config", "core.hooksPath", join(dir, "hooks")]);
   expect(hooksPath.exitCode).toBe(0);
   return dir;
 }

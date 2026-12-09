@@ -241,7 +241,10 @@ export async function collectFlowCheck(
           : `core.hooksPath is '${hooksPath}', expected '${expectedHooksPath}'`,
       );
     }
-    const preCommit = await readRepoRootFile(repoRoot, PRECOMMIT_FILE, io, bare);
+    // The bytes that matter are the ones git executes — the primary's
+    // working-tree hooks/, never the invoking worktree's branch-controlled
+    // copy (round-0 F1): checking any other copy validates nothing.
+    const preCommit = await readRepoRootFile(primary, PRECOMMIT_FILE, io, bare);
     if (preCommit === null || !hasManagedBlock(preCommit)) {
       guardReasons.push(
         preCommit === null
@@ -249,7 +252,7 @@ export async function collectFlowCheck(
           : "hooks/pre-commit does not carry the managed flow-guard block",
       );
     }
-    const preMerge = await readRepoRootFile(repoRoot, PREMERGE_FILE, io, bare);
+    const preMerge = await readRepoRootFile(primary, PREMERGE_FILE, io, bare);
     if (preMerge === null || !hasManagedBlock(preMerge, "pre-merge-commit")) {
       guardReasons.push(
         preMerge === null
@@ -257,7 +260,7 @@ export async function collectFlowCheck(
           : "hooks/pre-merge-commit does not carry the managed flow-guard block",
       );
     }
-    const prePush = await readRepoRootFile(repoRoot, PREPUSH_FILE, io, bare);
+    const prePush = await readRepoRootFile(primary, PREPUSH_FILE, io, bare);
     if (prePush === null || !hasManagedBlock(prePush, "pre-push")) {
       guardReasons.push(
         prePush === null
@@ -265,7 +268,7 @@ export async function collectFlowCheck(
           : "hooks/pre-push does not carry the managed flow-guard block",
       );
     }
-    if (!(await guardFileMatches(() => readRepoRootFile(repoRoot, GUARD_FILE, io, bare)))) {
+    if (!(await guardFileMatches(() => readRepoRootFile(primary, GUARD_FILE, io, bare)))) {
       guardReasons.push("hooks/flow-guard.sh is missing or differs from the shipped asset");
     }
   }

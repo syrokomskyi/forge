@@ -141,14 +141,32 @@ describe("flow-guard.sh via core.hooksPath", () => {
     expectRefusal(await tryCommit(repo, { FORGE_FLOW_OP: "bogus" }), "FLOW-GUARD-04");
   });
 
-  it("exempts a repository carrying forge.generated.yaml (AC-4)", async () => {
+  it("exempts a repository whose forge.generated.yaml is committed on develop (AC-4)", async () => {
     const repo = await repoWithGuard();
+    // The exemption evidence is the develop-committed marker: seed it onto
+    // develop with the guard neutralized, exactly the way a generated
+    // repository carries it — committed content, never working-tree state.
+    await gitExec(repo, ["switch", "-c", "develop"]);
+    await writeFile(
+      join(repo, "forge.generated.yaml"),
+      'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n',
+    );
+    await gitExec(repo, ["add", "forge.generated.yaml"]);
+    await gitExec(repo, ["-c", "core.hooksPath=/dev/null", "commit", "-m", "marker"]);
+    const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
+    expect(result.exitCode).toBe(0);
+  });
+
+  it("does NOT exempt on a working-tree-only or branch-only forge.generated.yaml — session-controlled evidence (round-0 F3)", async () => {
+    const repo = await repoWithGuard();
+    // A session planting the marker in its checkout must not bypass the
+    // guard — before the develop-anchored redesign this exited 0.
     await writeFile(
       join(repo, "forge.generated.yaml"),
       'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n',
     );
     const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).not.toBe(0);
   });
 
   it("allows the repository's first commit on an unborn develop", async () => {

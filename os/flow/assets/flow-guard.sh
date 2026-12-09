@@ -5,7 +5,7 @@
 # managed blocks in hooks/pre-commit and hooks/pre-merge-commit:
 #
 #   # >>> forge flow guard (managed by flow.install) >>>
-#   sh "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/hooks/flow-guard.sh" <mode> || exit 1
+#   sh "$(dirname "$0")/flow-guard.sh" <mode> || exit 1
 #   # <<< forge flow guard <<<
 #
 # POSIX sh only — no node, no pnpm, no bashisms — so it runs in a fresh
@@ -36,16 +36,24 @@ case "$mode" in
   *) exit 0 ;;
 esac
 
-# 1. Generated repositories are exempt: a VALID forge.generated.yaml at the
-#    top level marks a generator-owned repository (extract mirror,
+# 1. Generated repositories are exempt: a VALID forge.generated.yaml as
+#    committed on develop marks a generator-owned repository (extract mirror,
 #    deployment repository) — never blocked by this guard. "Valid" mirrors
 #    markerContentIsValid in os/flow/markers.ts: a schema + generator key —
-#    a bare or garbage file does NOT disable the guard.
-top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-if [ -f "$top/forge.generated.yaml" ] &&
-  grep -Eq '^schema:[ \t]*"?forge/generated' "$top/forge.generated.yaml" &&
-  grep -Eq '^generator:[ \t]*"?[A-Za-z]' "$top/forge.generated.yaml"; then
-  exit 0
+#    a bare or garbage file does NOT disable the guard. The evidence is the
+#    develop-committed bytes, never the invoking worktree's content.
+# RFC-0045 item 9 round-0: the exemption is keyed on the marker as committed
+# on DEVELOP — the authority branch a session cannot control — never on the
+# invoking worktree's content: a session can plant or commit the marker into
+# its own branch, so both the working-tree file and branch-committed content
+# are session-controlled evidence. develop-committed bytes only enter through
+# the integration gate. A missing/unreadable develop ref or absent marker
+# reads as non-generated — fail toward enforcement, never toward exemption.
+if marker_content=$(git show develop:forge.generated.yaml 2>/dev/null); then
+  if printf '%s\n' "$marker_content" | grep -Eq '^schema:[ \t]*"?forge/generated' &&
+    printf '%s\n' "$marker_content" | grep -Eq '^generator:[ \t]*"?[A-Za-z]'; then
+    exit 0
+  fi
 fi
 
 # 2. FORGE_FLOW_OP — closed vocabulary per mode, only Forge flow commands

@@ -20,6 +20,28 @@ refuses commits on `develop` and `main`, so the only way work lands is the
 flow commands. Inspect state with `pnpm exec forge flow.check` — help:
 `pnpm exec forge flow.check --help`.
 
+Guard authority boundaries (RFC-0045 item 9):
+
+- **Hook execution is primary-anchored.** `flow.install` pins
+  `core.hooksPath` to the absolute primary `hooks/` directory, so hook
+  events in every linked session worktree execute the primary checkout's
+  bytes — never the session's own committed `hooks/` copy.
+- **A moved or renamed primary checkout silently disables hooks.** Git
+  does not error when the pinned directory vanishes — it simply runs no
+  hooks. After moving the primary, run `pnpm exec forge flow.check`
+  (detects the stale pin) and repair with `pnpm exec forge flow.install`.
+- **The guard is workflow protection, not a security boundary.** A
+  same-user process can edit `.git/config` or pass
+  `git -c core.hooksPath=…` and bypass any local hook; the enforcement
+  authority for integrated work is the primary-owned integration and
+  correctness gate chain, which re-verifies content independently of hook
+  execution. The guard exists so that the normal workflow cannot bypass
+  review discipline by accident or by branch-controlled byte substitution.
+- **Generated-repository exemption is develop-anchored.** The
+  `forge.generated.yaml` marker exempts a repository only as committed on
+  `develop`; a session planting or committing the marker inside its own
+  branch does not exempt anything.
+
 ## Sessions
 
 Every piece of work — a feature, a fix, an experiment — happens inside a

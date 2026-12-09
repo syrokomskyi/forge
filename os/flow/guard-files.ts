@@ -33,13 +33,13 @@ export type GuardMode = "pre-commit" | "pre-merge-commit" | "pre-push";
 
 export function guardInvokeLine(mode: GuardMode): string {
   // RFC-0045 item 9 surface 3: the guard script resolves against the PRIMARY
-  // checkout, never the invoking worktree — `--show-toplevel` is worktree-
-  // relative, so a session commit would execute the branch's own hook bytes.
-  // `git rev-parse --git-common-dir` is worktree-independent (absolute inside
-  // linked worktrees, `.git` in the primary where hooks run with cwd at the
-  // worktree root); canonicalizing through cd/pwd yields the primary root in
-  // both shapes, and `<primary>/.git/..` is the primary checkout.
-  return `sh "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/hooks/flow-guard.sh" ${mode} || exit 1`;
+  // checkout, never the invoking worktree. `$0` inside a hook is the path git
+  // invoked — with core.hooksPath pinned to the absolute primary hooks dir,
+  // git executes `<primary>/hooks/<hook>` even for commits inside linked
+  // worktrees (experiment-verified), so dirname $0 IS the primary hooks dir
+  // regardless of checkout layout, separate-git-dir configurations included.
+  // `--show-toplevel` would be worktree-relative — branch-controlled bytes.
+  return `sh "$(dirname "$0")/flow-guard.sh" ${mode} || exit 1`;
 }
 
 export const GUARD_INVOKE_LINE = guardInvokeLine("pre-commit");
