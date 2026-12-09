@@ -114,7 +114,9 @@ export function validateAgainstRulebook(
 
   for (const [key, permitted] of Object.entries(fm.values)) {
     const value = frontmatter[key];
-    if (typeof value === "string" && !permitted.includes(value)) {
+    // Wrong-typed values are violations, not passes — a non-string cannot be
+    // one of the declared string values, so silence would fail open.
+    if (key in frontmatter && (typeof value !== "string" || !permitted.includes(value as string))) {
       violations.push({
         rule: "BIZ-DOC-V4",
         message: `frontmatter key "${key}" value ${JSON.stringify(value)} is not one of the declared values: ${permitted.join(", ")}`,

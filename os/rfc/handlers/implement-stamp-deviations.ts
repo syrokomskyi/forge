@@ -502,11 +502,16 @@ async function certificationRfcIndexCurrent(
     canonicalJson(actual.entries) === canonicalJson(expectedEntries);
 }
 
-const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-(\d{4})-[^/]+\.md$/;
+// RFC-0045 phase 2: certification documents are governance-shaped files in
+// docs/rfcs — declared business schemas share the <prefix>-<digits>-slug.md
+// convention, so recognition generalizes over the prefix rather than binding
+// the product RFC doctrine. The id reconstruction preserves the file's own
+// upper-case prefix, matching what schema-aware validation and stamping key on.
+const RFC_CERTIFICATION_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?([a-z]+)-(\d{4,})-[^/]+\.md$/;
 
 function certificationRfcId(path: string): string | null {
   const match = RFC_CERTIFICATION_PATH.exec(path);
-  return match === null ? null : `RFC-${match[1]}`;
+  return match === null ? null : `${match[1]!.toUpperCase()}-${match[2]}`;
 }
 
 function certificationPathAllowed(path: string, allowedRfcIds: ReadonlySet<string>): boolean {
@@ -514,7 +519,7 @@ function certificationPathAllowed(path: string, allowedRfcIds: ReadonlySet<strin
   return (
     rfcId !== null &&
     allowedRfcIds.has(rfcId) &&
-    /^docs\/rfcs\/(?:archive\/implemented\/)?rfc-\d{4}-[^/]+\.md$/.test(path)
+    /^docs\/rfcs\/(?:archive\/implemented\/)?[a-z]+-\d{4,}-[^/]+\.md$/.test(path)
   );
 }
 

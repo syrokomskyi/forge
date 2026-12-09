@@ -95,6 +95,40 @@ describe("AC-1: schema-less creation at a business root refuses at creation time
   });
 });
 
+
+describe("round-0 F5: creation refuses on uncertain topology even with a declared registry", () => {
+  beforeEach(async () => {
+    await seed(MANIFEST_WITH_DOCS);
+    await mkdir(join(root, "system", "templates"), { recursive: true });
+    await writeFile(join(root, "system", "templates", "business-rfc.rulebook.yaml"), RULEBOOK, "utf8");
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.md"),
+      "---\nid: BRFC-0000\ntitle: template\nstatus: draft\nschema: warpgogol/business-rfc@1\n---\n\n## Context\n\n## Decision\n",
+      "utf8",
+    );
+    // Malformed intermediate evidence makes discovery uncertain beneath the valid root.
+    await mkdir(join(root, "products", "broken"), { recursive: true });
+    await writeFile(join(root, "products", "broken", "forge.yaml"), "- not-a-mapping\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "uncertain"], { cwd: root, stdio: "ignore" });
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  test("rfc.create refuses typed BIZ-DOC-01 rather than trusting unproven declarations", async () => {
+    const nested = join(root, "products", "broken", "deep");
+    await mkdir(nested, { recursive: true });
+    const nestedContext = { ...context(), workspaceRoot: nested };
+    const result = await runRfcCreate(
+      { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+      nestedContext,
+    );
+    expect(result.exitCode).toBe(1);
+    expect((result.data as { status?: string })?.status).toBe("blocked");
+  });
+});
+
 const MANIFEST_WITH_DOCS = `schema: forge/config@1
 business:
   schema: forge/business@1
@@ -186,6 +220,42 @@ describe("AC-2: declared schema validates against its declared rulebook", () => 
       JSON.stringify(violations),
     ).toBe(true);
     expect(violations.filter((v) => /^V-\d+$/.test(v.rule ?? ""))).toEqual([]);
+  });
+
+  test("creation refuses when the generated content would fail its own declared rulebook (round-0 F3)", async () => {
+    // Template missing the rulebook-required "## Decision" section — every
+    // generated document would violate, so creation must refuse rather than
+    // materialize an unexecutable shape.
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.md"),
+      "---\nid: BRFC-0000\ntitle: template\nstatus: draft\nschema: warpgogol/business-rfc@1\n---\n\n## Context\n",
+      "utf8",
+    );
+    await expect(
+      runRfcCreate(
+        { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+        context(),
+      ),
+    ).rejects.toThrow(/rulebook/);
+    const { readdir } = await import("node:fs/promises");
+    const files = await readdir(join(root, "docs", "rfcs"));
+    expect(files.filter((f) => f.endsWith(".md"))).toEqual([]);
+  });
+
+  test("a schema-less document in declared business territory violates BIZ-DOC-V6, never laundered through product rules (round-0 F2)", async () => {
+    const productShaped = CONFORMING_DOC.replace("schema: warpgogol/business-rfc@1\n", "").replace("id: BRFC-0001", "id: RFC-0007");
+    await writeFile(join(root, "docs", "rfcs", "rfc-0007-product-shaped.md"), productShaped, "utf8");
+    const result = await runRfcValidate({ flags: {} } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string }> })?.violations ?? [];
+    expect(violations.some((v) => v.rule === "BIZ-DOC-V6"), JSON.stringify(violations)).toBe(true);
+  });
+
+  test("duplicate ids across rulebook documents violate BIZ-DOC-V7 (round-0 F2)", async () => {
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-alpha.md"), CONFORMING_DOC, "utf8");
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-beta.md"), CONFORMING_DOC, "utf8");
+    const result = await runRfcValidate({ flags: {} } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string }> })?.violations ?? [];
+    expect(violations.some((v) => v.rule === "BIZ-DOC-V7"), JSON.stringify(violations)).toBe(true);
   });
 
   test("creation WITH declaration uses the declared template and schema-derived id allocation", async () => {

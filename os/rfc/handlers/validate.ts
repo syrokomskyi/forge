@@ -167,6 +167,7 @@ export async function runRfcValidate(
   // schema validates against the declared rulebook — never against product
   // template doctrine. The rulebook is loaded once per run; an unreadable or
   // invalid rulebook fails closed as violations on every dispatched document.
+  const seenRulebookIds = new Map<string, string>();
   let declaredSchemaId: string | undefined;
   let declaredRulebook: DocumentRulebook | undefined;
   let rulebookLoadError: string | undefined;
@@ -190,6 +191,25 @@ export async function runRfcValidate(
     const result = allParsedByFile.get(fileName);
     if (!result) continue;
 
+    // Fail-closed schema discipline in declared business territory: a document
+    // whose schema is missing, absent, or foreign to the declared registry is
+    // one the lifecycle cannot execute — it violates rather than falling
+    // through to product doctrine, where satisfying legacy rules would
+    // launder an unexecutable shape into a pass.
+    const docSchemaKey = result.parsed.frontmatter["schema"];
+    if (declaredSchemaId !== undefined && docSchemaKey !== declaredSchemaId) {
+      const rfcId = String(result.parsed.frontmatter["id"] ?? "");
+      addViolation(
+        rfcId,
+        fileName,
+        "BIZ-DOC-V6",
+        typeof docSchemaKey === "string"
+          ? `document schema ${JSON.stringify(docSchemaKey)} is not the declared business schema ${declaredSchemaId} — the lifecycle cannot validate or execute it here`
+          : "document carries no schema declaration — at a business root with a declared documents registry every governance document must declare its schema",
+      );
+      continue;
+    }
+
     // Schema-dispatched documents bypass the product doctrine entirely.
     const docSchema = result.parsed.frontmatter["schema"];
     if (typeof docSchema === "string" && declaredSchemaId !== undefined && docSchema === declaredSchemaId) {
@@ -204,6 +224,15 @@ export async function runRfcValidate(
         declaredRulebook as DocumentRulebook,
       )) {
         addViolation(rfcId, fileName, violation.rule, violation.message, violation.severity);
+      }
+      // Rulebook-dispatched documents skip the legacy corpus checks, so id
+      // uniqueness is enforced here: duplicate governance identity is a
+      // violation in any doctrine.
+      const priorFile = seenRulebookIds.get(rfcId);
+      if (priorFile !== undefined && priorFile !== fileName) {
+        addViolation(rfcId, fileName, "BIZ-DOC-V7", `duplicate id — already used by ${priorFile}`);
+      } else {
+        seenRulebookIds.set(rfcId, fileName);
       }
       continue;
     }

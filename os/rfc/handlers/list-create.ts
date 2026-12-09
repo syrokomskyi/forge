@@ -197,10 +197,20 @@ export async function runRfcCreate(
   const proposed = parseSatisfiesFlag(input.flags["proposed"]);
   const added = parseSatisfiesFlag(input.flags["added"]);
 
-  if (!RFC_KINDS.includes(kind as RfcKind)) {
+  // Product kind/scope enums apply only under product doctrine. When a
+  // declared business schema governs creation, template substitution and the
+  // rulebook conformance gate below are the constraints — the product enum
+  // vocabulary is not the business document's vocabulary.
+  const enforcementActive = controlPlaneEnforcementActive(workspaceRoot);
+  const discoveryEarly = enforcementActive ? businessDiscoverySync(workspaceRoot) : null;
+  const declaredEarly = enforcementActive && discoveryEarly?.root
+    ? (await loadBusinessManifest(discoveryEarly.root))?.documents?.rfc
+    : undefined;
+  const productDoctrine = declaredEarly === undefined;
+  if (productDoctrine && !RFC_KINDS.includes(kind as RfcKind)) {
     throw new Error(`Invalid kind: ${kind}. Must be one of: ${RFC_KINDS.join(", ")}`);
   }
-  if (!RFC_SCOPES.includes(scope as RfcScope)) {
+  if (productDoctrine && !RFC_SCOPES.includes(scope as RfcScope)) {
     throw new Error(`Invalid scope: ${scope}. Must be one of: ${RFC_SCOPES.join(", ")}`);
   }
 
@@ -227,7 +237,10 @@ export async function runRfcCreate(
     const businessRoot = discovery.root;
     const business = businessRoot !== null ? await loadBusinessManifest(businessRoot) : null;
     const declared = business?.documents?.rfc;
-    if (!declared) {
+    // Uncertainty refuses even with a declared registry: the manifest was
+    // read through the same unproven evidence chain discovery flagged, so its
+    // declarations cannot authorize creation either.
+    if (!declared || discovery.uncertain) {
       return {
         data: {
           command: "rfc.create",
@@ -505,7 +518,28 @@ export async function runRfcCreate(
       nextId = `${idPrefix}-${paddedNum}`;
       const fileName = `${nextSlug}-${kebabTitle}.md`;
       const targetPath = path.join(rfcDirPath, fileName);
-      await writeGovernanceFileExclusive(io, targetPath, buildContent(nextId));
+      const built = buildContent(nextId);
+      if (declaredSchema !== undefined) {
+        // The strong invariant: never materialize a document that fails its
+        // own declared rulebook. Template substitution is best-effort over
+        // arbitrary declared templates; the conformance gate is what makes
+        // "declared data, not doctrine" honest.
+        const { loadDocumentRulebook, validateAgainstRulebook } = await import("../../../src/business/document-rulebook.ts");
+        const fmMatch = built.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+        const { parse: parseYaml } = await import("yaml");
+        const fm = fmMatch ? ((parseYaml(fmMatch[1] ?? "") ?? {}) as Record<string, unknown>) : {};
+        const body = fmMatch?.[2] ?? built;
+        const rbRoot = businessDiscoverySync(workspaceRoot).root as string;
+        const rbEntry = (await loadBusinessManifest(rbRoot))?.documents?.rfc;
+        const rulebook = await loadDocumentRulebook(path.join(rbRoot, rbEntry?.rulebook ?? ""));
+        const violations = validateAgainstRulebook(fm, body, rulebook);
+        if (violations.length > 0) {
+          throw new Error(
+            `rfc.create: generated content fails the declared rulebook — ${violations.map((v) => `${v.rule} ${v.message}`).join("; ")}`,
+          );
+        }
+      }
+      await writeGovernanceFileExclusive(io, targetPath, built);
       relativeFile = path.join(RFC_DIR, fileName);
       allocated = true;
     },
