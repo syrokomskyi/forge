@@ -282,6 +282,14 @@ export async function runBusinessDecisionCreate(
       "pass --id D-NNNN --question <text> --option <label>:<consequence> [--option ...]",
     );
   }
+  if (id !== undefined && !DECISION_ID_SHAPE.test(id)) {
+    return blocked(
+      "business.decision.create",
+      "BIZ-DEC-01",
+      `decision id ${JSON.stringify(id)} does not match D-NNNN (four or more digits) — the id is path-bearing input and never reaches path construction`,
+      "pass --id D-NNNN",
+    );
+  }
   const options = [];
   for (const raw of optionsRaw) {
     const sep = raw.indexOf(":");
@@ -434,6 +442,14 @@ export async function runBusinessDecisionResolve(
       "BIZ-DEC-01",
       "--id, --choice, and --by are required — a resolution without a decider is not a resolution",
       "pass --id D-NNNN --choice <label> --by <decider> [--rationale <text>]",
+    );
+  }
+  if (!DECISION_ID_SHAPE.test(id)) {
+    return blocked(
+      "business.decision.resolve",
+      "BIZ-DEC-01",
+      `decision id ${JSON.stringify(id)} does not match D-NNNN (four or more digits) — the id is path-bearing input and never reaches path construction`,
+      "pass --id D-NNNN",
     );
   }
   const filePath = recordPath(resolved.dir, id);

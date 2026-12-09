@@ -174,14 +174,17 @@ describe("AC-8: serializable operator decision records", () => {
     expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-07"), JSON.stringify(created.data)).toBe(true);
   });
 
-  test("a path-shaped id is refused before any path construction (round-0)", async () => {
+  test("a path-shaped id is refused typed before any path construction (round-0/round-8)", async () => {
     await seed();
-    await expect(
-      runBusinessDecisionResolve(
-        { flags: { id: "../../../etc/passwd", choice: "a", by: "op" } } as never,
-        context(),
-      ),
-    ).rejects.toThrow(/D-NNNN/);
+    const refused = await runBusinessDecisionResolve(
+      { flags: { id: "../../../etc/passwd", choice: "a", by: "op" } } as never,
+      context(),
+    );
+    // Typed refusal, never a thrown exception — the command contract holds
+    // even for adversarial input.
+    expect(refused.exitCode).toBe(1);
+    const diagnostics = (refused.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-01"), JSON.stringify(refused.data)).toBe(true);
   });
 
   test("blocking state is recoverable from COMMITTED decision records alone (AC-8 evidence)", async () => {

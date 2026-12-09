@@ -66,6 +66,7 @@ interface SurfaceExecution {
   signal: NodeJS.Signals | null;
   timedOut: boolean;
   stderr: string;
+  treeKillUncertain?: boolean;
   spawnError?: string;
 }
 
@@ -81,6 +82,9 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
     let stderr = "";
     let timedOut = false;
     let settled = false;
+    // Set when only the direct shell could be killed (Windows fallback) —
+    // descendants may outlive the verdict, and the diagnostic must say so.
+    let treeKillUncertain = false;
     // Bounded tail: only the last lines are ever reported, so the buffer
     // discards everything beyond the tail window — a noisy surface must not
     // exhaust the gate's memory before its own timeout fires.
@@ -98,7 +102,7 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
       // hang the gate past its own verdict.
       const KILL_GRACE_MS = 5_000;
       const grace = setTimeout(() => {
-        settle({ code: null, signal: null, timedOut, stderr });
+        settle({ code: null, signal: null, timedOut, stderr, treeKillUncertain });
       }, KILL_GRACE_MS);
       grace.unref?.();
       if (process.platform === "win32") {
@@ -111,6 +115,9 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
           // error AND an unsuccessful exit — a taskkill that runs but fails
           // to kill the tree is still a failed tree kill.
           const fallbackKill = () => {
+            // The fallback reaches only the direct shell — descendants may
+            // outlive the verdict, which the timeout diagnostic must carry.
+            treeKillUncertain = true;
             try {
               child.kill("SIGKILL");
             } catch {
@@ -123,6 +130,7 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
           });
           killer.unref();
         } catch {
+          treeKillUncertain = true;
           try {
             child.kill("SIGKILL");
           } catch {
@@ -149,7 +157,7 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
       settle({ code: null, signal: null, timedOut, stderr, spawnError: error.message });
     });
     child.on("close", (code, signal) => {
-      settle({ code, signal, timedOut, stderr });
+      settle({ code, signal, timedOut, stderr, treeKillUncertain });
     });
   });
 }
@@ -227,7 +235,7 @@ export async function runBusinessValidate(
       ...(exitCode === null
         ? {
             error: executed.timedOut
-              ? "surface timed out — a process-tree kill was dispatched (process group on POSIX, taskkill /T on Windows)"
+              ? `surface timed out — a process-tree kill was dispatched (process group on POSIX, taskkill /T on Windows)${executed.treeKillUncertain ? "; the tree kill fell back to the direct shell only — descendants may still be running" : ""}`
               : `surface terminated by signal ${executed.signal ?? "unknown"} — the declaration cannot complete`,
           }
         : {}),
