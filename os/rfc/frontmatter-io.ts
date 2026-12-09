@@ -124,7 +124,7 @@ export async function appendRfcFrontmatterListEntry(
   filePath: string,
   key: string,
   ids: string[],
-): Promise<{ added: string[] } | undefined> {
+): Promise<{ added: string[]; preMergeContent: string } | undefined> {
   let source: string;
   try {
     source = await fs.readFile(filePath);
@@ -134,7 +134,11 @@ export async function appendRfcFrontmatterListEntry(
   const merged = mergeFrontmatterListEntry(source, key, ids);
   if (!merged) return undefined;
   await writeFileAtomic(filePath, merged.content);
-  return { added: merged.added };
+  // preMergeContent is the exact byte content this merge built on — callers
+  // rolling the write back must restore THESE bytes (not their own earlier
+  // snapshot) so edits a concurrent writer landed before this re-read are
+  // preserved rather than destroyed.
+  return { added: merged.added, preMergeContent: source };
 }
 
 export async function listRfcFiles(rfcDirPath: string): Promise<string[]> {

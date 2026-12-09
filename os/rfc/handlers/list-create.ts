@@ -644,6 +644,18 @@ export async function runRfcCreate(
             `rfc.create: generated title ${JSON.stringify(fm["title"])} does not equal the requested title ${JSON.stringify(title)} — the declared template's title line could not be substituted`,
           );
         }
+        if (amendsId !== undefined) {
+          // Relation integrity: a requested --amends that substitution could
+          // not carry into the document must never materialize — otherwise
+          // the counterpart would gain a backward amendedBy edge against a
+          // document lacking the forward relation, a one-sided lie.
+          const amendsEntries = Array.isArray(fm["amends"]) ? (fm["amends"] as unknown[]) : [];
+          if (!amendsEntries.map(String).includes(amendsId)) {
+            throw new Error(
+              `rfc.create: generated document does not carry the requested amends ${amendsId} — the declared template needs an \`amends: []\` line for substitution, or the relationship does not belong to this schema`,
+            );
+          }
+        }
         if (fm["id"] !== nextId) {
           throw new Error(
             `rfc.create: generated id ${JSON.stringify(fm["id"])} does not equal the allocated id ${nextId} — the declared template's id placeholder must be an unquoted \`id: ${idPrefix}-0000\`-style line for substitution`,
@@ -745,7 +757,9 @@ export async function runRfcCreate(
           }
         }
         const before = await keyViolations(snapshot);
-        const merged = await appendRfcFrontmatterListEntry(counterpartPath, "amendedBy", [nextId]);
+        const mergedResult = await appendRfcFrontmatterListEntry(counterpartPath, "amendedBy", [nextId]);
+        const preMergeContent = mergedResult?.preMergeContent;
+        const merged = mergedResult === undefined ? undefined : { added: mergedResult.added };
         if (merged !== undefined) {
           let introduced = true;
           let mergedRaw: string | undefined;
@@ -755,14 +769,18 @@ export async function runRfcCreate(
             const after = await keyViolations(mergedRaw);
             introduced = ![...after].every((v) => before.has(v));
             // Race honesty: the content validated must actually carry the
-            // merge — a concurrent overwrite can validate clean while lacking
-            // nextId entirely, and claiming the write then would be a lie.
+            // merge AND the expected identity/schema — a concurrent overwrite
+            // can validate clean while lacking nextId entirely or carrying a
+            // foreign document, and claiming the write then would be a lie.
             const m = mergedRaw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
             if (m) {
               const { parse: parseYaml } = await import("yaml");
               const fmNow = (parseYaml(m[1] ?? "") ?? {}) as Record<string, unknown>;
               const entries = Array.isArray(fmNow["amendedBy"]) ? fmNow["amendedBy"] : [];
-              mergePresent = entries.map(String).includes(nextId);
+              mergePresent =
+                entries.map(String).includes(nextId) &&
+                String(fmNow["id"] ?? "").toUpperCase() === amendsId &&
+                fmNow["schema"] === declaredSchema;
             }
           } catch {
             introduced = true;
@@ -779,7 +797,11 @@ export async function runRfcCreate(
             try {
               const current = await fs.readFile(counterpartPath);
               if (mergedRaw !== undefined && current === mergedRaw) {
-                await fs.writeFile(counterpartPath, snapshot);
+                // Restore the bytes the merge actually built on — the helper
+                // re-reads before merging, so preMergeContent already carries
+                // any concurrent edit that landed before that re-read;
+                // restoring the older snapshot would destroy it.
+                await fs.writeFile(counterpartPath, preMergeContent ?? snapshot);
                 // Verify-after-restore: the rollback is only honest when the
                 // file now carries the snapshot byte-identical — a concurrent
                 // writer racing the restore is reported, not hidden.

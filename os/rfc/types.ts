@@ -667,7 +667,7 @@ export interface RfcCreateResult {
   remedy?: string;
   /** RFC-1534: --amends counterpart outcome — wroteCounterpart false means
    * the amended file was missing/unreadable and V-19 still applies. */
-  amendsSync?: { amended: string; wroteCounterpart: boolean };
+  amendsSync?: { amended: string; wroteCounterpart: boolean; warning?: string };
   /** RFC-1546: ecosystem.manifest.generate outcome when commands.* seeds were
    * written — invoked false means the kernel invoke port was unavailable. */
   manifestRegen?: { invoked: boolean; ok: boolean; summary?: string };

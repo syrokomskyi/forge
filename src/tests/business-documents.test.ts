@@ -983,6 +983,32 @@ describe("OBS-P2-3: creation residue — product doctrine must not leak into dec
     expect(after).toMatch(/amendedBy/);
   });
 
+  test("--amends refuses when the declared template cannot carry the relation (round-6)", async () => {
+    // Template WITHOUT an amends line: substitution cannot materialize the
+    // forward relation, so creation must refuse rather than produce a
+    // one-sided counterpart edge.
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.md"),
+      "---\nid: BRFC-0000\ntitle: \"placeholder\"\nstatus: draft\nschema: warpgogol/business-rfc@1\n---\n\n## Context\n\n## Decision\n",
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "no-amends-template"], { cwd: root, stdio: "ignore" });
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status).toBe("ok");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "first"], { cwd: root, stdio: "ignore" });
+    await expect(
+      runRfcCreate({ flags: createFlags({ title: "second decision", amends: "BRFC-0001" }) } as never, context()),
+    ).rejects.toThrow(/amends/);
+    // No second document and no counterpart edge — the refusal precedes both.
+    const { readdir, readFile } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md"));
+    expect(files.length).toBe(1);
+    const counterpart = await readFile(join(root, "docs", "rfcs", files[0]!), "utf8");
+    expect(counterpart).not.toMatch(/amendedBy/);
+  });
+
   test("--amends never writes a counterpart on a foreign-schema document with a colliding id (round-4)", async () => {
     // A document carrying id BRFC-0001 but a DIFFERENT schema marker — the
     // overlapping id space must not pull it under this rulebook's mutation.
