@@ -186,9 +186,10 @@ async function scanDirIds(dir: string, pattern: RegExp, io: WorkspaceIO): Promis
 function frontmatterIdValues(content: string, idValuePattern: RegExp): number[] {
   const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!fmMatch) return [];
-  const idLine = (fmMatch[1] ?? "").match(/^id:\s*"?([^"\s]+)"?\s*$/m);
+  const idLine = (fmMatch[1] ?? "").match(/^id:\s*(?:'([^'\s]+)'|"([^"\s]+)"|([^'"\s]+))\s*$/m);
   if (!idLine) return [];
-  const m = String(idLine[1]).match(idValuePattern);
+  const value = idLine[1] ?? idLine[2] ?? idLine[3];
+  const m = String(value).match(idValuePattern);
   return m ? [parseInt(m[1]!, 10)] : [];
 }
 
@@ -196,16 +197,22 @@ function frontmatterIdValues(content: string, idValuePattern: RegExp): number[] 
 async function scanDirFrontmatterIds(dir: string, idValuePattern: RegExp, io: WorkspaceIO): Promise<number[]> {
   if (!(await io.exists(dir))) return [];
   const ids: number[] = [];
-  for (const entry of await io.readdir(dir)) {
-    if (!entry.name.endsWith(".md")) continue;
-    try {
-      const content = await io.readFile(join(dir, entry.name));
+  const walk = async (current: string): Promise<void> => {
+    for (const entry of await io.readdir(current)) {
+      const entryPath = join(current, entry.name);
+      if (entry.isDirectory) {
+        await walk(entryPath);
+        continue;
+      }
+      if (!entry.name.endsWith(".md")) continue;
+      // Identity allocation fails CLOSED on unreadable evidence: a file that
+      // cannot be inspected may carry allocated identity, and skipping it
+      // silently could duplicate governance ids.
+      const content = await io.readFile(entryPath);
       ids.push(...frontmatterIdValues(content, idValuePattern));
-    } catch {
-      // Unreadable evidence is invisible to identity allocation — the file is
-      // still seen by validation, which reports on content, not allocation.
     }
-  }
+  };
+  await walk(dir);
   return ids;
 }
 

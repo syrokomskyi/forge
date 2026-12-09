@@ -208,10 +208,6 @@ export async function runRfcCreate(
   // product rules (which would demand product DNA metadata before the typed
   // diagnostic AC-1 requires). Outside enforcement, product doctrine governs.
   const enforcementActive = controlPlaneEnforcementActive(workspaceRoot);
-  const discoveryEarly = enforcementActive ? businessDiscoverySync(workspaceRoot) : null;
-  const declaredEarly = enforcementActive && discoveryEarly?.root
-    ? (await loadBusinessManifest(discoveryEarly.root))?.documents?.rfc
-    : undefined;
   const productDoctrine = !enforcementActive;
   if (productDoctrine && !RFC_KINDS.includes(kind as RfcKind)) {
     throw new Error(`Invalid kind: ${kind}. Must be one of: ${RFC_KINDS.join(", ")}`);
@@ -455,8 +451,9 @@ export async function runRfcCreate(
     if (declaredSchema !== undefined) {
       try {
         const content = await fs.readFile(f);
-        const fmId = content.match(/^---\r?\n[\s\S]*?^id:\s*"?([^"\s]+)"?\s*$/m);
-        const idMatch = fmId ? String(fmId[1]).match(idValuePattern) : null;
+        const fmId = content.match(/^---\r?\n[\s\S]*?^id:\s*(?:'([^'\s]+)'|"([^"\s]+)"|([^'"\s]+))\s*$/m);
+        const idValue = fmId ? (fmId[1] ?? fmId[2] ?? fmId[3]) : undefined;
+        const idMatch = idValue !== undefined ? String(idValue).match(idValuePattern) : null;
         if (idMatch) {
           const num = parseInt(idMatch[1]!, 10);
           if (num > maxId) maxId = num;

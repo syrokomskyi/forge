@@ -175,7 +175,6 @@ export async function runRfcValidate(
   // schema validates against the declared rulebook — never against product
   // template doctrine. The rulebook is loaded once per run; an unreadable or
   // invalid rulebook fails closed as violations on every dispatched document.
-  const seenRulebookIds = new Map<string, string>();
   let declaredSchemaId: string | undefined;
   let declaredRulebook: DocumentRulebook | undefined;
   let rulebookLoadError: string | undefined;

@@ -136,17 +136,26 @@ export function validateAgainstRulebook(
   // closed by a three-backtick line, so the heading after it is still inside.
   let openFence: { char: string; length: number } | null = null;
   for (const line of bodyLines) {
-    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (fenceMatch) {
-      const run = fenceMatch[1]!;
-      if (openFence === null) {
-        openFence = { char: run[0]!, length: run.length };
-      } else if (run[0] === openFence.char && run.length >= openFence.length) {
-        openFence = null;
+    if (openFence !== null) {
+      // CommonMark: a CLOSING fence is only the run plus trailing whitespace —
+      // a run followed by other characters is content, not a close.
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (closeMatch) {
+        const run = closeMatch[1]!;
+        if (run[0] === openFence.char && run.length >= openFence.length) openFence = null;
       }
       continue;
     }
-    if (openFence === null) unfenced.push(line);
+    // Opening fence: run plus an optional info string (info on backtick fences
+    // cannot itself contain a backtick, but the block body semantics here only
+    // need the open/close boundary).
+    const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (openMatch) {
+      const run = openMatch[1]!;
+      openFence = { char: run[0]!, length: run.length };
+      continue;
+    }
+    unfenced.push(line);
   }
   const headingText = unfenced.join("\n");
   for (const section of rulebook.sections.required) {

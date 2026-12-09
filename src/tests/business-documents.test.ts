@@ -347,6 +347,38 @@ describe("round-3 regression pins", () => {
     ).toBe(true);
   });
 
+  test("a fence run followed by content is not a closing fence (round-5)", async () => {
+    // "```not-a-close" is content inside the block — the heading after it is
+    // still fenced and must not satisfy the required section.
+    const fenced = CONFORMING_DOC.replace("## Decision\n", "notes\n\n```\n```not-a-close\n## Decision\n```\n");
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), fenced, "utf8");
+    const result = await runRfcValidate({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-V5" && /Decision/.test(v.message ?? "")),
+      JSON.stringify(violations),
+    ).toBe(true);
+  });
+
+  test("single-quoted frontmatter ids are visible to allocation (round-5)", async () => {
+    await writeFile(
+      join(root, "docs", "rfcs", "notes.md"),
+      CONFORMING_DOC.replace("id: BRFC-0001", "id: 'BRFC-0001'"),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "notes"], { cwd: root, stdio: "ignore" });
+    await runRfcCreate(
+      { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+      context(),
+    );
+    const { readdir, readFile } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md") && f !== "notes.md");
+    expect(files.length).toBe(1);
+    const created = await readFile(join(root, "docs", "rfcs", files[0]!), "utf8");
+    expect(created).toMatch(/^id: BRFC-0002$/m);
+  });
+
   test("creation refuses up front when the declared fixed-width id space is exhausted", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),
