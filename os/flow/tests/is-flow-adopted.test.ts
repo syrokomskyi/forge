@@ -19,7 +19,7 @@ import { isFlowAdopted } from "../index.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { gitExec, initRepo, installGuard } from "./helpers.ts";
 import { writeMinimalBusiness } from "../../../src/tests/helpers/business-test.ts";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
