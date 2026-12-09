@@ -183,6 +183,13 @@ describe("flow-guard.sh via core.hooksPath", () => {
       "quoted-schema-line": 'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n',
       "single-quoted-values": "schema: forge/generated@1\ngenerator: 'extract'\nsource: 'werkstatt'\n",
       "trailing-blank-line": 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n\n',
+      // Round-3 F1 verification pins: line-ending mixtures must fail on
+      // BOTH sides of the parity boundary — JavaScript regex `$` is strict
+      // end-of-input (verified: no before-final-\\r match), awk `$0`
+      // carries the carriage return explicitly, so both reject identically.
+      "mixed-lf-crlf-values": 'schema: forge/generated@1\ngenerator: "extract"\r\nsource: "werkstatt"\r\n',
+      "pure-crlf": 'schema: forge/generated@1\r\ngenerator: "extract"\r\nsource: "werkstatt"\r\n',
+      "cr-before-final-lf": 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\r\n',
     };
     for (const [name, content] of Object.entries(variants)) {
       const repo = await repoWithGuard();

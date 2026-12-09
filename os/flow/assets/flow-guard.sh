@@ -60,7 +60,15 @@ esac
 # direction. awk counts true lines: exactly three, each matching its
 # canonical line shape, anything else (or a failed git show — empty input)
 # exits non-zero and enforcement stands.
-if git show develop:forge.generated.yaml 2>/dev/null | awk '
+# The first read proves the object reads end-to-end with exit 0 — a
+# pipeline's status is awk's alone, so a producer emitting canonical-looking
+# bytes before failing midway would otherwise pass validation on partial
+# content (round-3 F2). Git objects are immutable once written, so the
+# second read streams the same bytes the first proved readable; a moved or
+# force-updated ref inside that window still reads develop-committed
+# content only — the accepted same-user machine boundary.
+if git show develop:forge.generated.yaml >/dev/null 2>&1 &&
+  git show develop:forge.generated.yaml 2>/dev/null | awk '
   NR == 1 && $0 != "schema: forge/generated@1" { bad = 1 }
   NR == 2 && $0 !~ /^generator: "[^"]+"$/ { bad = 1 }
   NR == 3 && $0 !~ /^source: "[^"]+"$/ { bad = 1 }

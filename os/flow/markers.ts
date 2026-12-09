@@ -50,8 +50,16 @@ export function markerContent(source: string): string {
   // RFC-0045 item 9 round-2: the canonical shape double-quotes both scalar
   // values — validity is defined by the exact text shape (see
   // parseCanonicalMarker in repo-kind.ts), so the writer emits precisely it.
-  // Values containing a double-quote are unrepresentable by design; marker
-  // sources are origin URLs or directory basenames, which never carry one.
+  // Round-3 F4: a value carrying a double-quote or a line break is
+  // unrepresentable in the canonical shape — writing it verbatim would
+  // produce a marker every reader rejects, so the writer refuses loudly
+  // instead. Marker sources are origin URLs or directory basenames, which
+  // never carry either in practice.
+  if (/["\n\r]/.test(source)) {
+    throw new Error(
+      `marker source is unrepresentable in the canonical forge/generated@1 shape (contains a double-quote or line break): ${JSON.stringify(source)}`,
+    );
+  }
   return `schema: ${MARKER_SCHEMA}\ngenerator: "${MARKER_GENERATOR}"\nsource: "${source}"\n`;
 }
 
