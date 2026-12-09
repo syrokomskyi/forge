@@ -178,6 +178,37 @@ async function scanDirIds(dir: string, pattern: RegExp, io: WorkspaceIO): Promis
   return ids;
 }
 
+
+/** Extract frontmatter `id` values matching `^PREFIX-(\\d+)$` from markdown
+ * content. Filenames are not identity evidence for declared schemas — the
+ * rulebook binds the frontmatter id, so allocation must see documents like
+ * `notes.md` carrying `id: BRFC-0001`. */
+function frontmatterIdValues(content: string, idValuePattern: RegExp): number[] {
+  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!fmMatch) return [];
+  const idLine = (fmMatch[1] ?? "").match(/^id:\s*"?([^"\s]+)"?\s*$/m);
+  if (!idLine) return [];
+  const m = String(idLine[1]).match(idValuePattern);
+  return m ? [parseInt(m[1]!, 10)] : [];
+}
+
+/** Scan a directory of markdown files for frontmatter-carried ids. */
+async function scanDirFrontmatterIds(dir: string, idValuePattern: RegExp, io: WorkspaceIO): Promise<number[]> {
+  if (!(await io.exists(dir))) return [];
+  const ids: number[] = [];
+  for (const entry of await io.readdir(dir)) {
+    if (!entry.name.endsWith(".md")) continue;
+    try {
+      const content = await io.readFile(join(dir, entry.name));
+      ids.push(...frontmatterIdValues(content, idValuePattern));
+    } catch {
+      // Unreadable evidence is invisible to identity allocation — the file is
+      // still seen by validation, which reports on content, not allocation.
+    }
+  }
+  return ids;
+}
+
 /** Highest id of `kind` present on the develop tip — committed state even
  * when the primary working copy is stale. 0 when develop is absent. */
 async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO): Promise<number> {
@@ -195,7 +226,7 @@ async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   return max;
 }
 
-async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO, patternOverride?: RegExp): Promise<Set<number>> {
+async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO, patternOverride?: RegExp, frontmatterIdPattern?: RegExp): Promise<Set<number>> {
   const ids = new Set<number>();
   if (!(await listLocalBranches(cwd, io)).includes("develop")) return ids;
   const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
@@ -204,8 +235,17 @@ async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   }
   const pattern = patternOverride ?? idPattern(kind);
   for (const line of r.stdout.split("\n")) {
-    const match = (line.trim().split("/").pop() ?? "").match(pattern);
+    const relPath = line.trim();
+    const match = (relPath.split("/").pop() ?? "").match(pattern);
     if (match) ids.add(parseInt(match[1]!, 10));
+    // Declared-schema identity is frontmatter-carried: a document whose
+    // filename does not encode its id is still allocated identity.
+    if (frontmatterIdPattern !== undefined && relPath.endsWith(".md")) {
+      const show = await git(cwd, io, ["show", `develop:${relPath}`]);
+      if (show.exitCode === 0) {
+        for (const id of frontmatterIdValues(show.stdout, frontmatterIdPattern)) ids.add(id);
+      }
+    }
   }
   return ids;
 }
@@ -459,6 +499,7 @@ export async function reserveNextGovernanceId(
   materialize?: (id: number) => Promise<void>,
   retireMatching?: (entry: ReservationEntry) => boolean,
   scanPatternOverride?: RegExp,
+  frontmatterIdPatternOverride?: RegExp,
 ): Promise<GovernanceIdAllocation> {
   if (originRef !== undefined && !originRefValid(originRef)) {
     throw new Error(`shared reservation originRef '${originRef}' is not a canonical routing key`);
@@ -489,13 +530,18 @@ export async function reserveNextGovernanceId(
           const primary = await primaryWorktree(io, root);
           const scanPattern = scanPatternOverride ?? idPattern(kind);
           const primaryIds = await scanDirIds(join(primary, KIND_DIR[kind]), scanPattern, io);
+          if (frontmatterIdPatternOverride !== undefined) {
+            for (const id of await scanDirFrontmatterIds(join(primary, KIND_DIR[kind]), frontmatterIdPatternOverride, io)) {
+              primaryIds.add(id);
+            }
+          }
           for (const id of primaryIds) landedIds.add(id);
           primaryMax = Math.max(0, ...primaryIds);
           const legacyRel = KIND_LEGACY_FILE[kind];
           if (legacyRel !== undefined) {
             primaryMax = Math.max(primaryMax, await legacyFileMax(join(primary, legacyRel)));
           }
-          const developIds = await scanDevelopIds(root, kind, io, scanPatternOverride);
+          const developIds = await scanDevelopIds(root, kind, io, scanPatternOverride, frontmatterIdPatternOverride);
           for (const id of developIds) landedIds.add(id);
           developMax = Math.max(
             developIds.size === 0 ? 0 : Math.max(...developIds),

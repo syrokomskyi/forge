@@ -440,6 +440,9 @@ export async function runRfcCreate(
     idDigits = parseInt(patMatch[2]!, 10);
   }
   const scanPattern = new RegExp(`^${idPrefix.toLowerCase()}-(\\d{${idDigits}})(?!\\d)`);
+  // Frontmatter-carried identity: declared schemas bind the id value, not the
+  // filename — a corpus file named arbitrarily still holds allocated identity.
+  const idValuePattern = new RegExp(`^${idPrefix}-(\\d{${idDigits}})$`);
   const files = await listRfcFiles(rfcDirPath);
   let maxId = 0;
   for (const f of files) {
@@ -448,6 +451,19 @@ export async function runRfcCreate(
     if (match) {
       const num = parseInt(match[1]!, 10);
       if (num > maxId) maxId = num;
+    }
+    if (declaredSchema !== undefined) {
+      try {
+        const content = await fs.readFile(f);
+        const fmId = content.match(/^---\r?\n[\s\S]*?^id:\s*"?([^"\s]+)"?\s*$/m);
+        const idMatch = fmId ? String(fmId[1]).match(idValuePattern) : null;
+        if (idMatch) {
+          const num = parseInt(idMatch[1]!, 10);
+          if (num > maxId) maxId = num;
+        }
+      } catch {
+        // Unreadable files surface in validation, not allocation.
+      }
     }
   }
   if (declaredSchema !== undefined && String(maxId + 1).length > idDigits) {
@@ -588,6 +604,7 @@ export async function runRfcCreate(
     // develop surfaces too — otherwise a custom id landed in primary but absent
     // from this checkout could be allocated twice under a different slug.
     declaredSchema !== undefined ? scanPattern : undefined,
+    declaredSchema !== undefined ? idValuePattern : undefined,
   );
   if (allocation.warnings.length > 0) {
     throw new Error(

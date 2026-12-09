@@ -131,16 +131,22 @@ export function validateAgainstRulebook(
   // interiors (``` or ~~~ runs) before the line-anchored heading test.
   const bodyLines = body.split("\n");
   const unfenced: string[] = [];
-  let fenceMarker: string | null = null;
+  // CommonMark fence semantics: a closing fence must use the same character
+  // AND be at least as long as the opener — a four-backtick block is not
+  // closed by a three-backtick line, so the heading after it is still inside.
+  let openFence: { char: string; length: number } | null = null;
   for (const line of bodyLines) {
-    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fenceMatch) {
-      const marker = fenceMatch[1]![0]!;
-      if (fenceMarker === null) fenceMarker = marker;
-      else if (marker === fenceMarker) fenceMarker = null;
+      const run = fenceMatch[1]!;
+      if (openFence === null) {
+        openFence = { char: run[0]!, length: run.length };
+      } else if (run[0] === openFence.char && run.length >= openFence.length) {
+        openFence = null;
+      }
       continue;
     }
-    if (fenceMarker === null) unfenced.push(line);
+    if (openFence === null) unfenced.push(line);
   }
   const headingText = unfenced.join("\n");
   for (const section of rulebook.sections.required) {

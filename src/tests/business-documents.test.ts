@@ -317,6 +317,36 @@ describe("round-3 regression pins", () => {
     ).rejects.toThrow(/schema/);
   });
 
+  test("allocation sees frontmatter-carried identity in arbitrarily-named files (round-4)", async () => {
+    // notes.md does not encode its id in the filename — allocation must still
+    // see BRFC-0001 and allocate BRFC-0002, never duplicate the identity.
+    await writeFile(join(root, "docs", "rfcs", "notes.md"), CONFORMING_DOC, "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "notes"], { cwd: root, stdio: "ignore" });
+    await runRfcCreate(
+      { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
+      context(),
+    );
+    const { readdir, readFile } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md") && f !== "notes.md");
+    expect(files.length).toBe(1);
+    const created = await readFile(join(root, "docs", "rfcs", files[0]!), "utf8");
+    expect(created).toMatch(/^id: BRFC-0002$/m);
+  });
+
+  test("a four-backtick fence is not closed by a three-backtick line (round-4)", async () => {
+    // The heading is inside a four-backtick block — the three-backtick line is
+    // content, not a close, so "## Decision" never becomes a real section.
+    const fenced = CONFORMING_DOC.replace("## Decision\n", "notes\n\n````markdown\n```\n## Decision\n````\n");
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), fenced, "utf8");
+    const result = await runRfcValidate({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-V5" && /Decision/.test(v.message ?? "")),
+      JSON.stringify(violations),
+    ).toBe(true);
+  });
+
   test("creation refuses up front when the declared fixed-width id space is exhausted", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),
