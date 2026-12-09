@@ -307,6 +307,25 @@ describe("flow.cut — ordinary path", () => {
     expect(subject).toBe("chore(release): v0.1.1, lib@2.0.1");
   }, 30_000);
 
+  it("cuts package lines after a repository release consumed their commits", async () => {
+    const repo = await adoptedRepo({ packageLine: true });
+    await gitExec(repo, ["tag", "-a", "v0.1.1", "develop", "-m", "release v0.1.1"]);
+
+    const dry = await runOrdinaryCut(repo, ambientIo, { lines: ["lib"], dryRun: true });
+    expect(dry.diagnostics).toEqual([]);
+    expect(dry.preflight?.lines.map((l) => `${l.id}:${l.nextVersion ?? "null"}`)).toEqual([
+      "repo:0.1.2",
+      "lib:2.0.1",
+    ]);
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["lib"], dryRun: false });
+    expect(data.diagnostics).toEqual([]);
+    expect(data.released).toBe(true);
+    expect(data.tags).toEqual(["v0.1.2", "lib@2.0.1"]);
+    const subject = (await gitExec(repo, ["log", "-1", "--format=%s", "develop"])).stdout.trim();
+    expect(subject).toBe("chore(release): v0.1.2, lib@2.0.1");
+  }, 30_000);
+
   it("refuses FLOW-INT-05 when the integration gate fails, leaving develop untouched", async () => {
     const repo = await adoptedRepo();
     // Untracked hook in the primary — runFlowScript reads it from there.

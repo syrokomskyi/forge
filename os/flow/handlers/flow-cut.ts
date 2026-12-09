@@ -80,7 +80,7 @@ import {
 } from "../registry.ts";
 import { bumpVersion, formatVersion, type ReleaseLevel } from "../semver.ts";
 import { discoverReleaseLines, type ReleaseLine } from "../release-lines.ts";
-import { pendingLevel } from "../release-level.ts";
+import { pendingLevel, type PendingLevel } from "../release-level.ts";
 import { listLineTags, releaseTagAnnotation, writeReleaseTag } from "../release-tags.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { VersionWriteError, writeLineVersion, writeSyncedForgeVersion } from "../version-files.ts";
@@ -418,8 +418,11 @@ async function planOrdinaryCut(
     }
   }
 
-  const cutLines: CutLine[] = [];
-  const majorDemands: string[] = [];
+  const evaluated: Array<{
+    line: ReleaseLine;
+    tags: Awaited<ReturnType<typeof listLineTags>>;
+    pending: PendingLevel;
+  }> = [];
   for (const line of selected) {
     const tags = await listLineTags(repoRoot, line, io, ref);
     const pending = await pendingLevel(
@@ -430,6 +433,17 @@ async function planOrdinaryCut(
       tags.lastTag?.version ?? null,
       ref,
     );
+    evaluated.push({ line, tags, pending });
+  }
+  const packageLineHasPending = evaluated.some(
+    (entry) => entry.line.id !== repoLine.id && entry.pending.level !== "none",
+  );
+
+  const cutLines: CutLine[] = [];
+  const majorDemands: string[] = [];
+  for (const entry of evaluated) {
+    const { line, tags } = entry;
+    let pending = entry.pending;
     if (tags.lastTag === null) {
       blocker(
         "FLOW-CUT-04",
@@ -445,23 +459,32 @@ async function planOrdinaryCut(
       continue;
     }
     if (pending.level === "none") {
-      blocker(
-        "FLOW-CUT-04",
-        line.id === repoLine.id
-          ? "nothing to release — the repository line has no pending commits"
-          : `release line '${line.id}' has no pending commits`,
-        "drop the line from --lines, or land work touching its paths first",
-      );
-      lineReports.push({
-        id: line.id,
-        pendingCommits: pending.commitsSince,
-        changelogSection: false,
-        nextVersion: null,
-      });
-      continue;
+      if (line.id === repoLine.id && packageLineHasPending) {
+        pending = {
+          ...pending,
+          level: "patch",
+          nextVersion: formatVersion(bumpVersion(tags.lastTag.version, "patch")),
+        };
+      } else {
+        blocker(
+          "FLOW-CUT-04",
+          line.id === repoLine.id
+            ? "nothing to release — the repository line has no pending commits"
+            : `release line '${line.id}' has no pending commits`,
+          "drop the line from --lines, or land work touching its paths first",
+        );
+        lineReports.push({
+          id: line.id,
+          pendingCommits: pending.commitsSince,
+          changelogSection: false,
+          nextVersion: null,
+        });
+        continue;
+      }
     }
     const next =
-      pending.nextVersion ?? formatVersion(bumpVersion(tags.lastTag.version, pending.level));
+      pending.nextVersion ??
+      formatVersion(bumpVersion(tags.lastTag.version, pending.level === "none" ? "patch" : pending.level));
     // RFC-1597 (F-0274): the package CHANGELOG must carry the [<next>]
     // section — checked at the cut ref, not after a burned worktree cycle.
     let changelogSection = true;
