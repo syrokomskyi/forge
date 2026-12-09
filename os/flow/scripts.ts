@@ -28,7 +28,7 @@ import { join } from "node:path";
 
 import type { WorkspaceIO } from "../../src/types.ts";
 import { verifierSpawn } from "../../src/utils/verifier-git.ts";
-import { authorityRootForSync } from "../../src/business/runtime.ts";
+import { authorityRootResolutionForSync } from "../../src/business/runtime.ts";
 
 export type FlowScriptName =
   | "worktree-setup"
@@ -63,7 +63,22 @@ export async function runFlowScript(
   name: FlowScriptName,
   opts: { primary: string; cwd: string; env: Record<string, string> },
 ): Promise<FlowScriptResult> {
-  const authorityRoot = authorityRootForSync(opts.primary);
+  const resolution = authorityRootResolutionForSync(opts.primary);
+  if (!resolution.containmentProven) {
+    // Fail closed: an uncertain business-territory discovery means the
+    // self-fallback may sit inside a control plane behind a malformed
+    // declaration — product-local hooks are not approval authority there.
+    // `failed` (not `skipped`) so the integration refuses loudly instead of
+    // silently weakening the gate.
+    return {
+      status: "failed",
+      exitCode: null,
+      stderrTail:
+        "business-territory discovery is uncertain (a forge.yaml on the path walk is unparseable or carries a malformed business declaration) — hooks refuse to run against unproven authority; repair the declaration or the enclosing control plane (RFC-0045 containment)",
+      stdout: "",
+    };
+  }
+  const authorityRoot = resolution.root;
   const scriptPath = join(authorityRoot, "hooks", `${name}.sh`);
   if (!(await io.exists(scriptPath))) {
     return { status: "skipped", exitCode: null, stderrTail: "", stdout: "" };

@@ -69,10 +69,25 @@ export function findBusinessRootSync(start: string): string | null {
   return businessDiscoverySync(start).root;
 }
 
-/** The authority-bearing root for a repository path: enclosing business root when present, otherwise the repository itself. */
-export function authorityRootForSync(start: string): string {
-  return findBusinessRootSync(start) ?? path.resolve(start);
+export interface AuthorityRootResolution {
+  /** The authority-bearing root: the enclosing business control plane when
+   * proven, otherwise the repository itself (legitimate for genuinely
+   * standalone checkouts). */
+  root: string;
+  /** False when discovery is uncertain and no control plane is proven: the
+   * self-fallback may still lie inside business territory behind a malformed
+   * declaration, so trust-boundary execution (verifier binaries, hooks) MUST
+   * refuse rather than fall back to product-local authority. */
+  containmentProven: boolean;
 }
+
+/** The authority-bearing root for a repository path, with the containment proof state trust-boundary consumers must honor. */
+export function authorityRootResolutionForSync(start: string): AuthorityRootResolution {
+  const discovery = businessDiscoverySync(start);
+  if (discovery.root !== null) return { root: discovery.root, containmentProven: true };
+  return { root: path.resolve(start), containmentProven: !discovery.uncertain };
+}
+
 
 /** The root-owned npm Forge binary for a managed-product path, or null when the business runtime is absent. */
 export function authoritativeForgeBinaryForSync(start: string): string | null {

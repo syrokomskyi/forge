@@ -282,6 +282,56 @@ test("CLI re-enters a product-local plugin command that declares context targeti
 
 
 
+test("CLI re-enters a product-local plugin command that declares optional-context targeting (RFC-0045 probe regression)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await addPlugins(productRoot, ["packages/local-plugin"]);
+  const pluginDir = path.join(productRoot, "packages", "local-plugin");
+  await mkdir(path.join(pluginDir, "dist"), { recursive: true });
+  await writeFile(
+    path.join(pluginDir, "forge.plugin.yaml"),
+    stringifyYaml({
+      schema: "forge:plugin-manifest/v1",
+      id: "local-fixture",
+      version: "0.1.0",
+      forgeRange: ">=10.0.0",
+      capabilities: { filesystem: "read" },
+      registers: { commands: ["dist/local-doctor.js"] },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(pluginDir, "dist", "local-doctor.js"),
+    `import { writeFileSync } from "node:fs";
+    writeFileSync(process.cwd() + "/optional-context-marker", "loaded");
+    export default {
+      id: "local.doctor",
+      scope: "workspace",
+      description: "local fixture dual-scope doctor",
+      topology: { controlPlane: "allow", productTargeting: "optional-context" },
+      async run(ctx) {
+        return { status: "pass", message: "local doctor", data: { root: ctx.paths.root() } };
+      },
+    };
+`,
+    "utf8",
+  );
+
+  const cli = path.join(forgePackageRoot(), "bin", "cli.js");
+  const targeted = await execFileAsync(
+    process.execPath,
+    [cli, "local.doctor", "--product", "alpha", "--json"],
+    { cwd: tempDir },
+  );
+  const output = JSON.parse(targeted.stdout) as { root?: string };
+  // A present --product must never be accepted cosmetically: execution
+  // re-enters the product checkout exactly like catalogued dual-scope
+  // commands.
+  expect(output.root).toBe(productRoot);
+  expect(existsSync(path.join(productRoot, "optional-context-marker"))).toBe(true);
+  expect(existsSync(path.join(tempDir, "optional-context-marker"))).toBe(false);
+}, 30000);
+
 test("CLI refuses a context-targeted command without --product before execution", async () => {
   await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
   const result = await runCli(tempDir, ["public-surface.validate", "--json"]);

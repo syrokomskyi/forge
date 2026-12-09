@@ -73,6 +73,35 @@ describe("runFlowScript", () => {
     expect(await readFile(join(branch, "branch.txt"), "utf8")).toContain("auto/x");
   });
 
+  it("fails closed without executing when business-territory discovery is uncertain (RFC-0045 containment)", async () => {
+    // A parseable forge.yaml carrying a malformed business declaration on the
+    // walk means the checkout cannot prove it is its own authority — hooks
+    // must refuse rather than run product-local bytes as approval authority.
+    const territory = await dir();
+    await writeFile(
+      join(territory, "forge.yaml"),
+      "schema: forge/workspace@1\nbusiness:\n  schema: forge/business@1\n  role: not-a-control-plane\n",
+    );
+    const primary = join(territory, "products", "alpha");
+    const branch = await dir();
+    await mkdir(primary, { recursive: true });
+    await writeFile(
+      join(primary, "forge.yaml"),
+      "schema: forge/workspace@1\nbusiness:\n  role: managed-product\n",
+    );
+    await writeScript(primary, "integration-gate", 'echo ran > "$FORGE_AUTHORITY_ROOT/ran-marker"; exit 0');
+    const result = await runFlowScript(ambientIo, "integration-gate", {
+      primary,
+      cwd: branch,
+      env: {},
+    });
+    expect(result.status).toBe("failed");
+    expect(result.exitCode).toBeNull();
+    expect(result.stderrTail).toContain("uncertain");
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(join(primary, "ran-marker"))).toBe(false);
+  });
+
   it("exit 3 → failed with the stderr tail", async () => {
     const primary = await dir();
     const branch = await dir();

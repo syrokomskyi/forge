@@ -34,7 +34,7 @@ import { parse as parseYaml } from "yaml";
 import type { Diagnostic, WorkspaceIO } from "../../src/types.ts";
 import { verifierSpawn } from "../../src/utils/verifier-git.ts";
 import { gitEvidence } from "./git.ts";
-import { authorityRootForSync } from "../../src/business/runtime.ts";
+import { authorityRootResolutionForSync } from "../../src/business/runtime.ts";
 
 export interface CorrectnessStepResult {
   status: "pass" | "fail" | "exempt" | "not-run";
@@ -133,7 +133,8 @@ export async function runCorrectnessStep(
   io: WorkspaceIO,
   opts: { primary: string; worktree: string; base: string; acceptWeakening?: string },
 ): Promise<CorrectnessStepResult> {
-  const authorityRoot = authorityRootForSync(opts.primary);
+  const resolution = authorityRootResolutionForSync(opts.primary);
+  const authorityRoot = resolution.root;
   const bin = join(authorityRoot, "node_modules", ".bin", "forge");
   const notRun = (message: string, fixHint: string): CorrectnessStepResult => ({
     status: "not-run",
@@ -141,6 +142,12 @@ export async function runCorrectnessStep(
     acceptedWeakening: null,
     refusal: { message, fixHint },
   });
+  if (!resolution.containmentProven) {
+    return notRun(
+      "business-territory discovery is uncertain (a forge.yaml on the path walk is unparseable or carries a malformed business declaration), so this checkout cannot prove it is its own authority — the correctness gate refuses rather than trusting a product-local binary",
+      "repair the malformed forge.yaml business declaration or the enclosing control plane, then re-run; containment fail-closed per RFC-0045",
+    );
+  }
   if (!(await io.exists(bin))) {
     return notRun(
       `the primary install's forge binary is missing (${bin}) — the correctness gate cannot run`,
