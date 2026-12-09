@@ -21,8 +21,10 @@ collectFlowStatus exposes unregisteredBranchesWithoutWorktree — local auto/* b
 import { writeFile } from "node:fs/promises";
 import { } from "node:fs/promises";
 import { join } from "node:path";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { formatFlowBranch } from "../branch-name.ts";
@@ -204,5 +206,45 @@ describe("collectFlowCheck", () => {
     expect(diagnostics.some((d) => d.ruleId === "FLOW-03")).toBe(true);
     // Sanity for the shared constant shape.
     expect(MANAGED_BLOCK).toContain(">>> forge flow guard");
+  });
+});
+
+import { usesBusinessCentralGuard } from "../handlers/flow-check.ts";
+
+describe("usesBusinessCentralGuard — conditional trust-boundary execution pins (round-7)", () => {
+  let dir = "";
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "guard-pin-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("unproven topology (malformed intermediate beneath valid root) selects central, never repo-local", async () => {
+    await writeFile(
+      join(dir, "forge.yaml"),
+      "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n  mode: direct\n  forgeVersion: 11.0.0\n  productsDir: products\n  roster: system/business-products.yaml\n",
+      "utf8",
+    );
+    const broken = join(dir, "products", "broken");
+    await mkdir(broken, { recursive: true });
+    await writeFile(join(broken, "forge.yaml"), "- not-a-mapping\n", "utf8");
+    const nested = join(broken, "deep");
+    await mkdir(nested, { recursive: true });
+    await expect(usesBusinessCentralGuard(nested)).resolves.toBe(true);
+  });
+
+  it("genuinely standalone workspace selects repo-local hooks (no false positive)", async () => {
+    await writeFile(join(dir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
+    await expect(usesBusinessCentralGuard(dir)).resolves.toBe(false);
+  });
+
+  it("unproven rootless topology (orphaned managed declaration) selects central", async () => {
+    await writeFile(
+      join(dir, "forge.yaml"),
+      "schema: forge/config@1\nbusiness:\n  schema: forge/managed-product@1\n  role: managed-product\n  mode: session\n  id: alpha\n  profile: system\n  businessRoot: ../../\n  generatedAt: 2026-12-09T00:00:00.000Z\n",
+      "utf8",
+    );
+    await expect(usesBusinessCentralGuard(dir)).resolves.toBe(true);
   });
 });

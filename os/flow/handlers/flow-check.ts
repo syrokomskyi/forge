@@ -97,19 +97,24 @@ export interface FlowCheckOutcome {
 const EMPTY_BRANCHES: FlowCheckBranches = { protected: [], flow: [], nonconforming: [] };
 
 /** Managed products deliberately have no product-local hook authority; their flow hooks execute from the enclosing business root. */
-async function usesBusinessCentralGuard(repoRoot: string): Promise<boolean> {
+export async function usesBusinessCentralGuard(repoRoot: string): Promise<boolean> {
   // Fail-closed guard selection: unproven topology never selects repo-local
   // hook authority. A malformed local declaration or uncertain discovery
   // selects the central outcome even when no valid root can execute it —
   // hook execution then fails or skips rather than trusting product-local.
+  // Discovery gates first: `loadManagedProductManifest` reads only the
+  // workspace's own forge.yaml, so a nested path inside uncertain territory
+  // — which carries no manifest of its own — would escape into repo-local
+  // hook authority before uncertainty is ever consulted. That is the exact
+  // inversion fail-closed selection exists to prevent.
+  const discovery = businessDiscoverySync(repoRoot);
+  if (discovery.uncertain) return true;
   try {
-    if ((await loadManagedProductManifest(repoRoot)) === null) return false;
+    if ((await loadManagedProductManifest(repoRoot)) === null) return discovery.root !== null;
   } catch {
     return true;
   }
-  const discovery = businessDiscoverySync(repoRoot);
-  if (discovery.uncertain) return true;
-  return discovery.root !== null;
+  return true;
 }
 
 /**
