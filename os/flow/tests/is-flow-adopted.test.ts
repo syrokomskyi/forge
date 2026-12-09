@@ -18,6 +18,10 @@ import { describe, expect, it } from "vitest";
 import { isFlowAdopted } from "../index.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { gitExec, initRepo, installGuard } from "./helpers.ts";
+import { writeMinimalBusiness } from "../../../src/tests/helpers/business-test.ts";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const io = ambientIo;
 
@@ -67,5 +71,23 @@ describe("isFlowAdopted (RFC-1494)", () => {
     if (adopt.exitCode !== 0) throw new Error(`adoption commit failed: ${adopt.stderr}`);
     await gitExec(repo, ["branch", "-f", "develop", "HEAD"]);
     expect(await isFlowAdopted(repo, io)).toBe(true);
+  });
+
+  it("returns true for a centrally governed managed product without product-local hooks", async () => {
+    const businessRoot = await mkdtemp(join(tmpdir(), "flow-central-adoption-"));
+    try {
+      await writeMinimalBusiness(businessRoot, [{ id: "alpha" }]);
+      const repo = join(businessRoot, "products", "alpha");
+      await gitExec(repo, ["init", "-b", "main"]);
+      await gitExec(repo, ["config", "user.email", "flow-test@example.invalid"]);
+      await gitExec(repo, ["config", "user.name", "flow-test"]);
+      await gitExec(repo, ["add", "forge.yaml"]);
+      const commit = await gitExec(repo, ["commit", "-m", "managed product metadata"]);
+      if (commit.exitCode !== 0) throw new Error(commit.stderr);
+      await gitExec(repo, ["branch", "develop", "HEAD"]);
+      expect(await isFlowAdopted(repo, io)).toBe(true);
+    } finally {
+      await rm(businessRoot, { recursive: true, force: true });
+    }
   });
 });

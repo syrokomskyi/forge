@@ -34,6 +34,7 @@ import { deriveLineVersion } from "./line-version.ts";
 import { detectRepoKind } from "./repo-kind.ts";
 import { discoverReleaseLines } from "./release-lines.ts";
 import { primaryWorktree, resolveStateRoots, type StateRoots } from "./worktree-path.ts";
+import { findBusinessRoot, loadManagedProductManifest } from "../../src/business/manifest.ts";
 
 // RFC-1495: state-root resolution — Forge owns the roots (mission.archive,
 // werkstatt.lock.recover build state paths and Forge must not import
@@ -104,6 +105,13 @@ export async function isFlowAdopted(repoRoot: string, io: WorkspaceIO): Promise<
   const detection = await detectRepoKind(repoRoot, io);
   if (!detection.ok || detection.repoKind.kind !== "governed") return false;
   if (!(await branchExists(repoRoot, io, "develop"))) return false;
+  try {
+    if ((await loadManagedProductManifest(repoRoot)) !== null && (await findBusinessRoot(repoRoot)) !== null) {
+      return true;
+    }
+  } catch {
+    // Fall through to the repository-local adoption signal.
+  }
   const committed = await gitEvidence(repoRoot, ["show", `develop:${PRECOMMIT_FILE}`]);
   if (committed.exitCode !== 0) return false;
   return hasManagedBlock(committed.stdout);
