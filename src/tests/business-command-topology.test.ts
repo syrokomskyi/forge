@@ -107,10 +107,117 @@ test("managed product checkouts and governed session worktrees are outside root 
   await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
   const productRoot = path.join(tempDir, "products", "alpha");
   const sessionRoot = path.join(tempDir, "products", "alpha@auto-session-test");
+  // Session territory requires the authenticated bidirectional linkage —
+  // the name alone stopped being evidence when worktree authentication landed.
+  const metaDir = path.join(productRoot, ".git", "worktrees", "alpha@auto-session-test");
+  await mkdir(metaDir, { recursive: true });
   await mkdir(sessionRoot, { recursive: true });
+  await writeFile(path.join(sessionRoot, ".git"), `gitdir: ${metaDir}\n`, "utf8");
+  await writeFile(path.join(metaDir, "gitdir"), `${sessionRoot}/.git\n`, "utf8");
   expect(controlPlaneEnforcementActive(productRoot)).toBe(false);
   expect(controlPlaneEnforcementActive(sessionRoot)).toBe(false);
   expect(admitControlPlaneCommand(commandStub("compass.inventory"), {}, productRoot).enforced).toBe(false);
+});
+
+test("a planted <id>@ directory without git worktree authentication is NOT product territory (item 9 surface 1)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  // The directory name alone must never confer product territory — only an
+  // authenticated bidirectional worktree linkage may. A planted lookalike is
+  // enforcement territory, fail-closed.
+  const planted = path.join(tempDir, "products", "alpha@planted-evil");
+  await mkdir(planted, { recursive: true });
+  expect(controlPlaneEnforcementActive(planted)).toBe(true);
+});
+
+test("a bidirectionally linked session worktree is product territory (item 9 surface 1)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const sessionRoot = path.join(tempDir, "products", "alpha@auto-session-real");
+  // The authentic git-worktree materialization: the candidate carries a
+  // gitdir pointer into the product's .git/worktrees, and the metadata there
+  // links back. The back-link half lives inside git metadata authority — a
+  // planted directory cannot forge it without already owning .git.
+  const metaDir = path.join(productRoot, ".git", "worktrees", "alpha@auto-session-real");
+  await mkdir(metaDir, { recursive: true });
+  await mkdir(sessionRoot, { recursive: true });
+  await writeFile(path.join(sessionRoot, ".git"), `gitdir: ${metaDir}\n`, "utf8");
+  await writeFile(path.join(metaDir, "gitdir"), `${sessionRoot}/.git\n`, "utf8");
+  expect(controlPlaneEnforcementActive(sessionRoot)).toBe(false);
+  // And nested paths inside the authenticated worktree inherit the territory.
+  const nested = path.join(sessionRoot, "packages", "x");
+  await mkdir(nested, { recursive: true });
+  expect(controlPlaneEnforcementActive(nested)).toBe(false);
+});
+
+test("a one-directional gitdir pointer without the back-link is not authenticated (item 9 surface 1)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const sessionRoot = path.join(tempDir, "products", "alpha@forged");
+  const metaDir = path.join(productRoot, ".git", "worktrees", "alpha@forged");
+  await mkdir(metaDir, { recursive: true });
+  await mkdir(sessionRoot, { recursive: true });
+  // Forward pointer exists but the metadata side never links back — the
+  // candidate wrote its own .git file, which proves nothing.
+  await writeFile(path.join(sessionRoot, ".git"), `gitdir: ${metaDir}\n`, "utf8");
+  expect(controlPlaneEnforcementActive(sessionRoot)).toBe(true);
+});
+
+test("a full clone named <id>@… is not a session worktree — enforcement applies (item 9 surface 1)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const clone = path.join(tempDir, "products", "alpha@fullclone");
+  await mkdir(path.join(clone, ".git"), { recursive: true });
+  expect(controlPlaneEnforcementActive(clone)).toBe(true);
+});
+
+test("a managed declaration whose businessRoot agrees with the proven topology stays unenforced (item 9 surface 2)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await mkdir(productRoot, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(productRoot, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  expect(controlPlaneEnforcementActive(productRoot)).toBe(false);
+});
+
+test("a managed declaration whose businessRoot disagrees with the proven topology is inconsistent evidence — enforcement active (item 9 surface 2)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await mkdir(productRoot, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(productRoot, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        // The declaration swears allegiance to a DIFFERENT root than the one
+        // the walk proves — the witnesses disagree, so nothing classifies.
+        businessRoot: path.join(tempDir, "elsewhere"),
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  expect(controlPlaneEnforcementActive(productRoot)).toBe(true);
+  const nested = path.join(productRoot, "deep");
+  await mkdir(nested, { recursive: true });
+  expect(controlPlaneEnforcementActive(nested)).toBe(true);
 });
 
 test("command registry export surfaces effective topology and command-local declarations win", () => {

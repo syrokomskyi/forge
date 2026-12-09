@@ -28,6 +28,61 @@ function isInside(parent: string, candidate: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
+/** Parse a gitdir pointer file (`gitdir: <path>`) — the only content shape
+ * a worktree .git file may carry for authentication purposes. */
+function readGitdirPointer(filePath: string): string | null {
+  try {
+    const raw = readFileSync(filePath, "utf8").trim();
+    const match = /^gitdir:\s*(.+)$/.exec(raw);
+    if (match === null) return null;
+    return match[1].trim();
+  } catch {
+    return null;
+  }
+}
+
+/** RFC-0045 item 9 surface 1 — a `<id>@…` directory name is a CLAIM, not
+ * evidence: anything planted inside products/ could wear it and switch off
+ * enforcement exactly where unreviewed topology would then live. Session
+ * territory requires the authenticated bidirectional git-worktree linkage:
+ * the candidate's `.git` file points into the product's `.git/worktrees/`
+ * metadata, and that metadata links BACK at the candidate. The back-link
+ * half lives inside git-metadata authority, so a planted directory cannot
+ * forge it without already owning the product's .git — at which point no
+ * filesystem boundary was ever going to hold. A full clone (`.git` directory)
+ * is not a session worktree and never authenticates. */
+function authenticateSessionWorktree(productRootInput: string, candidateInput: string): boolean {
+  const productRoot = physicalPath(productRootInput);
+  const candidate = physicalPath(candidateInput);
+  try {
+    // The candidate's .git must be a FILE — a directory means full clone.
+    const dotGit = path.join(candidate, ".git");
+    if (!existsSync(dotGit)) return false;
+    const forward = readGitdirPointer(dotGit);
+    if (forward === null) return false;
+    const metaDir = physicalPath(path.resolve(candidate, forward));
+    // The metadata target must live inside the product's own .git/worktrees —
+    // a pointer anywhere else is not this product's session machinery.
+    const worktreesRoot = path.join(productRoot, ".git", "worktrees");
+    if (!isInside(worktreesRoot, metaDir)) return false;
+    // The authenticated half: the back-link inside git metadata must name
+    // this candidate's .git — physically, or a symlinked alias misclassifies.
+    // Format honesty: the metadata gitdir file is a BARE path (no `gitdir:`
+    // prefix) — that is git's own layout, unlike the worktree's .git file.
+    let backLink: string;
+    try {
+      backLink = readFileSync(path.join(metaDir, "gitdir"), "utf8").trim();
+    } catch {
+      return false;
+    }
+    if (backLink === "") return false;
+    const backTarget = physicalPath(path.resolve(metaDir, backLink));
+    return backTarget === physicalPath(dotGit);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Return true when cwd belongs to a managed product checkout or one of its
  * governed `<id>@…` session worktrees. Session worktrees are siblings of the
@@ -59,7 +114,12 @@ function insideManagedProductTerritory(businessRoot: string, cwdInput: string): 
       if (isInside(productRoot, cwd)) return true;
       const rel = path.relative(path.resolve(businessRoot, "products"), path.resolve(cwd));
       const first = rel.split(path.sep)[0] ?? "";
-      if (!rel.startsWith("..") && first.startsWith(`${product.id}@`)) return true;
+      // The name is only the claim — authenticate the bidirectional worktree
+      // linkage before any territory classification follows from it.
+      if (!rel.startsWith("..") && first.startsWith(`${product.id}@`)) {
+        const candidate = path.join(path.resolve(businessRoot, "products"), first);
+        if (isInside(candidate, cwd) && authenticateSessionWorktree(productRoot, candidate)) return true;
+      }
     }
   } catch {
     return false;

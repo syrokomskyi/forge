@@ -49,6 +49,13 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
   // unproven rather than clean, otherwise the declaration alone would switch
   // off central authority over its own territory (self-authority escape).
   let orphanedManaged = false;
+  // RFC-0045 item 9 surface 2 — declaration-vs-topology consistency: every
+  // valid managed declaration the walk passes carries a businessRoot pointer
+  // ASSERTING which control plane governs it. A pointer resolving anywhere
+  // other than the control plane the walk actually proves is inconsistent
+  // evidence — the two witnesses disagree — so containment fails closed
+  // instead of letting either one classify alone.
+  const declaredBusinessRoots: Array<{ declaredAt: string; businessRoot: string }> = [];
   for (;;) {
     const forgeYaml = path.join(dir, "forge.yaml");
     // Dangling-symlink parity: existsSync follows links, so a symlinked
@@ -86,6 +93,21 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
         // would split the two discovery implementations — business-shaped
         // but unprovable, therefore uncertain rather than proven.
         if (businessManifestSchema.safeParse(business).success) {
+          // The proven root and the declarations beneath it must agree:
+          // a managed declaration naming a different businessRoot (stale,
+          // moved, or planted) is contradictory evidence about the very
+          // topology containment depends on — uncertain, never clean.
+          for (const entry of declaredBusinessRoots) {
+            const declaredResolved = physicalPath(
+              path.isAbsolute(entry.businessRoot)
+                ? entry.businessRoot
+                : path.resolve(entry.declaredAt, entry.businessRoot),
+            );
+            if (declaredResolved !== physicalPath(dir)) {
+              uncertain = true;
+              break;
+            }
+          }
           return { root: dir, uncertain };
         }
         uncertain = true;
@@ -131,7 +153,13 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
         businessBlock !== null &&
         (businessBlock as Record<string, unknown>)["schema"] === "forge/standalone-project@1" &&
         standaloneProjectManifestSchema.safeParse(businessBlock).success;
-      if (validManaged) orphanedManaged = true;
+      if (validManaged) {
+        orphanedManaged = true;
+        const declared = (businessBlock as Record<string, unknown>)["businessRoot"];
+        if (typeof declared === "string") {
+          declaredBusinessRoots.push({ declaredAt: dir, businessRoot: declared });
+        }
+      }
       if (!parseable || !isMapping || (carriesBusinessKey && !standaloneClean && !validManaged)) {
         uncertain = true;
       }
