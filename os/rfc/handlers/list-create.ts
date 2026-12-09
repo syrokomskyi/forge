@@ -456,7 +456,7 @@ export async function runRfcCreate(
   let nextId = "";
   let relativeFile = "";
   let allocated = false;
-  let amendsSync: { amended: string; wroteCounterpart: boolean } | undefined;
+  let amendsSync: { amended: string; wroteCounterpart: boolean; warning?: string } | undefined;
 
   // Declared-schema creation derives its id conventions from the rulebook's
   // idPattern rather than the product RFC-NNNN doctrine. Only the simple
@@ -676,7 +676,11 @@ export async function runRfcCreate(
   if (amendsId) {
     let amendedFile: string | undefined;
     for (const f of files) {
-      if (!rfcFileMatchesId(f, amendsId)) continue;
+      // Declared territory: the frontmatter id IS the identity regardless of
+      // filename shape — a filename-prefix prefilter would skip arbitrarily
+      // named documents the schema itself legitimizes. Product doctrine keeps
+      // the cheap filename gate before the deeper parse.
+      if (declaredSchema === undefined && !rfcFileMatchesId(f, amendsId)) continue;
       const r = await readAndParseRfc(rfcDirPath, f);
       if (
         r &&
@@ -688,6 +692,7 @@ export async function runRfcCreate(
       }
     }
     let wrote = false;
+    let rollbackWarning: string | undefined;
     if (declaredSchema !== undefined && amendedFile !== undefined) {
       // Exact write-validate-rollback: only the ACTUAL merged content is
       // authoritative — simulating the merge diverges from the append helper's
@@ -715,14 +720,31 @@ export async function runRfcCreate(
         const merged = await appendRfcFrontmatterListEntry(counterpartPath, "amendedBy", [nextId]);
         if (merged !== undefined) {
           let introduced = true;
+          let mergedRaw: string | undefined;
           try {
-            const after = await keyViolations(await fs.readFile(counterpartPath));
+            mergedRaw = await fs.readFile(counterpartPath);
+            const after = await keyViolations(mergedRaw);
             introduced = ![...after].every((v) => before.has(v));
           } catch {
             introduced = true;
           }
           if (introduced) {
-            await fs.writeFile(counterpartPath, snapshot);
+            // Compare-then-rollback: restore the snapshot only when the file
+            // still carries exactly the merged content that was validated —
+            // otherwise a concurrent edit landed after the merge and restoring
+            // would silently destroy it. A failed or interfered rollback is
+            // reported honestly in the payload rather than swallowed.
+            try {
+              const current = await fs.readFile(counterpartPath);
+              if (mergedRaw !== undefined && current === mergedRaw) {
+                await fs.writeFile(counterpartPath, snapshot);
+                rollbackWarning = "counterpart write rolled back: the merge introduced a declared-rulebook violation — amendedBy counterpart pending";
+              } else {
+                rollbackWarning = "counterpart write introduced a declared-rulebook violation but a concurrent edit intervened — the file was left as-is and needs manual reconciliation";
+              }
+            } catch {
+              rollbackWarning = "counterpart rollback itself failed — the counterpart may carry a declared-rulebook violation and needs manual reconciliation";
+            }
           } else {
             wrote = true;
           }
@@ -745,7 +767,7 @@ export async function runRfcCreate(
         // counterpart update is advisory and must not roll back identity.
       }
     }
-    amendsSync = { amended: amendsId, wroteCounterpart: wrote };
+    amendsSync = { amended: amendsId, wroteCounterpart: wrote, ...(rollbackWarning !== undefined ? { warning: rollbackWarning } : {}) };
   }
 
   // RFC-1546: seeded commands.* buckets invalidate the ecosystem manifest —

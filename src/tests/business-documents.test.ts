@@ -916,6 +916,30 @@ describe("OBS-P2-3: creation residue — product doctrine must not leak into dec
     expect(counterpart).not.toMatch(/amendedBy/);
   });
 
+  test("--amends resolves the counterpart by frontmatter identity in an arbitrarily named file (round-3)", async () => {
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status).toBe("ok");
+    // Rename the created document to a filename with NO id-shaped prefix —
+    // frontmatter-carried identity must still resolve the counterpart.
+    const { rename } = await import("node:fs/promises");
+    await rename(
+      join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"),
+      join(root, "docs", "rfcs", "decision-journal.md"),
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "renamed"], { cwd: root, stdio: "ignore" });
+    const second = await runRfcCreate(
+      { flags: createFlags({ title: "second decision", amends: "BRFC-0001" }) } as never,
+      context(),
+    );
+    expect((second.data as { status?: string })?.status, JSON.stringify(second.data)).toBe("ok");
+    const sync = (second.data as { amendsSync?: { wroteCounterpart?: boolean } })?.amendsSync;
+    expect(sync?.wroteCounterpart, JSON.stringify(second.data)).toBe(true);
+    const { readFile } = await import("node:fs/promises");
+    const counterpart = await readFile(join(root, "docs", "rfcs", "decision-journal.md"), "utf8");
+    expect(counterpart).toMatch(/amendedBy/);
+  });
+
   test("--amends accepts a lowercase typed input through case-insensitive shape validation (round-1)", async () => {
     const first = await runRfcCreate({ flags: createFlags() } as never, context());
     expect((first.data as { status?: string })?.status).toBe("ok");
