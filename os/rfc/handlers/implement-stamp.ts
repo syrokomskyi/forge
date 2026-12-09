@@ -1020,18 +1020,32 @@ export async function runRfcImplementStamp(
   // BRFC-0001) must be stampable by identity. Filename-prefix stays the fast
   // path for product-shaped corpora.
   const files = await listRfcFiles(rfcDirPath);
-  let targetFile = files.find((f) => rfcFileMatchesId(f, targetId));
-  if (targetFile === undefined) {
-    for (const f of files) {
-      const parsedProbe = await readAndParseRfc(rfcDirPath, f);
-      if (parsedProbe && !("error" in parsedProbe)) {
-        const probeId = String(parsedProbe.parsed.frontmatter["id"] ?? "");
-        if (probeId !== "" && probeId.toUpperCase() === targetId) {
-          targetFile = f;
-          break;
-        }
-      }
+  // Identity is frontmatter-carried and wins over filename shape in EVERY
+  // corpus: a file named brfc-0001-x.md carrying id BRFC-0002 must never be
+  // selected for BRFC-0001. Filename-prefix matching remains only for files
+  // whose frontmatter carries no parseable identity (legacy product shapes).
+  const identityMatches: string[] = [];
+  const unnamedFiles: string[] = [];
+  for (const f of files) {
+    const parsedProbe = await readAndParseRfc(rfcDirPath, f);
+    if (parsedProbe && !("error" in parsedProbe)) {
+      const probeId = String(parsedProbe.parsed.frontmatter["id"] ?? "");
+      if (probeId !== "" && probeId.toUpperCase() === targetId) identityMatches.push(f);
+    } else {
+      unnamedFiles.push(f);
     }
+  }
+  let targetFile: string | undefined;
+  if (identityMatches.length > 1) {
+    violations.push({
+      rule: "RFC-IMP-01",
+      message: `duplicate governance identity ${targetId} across ${identityMatches.join(", ")} — stamping cannot select a unique target; resolve the duplication first`,
+    });
+    return stampFailResult(violations, isDryRun, outputFormat, logger);
+  } else if (identityMatches.length === 1) {
+    targetFile = identityMatches[0]!;
+  } else {
+    targetFile = files.find((f) => rfcFileMatchesId(f, targetId));
   }
 
   if (!targetFile) {
@@ -1074,16 +1088,36 @@ export async function runRfcImplementStamp(
   if (controlPlaneEnforcementActive(workspaceRoot)) {
     const discovery = businessDiscoverySync(workspaceRoot);
     const docSchema = typeof fm["schema"] === "string" ? fm["schema"] : undefined;
-    const declaredEntry = discovery.root !== null && !discovery.uncertain
+    // Uncertainty fails closed BEFORE any doctrine: the registry itself was
+    // read through the unproven evidence chain, so neither business nor
+    // product semantics can be authenticated for a mutation.
+    if (discovery.uncertain) {
+      violations.push({
+        rule: "BIZ-DOC-S5",
+        message: "business-territory discovery is uncertain — malformed declaration evidence means no doctrine can be proven authoritative for stamping; resolve the malformed evidence first",
+      });
+      return stampFailResult(violations, isDryRun, outputFormat, logger);
+    }
+    const declaredEntry = discovery.root !== null
       ? (await loadBusinessManifest(discovery.root))?.documents?.rfc
       : undefined;
-    if (declaredEntry !== undefined && docSchema === declaredEntry.schema) {
+    if (declaredEntry !== undefined) {
+      if (docSchema !== declaredEntry.schema) {
+        // Foreign or missing schema in declared territory — same fail-closed
+        // shape validation gives (BIZ-DOC-V6): the document does not belong to
+        // the declared lifecycle, and product doctrine does not apply here.
+        violations.push({
+          rule: "BIZ-DOC-S5",
+          message: `document schema ${JSON.stringify(docSchema ?? null)} is not the declared business schema ${declaredEntry.schema} — stamping cannot execute it in this topology`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
+      }
       const rulebook = await loadDocumentRulebook(resolveContainedPhysicalPath(discovery.root as string, declaredEntry.rulebook));
       const declaredStatuses = rulebook.frontmatter.values["status"] ?? [];
-      if (!declaredStatuses.includes("implemented")) {
+      if (!declaredStatuses.includes("implemented") || !declaredStatuses.includes("accepted")) {
         violations.push({
           rule: "BIZ-DOC-S1",
-          message: `declared rulebook does not admit the "implemented" status (declared: ${declaredStatuses.join(", ") || "none"}) — stamping has no target state in this schema`,
+          message: `declared rulebook does not admit the full accepted→implemented lifecycle (declared: ${declaredStatuses.join(", ") || "none"}) — stamping has no honest transition in this schema`,
         });
         return stampFailResult(violations, isDryRun, outputFormat, logger);
       }
@@ -1101,31 +1135,80 @@ export async function runRfcImplementStamp(
         });
         return stampFailResult(violations, isDryRun, outputFormat, logger);
       }
-      const rawSource = await io.readFile(join(rfcDirPath, targetFile));
-      const mutated = rawSource.replace(/^status:.*$/m, "status: implemented");
-      if (mutated === rawSource) {
+      // The transition source is accepted — the pre-implementation state of
+      // any honest governance lifecycle. A draft jumping to implemented would
+      // certify implementation of something never accepted.
+      if (currentStatus !== "accepted") {
         violations.push({
-          rule: "BIZ-DOC-S4",
-          message: `no substitutable status line found in ${targetFile} — the document shape cannot carry the transition`,
+          rule: "BIZ-DOC-S3",
+          message: `${targetId} has status ${JSON.stringify(currentStatus)} — only accepted documents can be stamped to implemented`,
         });
         return stampFailResult(violations, isDryRun, outputFormat, logger);
       }
-      const rfcFilePathBusiness = join(rfcDirPath, targetFile);
-      if (!isDryRun) {
-        await writeFileAtomic(rfcFilePathBusiness, mutated);
+      // Cleanliness parity with the product path: stamping certifies committed
+      // content — uncommitted edits to the target must not slip into the
+      // certified state silently.
+      const businessRelPath = join(RFC_DIR, targetFile);
+      if (!(await isRfcFileClean(workspaceRoot, businessRelPath))) {
+        violations.push({
+          rule: "RFC-IMP-04",
+          message: `RFC file ${businessRelPath} has uncommitted changes or its dirty state could not be verified. Commit the file before stamping.`,
+          fixHint: `commit or stash the uncommitted changes to ${businessRelPath}, then re-run`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
       }
-      return {
-        data: {
-          command: "rfc.implement.stamp",
-          status: isDryRun ? "dry-run" : "pass",
-          rfcId: targetId,
-          violations: [],
-        } as RfcImplementStampResult,
-        exitCode: 0,
-        summary: isDryRun
-          ? `rfc.implement.stamp: dry-run — ${targetId} would be stamped per the declared rulebook`
-          : `rfc.implement.stamp: ${targetId} stamped as implemented per the declared rulebook`,
-      };
+      // Serialization parity: the stamp lock is mutual-exclusion machinery,
+      // not product doctrine — concurrent stamps of the same identity race
+      // without it regardless of doctrine.
+      const businessLock = await acquireRfcLock(workspaceRoot, targetId, {
+        onStale: (info) =>
+          logger.warn(
+            `broke ${info.reason} stamp lock ${info.path} (pid ${info.pid ?? "?"} on ${info.host ?? "?"})`,
+          ),
+      });
+      if (!businessLock.acquired) {
+        violations.push({
+          rule: "RFC-IMP-05",
+          message: `A concurrent stamp operation is in progress for ${targetId}. Wait for it to complete and retry.`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
+      }
+      try {
+        const rawSource = await io.readFile(join(rfcDirPath, targetFile));
+        const mutated = rawSource.replace(/^status:.*$/m, "status: implemented");
+        if (mutated === rawSource) {
+          violations.push({
+            rule: "BIZ-DOC-S4",
+            message: `no substitutable status line found in ${targetFile} — the document shape cannot carry the transition`,
+          });
+          return stampFailResult(violations, isDryRun, outputFormat, logger);
+        }
+        if (!isDryRun) {
+          await writeFileAtomic(join(rfcDirPath, targetFile), mutated);
+        }
+        return {
+          data: {
+            command: "rfc.implement.stamp",
+            status: "pass",
+            data: {
+              rfcId: targetId,
+              implementationCommit: implementationCommit ?? "",
+              stampedAt: new Date().toISOString(),
+              criteriaChecked: 0,
+              criteriaTotal: 0,
+            },
+            violations: [],
+          },
+          exitCode: 0,
+          summary: isDryRun
+            ? `rfc.implement.stamp: dry-run — ${targetId} would be stamped per the declared rulebook`
+            : `rfc.implement.stamp: ${targetId} stamped as implemented per the declared rulebook`,
+        };
+      } finally {
+        if (businessLock.lockPath !== undefined) {
+          await releaseRfcLock(businessLock.lockPath, businessLock.held);
+        }
+      }
     }
   }
 

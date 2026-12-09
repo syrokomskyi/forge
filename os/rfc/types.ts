@@ -870,7 +870,8 @@ export type RfcImplementStampRule =
   | "BIZ-DOC-S1"
   | "BIZ-DOC-S2"
   | "BIZ-DOC-S3"
-  | "BIZ-DOC-S4";
+  | "BIZ-DOC-S4"
+  | "BIZ-DOC-S5";
 
 export interface RfcImplementStampViolation {
   rule: RfcImplementStampRule;

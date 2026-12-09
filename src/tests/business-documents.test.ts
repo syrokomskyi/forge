@@ -569,6 +569,72 @@ describe("OBS-P2-2: schema-aware stamping in declared business territory", () =>
     expect(after).toMatch(/^status: implemented$/m);
   });
 
+  test("frontmatter identity wins over a colliding filename shape (round-0)", async () => {
+    // brfc-0001-wrong.md CARRIES BRFC-0002 — the filename lies. notes.md carries
+    // the real BRFC-0001. Stamping BRFC-0001 must select the truthful file.
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-0001-wrong.md"),
+      ACCEPTED_DOC.replace("id: BRFC-0001", "id: BRFC-0002"),
+      "utf8",
+    );
+    await writeFile(join(root, "docs", "rfcs", "notes.md"), ACCEPTED_DOC, "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "docs"], { cwd: root, stdio: "ignore" });
+    await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    const { readFile } = await import("node:fs/promises");
+    const truthful = await readFile(join(root, "docs", "rfcs", "notes.md"), "utf8");
+    const liar = await readFile(join(root, "docs", "rfcs", "brfc-0001-wrong.md"), "utf8");
+    expect(truthful).toMatch(/^status: implemented$/m);
+    expect(liar).toMatch(/^status: accepted$/m);
+  });
+
+  test("a draft cannot jump to implemented — the transition source is accepted (round-0)", async () => {
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"),
+      ACCEPTED_DOC.replace("status: accepted", "status: draft"),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "doc"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-S3" && /accepted/.test(v.message ?? "")),
+      JSON.stringify(violations),
+    ).toBe(true);
+    const { readFile } = await import("node:fs/promises");
+    const after = await readFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), "utf8");
+    expect(after).toMatch(/^status: draft$/m);
+  });
+
+  test("uncertain discovery refuses stamping before any doctrine (round-0)", async () => {
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), ACCEPTED_DOC, "utf8");
+    // Uncertainty in the root's own upward chain: a business-shaped but
+    // schema-invalid root manifest is uncertain evidence — no valid root can
+    // be proven, enforcement activates fail-closed.
+    await writeFile(join(root, "forge.yaml"), "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n", "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "uncertain"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-S5" && /uncertain/.test(v.message ?? "")),
+      JSON.stringify(violations),
+    ).toBe(true);
+    // Product doctrine must not fire either — no RFC-IMP evidence gates.
+    expect(violations.filter((v) => /^RFC-IMP-(0[6789]|1\d)$/.test(v.rule ?? ""))).toEqual([]);
+  });
+
+  test("dry-run mutates nothing (round-0)", async () => {
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), ACCEPTED_DOC, "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "doc"], { cwd: root, stdio: "ignore" });
+    await runRfcImplementStamp({ flags: { id: "BRFC-0001", "dry-run": true } } as never, context());
+    const { readFile } = await import("node:fs/promises");
+    const after = await readFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), "utf8");
+    expect(after).toMatch(/^status: accepted$/m);
+  });
+
   test("stamp refuses typed when the declared rulebook does not admit the implemented status", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),
