@@ -233,7 +233,7 @@ describe("flow.install — adoption", () => {
     const repo = await governedRepo();
     await writeFile(
       join(repo, "forge.generated.yaml"),
-      'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n',
+      'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n',
     );
     const plan = await planInstall(repo, ambientIo);
     expect(plan.refusal?.ruleId).toBe("FLOW-ADOPT-05");

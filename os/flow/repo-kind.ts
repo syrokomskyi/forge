@@ -23,7 +23,6 @@ Generated repositories are never blocked by the guard or by flow.check.</purpose
 
 import { join } from "node:path";
 
-import { parse as yamlParse } from "yaml";
 import { z } from "zod";
 
 import type { WorkspaceIO } from "../../src/types.ts";
@@ -41,6 +40,39 @@ export const generatedMarkerSchema = z
   })
   .strict();
 export type GeneratedMarker = z.infer<typeof generatedMarkerSchema>;
+
+/**
+ * RFC-0045 item 9 round-2: marker validity is DEFINED by the canonical text
+ * shape, not by yaml semantics. The marker is a machine-owned artifact — the
+ * writer emits exactly three lines in fixed order with double-quoted scalar
+ * values and at most one trailing newline:
+ *
+ *   schema: forge/generated@1
+ *   generator: "<non-empty, no double-quote>"
+ *   source: "<non-empty, no double-quote>"
+ *
+ * Parse-level yaml typing (booleans, numbers, sequences, anchors, extra
+ * keys, quoting variants) can never diverge the hook's verdict from the
+ * authoritative schema, because the POSIX-sh guard implements this exact
+ * text shape in grep and both sides share one definition. Anything outside
+ * the canonical shape is not a valid marker — it exempts nothing and fails
+ * toward enforcement in every reader.
+ */
+const CANONICAL_GENERATOR_RE = /^generator: "([^"]+)"$/;
+const CANONICAL_SOURCE_RE = /^source: "([^"]+)"$/;
+export const CANONICAL_MARKER_SCHEMA_LINE = "schema: forge/generated@1";
+
+/** Parse the canonical marker text shape — the single validity definition. */
+export function parseCanonicalMarker(text: string): GeneratedMarker | null {
+  const stripped = text.endsWith("\n") ? text.slice(0, -1) : text;
+  const lines = stripped.split("\n");
+  if (lines.length !== 3) return null;
+  if (lines[0] !== CANONICAL_MARKER_SCHEMA_LINE) return null;
+  const generator = CANONICAL_GENERATOR_RE.exec(lines[1] ?? "");
+  const source = CANONICAL_SOURCE_RE.exec(lines[2] ?? "");
+  if (generator === null || source === null) return null;
+  return { schema: "forge/generated@1", generator: generator[1]!, source: source[1]! };
+}
 
 export type RepoKind =
   | { kind: "governed" } // forge.yaml present, no marker
@@ -64,27 +96,17 @@ export async function detectRepoKind(
   const bare = await isBare(repoRoot, io);
   const markerText = await readRepoRootFile(repoRoot, GENERATED_MARKER_FILE, io, bare);
   if (markerText !== null) {
-    let markerData: unknown;
-    try {
-      markerData = yamlParse(markerText);
-    } catch (error) {
+    const marker = parseCanonicalMarker(markerText);
+    if (marker === null) {
       return {
         ok: false,
         reason: "invalid-marker",
-        detail: `${GENERATED_MARKER_FILE} is not parseable YAML: ${error instanceof Error ? error.message : String(error)}`,
+        detail:
+          `${GENERATED_MARKER_FILE} fails the canonical forge/generated@1 shape ` +
+          '(exactly three lines: `schema: forge/generated@1`, then double-quoted `generator` and `source` scalars)',
       };
     }
-    const parsed = generatedMarkerSchema.safeParse(markerData);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        reason: "invalid-marker",
-        detail: `${GENERATED_MARKER_FILE} fails the forge/generated@1 schema: ${parsed.error.issues
-          .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
-          .join("; ")}`,
-      };
-    }
-    return { ok: true, repoKind: { kind: "exempt", marker: parsed.data } };
+    return { ok: true, repoKind: { kind: "exempt", marker } };
   }
   const forgeConfig = await readRepoRootFile(repoRoot, FORGE_CONFIG_FILE, io, bare);
   return {

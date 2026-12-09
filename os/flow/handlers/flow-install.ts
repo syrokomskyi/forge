@@ -258,12 +258,12 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // Adoption state. Once flow.install has run, develop being ahead of main is
   // the model's normal state (the adoption commit and later integrated work
   // live there); the FLOW-ADOPT-01 leveling refusal only guards the
-  // not-yet-adopted bootstrap. Two committed-state signals mark a previous
-  // adoption: core.hooksPath pinned at the absolute primary hooks dir (only
-  // install sets it), or the adoption-commit subject on develop (survives
-  // hooksPath drift). Working-tree guard bytes are deliberately NOT a
-  // signal — a drifted guard is the state the remedy re-runs install to
-  // repair.
+  // not-yet-adopted bootstrap. Exactly one signal marks a previous
+  // adoption: the committed adoption subject on develop. The machine-local
+  // core.hooksPath value NEVER authenticates ownership (round-1 hard-block)
+  // — a coincidental, hand-set, or half-finished pin proves nothing.
+  // Working-tree guard bytes are deliberately NOT a signal either — a
+  // drifted guard is the state the remedy re-runs install to repair.
   // RFC-0045 item 9 surface 3: the pinned hooksPath is the ABSOLUTE primary
   // hooks directory. A relative 'hooks' resolves per-worktree at execution
   // time, so every linked worktree would execute its own branch-controlled

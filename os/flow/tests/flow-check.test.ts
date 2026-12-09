@@ -48,7 +48,7 @@ async function governedRepo(): Promise<string> {
   return dir;
 }
 
-const VALID_MARKER = 'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n';
+const VALID_MARKER = 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n';
 
 describe("collectFlowCheck", () => {
   it("reports FLOW-01 naming a stray local branch (AC-9)", async () => {
@@ -116,10 +116,12 @@ describe("collectFlowCheck", () => {
     const repo = await initRepo({ prefix: "flow-check-exempt-" });
     dirs.push(repo);
     await writeFile(join(repo, "forge.generated.yaml"), VALID_MARKER);
-    // Exemption evidence is authority-anchored: the marker counts only as
-    // committed on develop/main — never as working-tree or branch content.
+    // Exemption evidence is authority-anchored on exactly the ref the hook
+    // consults: the marker counts only as committed on develop — never as
+    // working-tree, branch, or main-only content.
     await gitExec(repo, ["add", "forge.generated.yaml"]);
     await gitExec(repo, ["commit", "-m", "marker"]);
+    await gitExec(repo, ["branch", "-f", "develop", "HEAD"]);
     const { data, diagnostics } = await collectFlowCheck(repo, ambientIo);
     expect(data.repoKind).toBe("exempt");
     expect(data.exempt).toBe(true);

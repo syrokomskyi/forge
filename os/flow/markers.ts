@@ -47,7 +47,12 @@ export interface LineMarker {
 
 /** Marker file content for one package line directory. */
 export function markerContent(source: string): string {
-  return `schema: ${MARKER_SCHEMA}\ngenerator: ${MARKER_GENERATOR}\nsource: ${source}\n`;
+  // RFC-0045 item 9 round-2: the canonical shape double-quotes both scalar
+  // values — validity is defined by the exact text shape (see
+  // parseCanonicalMarker in repo-kind.ts), so the writer emits precisely it.
+  // Values containing a double-quote are unrepresentable by design; marker
+  // sources are origin URLs or directory basenames, which never carry one.
+  return `schema: ${MARKER_SCHEMA}\ngenerator: "${MARKER_GENERATOR}"\nsource: "${source}"\n`;
 }
 
 /** Why an origin URL was rejected as a marker source (RFC-1498). */

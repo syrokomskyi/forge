@@ -149,7 +149,7 @@ describe("flow-guard.sh via core.hooksPath", () => {
     await gitExec(repo, ["switch", "-c", "develop"]);
     await writeFile(
       join(repo, "forge.generated.yaml"),
-      'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n',
+      'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n',
     );
     await gitExec(repo, ["add", "forge.generated.yaml"]);
     await gitExec(repo, ["-c", "core.hooksPath=/dev/null", "commit", "-m", "marker"]);
@@ -163,11 +163,37 @@ describe("flow-guard.sh via core.hooksPath", () => {
     // guard — before the develop-anchored redesign this exited 0.
     await writeFile(
       join(repo, "forge.generated.yaml"),
-      'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n',
+      'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n',
     );
     const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
     expect(result.exitCode).not.toBe(0);
   });
+
+  it("does NOT exempt on develop-committed markers outside the canonical text shape (round-2 F2)", async () => {
+    // Validity is DEFINED by the canonical text shape — yaml-parseable but
+    // non-canonical bytes (extra keys, unquoted/single-quoted or flow-style
+    // values, reordered or extra lines) exempt nothing, in exact parity with
+    // parseCanonicalMarker. Each variant is committed onto develop the way a
+    // generated repository would carry it; enforcement must survive them all.
+    const variants: Record<string, string> = {
+      "extra-key": 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\nextra: true\n',
+      "unquoted-values": "schema: forge/generated@1\ngenerator: extract\nsource: werkstatt\n",
+      "sequence-value": 'schema: forge/generated@1\ngenerator: [extract]\nsource: "werkstatt"\n',
+      "reordered-lines": 'generator: "extract"\nschema: forge/generated@1\nsource: "werkstatt"\n',
+      "quoted-schema-line": 'schema: "forge/generated@1"\ngenerator: "extract"\nsource: "werkstatt"\n',
+      "single-quoted-values": "schema: forge/generated@1\ngenerator: 'extract'\nsource: 'werkstatt'\n",
+      "trailing-blank-line": 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n\n',
+    };
+    for (const [name, content] of Object.entries(variants)) {
+      const repo = await repoWithGuard();
+      await gitExec(repo, ["switch", "-c", "develop"]);
+      await writeFile(join(repo, "forge.generated.yaml"), content);
+      await gitExec(repo, ["add", "forge.generated.yaml"]);
+      await gitExec(repo, ["-c", "core.hooksPath=/dev/null", "commit", "-m", `marker ${name}`]);
+      const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
+      expect(result.exitCode, `variant ${name} must not exempt`).not.toBe(0);
+    }
+  }, 60_000);
 
   it("allows the repository's first commit on an unborn develop", async () => {
     const repo = await repoWithGuard({ branch: "develop", seedCommit: false });

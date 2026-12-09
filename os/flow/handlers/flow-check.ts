@@ -38,7 +38,6 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { join } from "node:path";
-import { parse as yamlParse } from "yaml";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { classifyBranch } from "../branch-name.ts";
 import { FOREIGN_PRIMARY_DIRT_HINT } from "../dirty-classify.ts";
@@ -62,7 +61,12 @@ import {
   PREPUSH_FILE,
 } from "../guard-files.ts";
 import { MARKER_FILE, markerContentIsValid } from "../markers.ts";
-import { detectRepoKind, generatedMarkerSchema, readRepoRootFile } from "../repo-kind.ts";
+import {
+  detectRepoKind,
+  parseCanonicalMarker,
+  readRepoRootFile,
+  type GeneratedMarker,
+} from "../repo-kind.ts";
 import { collectFlowStatus } from "./flow-status.ts";
 import { discoverReleaseLines, readLineVersionFile, type ReleaseLine } from "../release-lines.ts";
 import { listLineTags } from "../release-tags.ts";
@@ -133,27 +137,20 @@ export async function collectFlowCheck(
   const detection = await detectRepoKind(repoRoot, io);
   const bare = await isBare(repoRoot, io);
 
-  // RFC-0045 item 9 round-1: exemption evidence must be authority-anchored.
-  // The invoking worktree's marker content is session-controlled — a session
-  // can plant forge.generated.yaml in its branch and hide every guard check
-  // behind a premature "exempt" verdict while the hook (correctly anchored
-  // on develop) still enforces. The only marker that counts here is the one
-  // committed on develop or main — content that enters solely through the
-  // integration gate, in strict parity with the guard asset's own read.
-  let authorityMarker: { schema: string; generator: string; source: string } | null = null;
-  for (const ref of ["develop", "main"]) {
-    const show = await gitEvidence(repoRoot, ["show", `${ref}:forge.generated.yaml`]);
+  // RFC-0045 item 9 round-1/round-2: exemption evidence must be
+  // authority-anchored on exactly the ref the hook consults — develop only.
+  // The invoking worktree's marker content is session-controlled, and a
+  // fallback to main would diverge this verdict from the hook's: one
+  // authority source, shared by guard, flow.check and flow.integrate.
+  // Validity is the canonical text shape (parseCanonicalMarker) — never
+  // parse-level yaml semantics — so check, guard and integrate cannot drift.
+  let authorityMarker: GeneratedMarker | null = null;
+  {
+    const show = await gitEvidence(repoRoot, ["show", "develop:forge.generated.yaml"]);
     if (show.exitCode === 0) {
-      try {
-        const parsed = generatedMarkerSchema.safeParse(yamlParse(show.stdout));
-        if (parsed.success) {
-          authorityMarker = parsed.data;
-          break;
-        }
-      } catch {
-        // Unparseable marker bytes on the authority ref read as absent —
-        // fail toward enforcement, never toward exemption.
-      }
+      // Non-canonical bytes on the authority ref read as absent — fail
+      // toward enforcement, never toward exemption.
+      authorityMarker = parseCanonicalMarker(show.stdout);
     }
   }
 

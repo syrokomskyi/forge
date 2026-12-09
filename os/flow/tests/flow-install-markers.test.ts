@@ -110,7 +110,7 @@ describe("flow.install markers step (RFC-1491)", () => {
     // The marker is committed content — worktrees must check it out.
     const committed = await gitExec(repo, ["show", `develop:packages/lib/${MARKER_FILE}`]);
     expect(committed.stdout).toContain("schema: forge/generated@1");
-    expect(committed.stdout).toContain("generator: repo-extract");
+    expect(committed.stdout).toContain('generator: "repo-extract"');
     // And the source names the line directory.
     expect(committed.stdout).toContain("#packages/lib");
   }, 40_000);

@@ -32,15 +32,38 @@ Guard authority boundaries (RFC-0045 item 9):
   (detects the stale pin) and repair with `pnpm exec forge flow.install`.
 - **The guard is workflow protection, not a security boundary.** A
   same-user process can edit `.git/config` or pass
-  `git -c core.hooksPath=…` and bypass any local hook; the enforcement
-  authority for integrated work is the primary-owned integration and
-  correctness gate chain, which re-verifies content independently of hook
-  execution. The guard exists so that the normal workflow cannot bypass
-  review discipline by accident or by branch-controlled byte substitution.
+  `git -c core.hooksPath=…` and bypass any local hook. Within the session
+  model, hook-byte provenance is enforced at the integration merge point:
+  `flow.integrate` refuses branch-authored hook content outright
+  (FLOW-INT-22), so bytes on `develop` trace to `flow.install` regeneration
+  or direct operator action — never to session branches. Operator-scope
+  drift outside the model is repairable by re-running `flow.install`, which
+  regenerates the owned bytes; it is not byte-verified at integration time.
+  The guard exists so that the normal workflow cannot bypass review
+  discipline by accident or by branch-controlled byte substitution.
 - **Generated-repository exemption is develop-anchored.** The
   `forge.generated.yaml` marker exempts a repository only as committed on
   `develop`; a session planting or committing the marker inside its own
-  branch does not exempt anything.
+  branch does not exempt anything. Marker validity is defined by one exact
+  canonical text shape shared byte-for-byte by the hook, `flow.check` and
+  `flow.integrate` — exactly three lines in fixed order, the scalar values
+  double-quoted:
+
+  ```
+  schema: forge/generated@1
+  generator: "<generator>"
+  source: "<source>"
+  ```
+
+  yaml-parseable but non-canonical content (extra keys, unquoted values,
+  reordered or extra lines) exempts nothing anywhere. The governed→exempt
+  transition never enters `develop` through session integration:
+  `flow.integrate` refuses any branch whose diff introduces or validates the
+  marker where `develop` carries no already-valid exemption (FLOW-INT-23) —
+  adopting generated status is an operator-scope decision. The same
+  merge-point scan refuses branch-authored hook bytes (`hooks/flow-guard.sh`
+  and the three hook entry points, FLOW-INT-22): hook content reaches
+  `develop` only through `flow.install` regeneration.
 
 ## Sessions
 

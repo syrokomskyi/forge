@@ -38,28 +38,36 @@ esac
 
 # 1. Generated repositories are exempt: a VALID forge.generated.yaml as
 #    committed on develop marks a generator-owned repository (extract mirror,
-#    deployment repository) — never blocked by this guard. "Valid" mirrors
-#    markerContentIsValid in os/flow/markers.ts: a schema + generator key —
-#    a bare or garbage file does NOT disable the guard. The evidence is the
-#    develop-committed bytes, never the invoking worktree's content.
-# RFC-0045 item 9 round-0: the exemption is keyed on the marker as committed
-# on DEVELOP — the authority branch a session cannot control — never on the
+#    deployment repository) — never blocked by this guard.
+# RFC-0045 item 9: the exemption is keyed on the marker as committed on
+# DEVELOP — the authority branch a session cannot control — never on the
 # invoking worktree's content: a session can plant or commit the marker into
 # its own branch, so both the working-tree file and branch-committed content
 # are session-controlled evidence. develop-committed bytes only enter through
 # the integration gate. A missing/unreadable develop ref or absent marker
 # reads as non-generated — fail toward enforcement, never toward exemption.
-# Validity mirrors generatedMarkerSchema in os/flow/repo-kind.ts within what
-# grep can express: schema is precisely forge/generated@1 line-anchored — a
-# prefix lookalike (forge/generatedX) never exempts — and generator/source
-# are non-empty scalar values. The strict-mode extra-key rejection is not
-# expressible in grep; the authoritative parse lives in flow.check.
-if marker_content=$(git show develop:forge.generated.yaml 2>/dev/null); then
-  if printf '%s\n' "$marker_content" | grep -Eq '^schema:[ \t]*["'"'"']?forge/generated@1["'"'"']?[ \t]*$' &&
-    printf '%s\n' "$marker_content" | grep -Eq '^generator:[ \t]*["'"'"']?[^ \t"'"'"']' &&
-    printf '%s\n' "$marker_content" | grep -Eq '^source:[ \t]*["'"'"']?[^ \t"'"'"']'; then
-    exit 0
-  fi
+# RFC-0045 item 9 round-2: validity is DEFINED by the canonical text shape —
+# exactly three lines in fixed order, the scalar values double-quoted — in
+# exact parity with parseCanonicalMarker in os/flow/repo-kind.ts. yaml typing
+# (booleans, sequences, anchors, extra keys, unquoted or single-quoted
+# variants) is irrelevant by construction: the text either has the canonical
+# shape or it exempts nothing. Command substitution strips trailing newlines,
+# so printf '%s\n' re-materializes exactly one — wc -l counts true lines.
+# Stream-validated with awk — never command substitution: $( ) strips
+# trailing newlines, which would make a trailing-blank-line variant
+# indistinguishable from the canonical shape in the shell while
+# parseCanonicalMarker rejects it — a parity break in the exemption
+# direction. awk counts true lines: exactly three, each matching its
+# canonical line shape, anything else (or a failed git show — empty input)
+# exits non-zero and enforcement stands.
+if git show develop:forge.generated.yaml 2>/dev/null | awk '
+  NR == 1 && $0 != "schema: forge/generated@1" { bad = 1 }
+  NR == 2 && $0 !~ /^generator: "[^"]+"$/ { bad = 1 }
+  NR == 3 && $0 !~ /^source: "[^"]+"$/ { bad = 1 }
+  NR > 3 { bad = 1 }
+  END { exit (NR == 3 && !bad) ? 0 : 1 }
+'; then
+  exit 0
 fi
 
 # 2. FORGE_FLOW_OP — closed vocabulary per mode, only Forge flow commands

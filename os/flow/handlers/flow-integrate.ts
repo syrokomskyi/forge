@@ -44,6 +44,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
+import { parseCanonicalMarker } from "../repo-kind.ts";
 import { EVIDENCE_REFUSED_PREFIX } from "../../../src/utils/verifier-git.ts";
 import {
   AUTO_CLEAN_PASS_CLASSES,
@@ -1843,7 +1844,17 @@ async function integrateFlowBranchAttempt(
     //     session side effect. (Marker removal or modification on an already
     //     exempt repository tightens or preserves enforcement and stays free.)
     const integrateDiff = await git(primary, io, ["diff", "--name-only", "develop", branch]);
-    if (integrateDiff.exitCode === 0) {
+    // Round-2 F3: the ownership evidence is mandatory — a diff that cannot be
+    // established never reads as a clean branch. Fail closed.
+    if (integrateDiff.exitCode !== 0) {
+      return refuse(
+        "FLOW-INT-24",
+        `the ownership diff develop..${branch} could not be established: ${integrateDiff.stderr.trim()} — integration cannot proceed without authenticating what the branch carries`,
+        "investigate the git error (corrupt ref? missing object?) and re-run; the merge is refused while ownership evidence is unavailable",
+        { branch, developBefore, rebased: entry.port === null, gate },
+      );
+    }
+    {
       const touched = integrateDiff.stdout.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
       const OWNED_HOOK_PATHS = ["hooks/flow-guard.sh", "hooks/pre-commit", "hooks/pre-merge-commit", "hooks/pre-push"];
       const hookHits = touched.filter((f) => OWNED_HOOK_PATHS.includes(f));
@@ -1856,11 +1867,17 @@ async function integrateFlowBranchAttempt(
         );
       }
       if (touched.includes("forge.generated.yaml")) {
+        // Round-2 F1: the transition refusal keys on whether develop ALREADY
+        // carries a canonically valid marker — a present-but-malformed marker
+        // exempts nothing, so replacing it with a valid one IS the
+        // governed→exempt transition and refuses exactly like an introduction.
         const developMarker = await git(primary, io, ["show", "develop:forge.generated.yaml"]);
-        if (developMarker.exitCode !== 0) {
+        const developAlreadyExempt =
+          developMarker.exitCode === 0 && parseCanonicalMarker(developMarker.stdout) !== null;
+        if (!developAlreadyExempt) {
           return refuse(
             "FLOW-INT-23",
-            "the branch introduces forge.generated.yaml where develop carries none — the governed→exempt transition is an operator-scope adoption decision, never session scope",
+            "the branch introduces or validates forge.generated.yaml where develop carries no valid exemption — the governed→exempt transition is an operator-scope adoption decision, never session scope",
             "drop the marker from the branch; if the repository is genuinely generator-owned, the operator adopts that explicitly at control-plane scope",
             { branch, developBefore, rebased: entry.port === null, gate },
           );
