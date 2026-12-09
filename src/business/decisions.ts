@@ -243,6 +243,15 @@ export async function runBusinessDecisionCreate(
     }
     options.push({ label: raw.slice(0, sep).trim(), consequence: raw.slice(sep + 1).trim() });
   }
+  const labels = options.map((o) => o.label);
+  if (new Set(labels).size !== labels.length) {
+    return blocked(
+      "business.decision.create",
+      "BIZ-DEC-14",
+      "duplicate option labels — resolution is by label alone, so a repeated label cannot identify one unambiguous choice",
+      "give every option a distinct label",
+    );
+  }
   const filePath = recordPath(resolved.dir, id);
   const existing = await readRecord(filePath);
   if (existing.kind === "malformed") {
@@ -456,11 +465,16 @@ export async function runBusinessDecisionList(
   }
   for (const entry of entries) {
     const read = await readRecord(path.join(resolved.dir, entry));
-    if (read.kind === "ok") {
+    const fileId = entry.replace(/\.yaml$/, "");
+    // Embedded identity must equal the filename identity — a mismatch means
+    // the file cannot be trusted to represent either id, which is malformed
+    // blocking state, never a clean record under the embedded one.
+    if (read.kind === "ok" && read.record.id === fileId) {
       records.push({ ...read.record, resolved: read.record.resolution !== undefined });
-    } else if (read.kind === "malformed") {
-      // Malformed records surface as unresolved phantoms — silence would hide
-      // blocking state behind a clean-looking recovery report.
+    } else if (read.kind !== "absent") {
+      // Malformed or identity-mismatched records surface as unresolved
+      // phantoms — silence would hide blocking state behind a clean-looking
+      // recovery report.
       records.push({
         schema: "forge/decision-record@1",
         id: entry.replace(/\.yaml$/, "") as never,

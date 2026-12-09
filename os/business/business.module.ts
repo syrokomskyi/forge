@@ -78,7 +78,7 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
         writes: ["system/decisions/**"],
         generates: [],
         coverage: "operator",
-        coverageNote: "operator decision resolution",
+        coverageNote: "operator decision resolution — writes follow the consumer-declared business.decisionsDir (default system/decisions)",
         reads: ["forge.yaml", "system/decisions/**"],
         cacheable: false,
         flags: {
@@ -99,7 +99,7 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
         writes: [],
         generates: [],
         coverage: "operator",
-        coverageNote: "operator decision recovery",
+        coverageNote: "operator decision recovery — reads follow the consumer-declared business.decisionsDir (default system/decisions)",
         reads: ["forge.yaml", "system/decisions/**"],
         cacheable: false,
         flags: {},

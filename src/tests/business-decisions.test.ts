@@ -10,7 +10,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 
 import { runBusinessDecisionCreate, runBusinessDecisionResolve, runBusinessDecisionList } from "../business/decisions.ts";
 import type { ForgeRuntimeContext } from "../types.ts";
@@ -179,6 +179,53 @@ describe("AC-8: serializable operator decision records", () => {
         context(),
       ),
     ).rejects.toThrow(/D-NNNN/);
+  });
+
+  test("blocking state is recoverable from COMMITTED decision records alone (AC-8 evidence)", async () => {
+    await seed();
+    const flags = {
+      id: "D-0001",
+      question: "q?",
+      option: ["a:x", "b:y"],
+      "resolution-path": "operator",
+    };
+    await runBusinessDecisionCreate({ flags } as never, context());
+    // AC-8 speaks of committed records — commit the record, then prove
+    // recovery reads the committed state (the working tree is irrelevant).
+    execSync("git add -A && git commit -qm 'record D-0001'", { cwd: root, stdio: "pipe" });
+    // Simulate interruption: the working-tree copy is destroyed; recovery
+    // restores it from the COMMIT alone — the committed record is the state.
+    execSync("rm system/decisions/D-0001.yaml && git checkout HEAD -- system/decisions/D-0001.yaml", { cwd: root, stdio: "pipe" });
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean }> })?.records ?? [];
+    expect(records.some((r) => r.id === "D-0001" && r.resolved === false), JSON.stringify(listed.data)).toBe(true);
+  });
+
+  test("an embedded-id mismatch surfaces as a phantom, not a clean record (round-2)", async () => {
+    await seed();
+    await mkdir(join(root, "system", "decisions"), { recursive: true });
+    await writeFile(
+      join(root, "system", "decisions", "D-0009.yaml"),
+      "schema: forge/decision-record@1\nid: D-0010\nquestion: q\noptions:\n  - label: a\n    consequence: x\nresolutionPath: operator\ncreatedAt: '2026-12-09T00:00:00Z'\n",
+      "utf8",
+    );
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean }> })?.records ?? [];
+    const phantom = records.find((r) => r.id === "D-0009");
+    expect(phantom, JSON.stringify(listed.data)).toBeTruthy();
+    expect(phantom?.resolved).toBe(false);
+    expect(records.some((r) => r.id === "D-0010")).toBe(false);
+  });
+
+  test("create refuses duplicate option labels (round-2)", async () => {
+    await seed();
+    const created = await runBusinessDecisionCreate(
+      { flags: { id: "D-0001", question: "q?", option: ["a:x", "a:y"], "resolution-path": "operator" } } as never,
+      context(),
+    );
+    expect(created.exitCode).toBe(1);
+    const diagnostics = (created.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-14"), JSON.stringify(created.data)).toBe(true);
   });
 
   test("create refuses duplicate ids typed", async () => {
