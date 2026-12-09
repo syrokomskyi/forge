@@ -56,6 +56,7 @@ import type { WorkspaceIO } from "../types.ts";
 import { resolveIo } from "../utils/io.ts";
 import { hasGeneratedMarker, mergeEditableGenerated } from "../utils/index.ts";
 import path from "node:path";
+import { realpathSync } from "node:fs";
 
 import { stringify as stringifyYaml, parse as parseYaml } from "yaml";
 import {
@@ -1036,7 +1037,36 @@ export async function runUpgrade(
       };
     }
   } catch (error) {
-    if ((error as { name?: string }).name === "BusinessManifestError") throw error;
+    if ((error as { name?: string }).name === "BusinessManifestError") {
+      return {
+        data: {
+          command: "forge.upgrade",
+          status: "fail",
+          fromVersion: "",
+          toVersion: "",
+          skillsUpdated: [],
+          bindingsAdded: [],
+          skippedSkills: [],
+          nestedAgentsGenerated: [],
+          nestedAgentsPlanned: [],
+          nestedAgentsPreserved: [],
+          nestedAgentsSkipped: [],
+          memoryScaffold: { created: [], gitignoreUpdated: false, skipped: [] },
+          npmUpdated: false,
+          npmUpdateSkipped: null,
+          latestNpmVersion: null,
+          npmVersionWarning: null,
+          doctorReport: null,
+          skillsPruned: [],
+          skillsKeptWithConsumerFiles: [],
+          prettierignore: "skipped",
+        },
+        nextSteps: [{ action: `repair the malformed business declaration: ${(error as Error).message}`, kind: "required" }],
+        exitCode: 1,
+        summary: `forge.upgrade: refused — BIZ-UPGRADE-02 business declaration is malformed and topology cannot be proven: ${(error as Error).message}`,
+      };
+    }
+    throw error;
   }
 
   // RFC-0045 AC-6: upgrade scaffolding is topology-aware fail-closed. The
@@ -1075,7 +1105,13 @@ export async function runUpgrade(
       summary: "forge.upgrade: refused — BIZ-UPGRADE-02 business discovery is uncertain here; upgrade scaffolding inside unproven territory would violate the trust boundary",
     };
   }
-  if (discovery.root !== null && path.resolve(discovery.root) !== path.resolve(workspaceRoot)) {
+  let physicalWorkspace = path.resolve(workspaceRoot);
+  try {
+    physicalWorkspace = realpathSync(physicalWorkspace);
+  } catch {
+    // Unresolvable — lexical comparison is the only evidence.
+  }
+  if (discovery.root !== null && path.resolve(discovery.root) !== physicalWorkspace) {
     return {
       data: {
           command: "forge.upgrade",

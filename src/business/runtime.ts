@@ -7,11 +7,11 @@
 </MODULE_CONTRACT>
 */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import { businessManifestSchema } from "./types.ts";
+import { businessManifestSchema, standaloneProjectManifestSchema } from "./types.ts";
 
 /**
  * Best-effort synchronous business-root discovery for execution seams.
@@ -28,7 +28,14 @@ export interface BusinessDiscovery {
 
 /** Tri-state discovery: the root when proven, plus an uncertainty marker for unparseable intermediate declarations. */
 export function businessDiscoverySync(start: string): BusinessDiscovery {
+  // Symlink containment: a path outside the business tree aliasing a nested
+  // workspace must not escape containment — discovery walks physical parents.
   let dir = path.resolve(start);
+  try {
+    dir = realpathSync(dir);
+  } catch {
+    // Non-existent or unresolvable start — lexical walk is the only evidence.
+  }
   let uncertain = false;
   for (;;) {
     const forgeYaml = path.join(dir, "forge.yaml");
@@ -72,7 +79,21 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
       // the business key is the only clean non-business signal.
       const isMapping = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
       const carriesBusinessKey = isMapping && "business" in (parsed as Record<string, unknown>);
-      if (!parseable || !isMapping || carriesBusinessKey) {
+      // Standalone parity: a VALID forge/standalone-project@1 declaration is
+      // not business-shaped uncertainty — the strict async loader skips it
+      // cleanly (no error, no control-plane misread), so extraction-restored
+      // standalone projects must not fail closed. An INVALID standalone-ish
+      // block stays uncertain like every other unprovable business shape.
+      const standaloneClean =
+        carriesBusinessKey &&
+        (parsed as Record<string, unknown>)["business"] !== null &&
+        typeof (parsed as Record<string, unknown>)["business"] === "object" &&
+        ((parsed as Record<string, unknown>)["business"] as Record<string, unknown>)["schema"] ===
+          "forge/standalone-project@1" &&
+        standaloneProjectManifestSchema.safeParse(
+          (parsed as Record<string, unknown>)["business"],
+        ).success;
+      if (!parseable || !isMapping || (carriesBusinessKey && !standaloneClean)) {
         uncertain = true;
       }
     }

@@ -131,3 +131,58 @@ test("BIZ-UPGRADE-02: upgrade refuses fail-closed when business discovery is unc
   expect(existsSync(path.join(nested, ".github"))).toBe(false);
   expect(existsSync(path.join(nested, ".agents"))).toBe(false);
 });
+
+test("AC-6 runtime-twin pinning: the authority-bearing root keeps its machine-local twin while forbidden surfaces stay absent", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  await setupFakeForgeSource(tempDir, "10.17.0");
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(tempDir), forgeRoot: undefined });
+  expect(result.exitCode, result.summary).toBe(0);
+  // The control-plane root is authority-bearing: its ignored machine-local
+  // .agents/skills twin is legitimate infrastructure (root AGENTS.md), so AC-6
+  // forbids hooks/CI but not the twin at the root. Pin both sides explicitly.
+  expect(existsSync(path.join(tempDir, ".agents", "skills"))).toBe(true);
+  expect(existsSync(path.join(tempDir, "hooks"))).toBe(false);
+  expect(existsSync(path.join(tempDir, ".github"))).toBe(false);
+}, 180000);
+
+test("standalone extraction parity: upgrade proceeds in a valid standalone-project workspace (round-1 F2)", async () => {
+  await mkdir(tempDir, { recursive: true });
+  await writeFile(
+    path.join(tempDir, "forge.yaml"),
+    [
+      "schema: forge/config@1",
+      "project:",
+      "  name: extracted",
+      "  stack: []",
+      "  packageManager: pnpm",
+      "business:",
+      "  schema: forge/standalone-project@1",
+      "  role: standalone-project",
+      "  mode: session",
+      "  generatedAt: '2026-12-09T00:00:00Z'",
+      "  provenance:",
+      "    businessRoot: /nonexistent",
+      "    extractedAt: '2026-12-09T00:00:00Z'",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await writeFile(path.join(tempDir, "package.json"), JSON.stringify({ name: "extracted" }), "utf8");
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(tempDir), forgeRoot: undefined });
+  expect(result.summary).not.toContain("BIZ-UPGRADE-02");
+  expect(result.summary).not.toContain("BIZ-UPGRADE-03");
+}, 180000);
+
+test("BIZ-UPGRADE-02: a malformed local managed-product declaration becomes a typed refusal, not a throw", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await mkdir(productRoot, { recursive: true });
+  await writeFile(
+    path.join(productRoot, "forge.yaml"),
+    "schema: forge/config@1\nproject:\n  name: alpha\nbusiness:\n  schema: forge/managed-product@1\n  role: managed-product\n",
+    "utf8",
+  );
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(productRoot), forgeRoot: undefined });
+  expect(result.exitCode).toBe(1);
+  expect(result.summary).toContain("BIZ-UPGRADE-02");
+}, 180000);
