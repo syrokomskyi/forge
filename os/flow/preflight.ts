@@ -14,6 +14,7 @@ closed by the RFC: adding a check requires an amendment.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0045: bind preflight content validators to the integration-candidate worktree — central re-entry must not validate primary content</item>
   <item>RFC-1616: close r25 trust-boundary counterexamples — pseudo-ref fingerprinting, resolved-path mutation ownership, origin/scratch spawn watches, transient-refusal retry</item>
   <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
   <item>RFC-1616: keep foreign-dirt attribution and lockfile/remote anchors honest under the judged evidence channel (RFC-1616)</item>
@@ -47,6 +48,8 @@ import { currentBranch, git, statusTracked, worktreeList, type DirtyStatus } fro
 import { computeForeignDirt, type ForeignDirtEntry } from "./primary-dirt.ts";
 import { commonGitDir } from "./registry.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
+import { standaloneInvoke } from "./standalone-invoke.ts";
+import { authoritativeForgeBinaryForSync } from "../../src/business/runtime.ts";
 import { claimCoversPath, liveClaims, type OpClaim } from "./ops-registry.ts";
 import { EVIDENCE_REFUSED_PREFIX } from "../../src/utils/verifier-git.ts";
 
@@ -869,6 +872,12 @@ export async function runIntegratePreflight(
     /** Already-computed statusDirty() of the branch worktree. */
     worktreeDirty: { entries: string[]; toleratedState: string[] };
     invoke?: ForgeInvokeCommand;
+    /** The root `invoke` is bound to — central business re-entry binds the
+     * primary; in-worktree invocation binds the branch worktree. Defaults to
+     * `primary`, matching the integrate caller-side default of repoRoot. */
+    invokeRoot?: string;
+    /** Test seam — factory for the worktree-bound standalone invoke fallback. */
+    standaloneInvokeFactory?: typeof standaloneInvoke;
     /** A runnable post-rebase manifest owner will perform validation. */
     deferManifestValidation?: boolean;
     /**
@@ -895,7 +904,40 @@ export async function runIntegratePreflight(
   // generated manifest (in the primary checkout) covers resolvability.
   const commands = opts.commands ?? loadLiveCommandInventory(opts.primary, opts.commandRegistry);
   const commandNames = new Set(commands.map((c) => c.name));
-  const resolvable = (name: string) => opts.invoke !== undefined && commandNames.has(name);
+  // RFC-0045 phase 1: validators (3)-(5) read tree content, so they must
+  // observe the integration candidate — the branch worktree — never the
+  // caller's checkout. Central business re-entry binds invoke to the
+  // primary, which made rfc.validate refuse FLOW-INT-13 on RFC files that
+  // legitimately exist only in the session branch (Warpgogol evidence,
+  // 2026-12-09). When the port is bound elsewhere, rebind to the branch
+  // worktree through the standalone spawn — but only where a forge binary
+  // can actually run (the worktree's own install or the business authority
+  // closure); otherwise the caller binding and its skip semantics hold.
+  const CONTENT_VALIDATORS = [
+    "ecosystem.manifest.validate",
+    "rfc.validate",
+    "friction.validate",
+  ] as const;
+  const invokeBoundToWorktree =
+    opts.invoke !== undefined && (opts.invokeRoot ?? opts.primary) === opts.branchWorktree;
+  let contentInvoke = opts.invoke;
+  if (!invokeBoundToWorktree) {
+    const authorityBin = authoritativeForgeBinaryForSync(opts.branchWorktree);
+    // Reduced io harnesses may lack exists — degrade to the caller binding
+    // (the pre-fix behavior) rather than crashing on a missing capability.
+    const localBin =
+      typeof io.exists === "function"
+        ? await io.exists(join(opts.branchWorktree, "node_modules", ".bin", "forge"))
+        : false;
+    if (authorityBin !== null || localBin) {
+      contentInvoke = (opts.standaloneInvokeFactory ?? standaloneInvoke)(
+        io,
+        opts.branchWorktree,
+        CONTENT_VALIDATORS,
+      );
+    }
+  }
+  const resolvable = (name: string) => contentInvoke !== undefined && commandNames.has(name);
 
   // (0) open mission in the integrating worktree — WT-GATE-01 semantics at
   // preflight price (RFC-1537): ahead of every validator arm and even the
@@ -1194,14 +1236,14 @@ export async function runIntegratePreflight(
     );
   } else if (resolvable("ecosystem.manifest.validate")) {
     checked.push("ecosystem.manifest.validate");
-    const result = await opts.invoke!("ecosystem.manifest.validate", {});
+    const result = await contentInvoke!("ecosystem.manifest.validate", {});
     if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
       manifestDrift = { summary: result.summary, exitCode: result.exitCode };
     }
   } else {
     skipped.push({
       check: "ecosystem.manifest.validate",
-      reason: opts.invoke === undefined ? "no-invoke" : "unresolvable",
+      reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
     });
   }
 
@@ -1234,7 +1276,7 @@ export async function runIntegratePreflight(
     if (resolvable("rfc.validate")) {
       for (const id of changedRfcIds) {
         checked.push(`rfc.validate:${id}`);
-        const result = await opts.invoke!("rfc.validate", { id });
+        const result = await contentInvoke!("rfc.validate", { id });
         if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
           return {
             ok: false,
@@ -1253,7 +1295,7 @@ export async function runIntegratePreflight(
     } else {
       skipped.push({
         check: "rfc.validate",
-        reason: opts.invoke === undefined ? "no-invoke" : "unresolvable",
+        reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
       });
     }
   }
@@ -1261,7 +1303,7 @@ export async function runIntegratePreflight(
   // (5) friction.validate — a broken registry refuses early.
   if (resolvable("friction.validate")) {
     checked.push("friction.validate");
-    const result = await opts.invoke!("friction.validate", {});
+    const result = await contentInvoke!("friction.validate", {});
     if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
       return {
         ok: false,
@@ -1280,7 +1322,7 @@ export async function runIntegratePreflight(
   } else {
     skipped.push({
       check: "friction.validate",
-      reason: opts.invoke === undefined ? "no-invoke" : "unresolvable",
+      reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
     });
   }
 

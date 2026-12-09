@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0045: forward invokeRoot into the preflight so content validators rebind to the integration-candidate worktree</item>
   <item>RFC-0029: fail closed on incomplete duplicate-id evidence and pass exact owner-proven paths</item>
   <item>RFC-0029: owner-witnessed generated provenance in integration freshness</item>
   <item>RFC-0029: refuse merge-shaped integration branches before rebase linearization</item>
@@ -1356,6 +1357,7 @@ async function integrateFlowBranchAttempt(
             io,
             worktreeDirty: dirty,
             invoke: opts.invoke,
+            invokeRoot: opts.invokeRoot ?? repoRoot,
             deferManifestValidation: manifestValidationDeferred,
             commandRegistry: opts.commandRegistry,
             waitForeignSeconds: opts.waitForeignSeconds,

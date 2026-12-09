@@ -9,6 +9,7 @@ git/status/invoke seams.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0045: preflight content validators rebind to the integration-candidate worktree — central re-entry regression coverage</item>
   <item>RFC-1537: classify regenerable worktree dirt and journal integrate refusals cheapest-first</item>
   <item>RFC-1546: derive-and-repair recoverable state across flow surfaces (AC-1..AC-5)</item>
   <item>RFC-1544: attribute mission lockfile churn to owning checkout and auto-resolve foreign importer diffs (RFC-1544)</item>
@@ -617,5 +618,102 @@ describe("primary importer-materialize tolerance (RFC-1537 AC-2)", () => {
     );
     expect(result.ok).toBe(true);
     expect(result.tolerated).toEqual([{ path: "pnpm-lock.yaml", class: "importer-materialize" }]);
+  });
+});
+
+describe("RFC-0045 preflight content-validator binding", () => {
+  const RFC_DIFF = "docs/rfcs/rfc-0044-close-the-post-activation-operating-backlog.md\n";
+  const ioWithBin = { exists: async () => true } as unknown as WorkspaceIO;
+  const ioNoBin = { exists: async () => false } as unknown as WorkspaceIO;
+
+  function recordingInvokes() {
+    const caller: string[] = [];
+    const worktree: string[] = [];
+    return {
+      caller,
+      worktree,
+      invoke: async (name: string) => {
+        caller.push(name);
+        return { ok: true, exitCode: 0 } as ForgeInvokeResult;
+      },
+      factory: (ioArg: WorkspaceIO, worktreePath: string) => {
+        expect(worktreePath).toBe("/wt");
+        return async (name: string) => {
+          worktree.push(name);
+          return { ok: true, exitCode: 0 } as ForgeInvokeResult;
+        };
+      },
+    };
+  }
+
+  it("rebinds content validators to the branch worktree when the port is bound to the primary (central re-entry evidence 2026-12-09)", async () => {
+    const rec = recordingInvokes();
+    const result = await runIntegratePreflight(
+      baseOpts({
+        io: ioWithBin,
+        invokeRoot: "/primary",
+        invoke: rec.invoke,
+        standaloneInvokeFactory: rec.factory as never,
+      }),
+      stubDeps({ gitStdout: RFC_DIFF }),
+    );
+    expect(result.ok).toBe(true);
+    expect(rec.worktree).toEqual([
+      "ecosystem.manifest.validate",
+      "rfc.validate",
+      "friction.validate",
+    ]);
+    expect(rec.caller).toEqual([]);
+  });
+
+  it("keeps the kernel invoke when it is already bound to the branch worktree", async () => {
+    const rec = recordingInvokes();
+    const result = await runIntegratePreflight(
+      baseOpts({
+        io: ioWithBin,
+        invokeRoot: "/wt",
+        invoke: rec.invoke,
+        standaloneInvokeFactory: rec.factory as never,
+      }),
+      stubDeps({ gitStdout: RFC_DIFF }),
+    );
+    expect(result.ok).toBe(true);
+    expect(rec.caller).toEqual([
+      "ecosystem.manifest.validate",
+      "rfc.validate",
+      "friction.validate",
+    ]);
+    expect(rec.worktree).toEqual([]);
+  });
+
+  it("keeps the caller binding when no forge binary can run in the branch worktree", async () => {
+    const rec = recordingInvokes();
+    const result = await runIntegratePreflight(
+      baseOpts({
+        io: ioNoBin,
+        invokeRoot: "/primary",
+        invoke: rec.invoke,
+        standaloneInvokeFactory: rec.factory as never,
+      }),
+      stubDeps({ gitStdout: RFC_DIFF }),
+    );
+    expect(result.ok).toBe(true);
+    expect(rec.caller).toContain("rfc.validate");
+    expect(rec.worktree).toEqual([]);
+  });
+
+  it("degrades to the caller binding when io lacks exists entirely", async () => {
+    const rec = recordingInvokes();
+    const result = await runIntegratePreflight(
+      baseOpts({
+        invokeRoot: "/primary",
+        invoke: rec.invoke,
+        standaloneInvokeFactory: rec.factory as never,
+      }),
+      stubDeps({ gitStdout: RFC_DIFF }),
+    );
+    expect(result.ok).toBe(true);
+    expect(rec.caller).toContain("rfc.validate");
+    expect(rec.worktree).toEqual([]);
   });
 });
