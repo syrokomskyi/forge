@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.3] — 2026-12-09
+
+### Fixed
+
+- `flow.cut` now supports package-only follow-up release matrices, so dependent plugin lines can be cut after the exact core artifact has already been published and become registry-visible.
+
 ## [11.0.2] — 2026-12-09
 
 ### Fixed
