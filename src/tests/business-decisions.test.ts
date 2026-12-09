@@ -228,6 +228,46 @@ describe("AC-8: serializable operator decision records", () => {
     expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-14"), JSON.stringify(created.data)).toBe(true);
   });
 
+  test("a dangling symlink record surfaces as a phantom, never a clean skip (round-4)", async () => {
+    await seed();
+    await mkdir(join(root, "system", "decisions"), { recursive: true });
+    // A dangling symlink: readdir lists the name, but reading ENOENTs. Hiding
+    // it would report clean recovery while blocking state is uninterpretable.
+    execSync("ln -s nonexistent-target.yaml system/decisions/D-0011.yaml", { cwd: root, stdio: "pipe" });
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean }> })?.records ?? [];
+    const phantom = records.find((r) => r.id === "D-0011");
+    expect(phantom, JSON.stringify(listed.data)).toBeTruthy();
+    expect(phantom?.resolved).toBe(false);
+  });
+
+  test("a lock-creation filesystem failure is not misreported as concurrency (round-4)", async () => {
+    await seed();
+    const flags = {
+      id: "D-0001",
+      question: "q?",
+      option: ["a:x", "b:y"],
+      "resolution-path": "operator",
+    };
+    await runBusinessDecisionCreate({ flags } as never, context());
+    // The lock path's parent made read-only: mkdir fails EACCES, which must
+    // surface as a filesystem failure (BIZ-DEC-15), never as concurrency.
+    execSync("chmod a-w system/decisions", { cwd: root, stdio: "pipe" });
+    try {
+      const resolved = await runBusinessDecisionResolve(
+        { flags: { id: "D-0001", choice: "a", by: "op" } } as never,
+        context(),
+      );
+      if (process.getuid && process.getuid() !== 0) {
+        expect(resolved.exitCode).toBe(1);
+        const diagnostics = (resolved.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+        expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-15"), JSON.stringify(resolved.data)).toBe(true);
+      }
+    } finally {
+      execSync("chmod u+w system/decisions", { cwd: root, stdio: "pipe" });
+    }
+  });
+
   test("create refuses duplicate ids typed", async () => {
     await seed();
     const flags = {

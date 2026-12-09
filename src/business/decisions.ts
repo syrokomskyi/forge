@@ -189,10 +189,10 @@ type RecordRead =
 /** Three-state read: absence and malformedness are different evidence — a
  * malformed record is blocking state that cannot be interpreted, never a
  * writable empty slot. */
-async function readRecord(filePath: string): Promise<RecordRead> {
+async function readRecord(io: typeof fs, filePath: string): Promise<RecordRead> {
   let raw: string;
   try {
-    raw = await fs.readFile(filePath);
+    raw = await io.readFile(filePath);
   } catch (error) {
     // Only ENOENT is absence. EACCES/EISDIR/EIO and friends mean evidence
     // EXISTS but cannot be interpreted — treating it as absent would hide
@@ -265,7 +265,7 @@ export async function runBusinessDecisionCreate(
     );
   }
   const filePath = recordPath(resolved.dir, id);
-  const existing = await readRecord(filePath);
+  const existing = await readRecord(io, filePath);
   if (existing.kind === "malformed") {
     return blocked(
       "business.decision.create",
@@ -334,24 +334,31 @@ export async function runBusinessDecisionCreate(
 /** Serializable resolution needs a real mutex: writeFileExclusive refuses
  * overwrites by design, but resolution IS an overwrite — so check+write must
  * be serialized instead. mkdir is the atomic primitive: creation fails with
- * EEXIST when the lock is held. A lock older than the stale horizon is broken
- * deliberately (a crashed resolver must not wedge the decision forever), and
- * the break is honest because resolution is a rare operator action. */
-async function acquireResolutionLock(dir: string, id: string): Promise<(() => Promise<void>) | null> {
+ * EEXIST when the lock is held. A held lock is never broken automatically —
+ * breaking is a remove-then-create sequence that cannot serialize against a
+ * competing breaker — so a crashed resolver's lock awaits manual removal. */
+type LockAcquisition =
+  | { kind: "acquired"; release: () => Promise<void> }
+  | { kind: "held" }
+  | { kind: "error"; message: string };
+
+async function acquireResolutionLock(dir: string, id: string): Promise<LockAcquisition> {
   const lockPath = path.join(dir, `.${id}.resolve.lock`);
   const fsNode = await import("node:fs/promises");
   try {
     await fsNode.mkdir(lockPath);
-  } catch {
-    // Held or unraisable — no automatic stale breaking. Breaking is a
-    // remove-then-create sequence that cannot serialize against a competing
-    // breaker: one can delete the other's FRESH lock and both enter the
-    // critical section. Resolution is a rare operator action — fail-closed
-    // refusal with manual remediation is the race-free semantics.
-    return null;
+  } catch (error) {
+    // EEXIST means a resolution is genuinely in progress (or a crashed one
+    // left the lock behind). Anything else is a filesystem failure — misre-
+    // porting it as concurrency would send the operator waiting on nothing.
+    if ((error as NodeJS.ErrnoException)?.code === "EEXIST") return { kind: "held" };
+    return { kind: "error", message: (error as Error).message };
   }
-  return async () => {
-    await fsNode.rmdir(lockPath).catch(() => {});
+  return {
+    kind: "acquired",
+    release: async () => {
+      await fsNode.rmdir(lockPath).catch(() => {});
+    },
   };
 }
 
@@ -380,8 +387,16 @@ export async function runBusinessDecisionResolve(
   // The unresolved-check and the resolution write are one critical section:
   // without serialization two concurrent resolutions could both pass the
   // check and the last write would win, forking the operator's decision.
-  const release = await acquireResolutionLock(resolved.dir, id);
-  if (release === null) {
+  const acquisition = await acquireResolutionLock(resolved.dir, id);
+  if (acquisition.kind === "error") {
+    return blocked(
+      "business.decision.resolve",
+      "BIZ-DEC-15",
+      `the resolution lock could not be acquired: ${acquisition.message} — this is a filesystem failure, not a concurrent resolution`,
+      "restore write access to the decisions directory and retry",
+    );
+  }
+  if (acquisition.kind === "held") {
     return blocked(
       "business.decision.resolve",
       "BIZ-DEC-12",
@@ -389,10 +404,11 @@ export async function runBusinessDecisionResolve(
       `retry once the concurrent resolution completes; if a crashed resolver left it behind, remove the .${id}.resolve.lock directory manually`,
     );
   }
+  const release = acquisition.release;
   // readRecord is total by construction (every failure is a typed variant),
   // so the critical section cannot exit early here — the release paths below
   // cover every refusal, and the write path releases explicitly.
-  const read = await readRecord(filePath);
+  const read = await readRecord(io, filePath);
   if (read.kind !== "ok") {
     await release();
     return blocked(
@@ -467,7 +483,7 @@ export async function runBusinessDecisionList(
   const records: Array<DecisionRecord & { resolved: boolean }> = [];
   let entries: string[];
   try {
-    entries = (await fs.readdir(resolved.dir)).map((e) => e.name).filter((e) => e.endsWith(".yaml")).sort();
+    entries = (await io.readdir(resolved.dir)).map((e) => e.name).filter((e) => e.endsWith(".yaml")).sort();
   } catch {
     // A directory that cannot be read is not an empty decision state — it is
     // unverifiable blocking state, and reporting clean recovery would be a lie.
@@ -489,14 +505,17 @@ export async function runBusinessDecisionList(
     };
   }
   for (const entry of entries) {
-    const read = await readRecord(path.join(resolved.dir, entry));
+    const read = await readRecord(io, path.join(resolved.dir, entry));
     const fileId = entry.replace(/\.yaml$/, "");
     // Embedded identity must equal the filename identity — a mismatch means
     // the file cannot be trusted to represent either id, which is malformed
     // blocking state, never a clean record under the embedded one.
     if (read.kind === "ok" && read.record.id === fileId) {
       records.push({ ...read.record, resolved: read.record.resolution !== undefined });
-    } else if (read.kind !== "absent") {
+    } else {
+      // "absent" here is impossible for an ordinary file — readdir just proved
+      // the name exists. ENOENT-at-read means a dangling symlink (or a race):
+      // either way uninterpretable blocking state, never a clean skip.
       // Malformed or identity-mismatched records surface as unresolved
       // phantoms — silence would hide blocking state behind a clean-looking
       // recovery report.

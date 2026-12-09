@@ -13,7 +13,7 @@ execute — a declaration that cannot execute is itself a violation.</purpose>
 </MODULE_CONTRACT>
 */
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../types.ts";
 import { controlPlaneEnforcementActive } from "./dispatch.ts";
 import { businessDiscoverySync } from "./runtime.ts";
@@ -56,6 +56,61 @@ const blocked = (
   summary,
   nextSteps: [{ action: nextAction, kind: "required" }],
 });
+
+/** Surface execution with a real timeout story: `detached` makes the shell
+ * a process-group leader, so the timeout's group kill reaches the command's
+ * descendants — killing the shell alone would leave grandchildren running
+ * past the gate's verdict. */
+interface SurfaceExecution {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+  stderr: string;
+  spawnError?: string;
+}
+
+function execSurface(run: string, cwd: string, timeoutMs: number): Promise<SurfaceExecution> {
+  return new Promise((resolveExec) => {
+    const child = spawn(run, {
+      cwd,
+      shell: true,
+      env: { ...process.env },
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      // Negative pid = the child's process group (valid because detached).
+      try {
+        process.kill(-(child.pid as number), "SIGKILL");
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Already gone — the close event settles the surface either way.
+        }
+      }
+    }, timeoutMs);
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveExec({ code: null, signal: null, timedOut, stderr, spawnError: error.message });
+    });
+    child.on("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveExec({ code, signal, timedOut, stderr });
+    });
+  });
+}
 
 export async function runBusinessValidate(
   input: ForgeCommandInput,
@@ -104,14 +159,8 @@ export async function runBusinessValidate(
     // The surface is consumer-declared data executed with the consumer's own
     // authority — the npm-scripts trust model. The engine never interprets
     // surface content; it executes, observes the exit status, and aggregates.
-    const executed = spawnSync(surface.run, {
-      cwd: discovery.root as string,
-      shell: true,
-      encoding: "utf8",
-      timeout: 600_000,
-      env: { ...process.env },
-    });
-    if (executed.error) {
+    const executed = await execSurface(surface.run, discovery.root as string, 600_000);
+    if (executed.spawnError !== undefined) {
       // Spawn-level failure — the declaration itself cannot execute, which is
       // a violation of the declaration, not of the validated artifacts.
       results.push({
@@ -119,12 +168,12 @@ export async function runBusinessValidate(
         run: surface.run,
         exitCode: null,
         ok: false,
-        error: `surface could not execute: ${executed.error.message}`,
+        error: `surface could not execute: ${executed.spawnError}`,
       });
       continue;
     }
-    const exitCode = executed.status ?? (executed.signal !== null ? null : 1);
-    const stderrTail = typeof executed.stderr === "string" && executed.stderr.trim() !== ""
+    const exitCode = executed.timedOut || executed.signal !== null ? null : (executed.code ?? 1);
+    const stderrTail = executed.stderr.trim() !== ""
       ? executed.stderr.trim().split("\n").slice(-5).join("\n")
       : undefined;
     results.push({
@@ -133,7 +182,13 @@ export async function runBusinessValidate(
       exitCode,
       ok: exitCode === 0,
       ...(exitCode !== 0 && stderrTail !== undefined ? { stderrTail } : {}),
-      ...(exitCode === null ? { error: `surface terminated by signal ${executed.signal ?? "unknown"} or timed out — the declaration cannot complete` } : {}),
+      ...(exitCode === null
+        ? {
+            error: executed.timedOut
+              ? "surface timed out — its process group was killed, descendants included"
+              : `surface terminated by signal ${executed.signal ?? "unknown"} — the declaration cannot complete`,
+          }
+        : {}),
     });
   }
 
