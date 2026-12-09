@@ -309,7 +309,7 @@ export async function runRfcCreate(
       summary: "[rfc.create] refused: BIZ-DOC-02 product-doctrine flags in declared territory",
       nextSteps: [
         {
-          action: "drop --proposed/--added/--satisfies or encode the semantics in the declared rulebook",
+          action: "drop --proposed/--added/--satisfies/--revisit or encode the semantics in the declared rulebook",
           kind: "required",
         },
       ],
@@ -806,8 +806,12 @@ export async function runRfcCreate(
                 // file now carries the snapshot byte-identical — a concurrent
                 // writer racing the restore is reported, not hidden.
                 const restored = await fs.readFile(counterpartPath);
+                // Verify against the bytes actually restored — the helper's
+                // pre-merge content, not the older snapshot — so a correctly
+                // incorporated concurrent edit does not produce a false alarm.
+                const restoreTarget = preMergeContent ?? snapshot;
                 rollbackWarning =
-                  restored === snapshot
+                  restored === restoreTarget
                     ? "counterpart write rolled back: the merge introduced a declared-rulebook violation — amendedBy counterpart pending"
                     : "counterpart rollback raced a concurrent writer — the file state is unknown and needs manual reconciliation";
               } else {
