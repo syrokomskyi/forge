@@ -271,9 +271,15 @@ async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO
     // filename does not encode its id is still allocated identity.
     if (frontmatterIdPattern !== undefined && relPath.endsWith(".md")) {
       const show = await git(cwd, io, ["show", `develop:${relPath}`]);
-      if (show.exitCode === 0) {
-        for (const id of frontmatterIdValues(show.stdout, frontmatterIdPattern)) ids.add(id);
+      if (show.exitCode !== 0) {
+        // ls-tree already proved the path exists on develop — an unreadable
+        // blob is uninterpretable shared evidence, and allocation fails closed
+        // rather than risking a duplicate identity.
+        throw new Error(
+          `develop ${kind} evidence blob ${relPath} is unreadable: ${show.stderr.trim() || `git show exited ${show.exitCode}`} — allocation cannot prove identity uniqueness`,
+        );
       }
+      for (const id of frontmatterIdValues(show.stdout, frontmatterIdPattern)) ids.add(id);
     }
   }
   return ids;

@@ -82,7 +82,11 @@ export function validateAgainstRulebook(
   const fm = rulebook.frontmatter;
 
   const id = typeof frontmatter["id"] === "string" ? frontmatter["id"] : "";
-  if (id === "" || !new RegExp(rulebook.idPattern).test(id)) {
+  // Identity matching is whole-string regardless of how the declared pattern
+  // is anchored: an unanchored "^BRFC-\\d{4}" must not accept "BRFC-0001-extra"
+  // — partial identity is not identity.
+  const idWhole = new RegExp(`^(?:${rulebook.idPattern})$`);
+  if (id === "" || !idWhole.test(id)) {
     violations.push({
       rule: "BIZ-DOC-V1",
       message: `id ${JSON.stringify(id)} does not match the declared rulebook pattern ${rulebook.idPattern}`,
@@ -159,10 +163,13 @@ export function validateAgainstRulebook(
   }
   const headingText = unfenced.join("\n");
   for (const section of rulebook.sections.required) {
-    // Section means a markdown heading line, not a substring — prose or code
-    // fences mentioning the text must not satisfy the requirement.
+    // Section means a markdown HEADING line. A declared entry carrying its own
+    // hashes ("## Decision") pins that exact heading; a bare entry ("Decision")
+    // means the heading TEXT at any level — never a plain prose line.
     const escaped = section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const heading = new RegExp(`^${escaped}\\s*$`, "m");
+    const heading = /^#{1,6}\s/.test(section)
+      ? new RegExp(`^${escaped}\\s*$`, "m")
+      : new RegExp(`^#{1,6}\\s+${escaped}\\s*$`, "m");
     if (!heading.test(headingText)) {
       violations.push({
         rule: "BIZ-DOC-V5",

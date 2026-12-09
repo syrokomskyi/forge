@@ -449,6 +449,39 @@ describe("round-3 regression pins", () => {
     expect(violations.filter((v) => v.rule === "BIZ-DOC-V5")).toEqual([]);
   });
 
+  test("an unanchored declared idPattern still requires whole-string identity (round-8)", async () => {
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.rulebook.yaml"),
+      RULEBOOK.replace('idPattern: "^BRFC-\\\\d{4}$"', 'idPattern: "^BRFC-\\\\d{4}"'),
+      "utf8",
+    );
+    const suffixed = CONFORMING_DOC.replace("id: BRFC-0001", "id: BRFC-0001-extra");
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-extra-x.md"), suffixed, "utf8");
+    const result = await runRfcValidate({ flags: {} } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-V1"),
+      JSON.stringify(violations),
+    ).toBe(true);
+  });
+
+  test("a bare declared section means heading text, never a plain prose line (round-8)", async () => {
+    await writeFile(
+      join(root, "system", "templates", "business-rfc.rulebook.yaml"),
+      RULEBOOK.replace('"## Decision"', '"Decision"'),
+      "utf8",
+    );
+    // The word Decision appears as a plain body line, never as a heading.
+    const prosaic = CONFORMING_DOC.replace("## Decision\n", "Decision\n");
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), prosaic, "utf8");
+    const result = await runRfcValidate({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-V5" && /Decision/.test(v.message ?? "")),
+      JSON.stringify(violations),
+    ).toBe(true);
+  });
+
   test("creation refuses up front when the declared fixed-width id space is exhausted", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),
