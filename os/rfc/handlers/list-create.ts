@@ -215,15 +215,18 @@ export async function runRfcCreate(
   }
 
   const today = toIsoDate(new Date());
+  // The --satisfies DNA-metadata requirement is product doctrine: it keys on
+  // product kind vocabulary, which does not govern schema-declared business
+  // documents. productDoctrine is computed below from the declared registry.
   const requiresSatisfies =
     today >= RFC_METADATA_CUTOFF && (kind === "architecture" || kind === "contract");
 
-  if (requiresSatisfies && satisfies.length === 0) {
+  if (productDoctrine && requiresSatisfies && satisfies.length === 0) {
     throw new Error(
       `rfc.create requires --satisfies DNA-N for ${kind} RFCs created on or after ${RFC_METADATA_CUTOFF} (RFC-0331).`,
     );
   }
-  await assertSatisfiesIdsExist(workspaceRoot, satisfies);
+  if (productDoctrine) await assertSatisfiesIdsExist(workspaceRoot, satisfies);
 
   // RFC-0045 contract 1: in business-root territory (direct mode) document
   // creation requires a declared documents registry — a schema-less root must
@@ -543,6 +546,11 @@ export async function runRfcCreate(
       relativeFile = path.join(RFC_DIR, fileName);
       allocated = true;
     },
+    undefined,
+    // Declared-schema allocation scans the custom id shape on shared primary/
+    // develop surfaces too — otherwise a custom id landed in primary but absent
+    // from this checkout could be allocated twice under a different slug.
+    declaredSchema !== undefined ? scanPattern : undefined,
   );
   if (allocation.warnings.length > 0) {
     throw new Error(

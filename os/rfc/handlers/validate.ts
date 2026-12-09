@@ -264,9 +264,18 @@ export async function runRfcValidate(
     }
   }
 
+  // Product command-lifecycle doctrine interprets the RFC-specific commands
+  // fields — schema-dispatched business documents are governed by their
+  // rulebook instead and must not receive product violations.
+  const lifecycleFiles = filesToValidate.filter((fileName) => {
+    if (declaredSchemaId === undefined) return true;
+    const parsed = allParsedByFile.get(fileName);
+    if (!parsed) return true;
+    return parsed.parsed.frontmatter["schema"] !== declaredSchemaId;
+  });
   const lifecycle = await collectRfcCommandLifecycleViolations(
     workspaceRoot,
-    filesToValidate,
+    lifecycleFiles,
     allParsedByFile,
     context.commandRegistry,
   );

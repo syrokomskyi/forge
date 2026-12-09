@@ -195,14 +195,14 @@ async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO
   return max;
 }
 
-async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO): Promise<Set<number>> {
+async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO, patternOverride?: RegExp): Promise<Set<number>> {
   const ids = new Set<number>();
   if (!(await listLocalBranches(cwd, io)).includes("develop")) return ids;
   const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
   if (r.exitCode !== 0) {
     throw new Error(`develop ${kind} evidence tree is unreadable: ${r.stderr.trim() || `git ls-tree exited ${r.exitCode}`}`);
   }
-  const pattern = idPattern(kind);
+  const pattern = patternOverride ?? idPattern(kind);
   for (const line of r.stdout.split("\n")) {
     const match = (line.trim().split("/").pop() ?? "").match(pattern);
     if (match) ids.add(parseInt(match[1]!, 10));
@@ -458,6 +458,7 @@ export async function reserveNextGovernanceId(
   originRef?: string,
   materialize?: (id: number) => Promise<void>,
   retireMatching?: (entry: ReservationEntry) => boolean,
+  scanPatternOverride?: RegExp,
 ): Promise<GovernanceIdAllocation> {
   if (originRef !== undefined && !originRefValid(originRef)) {
     throw new Error(`shared reservation originRef '${originRef}' is not a canonical routing key`);
@@ -486,14 +487,15 @@ export async function reserveNextGovernanceId(
           const repoRoot = await topLevel(cwd, io);
           const root = repoRoot ?? cwd;
           const primary = await primaryWorktree(io, root);
-          const primaryIds = await scanDirIds(join(primary, KIND_DIR[kind]), idPattern(kind), io);
+          const scanPattern = scanPatternOverride ?? idPattern(kind);
+          const primaryIds = await scanDirIds(join(primary, KIND_DIR[kind]), scanPattern, io);
           for (const id of primaryIds) landedIds.add(id);
           primaryMax = Math.max(0, ...primaryIds);
           const legacyRel = KIND_LEGACY_FILE[kind];
           if (legacyRel !== undefined) {
             primaryMax = Math.max(primaryMax, await legacyFileMax(join(primary, legacyRel)));
           }
-          const developIds = await scanDevelopIds(root, kind, io);
+          const developIds = await scanDevelopIds(root, kind, io, scanPatternOverride);
           for (const id of developIds) landedIds.add(id);
           developMax = Math.max(
             developIds.size === 0 ? 0 : Math.max(...developIds),

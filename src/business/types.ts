@@ -41,12 +41,28 @@ const businessRosterPathSchema = z.string().min(1).refine(
   { message: "roster must be a repository-relative path inside the business root" },
 );
 
+/** Repository-relative path inside the business root — no absolute paths, no
+ * drive letters, no parent traversal. Declared registry paths are evidence
+ * the engine reads; a `../` escape would read files outside the root's
+ * authority, so containment is enforced at declaration parse time. */
+const rootContainedPathSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      !value.startsWith("/") &&
+      !value.startsWith("\\") &&
+      !/^[A-Za-z]:[\\/]/.test(value) &&
+      !value.split(/[\\/]/).includes(".."),
+    { message: "path must be repository-relative inside the business root" },
+  );
+
 /** RFC-0045 contract 1: declared document schema for one document kind. Paths are repository-relative inside the business root. */
 export const businessDocumentSchemaEntrySchema = z
   .object({
     schema: z.string().min(1),
-    template: z.string().min(1),
-    rulebook: z.string().min(1),
+    template: rootContainedPathSchema,
+    rulebook: rootContainedPathSchema,
   })
   .strict();
 export type BusinessDocumentSchemaEntry = z.infer<typeof businessDocumentSchemaEntrySchema>;
