@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { ForgeCommandDefinition } from "../types.ts";
-import { findBusinessRootSync } from "./runtime.ts";
+import { physicalPath, findBusinessRootSync } from "./runtime.ts";
 import { resolveCommandTopology } from "./command-topology.ts";
 
 export interface ControlPlaneDispatchDecision {
@@ -33,7 +33,10 @@ function isInside(parent: string, candidate: string): boolean {
  * governed `<id>@…` session worktrees. Session worktrees are siblings of the
  * primary product materialization, not children of its roster path.
  */
-function insideManagedProductTerritory(businessRoot: string, cwd: string): boolean {
+function insideManagedProductTerritory(businessRoot: string, cwdInput: string): boolean {
+  // discovery roots are physical — classify against the physical cwd too,
+  // or a symlinked alias of a product path misclassifies containment.
+  const cwd = physicalPath(cwdInput);
   const forgeYaml = path.join(businessRoot, "forge.yaml");
   try {
     const doc = parseYaml(readFileSync(forgeYaml, "utf8")) as { business?: { roster?: unknown } } | null;

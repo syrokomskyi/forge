@@ -186,3 +186,12 @@ test("BIZ-UPGRADE-02: a malformed local managed-product declaration becomes a ty
   expect(result.exitCode).toBe(1);
   expect(result.summary).toContain("BIZ-UPGRADE-02");
 }, 180000);
+
+test("BIZ-UPGRADE-02: syntactically invalid YAML in a local manifest becomes a typed refusal, not a raw parser exception (round-2 F4)", async () => {
+  await mkdir(tempDir, { recursive: true });
+  await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject: [unclosed\n  broken yaml{{{\n", "utf8");
+  await writeFile(path.join(tempDir, "package.json"), JSON.stringify({ name: "broken" }), "utf8");
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(tempDir), forgeRoot: undefined });
+  expect(result.exitCode).toBe(1);
+  expect(result.summary).toContain("BIZ-UPGRADE-02");
+}, 180000);

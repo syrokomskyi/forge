@@ -8,6 +8,7 @@
 </MODULE_CONTRACT>
 */
 
+import { physicalPath } from "./runtime.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -37,7 +38,12 @@ type YamlMap = Record<string, unknown>;
 
 async function readYamlMap(filePath: string): Promise<YamlMap | null> {
   if (!existsSync(filePath)) return null;
-  const parsed = parseYaml(await readFile(filePath, "utf8")) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(await readFile(filePath, "utf8")) as unknown;
+  } catch (error) {
+    throw new BusinessManifestError(`${filePath} is not parseable YAML: ${(error as Error).message}`);
+  }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new BusinessManifestError(`${filePath} is not a YAML mapping`);
   }
@@ -151,7 +157,9 @@ export async function removeRosterProduct(root: string, id: string): Promise<boo
 }
 
 export async function findBusinessRoot(start: string): Promise<string | null> {
-  let dir = path.resolve(start);
+  // Physical-parity with businessDiscoverySync: containment must classify a
+  // symlinked alias identically in both discovery implementations.
+  let dir = physicalPath(start);
   for (;;) {
     if (existsSync(path.join(dir, "forge.yaml"))) {
       try {

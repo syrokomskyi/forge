@@ -27,15 +27,21 @@ export interface BusinessDiscovery {
 }
 
 /** Tri-state discovery: the root when proven, plus an uncertainty marker for unparseable intermediate declarations. */
+/** Physical path normalization for containment decisions: realpath when the
+ * path resolves, lexical resolve otherwise — never throws. */
+export function physicalPath(input: string): string {
+  const resolved = path.resolve(input);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 export function businessDiscoverySync(start: string): BusinessDiscovery {
   // Symlink containment: a path outside the business tree aliasing a nested
   // workspace must not escape containment — discovery walks physical parents.
-  let dir = path.resolve(start);
-  try {
-    dir = realpathSync(dir);
-  } catch {
-    // Non-existent or unresolvable start — lexical walk is the only evidence.
-  }
+  let dir = physicalPath(start);
   let uncertain = false;
   for (;;) {
     const forgeYaml = path.join(dir, "forge.yaml");

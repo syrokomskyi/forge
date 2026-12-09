@@ -56,7 +56,6 @@ import type { WorkspaceIO } from "../types.ts";
 import { resolveIo } from "../utils/io.ts";
 import { hasGeneratedMarker, mergeEditableGenerated } from "../utils/index.ts";
 import path from "node:path";
-import { realpathSync } from "node:fs";
 
 import { stringify as stringifyYaml, parse as parseYaml } from "yaml";
 import {
@@ -94,7 +93,7 @@ import { scaffoldMemoryLayer } from "./memory-scaffold.ts";
 import { scaffoldTrustBoundary } from "./trust-boundary.ts";
 import type { SkippedSkill } from "./init.ts";
 import { loadManagedProductManifest } from "../business/manifest.ts";
-import { businessDiscoverySync } from "../business/runtime.ts";
+import { businessDiscoverySync, physicalPath } from "../business/runtime.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -1105,12 +1104,7 @@ export async function runUpgrade(
       summary: "forge.upgrade: refused — BIZ-UPGRADE-02 business discovery is uncertain here; upgrade scaffolding inside unproven territory would violate the trust boundary",
     };
   }
-  let physicalWorkspace = path.resolve(workspaceRoot);
-  try {
-    physicalWorkspace = realpathSync(physicalWorkspace);
-  } catch {
-    // Unresolvable — lexical comparison is the only evidence.
-  }
+  const physicalWorkspace = physicalPath(workspaceRoot);
   if (discovery.root !== null && path.resolve(discovery.root) !== physicalWorkspace) {
     return {
       data: {
