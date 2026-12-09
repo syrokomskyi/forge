@@ -77,12 +77,25 @@ export const decisionRecordSchema = z
   });
 export type DecisionRecord = z.infer<typeof decisionRecordSchema>;
 
+/** Recovery output is a discriminated union: clean records narrow to the
+ * schema shape, while phantoms carry only what is honestly known — the
+ * filename identity and the fact that the entry is uninterpretable. Callers
+ * can narrow on `phantom` instead of trusting schema-shaped lies. */
+export type ListedDecisionRecord =
+  | (DecisionRecord & { resolved: boolean; phantom?: false })
+  | {
+      phantom: true;
+      id: string;
+      entry: string;
+      resolved: false;
+    };
+
 export interface DecisionCommandResult {
   data: {
     command: string;
     status: "pass" | "fail" | "blocked";
     id?: string;
-    records?: Array<DecisionRecord & { resolved: boolean }>;
+    records?: ListedDecisionRecord[];
     diagnostics?: Array<{ ruleId: string; severity: string; message: string; fixHint?: string }>;
   };
   exitCode: number;
@@ -552,7 +565,7 @@ export async function runBusinessDecisionList(
   void input;
   const resolved = await decisionsRoot(context.workspaceRoot);
   if ("error" in resolved) return resolved.error;
-  const records: Array<DecisionRecord & { resolved: boolean }> = [];
+  const records: ListedDecisionRecord[] = [];
   let entries: string[];
   try {
     entries = (await io.readdir(resolved.dir)).map((e) => e.name).filter((e) => e.endsWith(".yaml")).sort();
@@ -598,15 +611,11 @@ export async function runBusinessDecisionList(
       // phantoms — silence would hide blocking state behind a clean-looking
       // recovery report.
       records.push({
-        schema: "forge/decision-record@1",
-        id: entry.replace(/\.yaml$/, "") as never,
-        question: `(malformed record at ${entry} — repair or remove deliberately)`,
-        options: [{ label: "repair", consequence: "interpretable blocking state" }],
-        resolutionPath: "operator",
-        createdAt: new Date(0).toISOString(),
-        resolved: false,
         phantom: true,
-      } as DecisionRecord & { resolved: boolean; phantom: boolean });
+        id: entry.replace(/\.yaml$/, ""),
+        entry,
+        resolved: false,
+      });
     }
   }
   const pending = records.filter((r) => !r.resolved);

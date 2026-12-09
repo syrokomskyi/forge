@@ -143,6 +143,9 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
       try {
         process.kill(-(child.pid as number), "SIGKILL");
       } catch {
+        // The group kill failed — the fallback reaches only the direct shell,
+        // so descendants may outlive the verdict and the diagnostic must say so.
+        treeKillUncertain = true;
         try {
           child.kill("SIGKILL");
         } catch {

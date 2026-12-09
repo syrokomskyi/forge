@@ -110,12 +110,16 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
         description:
           "Direct-mode root artifact gate (RFC-0045). Executes the validation surfaces declared in business.validation.surfaces and aggregates them into one verdict; fails closed when no surfaces are declared or a declared surface cannot execute.",
         scope: "workspace",
-        mutatesState: false,
+        // Honest capability: the gate itself writes nothing through io, but it
+        // executes consumer-declared shell surfaces with full consumer
+        // authority — those can mutate anything, so read-only is a lie.
+        mutatesState: true,
         idempotency: "rerun-safe",
+        idempotencyNote: "validation surfaces are re-executable consumer commands; the gate itself is stateless",
         writes: [],
         generates: [],
         coverage: "operator",
-        coverageNote: "direct-mode root validation gate",
+        coverageNote: "direct-mode root validation gate — declared surfaces execute with full consumer authority (npm-scripts trust model)",
         reads: ["forge.yaml"],
         cacheable: false,
         flags: {},

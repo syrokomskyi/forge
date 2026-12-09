@@ -291,7 +291,7 @@ describe("AC-8: serializable operator decision records", () => {
     const entry = records.find((r) => r.id === "D-0012");
     expect(entry, JSON.stringify(listed.data)).toBeTruthy();
     expect(entry?.resolved).toBe(false);
-    expect(entry?.question ?? "", "must be the phantom, not the external content").toContain("malformed");
+    expect((entry as { phantom?: boolean } | undefined)?.phantom, "must be the phantom, not the external content").toBe(true);
   });
 
   test("a dangling symlink in the decisionsDir path refuses containment — unprovable authority (round-6)", async () => {
