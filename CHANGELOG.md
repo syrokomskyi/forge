@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.4] — 2026-12-09
+
+### Fixed
+
+- `forge doctor` now resolves the executing authority-owned Forge package root instead of searching for a product-local installation in managed products. Plugin-shipped profiles resolve correctly in centrally governed products, and product-local version synchronization is explicitly not applicable because authority belongs to the business root.
+
 ## [11.0.3] — 2026-12-09
 
 ### Fixed
