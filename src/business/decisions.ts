@@ -41,12 +41,12 @@ export const decisionRecordSchema = z
       )
       .min(1),
     resolutionPath: z.enum(["codebase", "convention", "profile", "policy", "operator", "none"]),
-    createdAt: z.string().min(1),
+    createdAt: z.string().datetime(),
     resolution: z
       .object({
         choice: z.string().min(1),
         by: z.string().min(1),
-        at: z.string().min(1),
+        at: z.string().datetime(),
         rationale: z.string().optional(),
       })
       .strict()
@@ -170,16 +170,19 @@ async function decisionsRoot(
       throw new Error("ancestor escapes root");
     }
     for (const component of skipped) {
-      let lstatVisible = false;
       try {
         lstatSync(component);
-        lstatVisible = true;
-      } catch {
-        // Truly absent — a future creation inside the proven anchor.
-      }
-      if (lstatVisible) {
         // lstat sees it but realpath cannot resolve it: a dangling symlink.
         throw new Error("dangling symlink component — authority unprovable");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+          // Truly absent — a future creation inside the proven anchor.
+          continue;
+        }
+        // The dangling-symlink throw above reaches here with no code — and
+        // any REAL lstat failure (EACCES, EIO) means the component cannot be
+        // inspected at all. Both are unprovable authority, never absence.
+        throw error;
       }
     }
     return { root, dir: resolveContainedPhysicalPath(root, declared) };
@@ -600,13 +603,14 @@ export async function runBusinessDecisionList(
         question: `(malformed record at ${entry} — repair or remove deliberately)`,
         options: [{ label: "repair", consequence: "interpretable blocking state" }],
         resolutionPath: "operator",
-        createdAt: "malformed-record",
+        createdAt: new Date(0).toISOString(),
         resolved: false,
-      });
+        phantom: true,
+      } as DecisionRecord & { resolved: boolean; phantom: boolean });
     }
   }
   const pending = records.filter((r) => !r.resolved);
-  const phantoms = records.filter((r) => r.createdAt === "malformed-record");
+  const phantoms = records.filter((r) => (r as { phantom?: boolean }).phantom === true);
   if (phantoms.length > 0) {
     // Uninterpretable blocking state is never a clean recovery: the listing
     // carries the phantoms honestly AND the verdict refuses to certify them.
