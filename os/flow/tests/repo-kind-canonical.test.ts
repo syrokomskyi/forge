@@ -17,13 +17,15 @@ import { parseCanonicalMarker } from "../repo-kind.ts";
 const CANONICAL = 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n';
 
 describe("parseCanonicalMarker — byte-level parity with the hook awk validation", () => {
-  it("accepts exactly the canonical shape with or without one trailing newline", () => {
+  it("accepts exactly the canonical shape and requires the trailing newline", () => {
     expect(parseCanonicalMarker(CANONICAL)).toEqual({
       schema: "forge/generated@1",
       generator: "extract",
       source: "werkstatt",
     });
-    expect(parseCanonicalMarker(CANONICAL.slice(0, -1))).not.toBeNull();
+    // Round-4: the trailing newline is mandatory — newline-less content
+    // corrupts the hook sentinel line, so tolerance would break parity.
+    expect(parseCanonicalMarker(CANONICAL.slice(0, -1))).toBeNull();
   });
 
   it("rejects every non-canonical variant the guard test pins, byte-identically", () => {
@@ -39,6 +41,7 @@ describe("parseCanonicalMarker — byte-level parity with the hook awk validatio
       "pure-crlf": 'schema: forge/generated@1\r\ngenerator: "extract"\r\nsource: "werkstatt"\r\n',
       "cr-before-final-lf": 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\r\n',
       "empty-input": "",
+      "no-trailing-newline": 'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"',
       "partial-two-lines": 'schema: forge/generated@1\ngenerator: "extract"\n',
     };
     for (const [name, bytes] of Object.entries(rejected)) {

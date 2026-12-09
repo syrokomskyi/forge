@@ -57,23 +57,21 @@ esac
 # trailing newlines, which would make a trailing-blank-line variant
 # indistinguishable from the canonical shape in the shell while
 # parseCanonicalMarker rejects it — a parity break in the exemption
-# direction. awk counts true lines: exactly three, each matching its
-# canonical line shape, anything else (or a failed git show — empty input)
-# exits non-zero and enforcement stands.
-# The first read proves the object reads end-to-end with exit 0 — a
-# pipeline's status is awk's alone, so a producer emitting canonical-looking
-# bytes before failing midway would otherwise pass validation on partial
-# content (round-3 F2). Git objects are immutable once written, so the
-# second read streams the same bytes the first proved readable; a moved or
-# force-updated ref inside that window still reads develop-committed
-# content only — the accepted same-user machine boundary.
-if git show develop:forge.generated.yaml >/dev/null 2>&1 &&
-  git show develop:forge.generated.yaml 2>/dev/null | awk '
+# direction. Round-3/4: the sentinel `__forge_marker_eof__` is printed by
+# the shell ONLY when git show exits 0 — POSIX pipeline status is awk's
+# alone, so a producer emitting canonical-looking bytes before failing
+# midway must never pass; without the sentinel line the awk END block
+# rejects unconditionally. Canonical content ends with exactly one newline
+# (the writer's shape), so the sentinel always lands on line 4 of the
+# stream; content missing its trailing newline glues the sentinel onto
+# line 3 and rejects, in exact parity with the TypeScript twin.
+if { git show develop:forge.generated.yaml 2>/dev/null && printf '__forge_marker_eof__\n'; } | awk '
   NR == 1 && $0 != "schema: forge/generated@1" { bad = 1 }
   NR == 2 && $0 !~ /^generator: "[^"]+"$/ { bad = 1 }
   NR == 3 && $0 !~ /^source: "[^"]+"$/ { bad = 1 }
-  NR > 3 { bad = 1 }
-  END { exit (NR == 3 && !bad) ? 0 : 1 }
+  NR == 4 && $0 != "__forge_marker_eof__" { bad = 1 }
+  NR > 4 { bad = 1 }
+  END { exit (NR == 4 && !bad) ? 0 : 1 }
 '; then
   exit 0
 fi

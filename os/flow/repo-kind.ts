@@ -64,9 +64,12 @@ export const CANONICAL_MARKER_SCHEMA_LINE = "schema: forge/generated@1";
 
 /** Parse the canonical marker text shape — the single validity definition. */
 export function parseCanonicalMarker(text: string): GeneratedMarker | null {
-  const stripped = text.endsWith("\n") ? text.slice(0, -1) : text;
-  const lines = stripped.split("\n");
-  if (lines.length !== 3) return null;
+  // Round-4: the canonical shape REQUIRES the trailing newline (the writer
+  // always emits it). Only then does the hook's sentinel line land at a
+  // fixed stream position — a tolerance here would be a parity break, since
+  // newline-less content corrupts the sentinel in the shell pipeline.
+  const lines = text.split("\n");
+  if (lines.length !== 4 || lines[3] !== "") return null;
   if (lines[0] !== CANONICAL_MARKER_SCHEMA_LINE) return null;
   const generator = CANONICAL_GENERATOR_RE.exec(lines[1] ?? "");
   const source = CANONICAL_SOURCE_RE.exec(lines[2] ?? "");
