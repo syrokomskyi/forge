@@ -58,15 +58,21 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
         }
         uncertain = true;
       }
-      // Fail-closed uncertainty: an unparseable forge.yaml proves nothing in
-      // either direction, and a parseable one carrying ANY business key that
-      // is not a valid control-plane declaration is business-shaped but
-      // unprovable (a managed-product declaration or a malformed control
-      // plane — the operator intended business topology). Both keep the walk
-      // going so an enclosing valid control plane still surfaces, but
-      // containment must not treat the path as proven outside territory.
-      // Absence of the business key is the only clean non-business signal.
-      if (!parseable || (parsed !== null && typeof parsed === "object" && "business" in parsed)) {
+      // Fail-closed uncertainty, in strict parity with the async loader:
+      // (a) an unparseable forge.yaml proves nothing in either direction;
+      // (b) a parseable document that is not a YAML mapping (null/empty,
+      // scalar, sequence) is rejected by the strict loader as malformed, so
+      // it cannot count as a clean non-business signal either;
+      // (c) a mapping carrying ANY business key that is not a valid
+      // control-plane declaration is business-shaped but unprovable (a
+      // managed-product declaration or a malformed control plane — the
+      // operator intended business topology). All keep the walk going so an
+      // enclosing valid control plane still surfaces, but containment must
+      // not treat the path as proven outside territory. A mapping without
+      // the business key is the only clean non-business signal.
+      const isMapping = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+      const carriesBusinessKey = isMapping && "business" in (parsed as Record<string, unknown>);
+      if (!parseable || !isMapping || carriesBusinessKey) {
         uncertain = true;
       }
     }

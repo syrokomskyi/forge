@@ -234,3 +234,29 @@ test("all lifecycle commands refuse an untargeted direct business control plane"
     expect(result.summary, name).toContain("BIZ-TARGET-01");
   }
 });
+
+test("discovery parity: non-mapping forge.yaml documents mark uncertainty (round-4 containment)", async () => {
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  for (const [label, content] of [
+    ["empty document", ""],
+    ["scalar document", "just-a-string\n"],
+    ["sequence document", "- alpha\n- beta\n"],
+  ] as const) {
+    await writeFile(path.join(tempDir, "forge.yaml"), content, "utf8");
+    const nested = path.join(tempDir, "nested");
+    await mkdir(nested, { recursive: true });
+    const discovery = businessDiscoverySync(nested);
+    expect(discovery.uncertain, label).toBe(true);
+    expect(discovery.root, label).toBeNull();
+  }
+});
+
+test("discovery parity: a clean mapping without a business key is the only non-business signal", async () => {
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
+  const nested = path.join(tempDir, "nested");
+  await mkdir(nested, { recursive: true });
+  const discovery = businessDiscoverySync(nested);
+  expect(discovery.uncertain).toBe(false);
+  expect(discovery.root).toBeNull();
+});
