@@ -156,6 +156,9 @@ describe("AC-8: serializable operator decision records", () => {
     const phantom = records.find((r) => r.id === "D-0007");
     expect(phantom, JSON.stringify(listed.data)).toBeTruthy();
     expect(phantom?.resolved).toBe(false);
+    // Uninterpretable blocking state is never a clean recovery verdict.
+    expect(listed.exitCode).toBe(1);
+    expect((listed.data as { status?: string }).status).toBe("fail");
   });
 
   test("create refuses to overwrite a malformed record (round-0)", async () => {
@@ -286,6 +289,17 @@ describe("AC-8: serializable operator decision records", () => {
     expect(entry, JSON.stringify(listed.data)).toBeTruthy();
     expect(entry?.resolved).toBe(false);
     expect(entry?.question ?? "", "must be the phantom, not the external content").toContain("malformed");
+  });
+
+  test("a dangling symlink in the decisionsDir path refuses containment — unprovable authority (round-6)", async () => {
+    await seed();
+    // system exists as a symlink to nowhere: realpath cannot resolve it, so
+    // containment of anything beneath it is unprovable — fail-closed refusal.
+    execSync("rm -rf system && ln -s /nonexistent-warpgogol-nowhere system", { cwd: root, stdio: "pipe" });
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    expect(listed.exitCode).toBe(1);
+    const diagnostics = (listed.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-11"), JSON.stringify(listed.data)).toBe(true);
   });
 
   test("create refuses duplicate ids typed", async () => {

@@ -143,19 +143,44 @@ async function decisionsRoot(
   // a symlink out of the root and system/decisions is yet to be created, the
   // escape is still caught here.
   try {
-    const { realpathSync, existsSync } = await import("node:fs");
+    const { realpathSync, lstatSync } = await import("node:fs");
     const physicalRoot = realpathSync(root);
     const joined = path.join(root, declared);
+    // The proof anchor is the deepest ancestor whose realpath RESOLVES —
+    // keyed on resolvability, not existence, because existsSync follows
+    // symlinks and reads a dangling symlink as absent. Components below the
+    // anchor are then audited: anything that lstat sees but realpath cannot
+    // resolve is a dangling symlink, and authority through it is unprovable.
+    const skipped: string[] = [];
     let ancestor = joined;
-    while (!existsSync(ancestor)) {
-      const parent = path.dirname(ancestor);
-      if (parent === ancestor) break;
-      ancestor = parent;
+    let physicalAncestor: string | null = null;
+    for (;;) {
+      try {
+        physicalAncestor = realpathSync(ancestor);
+        break;
+      } catch {
+        skipped.push(ancestor);
+        const parent = path.dirname(ancestor);
+        if (parent === ancestor) throw new Error("no resolvable ancestor");
+        ancestor = parent;
+      }
     }
-    const physicalAncestor = realpathSync(ancestor);
-    const rel = path.relative(physicalRoot, physicalAncestor);
+    const rel = path.relative(physicalRoot, physicalAncestor as string);
     if (rel.startsWith("..") || path.isAbsolute(rel)) {
       throw new Error("ancestor escapes root");
+    }
+    for (const component of skipped) {
+      let lstatVisible = false;
+      try {
+        lstatSync(component);
+        lstatVisible = true;
+      } catch {
+        // Truly absent — a future creation inside the proven anchor.
+      }
+      if (lstatVisible) {
+        // lstat sees it but realpath cannot resolve it: a dangling symlink.
+        throw new Error("dangling symlink component — authority unprovable");
+      }
     }
     return { root, dir: resolveContainedPhysicalPath(root, declared) };
   } catch {
@@ -512,7 +537,12 @@ export async function runBusinessDecisionList(
   let entries: string[];
   try {
     entries = (await io.readdir(resolved.dir)).map((e) => e.name).filter((e) => e.endsWith(".yaml")).sort();
-  } catch {
+  } catch (error) {
+    // ENOENT is genuine emptiness — a directory that does not exist cannot
+    // hold blocking state, so nothing is hidden by reporting zero records.
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+      entries = [];
+    } else {
     // A directory that cannot be read is not an empty decision state — it is
     // unverifiable blocking state, and reporting clean recovery would be a lie.
     return {
@@ -531,6 +561,7 @@ export async function runBusinessDecisionList(
       exitCode: 1,
       summary: "business.decision.list: fail — decisions directory unreadable",
     };
+    }
   }
   for (const entry of entries) {
     const read = await readRecord(io, path.join(resolved.dir, entry));
@@ -559,6 +590,28 @@ export async function runBusinessDecisionList(
     }
   }
   const pending = records.filter((r) => !r.resolved);
+  const phantoms = records.filter((r) => r.createdAt === "malformed-record");
+  if (phantoms.length > 0) {
+    // Uninterpretable blocking state is never a clean recovery: the listing
+    // carries the phantoms honestly AND the verdict refuses to certify them.
+    return {
+      data: {
+        command: "business.decision.list",
+        status: "fail",
+        records,
+        diagnostics: [
+          {
+            ruleId: "BIZ-DEC-16",
+            severity: "error",
+            message: `${phantoms.length} malformed or identity-mismatched record(s) — blocking state is uninterpretable, not clean`,
+            fixHint: "repair or deliberately remove the malformed record files, then re-run business.decision.list",
+          },
+        ],
+      },
+      exitCode: 1,
+      summary: `business.decision.list: fail — ${phantoms.length} malformed record(s) among ${records.length}`,
+    };
+  }
   return {
     data: {
       command: "business.decision.list",

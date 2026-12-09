@@ -85,12 +85,36 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
     // discards everything beyond the tail window — a noisy surface must not
     // exhaust the gate's memory before its own timeout fires.
     const STDERR_TAIL_LIMIT = 16_384;
+    const settle = (result: SurfaceExecution) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveExec(result);
+    };
     const timer = setTimeout(() => {
       timedOut = true;
+      // Whatever the platform or the kill mechanism's fortune, the surface
+      // settles within this grace window — an unkillable process must not
+      // hang the gate past its own verdict.
+      const KILL_GRACE_MS = 5_000;
+      const grace = setTimeout(() => {
+        settle({ code: null, signal: null, timedOut, stderr });
+      }, KILL_GRACE_MS);
+      grace.unref?.();
       if (process.platform === "win32") {
         // Windows has no POSIX process groups — taskkill /T is the tree kill.
+        // Its outcome is observed: a failed dispatch falls back to killing
+        // the direct child, and the grace timer bounds either way.
         try {
-          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+          const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+          killer.on("error", () => {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // Already gone — the close event settles the surface either way.
+            }
+          });
+          killer.unref();
         } catch {
           try {
             child.kill("SIGKILL");
@@ -115,16 +139,10 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
       stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_TAIL_LIMIT);
     });
     child.on("error", (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolveExec({ code: null, signal: null, timedOut, stderr, spawnError: error.message });
+      settle({ code: null, signal: null, timedOut, stderr, spawnError: error.message });
     });
     child.on("close", (code, signal) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolveExec({ code, signal, timedOut, stderr });
+      settle({ code, signal, timedOut, stderr });
     });
   });
 }
