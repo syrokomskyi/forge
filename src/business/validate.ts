@@ -81,8 +81,25 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
     let stderr = "";
     let timedOut = false;
     let settled = false;
+    // Bounded tail: only the last lines are ever reported, so the buffer
+    // discards everything beyond the tail window — a noisy surface must not
+    // exhaust the gate's memory before its own timeout fires.
+    const STDERR_TAIL_LIMIT = 16_384;
     const timer = setTimeout(() => {
       timedOut = true;
+      if (process.platform === "win32") {
+        // Windows has no POSIX process groups — taskkill /T is the tree kill.
+        try {
+          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        } catch {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Already gone — the close event settles the surface either way.
+          }
+        }
+        return;
+      }
       // Negative pid = the child's process group (valid because detached).
       try {
         process.kill(-(child.pid as number), "SIGKILL");
@@ -95,7 +112,7 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
       }
     }, timeoutMs);
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
+      stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_TAIL_LIMIT);
     });
     child.on("error", (error) => {
       if (settled) return;
@@ -185,7 +202,7 @@ export async function runBusinessValidate(
       ...(exitCode === null
         ? {
             error: executed.timedOut
-              ? "surface timed out — its process group was killed, descendants included"
+              ? "surface timed out — a process-tree kill was dispatched (process group on POSIX, taskkill /T on Windows)"
               : `surface terminated by signal ${executed.signal ?? "unknown"} — the declaration cannot complete`,
           }
         : {}),

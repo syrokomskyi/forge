@@ -268,6 +268,26 @@ describe("AC-8: serializable operator decision records", () => {
     }
   });
 
+  test("a symlink to a VALID external record is a phantom — recovery is committed content alone (round-5)", async () => {
+    await seed();
+    await mkdir(join(root, "system", "decisions"), { recursive: true });
+    // The target is a schema-valid record — but it lives outside the decisions
+    // directory, so a committed symlink would certify foreign content as
+    // recovered blocking state. The entry must surface as malformed phantom.
+    await writeFile(
+      join(root, "external-record.yaml"),
+      "schema: forge/decision-record@1\nid: D-0012\nquestion: q\noptions:\n  - label: a\n    consequence: x\nresolutionPath: operator\ncreatedAt: '2026-12-09T00:00:00Z'\n",
+      "utf8",
+    );
+    execSync("ln -s ../../external-record.yaml system/decisions/D-0012.yaml", { cwd: root, stdio: "pipe" });
+    const listed = await runBusinessDecisionList({ flags: {} } as never, context());
+    const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean; question?: string }> })?.records ?? [];
+    const entry = records.find((r) => r.id === "D-0012");
+    expect(entry, JSON.stringify(listed.data)).toBeTruthy();
+    expect(entry?.resolved).toBe(false);
+    expect(entry?.question ?? "", "must be the phantom, not the external content").toContain("malformed");
+  });
+
   test("create refuses duplicate ids typed", async () => {
     await seed();
     const flags = {

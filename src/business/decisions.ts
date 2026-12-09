@@ -190,6 +190,21 @@ type RecordRead =
  * malformed record is blocking state that cannot be interpreted, never a
  * writable empty slot. */
 async function readRecord(io: typeof fs, filePath: string): Promise<RecordRead> {
+  // A record must be a regular file — never a symlink. Recovery semantics are
+  // "committed content alone": a committed symlink can point at state outside
+  // the commit's authority, and reading through it would certify foreign
+  // content as recovered blocking state. realpath comparison is the test —
+  // for a regular file, realpath(file) is exactly realpath(dir)/name.
+  try {
+    const physical = await io.realpath(filePath);
+    const parentPhysical = await io.realpath(path.dirname(filePath));
+    if (physical !== path.join(parentPhysical, path.basename(filePath))) {
+      return { kind: "malformed" };
+    }
+  } catch {
+    // realpath failure precedes the same failure in the read below — let the
+    // read classify absence vs malformed uniformly.
+  }
   let raw: string;
   try {
     raw = await io.readFile(filePath);
@@ -304,7 +319,7 @@ export async function runBusinessDecisionCreate(
     // silently winning the last write — blocking state must never fork.
     await io.writeFileExclusive(filePath, yamlStringify(parsed.data));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+    if (isExclusiveRefusal(error)) {
       return blocked(
         "business.decision.create",
         "BIZ-DEC-02",
@@ -342,22 +357,35 @@ type LockAcquisition =
   | { kind: "held" }
   | { kind: "error"; message: string };
 
-async function acquireResolutionLock(dir: string, id: string): Promise<LockAcquisition> {
+/** The exclusive-write adapter signals refusal by message, not by EEXIST
+ * code — the atomic link fails with EEXIST internally, but the rethrown
+ * error is a plain Error. Both shapes mean "the evidence already exists". */
+function isExclusiveRefusal(error: unknown): boolean {
+  if ((error as NodeJS.ErrnoException)?.code === "EEXIST") return true;
+  const message = (error as Error)?.message ?? "";
+  return message.includes("refuses to overwrite") || message.includes("temporary path collision");
+}
+
+/** Serializable resolution needs a real mutex: writeFileExclusive refuses
+ * overwrites by design, but resolution IS an overwrite — so check+write must
+ * be serialized instead. The lock itself lives INSIDE the io boundary: the
+ * exclusive write is the atomic create-only primitive on the same filesystem
+ * view as the record writes, so a host adapter cannot observe the lock and
+ * the records in different places. A held lock is never broken automatically
+ * — breaking cannot serialize against a competing breaker — so a crashed
+ * resolver's lock awaits manual removal. */
+async function acquireResolutionLock(io: typeof fs, dir: string, id: string): Promise<LockAcquisition> {
   const lockPath = path.join(dir, `.${id}.resolve.lock`);
-  const fsNode = await import("node:fs/promises");
   try {
-    await fsNode.mkdir(lockPath);
+    await io.writeFileExclusive(lockPath, `resolution lock — delete manually only if the holder crashed\n`);
   } catch (error) {
-    // EEXIST means a resolution is genuinely in progress (or a crashed one
-    // left the lock behind). Anything else is a filesystem failure — misre-
-    // porting it as concurrency would send the operator waiting on nothing.
-    if ((error as NodeJS.ErrnoException)?.code === "EEXIST") return { kind: "held" };
+    if (isExclusiveRefusal(error)) return { kind: "held" };
     return { kind: "error", message: (error as Error).message };
   }
   return {
     kind: "acquired",
     release: async () => {
-      await fsNode.rmdir(lockPath).catch(() => {});
+      await io.rm(lockPath, { recursive: false }).catch(() => {});
     },
   };
 }
@@ -387,7 +415,7 @@ export async function runBusinessDecisionResolve(
   // The unresolved-check and the resolution write are one critical section:
   // without serialization two concurrent resolutions could both pass the
   // check and the last write would win, forking the operator's decision.
-  const acquisition = await acquireResolutionLock(resolved.dir, id);
+  const acquisition = await acquireResolutionLock(io, resolved.dir, id);
   if (acquisition.kind === "error") {
     return blocked(
       "business.decision.resolve",
@@ -401,7 +429,7 @@ export async function runBusinessDecisionResolve(
       "business.decision.resolve",
       "BIZ-DEC-12",
       `a concurrent resolution of ${id} is in progress — wait for it to complete and retry`,
-      `retry once the concurrent resolution completes; if a crashed resolver left it behind, remove the .${id}.resolve.lock directory manually`,
+      `retry once the concurrent resolution completes; if a crashed resolver left it behind, delete the .${id}.resolve.lock file manually`,
     );
   }
   const release = acquisition.release;
