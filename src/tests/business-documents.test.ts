@@ -126,6 +126,10 @@ describe("round-0 F5: creation refuses on uncertain topology even with a declare
     );
     expect(result.exitCode).toBe(1);
     expect((result.data as { status?: string })?.status).toBe("blocked");
+    // Round-9 observation: the diagnostic must name the ACTUAL cause —
+    // uncertain discovery, not a missing registry this fixture does have.
+    const diagnostics = (result.data as { diagnostics?: Array<{ message?: string; fixHint?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => /uncertain/.test(d.message ?? "") && !/no declared documents/.test(d.message ?? ""))).toBe(true);
   });
 });
 

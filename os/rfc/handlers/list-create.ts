@@ -246,6 +246,19 @@ export async function runRfcCreate(
     // read through the same unproven evidence chain discovery flagged, so its
     // declarations cannot authorize creation either.
     if (!declared || discovery.uncertain) {
+      // Diagnose the ACTUAL cause: uncertainty and a missing registry are
+      // different defects with different remedies — conflating them sends the
+      // operator to declare a registry they may already have.
+      const uncertain = discovery.uncertain;
+      const message = uncertain
+        ? "business-territory discovery is uncertain — malformed declaration evidence means no registry (even a valid declared one) can authorize document creation here"
+        : "business control plane has no declared documents.rfc registry — document creation at this topology lacks the schema capability the downstream lifecycle requires";
+      const fixHint = uncertain
+        ? "resolve the malformed forge.yaml evidence making discovery uncertain (validate every business-shaped manifest in the chain), then re-run rfc.create"
+        : "declare business.documents.rfc (schema, template, rulebook) in the root forge.yaml, then re-run rfc.create";
+      const nextAction = uncertain
+        ? "resolve malformed declaration evidence in the discovery chain"
+        : "declare business.documents.rfc in the root forge.yaml";
       return {
         data: {
           command: "rfc.create",
@@ -255,18 +268,16 @@ export async function runRfcCreate(
             {
               ruleId: "BIZ-DOC-01",
               severity: "error",
-              message:
-                "business control plane has no declared documents.rfc registry — document creation at this topology lacks the schema capability the downstream lifecycle requires",
-              fixHint:
-                "declare business.documents.rfc (schema, template, rulebook) in the root forge.yaml, then re-run rfc.create",
+              message,
+              fixHint,
             },
           ] as never,
         } as RfcCreateResult,
         exitCode: 1,
-        summary: "[rfc.create] refused: BIZ-DOC-01 no declared documents.rfc registry at business root",
+        summary: `[rfc.create] refused: BIZ-DOC-01 ${uncertain ? "uncertain business-territory discovery" : "no declared documents.rfc registry at business root"}`,
         nextSteps: [
           {
-            action: "declare business.documents.rfc in the root forge.yaml",
+            action: nextAction,
             kind: "required",
           },
         ],
