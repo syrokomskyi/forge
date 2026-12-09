@@ -284,7 +284,7 @@ export async function runRfcCreate(
     templatePath = resolveContainedPhysicalPath(businessRoot as string, declared.template);
     declaredSchema = declared.schema;
   }
-  if (declaredSchema !== undefined && (proposed.length > 0 || added.length > 0)) {
+  if (declaredSchema !== undefined && (proposed.length > 0 || added.length > 0 || satisfies.length > 0)) {
     // --proposed/--added seed product acceptance-probe doctrine (V-45):
     // commands.* buckets, reachable-probe stubs, the ecosystem manifest regen
     // trigger. A declared business document has no product acceptance block —
@@ -299,16 +299,16 @@ export async function runRfcCreate(
           {
             ruleId: "BIZ-DOC-02",
             severity: "error",
-            message: "--proposed/--added are product acceptance-probe doctrine (RFC-1482) — declared business schemas carry no product acceptance block, so the flags cannot be honoured honestly",
-            fixHint: "drop --proposed/--added for declared-schema documents, or express acceptance in the declared rulebook itself",
+            message: "--proposed/--added/--satisfies are product doctrine (acceptance probes RFC-1482, DNA metadata RFC-0331) — declared business schemas carry neither a product acceptance block nor product DNA vocabulary, so the flags cannot be honoured honestly",
+            fixHint: "drop --proposed/--added/--satisfies for declared-schema documents, or express acceptance and lineage in the declared rulebook itself",
           },
         ] as never,
       } as RfcCreateResult,
       exitCode: 1,
-      summary: "[rfc.create] refused: BIZ-DOC-02 product acceptance-probe flags in declared territory",
+      summary: "[rfc.create] refused: BIZ-DOC-02 product-doctrine flags in declared territory",
       nextSteps: [
         {
-          action: "drop --proposed/--added or encode acceptance in the declared rulebook",
+          action: "drop --proposed/--added/--satisfies or encode the semantics in the declared rulebook",
           kind: "required",
         },
       ],
@@ -486,7 +486,9 @@ export async function runRfcCreate(
   // RFC-NNNN shape; declared territory validates against the declared
   // prefix/width — an identity the corpus cannot carry must be refused before
   // allocation rather than written as a dangling reference.
-  const amendsShape = new RegExp(`^${idPrefix}-\\d{${idDigits}}$`);
+  // Case-insensitive like every other identity comparison in the lifecycle —
+  // a lowercase declared prefix must not make its own ids unreferenceable.
+  const amendsShape = new RegExp(`^${idPrefix}-\\d{${idDigits}}$`, "i");
   if (amendsId !== undefined && !amendsShape.test(amendsId)) {
     throw new Error(`rfc.create: --amends must match ${idPrefix}-${"N".repeat(idDigits)} (${idDigits} digits), got "${amendsRaw as string}"`);
   }
@@ -692,7 +694,11 @@ export async function runRfcCreate(
         const rbRoot = businessDiscoverySync(workspaceRoot).root as string;
         const rbEntry = (await loadBusinessManifest(rbRoot))?.documents?.rfc;
         const rb = await loadDocumentRulebook(resolveContainedPhysicalPath(rbRoot, rbEntry?.rulebook ?? ""));
-        counterpartAdmissible = rb.frontmatter.allowed.includes("amendedBy");
+        // Mirror the rulebook validator exactly: an empty allowed list is
+        // unrestricted (validateAgainstRulebook only constrains keys when
+        // allowed.length > 0), so absence must not read as disallowance.
+        counterpartAdmissible =
+          rb.frontmatter.allowed.length === 0 || rb.frontmatter.allowed.includes("amendedBy");
       } catch {
         counterpartAdmissible = false;
       }

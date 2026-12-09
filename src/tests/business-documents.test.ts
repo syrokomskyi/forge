@@ -818,6 +818,36 @@ describe("OBS-P2-3: creation residue — product doctrine must not leak into dec
     expect(diagnostics.some((d) => d.ruleId === "BIZ-DOC-02"), JSON.stringify(result.data)).toBe(true);
   });
 
+  test("--satisfies refuses typed as product doctrine in declared territory (round-0)", async () => {
+    const result = await runRfcCreate(
+      { flags: createFlags({ satisfies: "DNA-1" }) } as never,
+      context(),
+    );
+    expect(result.exitCode).toBe(1);
+    const diagnostics = (result.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DOC-02"), JSON.stringify(result.data)).toBe(true);
+  });
+
+  test("counterpart amendedBy is written when the rulebook admits it (round-0)", async () => {
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status).toBe("ok");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "first"], { cwd: root, stdio: "ignore" });
+    const second = await runRfcCreate(
+      { flags: createFlags({ title: "second decision", amends: "BRFC-0001" }) } as never,
+      context(),
+    );
+    expect((second.data as { status?: string })?.status, JSON.stringify(second.data)).toBe("ok");
+    const sync = (second.data as { amendsSync?: { wroteCounterpart?: boolean } })?.amendsSync;
+    expect(sync?.wroteCounterpart, JSON.stringify(second.data)).toBe(true);
+    const { readFile } = await import("node:fs/promises");
+    const counterpart = await readFile(
+      join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"),
+      "utf8",
+    );
+    expect(counterpart).toMatch(/amendedBy/);
+  });
+
   test("--added refuses typed as product doctrine in declared territory", async () => {
     const result = await runRfcCreate(
       { flags: createFlags({ added: "forge y" }) } as never,
