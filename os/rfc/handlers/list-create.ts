@@ -718,13 +718,32 @@ export async function runRfcCreate(
         const rbEntry = (await loadBusinessManifest(rbRoot))?.documents?.rfc;
         const rb = await loadDocumentRulebook(resolveContainedPhysicalPath(rbRoot, rbEntry?.rulebook ?? ""));
         const keyViolations = async (raw: string) => {
-          const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+          // CRLF-aware like the shared frontmatter parser — an LF-only fence
+          // regex would class every CRLF counterpart as unparseable on both
+          // sides of the merge and silently bypass the violation comparison.
+          const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
           if (!m) return new Set(["unparseable"]);
           const { parse: parseYaml } = await import("yaml");
           const fm = (parseYaml(m[1] ?? "") ?? {}) as Record<string, unknown>;
           return new Set(validateAgainstRulebook(fm, m[2] ?? "", rb).map((v) => `${v.rule}:${v.message}`));
         };
         const snapshot = await fs.readFile(counterpartPath);
+        // Re-prove identity and schema on the exact bytes about to be amended:
+        // the resolution-time check raced any concurrent rewrite of this path,
+        // and mutating a foreign-schema document under this rulebook's
+        // judgment is worse than skipping the sync.
+        {
+          const m = snapshot.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+          const { parse: parseYaml } = await import("yaml");
+          const fmSnap = m ? ((parseYaml(m[1] ?? "") ?? {}) as Record<string, unknown>) : {};
+          if (
+            String(fmSnap["id"] ?? "").toUpperCase() !== amendsId ||
+            fmSnap["schema"] !== declaredSchema
+          ) {
+            rollbackWarning = "counterpart bytes no longer carry the expected identity/schema at write time — a concurrent rewrite raced the resolution; amendedBy counterpart pending";
+            throw new Error("counterpart-identity-mismatch");
+          }
+        }
         const before = await keyViolations(snapshot);
         const merged = await appendRfcFrontmatterListEntry(counterpartPath, "amendedBy", [nextId]);
         if (merged !== undefined) {
@@ -738,7 +757,7 @@ export async function runRfcCreate(
             // Race honesty: the content validated must actually carry the
             // merge — a concurrent overwrite can validate clean while lacking
             // nextId entirely, and claiming the write then would be a lie.
-            const m = mergedRaw.match(/^---\n([\s\S]*?)\n---/);
+            const m = mergedRaw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
             if (m) {
               const { parse: parseYaml } = await import("yaml");
               const fmNow = (parseYaml(m[1] ?? "") ?? {}) as Record<string, unknown>;

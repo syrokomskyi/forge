@@ -959,6 +959,30 @@ describe("OBS-P2-3: creation residue — product doctrine must not leak into dec
     expect(created).not.toMatch(/^# BRFC-0000/m);
   });
 
+  test("CRLF counterparts are validated, not bypassed as unparseable (round-5)", async () => {
+    const first = await runRfcCreate({ flags: createFlags() } as never, context());
+    expect((first.data as { status?: string })?.status).toBe("ok");
+    // Rewrite the counterpart with CRLF line endings throughout.
+    const { readFile, writeFile: wf } = await import("node:fs/promises");
+    const counterpartPath = join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md");
+    const lf = await readFile(counterpartPath, "utf8");
+    await wf(counterpartPath, lf.replace(/\n/g, "\r\n"), "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "crlf"], { cwd: root, stdio: "ignore" });
+    const second = await runRfcCreate(
+      { flags: createFlags({ title: "second decision", amends: "BRFC-0001" }) } as never,
+      context(),
+    );
+    expect((second.data as { status?: string })?.status, JSON.stringify(second.data)).toBe("ok");
+    const sync = (second.data as { amendsSync?: { wroteCounterpart?: boolean; warning?: string } })?.amendsSync;
+    // The rulebook admits amendedBy unconditionally, so a correct validation
+    // writes the counterpart — an LF-only validation would have bypassed or
+    // refused through the unparseable sentinel.
+    expect(sync?.wroteCounterpart, JSON.stringify(second.data)).toBe(true);
+    const after = await readFile(counterpartPath, "utf8");
+    expect(after).toMatch(/amendedBy/);
+  });
+
   test("--amends never writes a counterpart on a foreign-schema document with a colliding id (round-4)", async () => {
     // A document carrying id BRFC-0001 but a DIFFERENT schema marker — the
     // overlapping id space must not pull it under this rulebook's mutation.
