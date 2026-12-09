@@ -404,12 +404,28 @@ describe("round-3 regression pins", () => {
     expect(created).toMatch(/^id: BRFC-0002$/m);
   });
 
-  test("the product near-duplicate machinery is inert for declared-schema creation (round-6)", async () => {
-    // Under product doctrine --revisit against a non-colliding precedent is a
-    // typed refusal; for declared schemas the whole machinery is inert, so
-    // creation proceeds — the flag is meaningless outside RFC-1467 semantics.
+  test("--revisit refuses typed in declared territory rather than being silently ignored (round-2, supersedes round-6)", async () => {
+    // Round-6 established the machinery is inert; round-2 established that
+    // inert-but-silent is dishonest — a caller requesting acknowledgement of a
+    // precedent must not get a successful creation without that acknowledgement.
+    // The flag now joins the BIZ-DOC-02 product-doctrine refusal.
     const result = await runRfcCreate(
       { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace", revisit: "BRFC-0001" } } as never,
+      context(),
+    );
+    expect(result.exitCode).toBe(1);
+    const diagnostics = (result.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DOC-02"), JSON.stringify(result.data)).toBe(true);
+    const { readdir } = await import("node:fs/promises");
+    const files = (await readdir(join(root, "docs", "rfcs"))).filter((f) => f.endsWith(".md"));
+    expect(files.length).toBe(0);
+  });
+
+  test("the product near-duplicate machinery is inert for declared-schema creation (round-6)", async () => {
+    // Declared creation without any product-doctrine flags proceeds with no
+    // decision-log scoring, no related injection, no Decision markers.
+    const result = await runRfcCreate(
+      { flags: { title: "serializable operator decision windows", kind: "policy", scope: "workspace" } } as never,
       context(),
     );
     expect((result.data as { status?: string })?.status).not.toBe("blocked");

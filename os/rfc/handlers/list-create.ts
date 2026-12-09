@@ -284,7 +284,8 @@ export async function runRfcCreate(
     templatePath = resolveContainedPhysicalPath(businessRoot as string, declared.template);
     declaredSchema = declared.schema;
   }
-  if (declaredSchema !== undefined && (proposed.length > 0 || added.length > 0 || satisfies.length > 0)) {
+  const revisitRequested = typeof input.flags["revisit"] === "string" && (input.flags["revisit"] as string).trim() !== "";
+  if (declaredSchema !== undefined && (proposed.length > 0 || added.length > 0 || satisfies.length > 0 || revisitRequested)) {
     // --proposed/--added seed product acceptance-probe doctrine (V-45):
     // commands.* buckets, reachable-probe stubs, the ecosystem manifest regen
     // trigger. A declared business document has no product acceptance block —
@@ -299,8 +300,8 @@ export async function runRfcCreate(
           {
             ruleId: "BIZ-DOC-02",
             severity: "error",
-            message: "--proposed/--added/--satisfies are product doctrine (acceptance probes RFC-1482, DNA metadata RFC-0331) — declared business schemas carry neither a product acceptance block nor product DNA vocabulary, so the flags cannot be honoured honestly",
-            fixHint: "drop --proposed/--added/--satisfies for declared-schema documents, or express acceptance and lineage in the declared rulebook itself",
+            message: "--proposed/--added/--satisfies/--revisit are product doctrine (acceptance probes RFC-1482, DNA metadata RFC-0331, decision-log reproposal RFC-1467) — declared business schemas carry neither a product acceptance block nor product DNA vocabulary nor the product decision log, so the flags cannot be honoured honestly",
+            fixHint: "drop --proposed/--added/--satisfies/--revisit for declared-schema documents, or express acceptance, lineage, and precedent semantics in the declared rulebook itself",
           },
         ] as never,
       } as RfcCreateResult,
@@ -687,51 +688,62 @@ export async function runRfcCreate(
       }
     }
     let wrote = false;
-    let counterpartAdmissible = true;
     if (declaredSchema !== undefined && amendedFile !== undefined) {
+      // Exact write-validate-rollback: only the ACTUAL merged content is
+      // authoritative — simulating the merge diverges from the append helper's
+      // real behavior (a scalar amendedBy stays in place while list items are
+      // inserted after it) and any pre-computation races the helper's own
+      // re-read. So the write happens, the merged result is validated against
+      // the declared rulebook, and any newly introduced violation rolls the
+      // file back byte-identical: the counterpart is never left nonconforming
+      // by this write, and pre-existing violations never block it.
+      const counterpartPath = path.join(rfcDirPath, amendedFile);
       try {
         const { loadDocumentRulebook, validateAgainstRulebook } = await import("../../../src/business/document-rulebook.ts");
         const rbRoot = businessDiscoverySync(workspaceRoot).root as string;
         const rbEntry = (await loadBusinessManifest(rbRoot))?.documents?.rfc;
         const rb = await loadDocumentRulebook(resolveContainedPhysicalPath(rbRoot, rbEntry?.rulebook ?? ""));
-        // Differential in-memory validation: the append is admissible only
-        // when the would-be counterpart carries no NEW rulebook violations.
-        // Allowed-list membership alone is insufficient — a values constraint
-        // on amendedBy (or any other key constraint) could turn a conforming
-        // document nonconforming through the write itself. Pre-existing
-        // violations do not block: the write is not their cause.
-        const counterpartRaw = await fs.readFile(path.join(rfcDirPath, amendedFile));
-        const fmMatch = counterpartRaw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-        if (!fmMatch) {
-          counterpartAdmissible = false;
-        } else {
+        const keyViolations = async (raw: string) => {
+          const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+          if (!m) return new Set(["unparseable"]);
           const { parse: parseYaml } = await import("yaml");
-          const fmBefore = (parseYaml(fmMatch[1] ?? "") ?? {}) as Record<string, unknown>;
-          const body = fmMatch[2] ?? "";
-          const existing = Array.isArray(fmBefore["amendedBy"]) ? (fmBefore["amendedBy"] as unknown[]) : [];
-          const fmAfter = { ...fmBefore, amendedBy: [...existing, nextId] };
-          const keyViolations = (fm: Record<string, unknown>) =>
-            new Set(validateAgainstRulebook(fm, body, rb).map((v) => `${v.rule}:${v.message}`));
-          const before = keyViolations(fmBefore);
-          const after = keyViolations(fmAfter);
-          counterpartAdmissible = [...after].every((v) => before.has(v));
+          const fm = (parseYaml(m[1] ?? "") ?? {}) as Record<string, unknown>;
+          return new Set(validateAgainstRulebook(fm, m[2] ?? "", rb).map((v) => `${v.rule}:${v.message}`));
+        };
+        const snapshot = await fs.readFile(counterpartPath);
+        const before = await keyViolations(snapshot);
+        const merged = await appendRfcFrontmatterListEntry(counterpartPath, "amendedBy", [nextId]);
+        if (merged !== undefined) {
+          let introduced = true;
+          try {
+            const after = await keyViolations(await fs.readFile(counterpartPath));
+            introduced = ![...after].every((v) => before.has(v));
+          } catch {
+            introduced = true;
+          }
+          if (introduced) {
+            await fs.writeFile(counterpartPath, snapshot);
+          } else {
+            wrote = true;
+          }
         }
       } catch {
-        counterpartAdmissible = false;
+        // Rulebook load or io failure fails closed: no admissible write is
+        // claimed, and the helper's own atomicity governs any partial state.
       }
-    }
-    try {
-      wrote =
-        amendedFile !== undefined &&
-        counterpartAdmissible &&
-        (await appendRfcFrontmatterListEntry(
-          path.join(rfcDirPath, amendedFile),
-          "amendedBy",
-          [nextId],
-        )) !== undefined;
-    } catch {
-      // The RFC draft and its reservation are already durable. A failed
-      // counterpart update is advisory and must not roll back identity.
+    } else if (declaredSchema === undefined) {
+      try {
+        wrote =
+          amendedFile !== undefined &&
+          (await appendRfcFrontmatterListEntry(
+            path.join(rfcDirPath, amendedFile),
+            "amendedBy",
+            [nextId],
+          )) !== undefined;
+      } catch {
+        // The RFC draft and its reservation are already durable. A failed
+        // counterpart update is advisory and must not roll back identity.
+      }
     }
     amendsSync = { amended: amendsId, wroteCounterpart: wrote };
   }
