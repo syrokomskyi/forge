@@ -93,6 +93,7 @@ import { scaffoldMemoryLayer } from "./memory-scaffold.ts";
 import { scaffoldTrustBoundary } from "./trust-boundary.ts";
 import type { SkippedSkill } from "./init.ts";
 import { loadManagedProductManifest } from "../business/manifest.ts";
+import { businessDiscoverySync } from "../business/runtime.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -1036,6 +1037,72 @@ export async function runUpgrade(
     }
   } catch (error) {
     if ((error as { name?: string }).name === "BusinessManifestError") throw error;
+  }
+
+  // RFC-0045 AC-6: upgrade scaffolding is topology-aware fail-closed. The
+  // managed-product check above reads only the local declaration; containment
+  // in business territory is a separate question — any nested workspace inside
+  // the boundary that is neither the control-plane root nor a refused managed
+  // product must not receive hooks/CI/runtime-twin authority scaffolding, and
+  // any discovery uncertainty refuses rather than guessing.
+  const discovery = businessDiscoverySync(workspaceRoot);
+  if (discovery.uncertain) {
+    return {
+      data: {
+          command: "forge.upgrade",
+          status: "fail",
+          fromVersion: "",
+          toVersion: "",
+          skillsUpdated: [],
+          bindingsAdded: [],
+          skippedSkills: [],
+          nestedAgentsGenerated: [],
+          nestedAgentsPlanned: [],
+          nestedAgentsPreserved: [],
+          nestedAgentsSkipped: [],
+          memoryScaffold: { created: [], gitignoreUpdated: false, skipped: [] },
+          npmUpdated: false,
+          npmUpdateSkipped: null,
+          latestNpmVersion: null,
+          npmVersionWarning: null,
+          doctorReport: null,
+          skillsPruned: [],
+          skillsKeptWithConsumerFiles: [],
+          prettierignore: "skipped",
+        },
+      nextSteps: [{ action: "repair the malformed business declaration surface so discovery can prove the topology, then re-run forge.upgrade", kind: "required" }],
+      exitCode: 1,
+      summary: "forge.upgrade: refused — BIZ-UPGRADE-02 business discovery is uncertain here; upgrade scaffolding inside unproven territory would violate the trust boundary",
+    };
+  }
+  if (discovery.root !== null && path.resolve(discovery.root) !== path.resolve(workspaceRoot)) {
+    return {
+      data: {
+          command: "forge.upgrade",
+          status: "fail",
+          fromVersion: "",
+          toVersion: "",
+          skillsUpdated: [],
+          bindingsAdded: [],
+          skippedSkills: [],
+          nestedAgentsGenerated: [],
+          nestedAgentsPlanned: [],
+          nestedAgentsPreserved: [],
+          nestedAgentsSkipped: [],
+          memoryScaffold: { created: [], gitignoreUpdated: false, skipped: [] },
+          npmUpdated: false,
+          npmUpdateSkipped: null,
+          latestNpmVersion: null,
+          npmVersionWarning: null,
+          doctorReport: null,
+          skillsPruned: [],
+          skillsKeptWithConsumerFiles: [],
+          prettierignore: "skipped",
+        },
+      nextSteps: [{ action: `open ${discovery.root} and run forge.upgrade there`, kind: "required" }],
+      exitCode: 1,
+      summary: `forge.upgrade: refused — BIZ-UPGRADE-03 workspace is inside business territory but is not the control-plane root; upgrade authority is central only`,
+    };
   }
 
   // Step 0: Check forge.yaml exists

@@ -61,3 +61,73 @@ test("business-root forge.upgrade advances business.forgeVersion with the root r
   expect(existsSync(path.join(tempDir, ".github", "workflows", "forge-policy.yml"))).toBe(false);
   expect(existsSync(path.join(tempDir, ".github", "CODEOWNERS"))).toBe(false);
 }, 180000);
+
+test("AC-6 evidence reproduction: upgrade at a business root creates no hooks, CI, or forbidden runtime-twin surfaces (version-change path)", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  await setupFakeForgeSource(tempDir, "10.17.0");
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(tempDir), forgeRoot: undefined });
+  expect(result.exitCode, result.summary).toBe(0);
+
+  // Topology-forbidden surfaces — the 2026-12-09 evidence: hooks/integration-gate.sh,
+  // hooks/worktree-setup.sh, and .github/workflows residue existed at the Warpgogol
+  // control-plane root from pre-guard upgrade runs.
+  expect(existsSync(path.join(tempDir, "hooks"))).toBe(false);
+  expect(existsSync(path.join(tempDir, "hooks", "integration-gate.sh"))).toBe(false);
+  expect(existsSync(path.join(tempDir, "hooks", "worktree-setup.sh"))).toBe(false);
+  expect(existsSync(path.join(tempDir, ".github"))).toBe(false);
+  expect(existsSync(path.join(tempDir, ".github", "workflows", "forge-policy.yml"))).toBe(false);
+  expect(existsSync(path.join(tempDir, ".github", "CODEOWNERS"))).toBe(false);
+}, 180000);
+
+test("AC-6 evidence reproduction: a version-noop upgrade at a business root creates no forbidden surfaces either", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  await setupFakeForgeSource(tempDir, "10.17.0");
+  // Pin syncedVersion to the source version so the run is version-noop.
+  const forgeYamlPath = path.join(tempDir, "forge.yaml");
+  const raw = await readFile(forgeYamlPath, "utf8");
+  await writeFile(forgeYamlPath, raw.replace("forgeVersion:", "x-noop-anchor:").replace("schema: forge/config@1", "schema: forge/config@1\nforge:\n  syncedVersion: \"10.17.0\"").replace("x-noop-anchor:", "forgeVersion:"), "utf8");
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(tempDir), forgeRoot: undefined });
+  expect(result.exitCode, result.summary).toBe(0);
+  expect(result.data?.status).toBe("noop");
+  expect(existsSync(path.join(tempDir, "hooks"))).toBe(false);
+  expect(existsSync(path.join(tempDir, ".github"))).toBe(false);
+  const parsed = parseYaml(await readFile(forgeYamlPath, "utf8")) as { policy?: unknown };
+  expect(parsed.policy).toBeUndefined();
+}, 180000);
+
+test("BIZ-UPGRADE-03: upgrade refuses inside business territory when the workspace is not the control-plane root", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  const nested = path.join(tempDir, "experiments", "plain-product");
+  await mkdir(nested, { recursive: true });
+  await writeFile(path.join(nested, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n  stack: []\n  packageManager: pnpm\n", "utf8");
+  await writeFile(path.join(nested, "package.json"), JSON.stringify({ name: "plain" }), "utf8");
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(nested), forgeRoot: undefined });
+  expect(result.exitCode).toBe(1);
+  expect(result.summary).toContain("BIZ-UPGRADE-03");
+  expect(result.summary).toContain("not the control-plane root");
+  expect(result.nextSteps?.[0]?.action).toContain(tempDir);
+  // No authority scaffolding anywhere in the nested workspace.
+  expect(existsSync(path.join(nested, "hooks"))).toBe(false);
+  expect(existsSync(path.join(nested, ".github"))).toBe(false);
+  expect(existsSync(path.join(nested, ".agents"))).toBe(false);
+});
+
+test("BIZ-UPGRADE-02: upgrade refuses fail-closed when business discovery is uncertain", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  // Corrupt the control-plane declaration: schema/role match but mode is invalid,
+  // so strict validation cannot prove the topology — discovery is uncertain.
+  const forgeYamlPath = path.join(tempDir, "forge.yaml");
+  const raw = await readFile(forgeYamlPath, "utf8");
+  await writeFile(forgeYamlPath, raw.replace("mode: direct", "mode: session"), "utf8");
+  const nested = path.join(tempDir, "experiments", "plain-product");
+  await mkdir(nested, { recursive: true });
+  await writeFile(path.join(nested, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n  stack: []\n  packageManager: pnpm\n", "utf8");
+  await writeFile(path.join(nested, "package.json"), JSON.stringify({ name: "plain" }), "utf8");
+  const result = await runUpgrade({ argv: [], flags: {} }, { ...makeBusinessContext(nested), forgeRoot: undefined });
+  expect(result.exitCode).toBe(1);
+  expect(result.summary).toContain("BIZ-UPGRADE-02");
+  expect(result.summary).toContain("uncertain");
+  expect(existsSync(path.join(nested, "hooks"))).toBe(false);
+  expect(existsSync(path.join(nested, ".github"))).toBe(false);
+  expect(existsSync(path.join(nested, ".agents"))).toBe(false);
+});

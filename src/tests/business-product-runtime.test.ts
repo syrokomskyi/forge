@@ -260,3 +260,33 @@ test("discovery parity: a clean mapping without a business key is the only non-b
   expect(discovery.uncertain).toBe(false);
   expect(discovery.root).toBeNull();
 });
+
+test("discovery parity: a schema/role-matching but otherwise invalid business manifest is uncertain (O1 helper-pinning)", async () => {
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  // schema and role match a control plane exactly, but mode violates the
+  // control-plane invariant — strict validation cannot prove the topology.
+  await writeFile(
+    path.join(tempDir, "forge.yaml"),
+    [
+      "schema: forge/config@1",
+      "project:",
+      "  name: broken-root",
+      "  stack: []",
+      "  packageManager: pnpm",
+      "business:",
+      "  schema: forge/business@1",
+      "  role: business-control-plane",
+      "  mode: session",
+      "  forgeVersion: 1.2.3",
+      "  productsDir: products",
+      "  roster: system/products.yaml",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const nested = path.join(tempDir, "nested");
+  await mkdir(nested, { recursive: true });
+  const discovery = businessDiscoverySync(nested);
+  expect(discovery.uncertain).toBe(true);
+  expect(discovery.root).toBeNull();
+});
