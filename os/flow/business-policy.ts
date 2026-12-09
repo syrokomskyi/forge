@@ -30,7 +30,7 @@ export interface RootOwnedPushConfig {
  */
 export async function readRootOwnedPushConfig(repoRoot: string): Promise<RootOwnedPushConfig | null> {
   const discovery = businessDiscoverySync(repoRoot);
-  if (!discovery.root && discovery.uncertain) {
+  if (discovery.uncertain) {
     throw new Error(
       "business-territory discovery is uncertain — push policy cannot be proven absent, so pushing is refused rather than treated as policy-free",
     );

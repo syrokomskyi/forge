@@ -48,7 +48,14 @@ function insideManagedProductTerritory(businessRoot: string, cwdInput: string): 
     } | null;
     for (const product of roster?.products ?? []) {
       if (product.status === "extracted" || typeof product.id !== "string" || typeof product.path !== "string") continue;
+      // Roster paths are evidence, not instructions: an entry resolving to
+      // the business root itself (".") or outside the products/ territory
+      // would classify central ground as product territory and switch off
+      // enforcement where it matters most. Malformed entries prove nothing
+      // and never classify.
       const productRoot = path.resolve(businessRoot, product.path);
+      const productsDir = path.resolve(businessRoot, "products");
+      if (!isInside(productsDir, productRoot)) continue;
       if (isInside(productRoot, cwd)) return true;
       const rel = path.relative(path.resolve(businessRoot, "products"), path.resolve(cwd));
       const first = rel.split(path.sep)[0] ?? "";

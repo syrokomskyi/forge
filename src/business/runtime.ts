@@ -7,7 +7,7 @@
 </MODULE_CONTRACT>
 */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
@@ -43,9 +43,28 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
   // workspace must not escape containment — discovery walks physical parents.
   let dir = physicalPath(start);
   let uncertain = false;
+  // A valid managed-product declaration is proven evidence only as part of a
+  // proof chain: it ASSERTS an enclosing control plane. When the walk never
+  // finds one, the declaration is orphaned — its business-shaped intent is
+  // unproven rather than clean, otherwise the declaration alone would switch
+  // off central authority over its own territory (self-authority escape).
+  let orphanedManaged = false;
   for (;;) {
     const forgeYaml = path.join(dir, "forge.yaml");
-    if (existsSync(forgeYaml)) {
+    // Dangling-symlink parity: existsSync follows links, so a symlinked
+    // forge.yaml whose target is dead reads as absent — yet the directory
+    // entry itself is business-relevant evidence that proves nothing. lstat
+    // sees the entry without following it; present-but-unreadable is uncertain.
+    let dangling = false;
+    try {
+      lstatSync(forgeYaml);
+      if (!existsSync(forgeYaml)) dangling = true;
+    } catch {
+      // No directory entry at all — the clean absence case.
+    }
+    if (dangling) {
+      uncertain = true;
+    } else if (existsSync(forgeYaml)) {
       let parsed: Record<string, unknown> | null = null;
       let parseable = true;
       try {
@@ -83,7 +102,11 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
       // enclosing valid control plane still surfaces, but containment must
       // not treat the path as proven outside territory. A mapping without
       // the business key is the only clean non-business signal.
-      const isMapping = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+      const isMapping =
+        parsed !== null &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        (Object.getPrototypeOf(parsed) === Object.prototype || Object.getPrototypeOf(parsed) === null);
       const carriesBusinessKey = isMapping && "business" in (parsed as Record<string, unknown>);
       // Standalone parity: a VALID forge/standalone-project@1 declaration is
       // not business-shaped uncertainty — the strict async loader skips it
@@ -108,12 +131,13 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
         businessBlock !== null &&
         (businessBlock as Record<string, unknown>)["schema"] === "forge/standalone-project@1" &&
         standaloneProjectManifestSchema.safeParse(businessBlock).success;
+      if (validManaged) orphanedManaged = true;
       if (!parseable || !isMapping || (carriesBusinessKey && !standaloneClean && !validManaged)) {
         uncertain = true;
       }
     }
     const parent = path.dirname(dir);
-    if (parent === dir) return { root: null, uncertain };
+    if (parent === dir) return { root: null, uncertain: uncertain || orphanedManaged };
     dir = parent;
   }
 }
@@ -137,7 +161,10 @@ export interface AuthorityRootResolution {
 /** The authority-bearing root for a repository path, with the containment proof state trust-boundary consumers must honor. */
 export function authorityRootResolutionForSync(start: string): AuthorityRootResolution {
   const discovery = businessDiscoverySync(start);
-  if (discovery.root !== null) return { root: discovery.root, containmentProven: true };
+  // Containment is proven only when the evidence chain is clean end to end:
+  // a malformed intermediate beneath a valid root still leaves hooks,
+  // verifier binaries and push policy standing on unproven ground.
+  if (discovery.root !== null) return { root: discovery.root, containmentProven: !discovery.uncertain };
   return { root: path.resolve(start), containmentProven: !discovery.uncertain };
 }
 

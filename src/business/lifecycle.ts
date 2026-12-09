@@ -37,6 +37,7 @@ import {
   writeRepositoryBusinessBlock,
   writeTextIfChanged,
 } from "./manifest.ts";
+import { businessDiscoverySync } from "./runtime.ts";
 import {
   startBusinessOperation,
   advanceBusinessOperation,
@@ -359,7 +360,11 @@ export async function runBusinessProjectCreate(
   if (!id || !profile) {
     return envelope("business.project.create", refuse("BIZ-CREATE-00", "--id and --profile are required", "pass both flags"), "unused");
   }
-  const businessRoot = await findBusinessRoot(context.workspaceRoot);
+const lifecycleDiscovery = businessDiscoverySync(context.workspaceRoot);
+  if (lifecycleDiscovery.uncertain) {
+    return envelope("business.project.create", refuse("BIZ-TARGET-07", "business discovery is uncertain here — malformed declaration evidence means lifecycle mutation would stand on unproven topology, so it refuses", "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command"), "unused");
+  }
+  const businessRoot = lifecycleDiscovery.root;
   if (!businessRoot) {
     return envelope("business.project.create", refuse("BIZ-ROOT-01", "not inside a business control plane", "run from the business root"), "unused");
   }
@@ -455,7 +460,11 @@ export async function runBusinessProjectAdopt(
   if (!id || !from) {
     return envelope("business.project.adopt", refuse("BIZ-ADOPT-00", "--id and --from are required", "pass both flags"), "unused");
   }
-  const businessRoot = await findBusinessRoot(context.workspaceRoot);
+const lifecycleDiscovery = businessDiscoverySync(context.workspaceRoot);
+  if (lifecycleDiscovery.uncertain) {
+    return envelope("business.project.adopt", refuse("BIZ-TARGET-07", "business discovery is uncertain here — malformed declaration evidence means lifecycle mutation would stand on unproven topology, so it refuses", "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command"), "unused");
+  }
+  const businessRoot = lifecycleDiscovery.root;
   if (!businessRoot) {
     return envelope("business.project.adopt", refuse("BIZ-ROOT-01", "not inside a business control plane", "run from the business root"), "unused");
   }
@@ -529,7 +538,11 @@ export async function runBusinessProjectExtract(
   if (!id || !to) {
     return envelope("business.project.extract", refuse("BIZ-EXTRACT-00", "--id and --to are required", "pass both flags"), "unused");
   }
-  const businessRoot = await findBusinessRoot(context.workspaceRoot);
+const lifecycleDiscovery = businessDiscoverySync(context.workspaceRoot);
+  if (lifecycleDiscovery.uncertain) {
+    return envelope("business.project.extract", refuse("BIZ-TARGET-07", "business discovery is uncertain here — malformed declaration evidence means lifecycle mutation would stand on unproven topology, so it refuses", "repair the malformed business declaration surface so discovery can prove the topology, then re-run the command"), "unused");
+  }
+  const businessRoot = lifecycleDiscovery.root;
   if (!businessRoot) {
     return envelope("business.project.extract", refuse("BIZ-ROOT-01", "not inside a business control plane", "run from the business root"), "unused");
   }

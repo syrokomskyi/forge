@@ -195,6 +195,50 @@ test("a valid managed product declaration beneath a valid root is proven, not un
   expect(discovery.uncertain).toBe(false);
 });
 
+test("orphaned managed declaration activates enforcement — no self-authority escape (round-6)", async () => {
+  await writeFile(
+    path.join(tempDir, "forge.yaml"),
+    "schema: forge/config@1\nbusiness:\n  schema: forge/managed-product@1\n  role: managed-product\n  mode: session\n  id: alpha\n  profile: system\n  businessRoot: ../../\n  generatedAt: 2026-12-09T00:00:00.000Z\n",
+    "utf8",
+  );
+  expect(controlPlaneEnforcementActive(tempDir)).toBe(true);
+  const denied = admitControlPlaneCommand(commandStub("compass.inventory"), {}, tempDir);
+  expect(denied.admitted).toBe(false);
+});
+
+test("containment resolution is unproven on root-bearing uncertainty (round-6)", async () => {
+  await writeFile(
+    path.join(tempDir, "forge.yaml"),
+    "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n  mode: direct\n  forgeVersion: 11.0.0\n  productsDir: products\n  roster: system/business-products.yaml\n",
+    "utf8",
+  );
+  const intermediate = path.join(tempDir, "products", "broken");
+  await mkdir(intermediate, { recursive: true });
+  await writeFile(path.join(intermediate, "forge.yaml"), "- not-a-mapping\n", "utf8");
+  const nested = path.join(intermediate, "deep");
+  await mkdir(nested, { recursive: true });
+  const { authorityRootResolutionForSync } = await import("../business/runtime.ts");
+  const resolution = authorityRootResolutionForSync(nested);
+  expect(resolution.containmentProven).toBe(false);
+});
+
+test("roster entry with path dot never classifies the business root as product territory (round-6)", async () => {
+  await writeFile(
+    path.join(tempDir, "forge.yaml"),
+    "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n  mode: direct\n  forgeVersion: 11.0.0\n  productsDir: products\n  roster: system/business-products.yaml\n",
+    "utf8",
+  );
+  await mkdir(path.join(tempDir, "system"), { recursive: true });
+  await writeFile(
+    path.join(tempDir, "system", "business-products.yaml"),
+    "schema: forge/business-roster@1\nproducts:\n  - id: alpha\n    path: .\n    status: active\n",
+    "utf8",
+  );
+  // The control-plane root itself must stay enforcement-active even when a
+  // malformed roster entry tries to classify it as managed-product territory.
+  expect(controlPlaneEnforcementActive(tempDir)).toBe(true);
+});
+
 test("genuinely standalone workspaces stay unenforced (no false positives)", async () => {
   await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
   expect(controlPlaneEnforcementActive(tempDir)).toBe(false);

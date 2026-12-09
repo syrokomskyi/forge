@@ -306,7 +306,10 @@ describe("r23 — non-plain/tree/symlink forge.yaml git-object forms", () => {
     await gitExec(repo, ["commit", "-qm", "symlink"]);
     const res = await step(repo);
     expect(res.warning).toBeUndefined();
-    expect(res.refusal?.message).toMatch(/already adopted|could not be read/);
+    // Round-6 discovery parity: a dangling forge.yaml symlink is uncertain
+    // evidence, so the refusal now proves the discovery-level fail-closed
+    // path itself rather than a downstream adoption check.
+    expect(res.refusal?.message).toMatch(/business-territory discovery is uncertain/);
   });
 });
 

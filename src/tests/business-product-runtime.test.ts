@@ -304,6 +304,43 @@ test("async discovery parity: a malformed intermediate declaration no longer hid
   expect(root).toBe(tempDir);
 });
 
+test("orphaned managed declaration: valid managed-product manifest with NO proven control plane is uncertain, not clean (round-6 self-authority)", async () => {
+  // A schema-valid managed-product declaration alone must not switch off
+  // central authority — it asserts an enclosing root that does not exist here.
+  const orphan = path.join(tempDir, "lone-product");
+  await mkdir(orphan, { recursive: true });
+  await writeFile(
+    path.join(orphan, "forge.yaml"),
+    "schema: forge/config@1\nbusiness:\n  schema: forge/managed-product@1\n  role: managed-product\n  mode: session\n  id: alpha\n  profile: system\n  businessRoot: ../../\n  generatedAt: 2026-12-09T00:00:00.000Z\n",
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(orphan);
+  expect(discovery.root).toBeNull();
+  expect(discovery.uncertain).toBe(true);
+});
+
+test("discovery parity: a dangling forge.yaml symlink is uncertain evidence, not clean absence (round-6)", async () => {
+  const { symlink } = await import("node:fs/promises");
+  await symlink(path.join(tempDir, "no-such-target.yaml"), path.join(tempDir, "forge.yaml"));
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(tempDir);
+  expect(discovery.uncertain).toBe(true);
+});
+
+test("discovery parity: tagged YAML root documents (set/map/binary) are not plain mappings — uncertain (round-6)", async () => {
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  for (const [label, doc] of [
+    ["set", "!!set {a, b}\n"],
+    ["binary", "!!binary aGVsbG8=\n"],
+  ] as const) {
+    const sub = path.join(tempDir, `tagged-${label}`);
+    await mkdir(sub, { recursive: true });
+    await writeFile(path.join(sub, "forge.yaml"), doc, "utf8");
+    expect(businessDiscoverySync(sub).uncertain, label).toBe(true);
+  }
+});
+
 test("targeting fail-closed: uncertain discovery with no proven root yields typed BIZ-TARGET-05, not silent standalone treatment (round-3)", async () => {
   const { resolveProductTarget } = await import("../business/targeting.ts");
   // Non-mapping forge.yaml — malformed in both discovery implementations, no root anywhere.
