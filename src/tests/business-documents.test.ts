@@ -635,6 +635,39 @@ describe("OBS-P2-2: schema-aware stamping in declared business territory", () =>
     expect(after).toMatch(/^status: accepted$/m);
   });
 
+  test("a file with mismatched frontmatter identity is never a fallback candidate (round-1)", async () => {
+    // Only brfc-0001-wrong.md exists, carrying BRFC-0002 — no true BRFC-0001
+    // anywhere. Filename fallback must NOT select the lying file.
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-0001-wrong.md"),
+      ACCEPTED_DOC.replace("id: BRFC-0001", "id: BRFC-0002"),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "doc"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(violations.some((v) => /not found/.test(v.message ?? "")), JSON.stringify(violations)).toBe(true);
+    const { readFile } = await import("node:fs/promises");
+    const after = await readFile(join(root, "docs", "rfcs", "brfc-0001-wrong.md"), "utf8");
+    expect(after).toMatch(/^status: accepted$/m);
+  });
+
+  test("dry-run leaves no lock artifacts on disk (round-1)", async () => {
+    await writeFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), ACCEPTED_DOC, "utf8");
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "doc"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001", "dry-run": true } } as never, context());
+    expect((result.data as { status?: string })?.status).toBe("pass");
+    expect((result.data as { data?: { dryRun?: boolean } })?.data?.dryRun).toBe(true);
+    const { readdir } = await import("node:fs/promises");
+    const gitDir = join(root, ".git");
+    const entries = await readdir(gitDir).catch(() => [] as string[]);
+    expect(entries.filter((e) => /lock/i.test(e))).toEqual([]);
+    const rootEntries = await readdir(root);
+    expect(rootEntries.filter((e) => /rfc-locks|\.lock/i.test(e))).toEqual([]);
+  });
+
   test("stamp refuses typed when the declared rulebook does not admit the implemented status", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),

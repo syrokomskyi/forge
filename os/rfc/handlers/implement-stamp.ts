@@ -1031,6 +1031,7 @@ export async function runRfcImplementStamp(
     if (parsedProbe && !("error" in parsedProbe)) {
       const probeId = String(parsedProbe.parsed.frontmatter["id"] ?? "");
       if (probeId !== "" && probeId.toUpperCase() === targetId) identityMatches.push(f);
+      else if (probeId === "") unnamedFiles.push(f);
     } else {
       unnamedFiles.push(f);
     }
@@ -1045,7 +1046,11 @@ export async function runRfcImplementStamp(
   } else if (identityMatches.length === 1) {
     targetFile = identityMatches[0]!;
   } else {
-    targetFile = files.find((f) => rfcFileMatchesId(f, targetId));
+    // Filename fallback exists ONLY for legacy shapes without parseable
+    // frontmatter identity — a file whose frontmatter carries a DIFFERENT id
+    // is corruption evidence, never a candidate: stamping it for targetId
+    // would certify the wrong governance document.
+    targetFile = unnamedFiles.find((f) => rfcFileMatchesId(f, targetId));
   }
 
   if (!targetFile) {
@@ -1159,13 +1164,17 @@ export async function runRfcImplementStamp(
       }
       // Serialization parity: the stamp lock is mutual-exclusion machinery,
       // not product doctrine — concurrent stamps of the same identity race
-      // without it regardless of doctrine.
-      const businessLock = await acquireRfcLock(workspaceRoot, targetId, {
-        onStale: (info) =>
-          logger.warn(
-            `broke ${info.reason} stamp lock ${info.path} (pid ${info.pid ?? "?"} on ${info.host ?? "?"})`,
-          ),
-      });
+      // without it regardless of doctrine. Dry-run acquires nothing: it
+      // mutates nothing, so there is nothing to serialize, and lock artifacts
+      // (.rfc-locks residue) must not appear as a side effect of a probe.
+      const businessLock = isDryRun
+        ? { acquired: true, lockPath: undefined, held: undefined }
+        : await acquireRfcLock(workspaceRoot, targetId, {
+            onStale: (info) =>
+              logger.warn(
+                `broke ${info.reason} stamp lock ${info.path} (pid ${info.pid ?? "?"} on ${info.host ?? "?"})`,
+              ),
+          });
       if (!businessLock.acquired) {
         violations.push({
           rule: "RFC-IMP-05",
@@ -1196,6 +1205,7 @@ export async function runRfcImplementStamp(
               stampedAt: new Date().toISOString(),
               criteriaChecked: 0,
               criteriaTotal: 0,
+              ...(isDryRun ? { dryRun: true } : {}),
             },
             violations: [],
           },
