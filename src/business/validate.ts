@@ -107,12 +107,19 @@ function execSurface(run: string, cwd: string, timeoutMs: number): Promise<Surfa
         // the direct child, and the grace timer bounds either way.
         try {
           const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-          killer.on("error", () => {
+          // Both failure modes fall back to the direct child kill: a spawn
+          // error AND an unsuccessful exit — a taskkill that runs but fails
+          // to kill the tree is still a failed tree kill.
+          const fallbackKill = () => {
             try {
               child.kill("SIGKILL");
             } catch {
               // Already gone — the close event settles the surface either way.
             }
+          };
+          killer.on("error", fallbackKill);
+          killer.on("close", (killerCode) => {
+            if (killerCode !== 0) fallbackKill();
           });
           killer.unref();
         } catch {
