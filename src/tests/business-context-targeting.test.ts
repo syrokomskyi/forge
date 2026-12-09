@@ -24,8 +24,14 @@ import { CONTROL_PLANE_COMMAND_TOPOLOGY } from "../business/command-topology.ts"
 import { discoverPluginEntries, loadConsumerPlugins } from "../sdk/cli-bridge.ts";
 import { resolvePluginDir } from "../sdk/loader.ts";
 import { scanWorkspaceNamespaces } from "../profiles/resolve.ts";
-import { writeMinimalBusiness } from "./helpers/business-test.ts";
-import { forgePackageRoot } from "./helpers/business-test.ts";
+import {
+  gitFixture,
+  initGitRepo,
+  makeBusinessContext,
+  writeMinimalBusiness,
+  forgePackageRoot,
+} from "./helpers/business-test.ts";
+import { runFlowOpen } from "../../os/flow/handlers/flow-open.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -119,7 +125,7 @@ test("context product target proves checkout existence before re-entry", async (
   expect(missing.diagnostics[0]?.ruleId).toBe("BIZ-TARGET-06");
 });
 
-test("first context-targeted batch is product-shaped validation/status surface", () => {
+test("context-targeted batch covers product-shaped validation, status, and reviewed lifecycle surfaces", () => {
   const contextTargeted = Object.entries(CONTROL_PLANE_COMMAND_TOPOLOGY)
     .filter(([, topology]) => topology.controlPlane === "require-product" && topology.productTargeting === "context")
     .map(([name]) => name)
@@ -131,6 +137,7 @@ test("first context-targeted batch is product-shaped validation/status surface",
     "compass.audit.validate",
     "compass.docs.validate",
     "compass.validate",
+    "flow.integrate",
     "forge.conformance.run",
     "forge.conformance.validate",
     "forge.package.health",
@@ -269,6 +276,36 @@ test("CLI context targeting refuses an unknown roster product before re-entry", 
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("BIZ-TARGET-02");
   expect(result.stderr).toContain("unknown or inactive product");
+}, 30000);
+
+test("CLI re-enters flow.integrate inside the targeted product checkout", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  await initGitRepo(productRoot);
+  await gitFixture(productRoot, ["add", "forge.yaml"]);
+  await gitFixture(productRoot, ["commit", "-m", "chore: adopt forge fixture"]);
+  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+  const opened = await runFlowOpen(
+    { argv: [], flags: { kind: "session", slug: "central-integrate", product: "alpha" } },
+    makeBusinessContext(tempDir),
+  );
+  expect(opened.exitCode, JSON.stringify(opened.data?.diagnostics)).toBe(0);
+  const branch = opened.data?.branch;
+  expect(branch).toBeTruthy();
+
+  const result = await runCli(tempDir, [
+    "flow.integrate",
+    "--product",
+    "alpha",
+    "--branch",
+    branch!,
+    "--dry-run",
+    "--json",
+  ]);
+
+  expect(result.stderr).not.toContain("BIZ-DISPATCH-02");
+  expect(result.code, `${result.stderr}\n${result.stdout}`).toBe(0);
+  expect(result.stdout).toContain(branch!);
 }, 30000);
 
 test("CLI re-enters a catalogued core validator inside the product checkout and strips --product", async () => {
