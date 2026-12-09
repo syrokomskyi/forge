@@ -1032,9 +1032,12 @@ export async function runRfcImplementStamp(
       const probeId = String(parsedProbe.parsed.frontmatter["id"] ?? "");
       if (probeId !== "" && probeId.toUpperCase() === targetId) identityMatches.push(f);
       else if (probeId === "") unnamedFiles.push(f);
-    } else {
-      unnamedFiles.push(f);
     }
+    // Parse failures are deliberately NOT fallback candidates: a file that
+    // cannot be parsed is not known to be identityless — it may carry exactly
+    // the target identity behind malformed syntax, and selecting it by
+    // filename would either stamp unverifiable evidence or shadow a legitimate
+    // identityless candidate with a false refusal.
   }
   let targetFile: string | undefined;
   if (identityMatches.length > 1) {
@@ -1114,6 +1117,18 @@ export async function runRfcImplementStamp(
         violations.push({
           rule: "BIZ-DOC-S5",
           message: `document schema ${JSON.stringify(docSchema ?? null)} is not the declared business schema ${declaredEntry.schema} — stamping cannot execute it in this topology`,
+        });
+        return stampFailResult(violations, isDryRun, outputFormat, logger);
+      }
+      // Identity integrity: in declared territory the frontmatter id IS the
+      // document's identity (the rulebook requires it) — a document without
+      // one, or whose id differs from the target, is schema-violating evidence
+      // and can never be stamped as the target regardless of its filename.
+      const fmIdentity = typeof fm["id"] === "string" ? String(fm["id"]) : "";
+      if (fmIdentity === "" || fmIdentity.toUpperCase() !== targetId) {
+        violations.push({
+          rule: "BIZ-DOC-S5",
+          message: `document ${targetFile} carries frontmatter id ${JSON.stringify(fmIdentity || null)} instead of ${targetId} — filename shape is not identity evidence in declared territory`,
         });
         return stampFailResult(violations, isDryRun, outputFormat, logger);
       }

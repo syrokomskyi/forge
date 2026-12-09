@@ -668,6 +668,47 @@ describe("OBS-P2-2: schema-aware stamping in declared business territory", () =>
     expect(rootEntries.filter((e) => /rfc-locks|\.lock/i.test(e))).toEqual([]);
   });
 
+  test("an identityless declared document is never stamped by filename shape (round-2)", async () => {
+    // The file is named brfc-0001-x.md and carries the declared schema plus
+    // accepted status — but NO frontmatter id. In declared territory the
+    // frontmatter id is the identity; its absence is schema-violating
+    // evidence, not a stampable document.
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"),
+      ACCEPTED_DOC.replace("id: BRFC-0001\n", ""),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "doc"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(
+      violations.some((v) => v.rule === "BIZ-DOC-S5" || /not found/.test(v.message ?? "")),
+      JSON.stringify(violations),
+    ).toBe(true);
+    const { readFile } = await import("node:fs/promises");
+    const after = await readFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), "utf8");
+    expect(after).toMatch(/^status: accepted$/m);
+  });
+
+  test("a document whose frontmatter id differs from the filename shape refuses typed (round-2)", async () => {
+    // Named brfc-0001-x.md but carries BRFC-0002 — even when it is the ONLY
+    // candidate, stamping BRFC-0001 must never certify the wrong document.
+    await writeFile(
+      join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"),
+      ACCEPTED_DOC.replace("id: BRFC-0001", "id: BRFC-0002"),
+      "utf8",
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "doc"], { cwd: root, stdio: "ignore" });
+    const result = await runRfcImplementStamp({ flags: { id: "BRFC-0001" } } as never, context());
+    const violations = (result.data as { violations?: Array<{ rule?: string; message?: string }> })?.violations ?? [];
+    expect(violations.length).toBeGreaterThan(0);
+    const { readFile } = await import("node:fs/promises");
+    const after = await readFile(join(root, "docs", "rfcs", "brfc-0001-serializable-operator-decision-windows.md"), "utf8");
+    expect(after).toMatch(/^status: accepted$/m);
+  });
+
   test("stamp refuses typed when the declared rulebook does not admit the implemented status", async () => {
     await writeFile(
       join(root, "system", "templates", "business-rfc.rulebook.yaml"),
