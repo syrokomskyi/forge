@@ -55,6 +55,55 @@ export function physicalPath(input: string): string {
  * count; malformed noise in ancestor directories is not proof of authority
  * and must not poison legitimate single-plane topologies.
  */
+/**
+ * Round-3 — symlink-escape consistency: the physical walk deliberately
+ * classifies by resolved location, but a product-controlled symlink inside
+ * the tree can redirect a lexically-contained workspace into an external
+ * attacker-shaped control plane — the physical ancestor chain then never
+ * passes the central plane and the nested-authority probe is blind. The
+ * lexical chain is independent evidence: when it carries a valid control
+ * plane whose physical identity differs from the physically proven root,
+ * the two witnesses disagree about authority — uncertain, never clean.
+ * An operator alias INTO the same plane resolves to the same physical root
+ * and stays consistent; lexical absence of any plane is not contradictory.
+ */
+function lexicalControlPlaneChain(startInput: string): string[] {
+  // Every strictly valid control plane on the lexical ancestor chain, as
+  // deduplicated physical identities, nearest first. A symlinked escape
+  // plane shadows the central plane on the physical chain but cannot hide
+  // it here: the lexical path still passes through the central root, so a
+  // second authority above the nearest one is nested authority evidence.
+  const planes: string[] = [];
+  let dir = path.resolve(startInput);
+  for (;;) {
+    const forgeYaml = path.join(dir, "forge.yaml");
+    try {
+      const parsed = parseYaml(readFileSync(forgeYaml, "utf8")) as Record<string, unknown> | null;
+      const business = parsed?.["business"];
+      if (
+        typeof business === "object" &&
+        business !== null &&
+        (business as Record<string, unknown>)["schema"] === "forge/business@1" &&
+        (business as Record<string, unknown>)["role"] === "business-control-plane" &&
+        businessManifestSchema.safeParse(business).success
+      ) {
+        let physical: string | null = null;
+        try {
+          physical = realpathSync(dir);
+        } catch {
+          physical = null;
+        }
+        if (physical !== null && !planes.includes(physical)) planes.push(physical);
+      }
+    } catch {
+      // absent or unreadable — not evidence of authority on this chain
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return planes;
+    dir = parent;
+  }
+}
+
 function hasControlPlaneAncestor(startDir: string): boolean {
   let dir = path.dirname(startDir);
   for (;;) {
@@ -273,6 +322,22 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
             }
           }
           if (hasControlPlaneAncestor(dir)) {
+            uncertain = true;
+          }
+          // Symlink-escape consistency: the lexical ancestry is independent
+          // evidence about authority. A valid control plane on the lexical
+          // chain whose physical identity is NOT the physically proven root
+          // means the workspace reaches two different authorities depending
+          // on which chain is read — contradictory evidence, never clean.
+          const lexicalChain = lexicalControlPlaneChain(start);
+          // (a) cross-chain disagreement: the nearest lexical authority is
+          //     not the physically proven root — two witnesses, two planes.
+          // (b) lexical nesting: a second distinct authority above the
+          //     nearest lexical one — the escape cannot shadow it here.
+          if (
+            (lexicalChain.length > 0 && lexicalChain[0] !== physicalPath(dir)) ||
+            lexicalChain.length > 1
+          ) {
             uncertain = true;
           }
           return { root: dir, uncertain };

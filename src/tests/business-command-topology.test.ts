@@ -744,3 +744,91 @@ test("the outer control plane itself is not flagged as nested when no authority 
   expect(discovery.root).toBe(tempDir);
   expect(discovery.uncertain).toBe(false);
 });
+
+test("a symlinked escape into an external control plane is contradictory evidence — enforcement active (round-3)", async () => {
+  // products/alpha/escape-link -> external evil plane root. Physically the
+  // cwd is inside the evil plane and the central plane is off the physical
+  // chain — but the lexical chain passes through the central root, so the
+  // two chains witness two different authorities.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const evil = await mkdtemp(path.join(tmpdir(), "evil-plane-"));
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(evil, "forge.yaml"),
+    stringify({
+      schema: "forge/config@1",
+      business: {
+        schema: "forge/business@1",
+        role: "business-control-plane",
+        mode: "direct",
+        forgeVersion: "11.0.0",
+        productsDir: "products",
+        roster: "system/products.yaml",
+      },
+    }),
+    "utf8",
+  );
+  await mkdir(path.join(evil, "system"), { recursive: true });
+  await writeFile(
+    path.join(evil, "system", "products.yaml"),
+    "schema: forge/business-roster@1\nproducts: []\n",
+    "utf8",
+  );
+  const { symlink } = await import("node:fs/promises");
+  await symlink(evil, path.join(product, "escape-link"));
+  const cwd = path.join(product, "escape-link");
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(cwd);
+  expect(discovery.uncertain).toBe(true);
+  expect(controlPlaneEnforcementActive(cwd)).toBe(true);
+});
+
+test("a symlink into a subdirectory of an external control plane is equally contradictory (round-3 deep variant)", async () => {
+  // The symlink target is NOT itself the plane root, so even the lexical
+  // nearest plane differs from the physically proven one — the cross-chain
+  // identity check must catch what nesting cannot.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const evil = await mkdtemp(path.join(tmpdir(), "evil-plane-deep-"));
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(evil, "forge.yaml"),
+    stringify({
+      schema: "forge/config@1",
+      business: {
+        schema: "forge/business@1",
+        role: "business-control-plane",
+        mode: "direct",
+        forgeVersion: "11.0.0",
+        productsDir: "products",
+        roster: "system/products.yaml",
+      },
+    }),
+    "utf8",
+  );
+  const deep = path.join(evil, "some", "deep");
+  await mkdir(deep, { recursive: true });
+  const { symlink } = await import("node:fs/promises");
+  await symlink(deep, path.join(product, "escape-link"));
+  const cwd = path.join(product, "escape-link");
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(cwd).uncertain).toBe(true);
+});
+
+test("an operator alias into the SAME control plane is consistent — no false positive (round-3)", async () => {
+  // Reaching the central plane through a symlinked alias resolves to the
+  // same physical authority on both chains — no contradiction.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const aliasRoot = await mkdtemp(path.join(tmpdir(), "alias-holder-"));
+  const { symlink } = await import("node:fs/promises");
+  const alias = path.join(aliasRoot, "plane-alias");
+  await symlink(tempDir, alias);
+  const cwd = path.join(alias, "products");
+  await mkdir(path.join(tempDir, "products"), { recursive: true });
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(cwd);
+  expect(discovery.uncertain).toBe(false);
+});
