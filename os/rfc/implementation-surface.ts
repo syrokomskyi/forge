@@ -11,6 +11,7 @@ and which are proven process or generated evidence.</purpose>
   <item>RFC-0029: generated evidence provenance floor</item>
   <item>RFC-0029: command/ecosystem manifests require witnessed owner regeneration, not self-hash trust</item>
   <item>RFC-0029: implementation surface classifier for review freshness</item>
+  <item>RFC-0048: dispatch receipts are canonical review process evidence</item>
 </CHANGE_SUMMARY>
 */
 
@@ -117,6 +118,22 @@ function canonicalReviewReportPath(path: string, root: string): boolean {
   return match !== null && match[6] === moduleFolder;
 }
 
+
+function canonicalDispatchReceiptPath(path: string, root: string): boolean {
+  const prefix = `${root}/dispatch/`;
+  if (!path.startsWith(prefix)) return false;
+  const rest = path.slice(prefix.length);
+  return /^[^/]+\.yaml$/.test(rest);
+}
+
+/** Canonical mechanically written OpenCode dispatch receipts are review process evidence. */
+export function reviewDispatchReceiptSurface(path: string, reviewsDir?: string): boolean {
+  const roots = new Set([DEFAULT_REVIEWS_DIR]);
+  const configured = normalizedRelativeRoot(reviewsDir);
+  if (configured !== null && reviewEvidenceRootValid(configured)) roots.add(configured);
+  return [...roots].some((root) => canonicalDispatchReceiptPath(path, root));
+}
+
 /**
  * Review reports are process evidence in both the conventional root and the
  * repository's configured root. The exact root path itself is not evidence:
@@ -129,7 +146,7 @@ export function reviewEvidenceSurface(path: string, reviewsDir?: string): boolea
   // Only canonical persisted review reports are process evidence. Arbitrary
   // files merely located beneath the review root can carry implementation or
   // contract semantics and must remain freshness-blocking.
-  return [...roots].some((root) => canonicalReviewReportPath(path, root));
+  return [...roots].some((root) => canonicalReviewReportPath(path, root) || canonicalDispatchReceiptPath(path, root));
 }
 
 /**

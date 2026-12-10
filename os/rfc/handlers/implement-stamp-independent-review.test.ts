@@ -382,6 +382,23 @@ diffRange: base..HEAD
   });
 
 
+
+  it("rejects a dispatch receipt outside the canonical review evidence surface", async () => {
+    const receipt = receiptYaml("success", "opencode-go/gpt-6-luna");
+    const res = await gate({
+      "docs/custom-receipt.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-1",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "opencode-go/gpt-6-luna",
+        backend: "opencode",
+      }), receipt, "docs/custom-receipt.yaml"),
+    });
+    expect(res.errors[0]!.message).toContain("canonical review dispatch receipt");
+  });
+
   it("rejects a success receipt when output capture evidence is null", async () => {
     const receipt = receiptYaml("success", "opencode-go/gpt-6-luna").replace(/stdoutSha256: '[0-9a-f]{64}'/, "stdoutSha256: null");
     const res = await gate({

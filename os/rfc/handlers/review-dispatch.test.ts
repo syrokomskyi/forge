@@ -153,6 +153,24 @@ describe("rfc.review.dispatch", () => {
     expect(receipt.error).toContain("git status probe failed");
   });
 
+
+  test("a failed post-dispatch probe dominates a non-zero reviewer exit", async () => {
+    const { root, input } = fixture("#!/bin/sh\nexit 7\n");
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const fakeBin = path.join(root, "fake-bin");
+    mkdirSync(fakeBin, { recursive: true });
+    const counter = path.join(root, "git-count");
+    writeFileSync(path.join(fakeBin, "git"), `#!/bin/sh\nif [ "$1" = "status" ]; then\n  n=0\n  [ -f "${counter}" ] && n=$(cat "${counter}")\n  echo $((n + 1)) > "${counter}"\n  [ "$n" = "0" ] && exit 0\n  exit 99\nfi\nexit 0\n`);
+    chmodSync(path.join(fakeBin, "git"), 0o755);
+    process.env.PATH = fakeBin;
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("mutation-detection-failed");
+    expect(receipt.exitCode).toBe(7);
+    expect(receipt.error).toContain("process outcome execution-failed");
+  });
+
   test("reviewer worktree mutation is classified and exits non-zero", async () => {
     const { root, input } = fixture("#!/bin/sh\nprintf x > mutated.txt\nexit 0\n");
     execFileSync("git", ["init", "-q"], { cwd: root });

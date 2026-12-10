@@ -37,7 +37,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 import { createHash } from "node:crypto";
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
-import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface } from "../implementation-surface.ts";
+import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface, reviewDispatchReceiptSurface } from "../implementation-surface.ts";
 import { parseRfcFile } from "../frontmatter-io.ts";
 import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
 
@@ -871,7 +871,7 @@ function validReviewDispatchReceipt(receipt: Record<string, unknown>): boolean {
   }
 }
 
-async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview): Promise<string | null> {
+async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview, reviewsDir?: string): Promise<string | null> {
   const needsSuccess = review.isolation === "subagent" && (review.reviewerBackend === "opencode" || (typeof review.reviewerModel === "string" && review.reviewerModel.startsWith("opencode-go/")));
   const needsMissing = review.isolation === "isolated-inline" && review.isolationFallback === "no-subagent-primitive";
   if (!needsSuccess && !needsMissing) return null;
@@ -881,6 +881,7 @@ async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview): 
     return needsSuccess ? "OpenCode subagent review lacks a bound dispatch receipt" : "no-subagent-primitive fallback lacks a bound dispatch receipt";
   }
   if (rel.startsWith("/") || rel.includes("..")) return "dispatchReceipt must be a workspace-relative non-escaping path";
+  if (!reviewDispatchReceiptSurface(rel, reviewsDir)) return "dispatchReceipt must be a canonical review dispatch receipt beneath the configured reviewsDir";
   const content = await git.run(["show", `HEAD:${rel}`]);
   if (content === null) return `dispatch receipt ${rel} is not committed`;
   if (createHash("sha256").update(content).digest("hex") !== expectedHash) return `dispatch receipt ${rel} hash does not match dispatchReceiptSha256`;
@@ -991,7 +992,7 @@ export async function evaluateIndependentReviewGate(input: {
   if (!independent || !fallbackHonest || !closable) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is not a closable independent verdict (isolation=${latest.isolation ?? "missing"}, isolationFallback=${latest.isolationFallback ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass or warning" }] };
   }
-  const receiptFailure = await dispatchReceiptFailure(input.git, latest);
+  const receiptFailure = await dispatchReceiptFailure(input.git, latest, input.reviewsDir);
   if (receiptFailure !== null) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not satisfy dispatch evidence truth: ${receiptFailure}`, fixHint: "dispatch OpenCode through rfc.review.dispatch and bind the committed receipt, or retry/park instead of claiming fallback" }] };
   }

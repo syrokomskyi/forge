@@ -159,9 +159,10 @@ export async function runRfcReviewDispatch(
   }
 
   const afterStatus = mutationProbeRequired ? await gitStatus(io, cwd) : null;
-  if (mutationProbeRequired && afterStatus === null && outcome === "success") {
+  if (mutationProbeRequired && afterStatus === null && processCompleted) {
+    const processOutcome = outcome;
     outcome = "mutation-detection-failed";
-    error = "git status probe failed after dispatch; reviewer mutation cannot be excluded";
+    error = `git status probe failed after dispatch; reviewer mutation cannot be excluded (process outcome ${processOutcome}, opencode exit ${exitCode ?? "null"})`;
   } else if (processCompleted && beforeStatus !== null && afterStatus !== null && beforeStatus !== afterStatus) {
     outcome = "reviewer-mutated";
     error = `git status changed during reviewer execution${exitCode === 0 ? "" : ` (opencode exit ${exitCode ?? "null"})`}`;
