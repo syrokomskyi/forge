@@ -132,6 +132,27 @@ describe("rfc.review.dispatch", () => {
     expect(receipt.outcome).toBe("timeout");
   });
 
+
+  test("mutation is classified even when reviewer execution exits non-zero", async () => {
+    const { root, input } = fixture("#!/bin/sh\nprintf x > mutated.txt\nexit 7\n");
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("reviewer-mutated");
+    expect(receipt.exitCode).toBe(7);
+  });
+
+  test("a git worktree whose status probe fails cannot report success", async () => {
+    const { root, input } = fixture("#!/bin/sh\nexit 0\n");
+    writeFileSync(path.join(root, ".git"), "not a gitdir pointer\n");
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("mutation-detection-failed");
+    expect(receipt.error).toContain("git status probe failed");
+  });
+
   test("reviewer worktree mutation is classified and exits non-zero", async () => {
     const { root, input } = fixture("#!/bin/sh\nprintf x > mutated.txt\nexit 0\n");
     execFileSync("git", ["init", "-q"], { cwd: root });

@@ -216,7 +216,7 @@ describe("RFC-0048 — dispatch receipt truth at the integration review gate", (
       "schema: forge/review-dispatch@1",
       "dispatchId: test-dispatch",
       "backend: opencode",
-      "binary: /tmp/opencode",
+      `binary: ${outcome === "binary-missing" ? "null" : "/tmp/opencode"}`,
       "model: test-model",
       "cwd: /tmp/worktree",
       `promptSha256: '${h}'`,
@@ -227,8 +227,8 @@ describe("RFC-0048 — dispatch receipt truth at the integration review gate", (
       "durationMs: 1000",
       `permissionOverlaySha256: '${h}'`,
       `outcome: ${outcome}`,
-      "exitCode: 0",
-      "error: null",
+      `exitCode: ${outcome === "success" ? "0" : outcome === "execution-failed" ? "1" : "null"}`,
+      `error: ${outcome === "success" ? "null" : "dispatch failed"}`,
       "",
     ].join("\n");
   }

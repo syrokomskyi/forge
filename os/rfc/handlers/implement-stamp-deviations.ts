@@ -67,6 +67,7 @@ export interface CommittedReview {
   candidateSha?: string;
   reviewerSkill?: string;
   reviewerModel?: string;
+  reviewerBackend?: string;
   dispatchReceipt?: string;
   dispatchReceiptSha256?: string;
   date?: string;
@@ -229,6 +230,10 @@ export async function collectCommittedReviews(
       reviewerModel:
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["model"] === "string"
           ? ((reviewer as Record<string, unknown>)["model"] as string)
+          : undefined,
+      reviewerBackend:
+        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["backend"] === "string"
+          ? ((reviewer as Record<string, unknown>)["backend"] as string)
           : undefined,
       dispatchReceipt:
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceipt"] === "string"
@@ -820,6 +825,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     review.contractSemantics === "reviewed" &&
     (!Array.isArray(review.contractImpactSurfaces) || review.contractImpactSurfaces.length === 0 || review.contractImpactSurfaces.some((f) => typeof f !== "string" || f.trim() === ""))
   ) failures.push("contractImpactSurfaces missing for reviewed semantics");
+  if (review.reviewerBackend !== undefined && review.reviewerBackend !== "opencode" && review.reviewerBackend !== "platform-native") failures.push("reviewer.backend outside closed vocabulary");
   if (typeof review.candidateSha !== "string" || !/^[0-9a-f]{40}$/.test(review.candidateSha)) {
     failures.push("candidateSha missing or not a full commit id");
   }
@@ -830,8 +836,8 @@ function validReviewDispatchReceipt(receipt: Record<string, unknown>): boolean {
   const hex = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
   const nullableHex = (value: unknown): boolean => value === null || hex(value);
   const nullableString = (value: unknown): boolean => value === null || typeof value === "string";
-  const outcomes = new Set(["success", "binary-missing", "spawn-failed", "execution-failed", "timeout", "reviewer-mutated"]);
-  return receipt["schema"] === "forge/review-dispatch@1" &&
+  const outcomes = new Set(["success", "binary-missing", "spawn-failed", "execution-failed", "timeout", "reviewer-mutated", "mutation-detection-failed"]);
+  const shapeValid = receipt["schema"] === "forge/review-dispatch@1" &&
     typeof receipt["dispatchId"] === "string" && receipt["dispatchId"].trim() !== "" &&
     receipt["backend"] === "opencode" &&
     nullableString(receipt["binary"]) &&
@@ -847,10 +853,25 @@ function validReviewDispatchReceipt(receipt: Record<string, unknown>): boolean {
     typeof receipt["outcome"] === "string" && outcomes.has(receipt["outcome"]) &&
     (receipt["exitCode"] === null || typeof receipt["exitCode"] === "number") &&
     nullableString(receipt["error"]);
+  if (!shapeValid) return false;
+  const binary = receipt["binary"];
+  const exitCode = receipt["exitCode"];
+  const error = receipt["error"];
+  const failureError = typeof error === "string" && error.trim() !== "";
+  switch (receipt["outcome"]) {
+    case "success": return typeof binary === "string" && exitCode === 0 && error === null;
+    case "binary-missing": return binary === null && exitCode === null && failureError;
+    case "spawn-failed": return typeof binary === "string" && exitCode === null && failureError;
+    case "execution-failed": return typeof binary === "string" && typeof exitCode === "number" && exitCode !== 0 && failureError;
+    case "timeout": return typeof binary === "string" && exitCode === null && failureError;
+    case "reviewer-mutated": return typeof binary === "string" && failureError;
+    case "mutation-detection-failed": return exitCode === null && failureError;
+    default: return false;
+  }
 }
 
 async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview): Promise<string | null> {
-  const needsSuccess = review.isolation === "subagent" && typeof review.reviewerModel === "string" && review.reviewerModel.startsWith("opencode-go/");
+  const needsSuccess = review.isolation === "subagent" && (review.reviewerBackend === "opencode" || (typeof review.reviewerModel === "string" && review.reviewerModel.startsWith("opencode-go/")));
   const needsMissing = review.isolation === "isolated-inline" && review.isolationFallback === "no-subagent-primitive";
   if (!needsSuccess && !needsMissing) return null;
   const rel = review.dispatchReceipt;

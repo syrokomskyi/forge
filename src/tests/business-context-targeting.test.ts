@@ -148,6 +148,7 @@ test("context-targeted batch covers product-shaped validation, status, and revie
     "motion.status",
     "repo.extract.plan.validate",
     "repo.extract.provenance.validate",
+    "rfc.review.dispatch",
     "ts.barrel.validate",
     "ts.import.boundaries.validate",
     "ts.package.exports.validate",

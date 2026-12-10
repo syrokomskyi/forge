@@ -29,7 +29,8 @@ export type ReviewDispatchOutcome =
   | "spawn-failed"
   | "execution-failed"
   | "timeout"
-  | "reviewer-mutated";
+  | "reviewer-mutated"
+  | "mutation-detection-failed";
 
 export interface ReviewDispatchReceipt {
   schema: typeof REVIEW_DISPATCH_SCHEMA;
@@ -113,7 +114,8 @@ export async function runRfcReviewDispatch(
 
   const prompt = await io.readFile(promptPath);
   const startedAt = new Date();
-  const beforeStatus = await gitStatus(io, cwd);
+  const mutationProbeRequired = await io.exists(path.join(cwd, ".git"));
+  const beforeStatus = mutationProbeRequired ? await gitStatus(io, cwd) : null;
   const resolution = await resolveOpenCodeBinary(io);
   const binary = resolution.binary;
   let outcome: ReviewDispatchOutcome;
@@ -121,8 +123,12 @@ export async function runRfcReviewDispatch(
   let error: string | null = null;
   let stdout = "";
   let stderr = "";
+  let processCompleted = false;
 
-  if (resolution.explicitOverrideMissing) {
+  if (mutationProbeRequired && beforeStatus === null) {
+    outcome = "mutation-detection-failed";
+    error = "git status probe failed before dispatch; reviewer mutation cannot be excluded";
+  } else if (resolution.explicitOverrideMissing) {
     outcome = "spawn-failed";
     error = "OPENCODE_BIN is set but does not resolve to an existing file; this is a dispatch configuration failure, not proof that no primitive exists";
   } else if (binary === null) {
@@ -139,6 +145,7 @@ export async function runRfcReviewDispatch(
           env: { OPENCODE_CONFIG_CONTENT: REVIEW_PERMISSION_OVERLAY },
         },
       );
+      processCompleted = true;
       exitCode = run.exitCode;
       stdout = run.stdout;
       stderr = run.stderr;
@@ -151,10 +158,13 @@ export async function runRfcReviewDispatch(
     }
   }
 
-  const afterStatus = await gitStatus(io, cwd);
-  if (outcome === "success" && beforeStatus !== null && afterStatus !== null && beforeStatus !== afterStatus) {
+  const afterStatus = mutationProbeRequired ? await gitStatus(io, cwd) : null;
+  if (mutationProbeRequired && afterStatus === null && outcome === "success") {
+    outcome = "mutation-detection-failed";
+    error = "git status probe failed after dispatch; reviewer mutation cannot be excluded";
+  } else if (processCompleted && beforeStatus !== null && afterStatus !== null && beforeStatus !== afterStatus) {
     outcome = "reviewer-mutated";
-    error = "git status changed during reviewer execution";
+    error = `git status changed during reviewer execution${exitCode === 0 ? "" : ` (opencode exit ${exitCode ?? "null"})`}`;
   }
 
   await io.mkdir(path.dirname(stdoutPath));

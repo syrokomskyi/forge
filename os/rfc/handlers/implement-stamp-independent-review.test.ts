@@ -61,7 +61,7 @@ function receiptYaml(outcome: string, model = "test-model"): string {
     "schema: forge/review-dispatch@1",
     "dispatchId: test-dispatch",
     "backend: opencode",
-    "binary: /tmp/opencode",
+    `binary: ${outcome === "binary-missing" ? "null" : "/tmp/opencode"}`,
     `model: ${model}`,
     "cwd: /tmp/worktree",
     `promptSha256: '${h}'`,
@@ -72,8 +72,8 @@ function receiptYaml(outcome: string, model = "test-model"): string {
     "durationMs: 1000",
     `permissionOverlaySha256: '${h}'`,
     `outcome: ${outcome}`,
-    "exitCode: 0",
-    "error: null",
+    `exitCode: ${outcome === "success" ? "0" : outcome === "execution-failed" ? "1" : "null"}`,
+    `error: ${outcome === "success" ? "null" : "dispatch failed"}`,
     "",
   ].join("\n");
 }
@@ -92,6 +92,7 @@ function report(opts: {
   surfaces?: string[];
   rfcIds?: string[];
   model?: string;
+  backend?: string;
 }): string {
   const lines = [
     "---",
@@ -103,6 +104,7 @@ function report(opts: {
     ...(opts.isolation ? [`  isolation: ${opts.isolation}`] : []),
     ...(opts.fallback ? [`  isolationFallback: ${opts.fallback}`] : []),
     `  model: ${opts.model ?? "test-model"}`,
+    ...(opts.backend ? [`  backend: ${opts.backend}`] : []),
     "date: 2026-12-04",
     ...(opts.blockLevel === "warning" ? ["verdict: needs-revision", "escalation: none", "observations:", "  - tracked warning"] : ["verdict: approved", "escalation: none", "observations: []"]),
     "diffRange: base...HEAD",
@@ -346,6 +348,52 @@ diffRange: base..HEAD
       }), receipt),
     });
     expect(res.errors[0]!.message).toContain("not success");
+  });
+
+
+  it("rejects an explicitly OpenCode-backed custom-model report without a receipt", async () => {
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-OC-CUSTOM",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "openai/gpt-5",
+        backend: "opencode",
+      }),
+    });
+    expect(res.errors[0]!.message).toContain("OpenCode subagent review lacks a bound dispatch receipt");
+  });
+
+  it("passes an explicitly OpenCode-backed custom-model report with a success receipt", async () => {
+    const receipt = receiptYaml("success", "openai/gpt-5");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-OC-CUSTOM",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "openai/gpt-5",
+        backend: "opencode",
+      }), receipt),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("rejects contradictory binary-missing receipt invariants", async () => {
+    const receipt = receiptYaml("binary-missing").replace("binary: null", "binary: /tmp/opencode");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-1",
+        isolation: "isolated-inline",
+        fallback: "no-subagent-primitive",
+        blockLevel: "warning",
+        semantics: "none",
+      }), receipt),
+    });
+    expect(res.errors[0]!.message).toContain("not a schema-valid");
   });
 
   it("rejects no-subagent fallback when the bound receipt is not binary-missing", async () => {
