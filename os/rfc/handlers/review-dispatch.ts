@@ -96,11 +96,31 @@ async function appendTelemetryWithinBudget(io: WorkspaceIO, cwd: string, events:
     timer = setTimeout(() => resolve({ written: 0, warning: `telemetry write exceeded ${TELEMETRY_WRITE_BUDGET_MS}ms budget` }), TELEMETRY_WRITE_BUDGET_MS);
     timer.unref?.();
   });
-  try {
-    return await Promise.race([appendTelemetryEvents(io, cwd, events), timeout]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
+  const write = appendTelemetryEvents(io, cwd, events);
+  const result = await Promise.race([write, timeout]);
+  if (timer !== undefined) clearTimeout(timer);
+  if (result.warning?.includes("exceeded")) {
+    const healthId = randomUUID();
+    const health: TelemetryEvent = {
+      schema: "forge/telemetry-event@1",
+      eventId: healthId,
+      kind: "telemetry-health",
+      phase: "completed",
+      at: new Date().toISOString(),
+      product: events[0]?.product ?? "unknown",
+      traceId: healthId,
+      invocationId: healthId,
+      actor: { type: "forge", name: "forge-review-dispatch" },
+      outcome: "unknown",
+      usage: [{ name: "uncertainTelemetryEvents", value: events.length, semantic: "count", unit: "count", source: "forge-runtime", fidelity: "derived" }],
+      artifacts: [],
+      redaction: "metadata-only",
+      payload: { reasonClass: "write-timeout", writeOutcome: "timeout-uncertain", originalInvocationIds: events.map((event) => event.invocationId) },
+    };
+    void appendTelemetryEvents(io, cwd, [health]).catch(() => undefined);
+    return { written: 0, warning: `${result.warning}; outcome uncertain; one-shot telemetry-health accounting dispatched` };
   }
+  return result;
 }
 
 async function readProductName(io: WorkspaceIO, cwd: string): Promise<string> {
