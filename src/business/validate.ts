@@ -12,6 +12,7 @@ execute — a declaration that cannot execute is itself a violation.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0047: integrate export-zone evaluation into business.validate</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
@@ -21,6 +22,8 @@ import type { ForgeCommandInput, ForgeRuntimeContext } from "../types.ts";
 import { controlPlaneEnforcementActive } from "./dispatch.ts";
 import { businessDiscoverySync } from "./runtime.ts";
 import { loadBusinessManifest } from "./manifest.ts";
+import { evaluateExportLines, type ExportEvaluation } from "./export-lines.ts";
+import { ambientIo } from "../utils/io.ts";
 
 export interface BusinessValidateSurfaceResult {
   id: string;
@@ -36,6 +39,7 @@ export interface BusinessValidateResult {
     command: "business.validate";
     status: "pass" | "fail" | "blocked";
     surfaces?: BusinessValidateSurfaceResult[];
+    exports?: ExportEvaluation | { status: "not-declared" };
     diagnostics?: Array<{ ruleId: string; severity: string; message: string; fixHint?: string }>;
   };
   exitCode: number;
@@ -199,6 +203,20 @@ export async function runBusinessValidate(
   }
 
   const business = await loadBusinessManifest(discovery.root as string);
+  let exportEvaluation: ExportEvaluation | { status: "not-declared" } | undefined;
+  if (business?.exportsDir !== undefined) {
+    exportEvaluation = await evaluateExportLines(discovery.root as string, ambientIo);
+  } else {
+    exportEvaluation = { status: "not-declared" };
+  }
+  const exportDiagnostics = exportEvaluation.status === "not-declared"
+    ? []
+    : (exportEvaluation as ExportEvaluation).diagnostics.map((d) => ({
+        ruleId: d.ruleId,
+        severity: d.severity,
+        message: d.message,
+        ...(d.fixHint ? { fixHint: d.fixHint } : {}),
+      }));
   const surfaces = business?.validation?.surfaces ?? [];
   if (surfaces.length === 0) {
     return blocked(
@@ -249,12 +267,15 @@ export async function runBusinessValidate(
   }
 
   const failed = results.filter((r) => !r.ok);
-  const pass = failed.length === 0;
+  const exportErrors = exportDiagnostics.filter((d) => d.severity === "error");
+  const pass = failed.length === 0 && exportErrors.length === 0;
   return {
     data: {
       command: "business.validate",
       status: pass ? "pass" : "fail",
       surfaces: results,
+      exports: exportEvaluation,
+      ...(exportDiagnostics.length > 0 ? { diagnostics: exportDiagnostics } : {}),
     },
     exitCode: pass ? 0 : 1,
     summary: pass
