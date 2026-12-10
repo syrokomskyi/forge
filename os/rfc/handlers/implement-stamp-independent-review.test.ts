@@ -104,7 +104,7 @@ function report(opts: {
     ...(opts.isolation ? [`  isolation: ${opts.isolation}`] : []),
     ...(opts.fallback ? [`  isolationFallback: ${opts.fallback}`] : []),
     `  model: ${opts.model ?? "test-model"}`,
-    ...(opts.backend ? [`  backend: ${opts.backend}`] : []),
+    ...((opts.backend ?? (opts.isolation === "subagent" ? "platform-native" : undefined)) ? [`  backend: ${opts.backend ?? "platform-native"}`] : []),
     "date: 2026-12-04",
     ...(opts.blockLevel === "warning" ? ["verdict: needs-revision", "escalation: none", "observations:", "  - tracked warning"] : ["verdict: approved", "escalation: none", "observations: []"]),
     "diffRange: base...HEAD",
@@ -379,6 +379,23 @@ diffRange: base..HEAD
       }), receipt),
     });
     expect(res.errors).toEqual([]);
+  });
+
+
+  it("rejects a success receipt when output capture evidence is null", async () => {
+    const receipt = receiptYaml("success", "opencode-go/gpt-6-luna").replace(/stdoutSha256: '[0-9a-f]{64}'/, "stdoutSha256: null");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-1",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "opencode-go/gpt-6-luna",
+        backend: "opencode",
+      }), receipt),
+    });
+    expect(res.errors[0]!.message).toContain("not a schema-valid");
   });
 
   it("rejects contradictory binary-missing receipt invariants", async () => {

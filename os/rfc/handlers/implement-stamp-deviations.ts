@@ -825,6 +825,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     review.contractSemantics === "reviewed" &&
     (!Array.isArray(review.contractImpactSurfaces) || review.contractImpactSurfaces.length === 0 || review.contractImpactSurfaces.some((f) => typeof f !== "string" || f.trim() === ""))
   ) failures.push("contractImpactSurfaces missing for reviewed semantics");
+  if (review.isolation === "subagent" && review.reviewerBackend === undefined) failures.push("reviewer.backend missing for subagent dispatch");
   if (review.reviewerBackend !== undefined && review.reviewerBackend !== "opencode" && review.reviewerBackend !== "platform-native") failures.push("reviewer.backend outside closed vocabulary");
   if (typeof review.candidateSha !== "string" || !/^[0-9a-f]{40}$/.test(review.candidateSha)) {
     failures.push("candidateSha missing or not a full commit id");
@@ -859,13 +860,13 @@ function validReviewDispatchReceipt(receipt: Record<string, unknown>): boolean {
   const error = receipt["error"];
   const failureError = typeof error === "string" && error.trim() !== "";
   switch (receipt["outcome"]) {
-    case "success": return typeof binary === "string" && exitCode === 0 && error === null;
+    case "success": return typeof binary === "string" && exitCode === 0 && error === null && hex(receipt["stdoutSha256"]) && hex(receipt["stderrSha256"]);
     case "binary-missing": return binary === null && exitCode === null && failureError;
     case "spawn-failed": return typeof binary === "string" && exitCode === null && failureError;
     case "execution-failed": return typeof binary === "string" && typeof exitCode === "number" && exitCode !== 0 && failureError;
     case "timeout": return typeof binary === "string" && exitCode === null && failureError;
     case "reviewer-mutated": return typeof binary === "string" && failureError;
-    case "mutation-detection-failed": return exitCode === null && failureError;
+    case "mutation-detection-failed": return failureError;
     default: return false;
   }
 }
