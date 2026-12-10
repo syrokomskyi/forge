@@ -331,11 +331,9 @@ test("uncertainty WITH a proven enclosing root still activates enforcement (roun
 });
 
 test("a valid managed product declaration beneath a valid root is proven, not uncertain (round-5 managed-clean parity)", async () => {
-  await writeFile(
-    path.join(tempDir, "forge.yaml"),
-    "schema: forge/config@1\nbusiness:\n  schema: forge/business@1\n  role: business-control-plane\n  mode: direct\n  forgeVersion: 11.0.0\n  productsDir: products\n  roster: system/business-products.yaml\n",
-    "utf8",
-  );
+  // The roster must vouch for the declared id (item 9 residue) — a valid
+  // declaration whose membership is unprovable is no longer clean evidence.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
   const product = path.join(tempDir, "products", "alpha");
   await mkdir(product, { recursive: true });
   await writeFile(
@@ -346,6 +344,93 @@ test("a valid managed product declaration beneath a valid root is proven, not un
   const { businessDiscoverySync } = await import("../business/runtime.ts");
   const discovery = businessDiscoverySync(product);
   expect(discovery.uncertain).toBe(false);
+});
+
+test("a valid managed declaration whose id the roster does NOT carry is inconsistent evidence — enforcement active (item 9 residue)", async () => {
+  // The roster vouches only for alpha; the declaration claims ghost — valid
+  // manifest shape, but the two witnesses disagree about membership.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const product = path.join(tempDir, "products", "ghost");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "ghost",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(product);
+  expect(discovery.root).not.toBeNull();
+  expect(discovery.uncertain).toBe(true);
+  expect(controlPlaneEnforcementActive(product)).toBe(true);
+});
+
+test("a declaration beneath a root whose roster is unreadable never counts as vouched — fail closed (item 9 residue)", async () => {
+  // Control plane proves, the declaration is otherwise valid and agreeing —
+  // but the roster file is garbage, so membership is unprovable: uncertain.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  await writeFile(path.join(tempDir, "system", "products.yaml"), "- not\n- a\n- roster\n", "utf8");
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(product).uncertain).toBe(true);
+});
+
+test("an extracted roster entry no longer vouches for a live declaration (item 9 residue)", async () => {
+  // Extraction retired alpha from management — a live declaration claiming
+  // the id contradicts the roster rather than being vouched by it.
+  await writeMinimalBusiness(tempDir, []);
+  await writeFile(
+    path.join(tempDir, "system", "products.yaml"),
+    "schema: forge/business-roster@1\nproducts:\n  - id: alpha\n    path: products/alpha\n    profile: forge-shell\n    status: extracted\n",
+    "utf8",
+  );
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(product).uncertain).toBe(true);
 });
 
 test("orphaned managed declaration activates enforcement — no self-authority escape (round-6)", async () => {

@@ -11,7 +11,12 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
-import { businessManifestSchema, managedProductManifestSchema, standaloneProjectManifestSchema } from "./types.ts";
+import {
+  businessManifestSchema,
+  businessRosterSchema,
+  managedProductManifestSchema,
+  standaloneProjectManifestSchema,
+} from "./types.ts";
 
 /**
  * Best-effort synchronous business-root discovery for execution seams.
@@ -55,7 +60,11 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
   // other than the control plane the walk actually proves is inconsistent
   // evidence — the two witnesses disagree — so containment fails closed
   // instead of letting either one classify alone.
-  const declaredBusinessRoots: Array<{ declaredAt: string; businessRoot: string }> = [];
+  // RFC-0045 item 9 residue — roster-membership consistency: the declared
+  // id is captured too, so the proven control plane's roster can vouch for
+  // it. A valid manifest claiming an id the roster does not carry is
+  // contradictory evidence about the topology — uncertain, never clean.
+  const declaredBusinessRoots: Array<{ declaredAt: string; businessRoot: string; id: string }> = [];
   for (;;) {
     const forgeYaml = path.join(dir, "forge.yaml");
     // Dangling-symlink parity: existsSync follows links, so a symlinked
@@ -126,6 +135,44 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
               break;
             }
           }
+          // Roster-membership cross-check (item 9 residue): every captured
+          // declaration's id must be vouched for by the proven control
+          // plane's own roster — a manifest claiming membership the roster
+          // does not carry is contradictory evidence even when its
+          // businessRoot pointer agrees. The roster itself failing to read
+          // or validate means membership is unprovable — fail closed either
+          // way. Extracted entries are not membership: extraction retired
+          // the product from management, so a live declaration claiming the
+          // id contradicts the roster rather than being vouched by it.
+          if (!uncertain && declaredBusinessRoots.length > 0) {
+            const rosterRel = (business as Record<string, unknown>)["roster"];
+            const rosterPath = path.join(dir, typeof rosterRel === "string" ? rosterRel : "system/products.yaml");
+            let vouchedIds: Set<string> | null = null;
+            try {
+              const rosterParsed = businessRosterSchema.safeParse(
+                parseYaml(readFileSync(rosterPath, "utf8")),
+              );
+              if (rosterParsed.success) {
+                vouchedIds = new Set(
+                  rosterParsed.data.products
+                    .filter((product) => product.status !== "extracted")
+                    .map((product) => product.id),
+                );
+              }
+            } catch {
+              vouchedIds = null;
+            }
+            if (vouchedIds === null) {
+              uncertain = true;
+            } else {
+              for (const entry of declaredBusinessRoots) {
+                if (!vouchedIds.has(entry.id)) {
+                  uncertain = true;
+                  break;
+                }
+              }
+            }
+          }
           return { root: dir, uncertain };
         }
         uncertain = true;
@@ -175,7 +222,11 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
         orphanedManaged = true;
         const declared = (businessBlock as Record<string, unknown>)["businessRoot"];
         if (typeof declared === "string") {
-          declaredBusinessRoots.push({ declaredAt: dir, businessRoot: declared });
+          declaredBusinessRoots.push({
+            declaredAt: dir,
+            businessRoot: declared,
+            id: (businessBlock as Record<string, unknown>)["id"] as string,
+          });
         }
       }
       if (!parseable || !isMapping || (carriesBusinessKey && !standaloneClean && !validManaged)) {
