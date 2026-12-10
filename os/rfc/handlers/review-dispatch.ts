@@ -59,18 +59,18 @@ function flag(input: ForgeCommandInput, name: string): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-async function resolveOpenCodeBinary(io: WorkspaceIO): Promise<string | null> {
+async function resolveOpenCodeBinary(io: WorkspaceIO): Promise<{ binary: string | null; explicitOverrideMissing: boolean }> {
   const override = process.env.OPENCODE_BIN;
   if (override !== undefined && override !== "") {
-    return (await io.exists(override)) ? override : null;
+    return { binary: override, explicitOverrideMissing: !(await io.exists(override)) };
   }
   const pathEnv = process.env.PATH ?? "";
   for (const dir of pathEnv.split(path.delimiter).filter(Boolean)) {
     const candidate = path.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode");
-    if (await io.exists(candidate)) return candidate;
+    if (await io.exists(candidate)) return { binary: candidate, explicitOverrideMissing: false };
   }
   const home = path.join(homedir(), ".opencode", "bin", process.platform === "win32" ? "opencode.exe" : "opencode");
-  return (await io.exists(home)) ? home : null;
+  return { binary: (await io.exists(home)) ? home : null, explicitOverrideMissing: false };
 }
 
 async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
@@ -114,14 +114,18 @@ export async function runRfcReviewDispatch(
   const prompt = await io.readFile(promptPath);
   const startedAt = new Date();
   const beforeStatus = await gitStatus(io, cwd);
-  const binary = await resolveOpenCodeBinary(io);
+  const resolution = await resolveOpenCodeBinary(io);
+  const binary = resolution.binary;
   let outcome: ReviewDispatchOutcome;
   let exitCode: number | null = null;
   let error: string | null = null;
   let stdout = "";
   let stderr = "";
 
-  if (binary === null) {
+  if (resolution.explicitOverrideMissing) {
+    outcome = "spawn-failed";
+    error = "OPENCODE_BIN is set but does not resolve to an existing file; this is a dispatch configuration failure, not proof that no primitive exists";
+  } else if (binary === null) {
     outcome = "binary-missing";
     error = "OpenCode binary could not be resolved from OPENCODE_BIN, PATH, or ~/.opencode/bin/opencode";
   } else {

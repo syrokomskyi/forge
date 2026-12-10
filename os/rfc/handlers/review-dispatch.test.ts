@@ -19,9 +19,13 @@ import { runRfcReviewDispatch } from "./review-dispatch.ts";
 
 const dirs: string[] = [];
 const originalBin = process.env.OPENCODE_BIN;
+const originalPath = process.env.PATH;
+const originalHome = process.env.HOME;
 afterEach(() => {
   if (originalBin === undefined) delete process.env.OPENCODE_BIN;
   else process.env.OPENCODE_BIN = originalBin;
+  process.env.PATH = originalPath;
+  process.env.HOME = originalHome;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -59,7 +63,7 @@ async function run(root: string, input: Record<string, string>) {
 
 describe("rfc.review.dispatch", () => {
   test("successful OpenCode run captures raw streams and writes a success receipt", async () => {
-    const { root, input } = fixture('#!/bin/sh\nprintf "{\\"type\\":\\"text\\"}\\n"\nprintf stderr-line >&2\nexit 0\n');
+    const { root, input } = fixture('#!/bin/sh\nprintf "%s" "$OPENCODE_CONFIG_CONTENT" > overlay.txt\nprintf "%s" "$*" > args.txt\nprintf "{\\"type\\":\\"text\\"}\\n"\nprintf stderr-line >&2\nexit 0\n');
     const result = await run(root, input);
     expect(result.exitCode).toBe(0);
     expect(readFileSync(input.stdout, "utf8")).toContain('{"type":"text"}');
@@ -69,17 +73,33 @@ describe("rfc.review.dispatch", () => {
     expect(receipt.outcome).toBe("success");
     expect(receipt.model).toBe("opencode-go/gpt-6-luna");
     expect(receipt.permissionOverlaySha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(readFileSync(path.join(root, "overlay.txt"), "utf8")).toBe('{"permission":{"edit":"deny"}}');
+    expect(readFileSync(path.join(root, "args.txt"), "utf8")).toContain("run --standalone --format json --auto --model opencode-go/gpt-6-luna");
     expect((result.data as { receiptSha256: string }).receiptSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   test("missing OpenCode binary writes binary-missing receipt and exits non-zero", async () => {
     const { root, input } = fixture("#!/bin/sh\nexit 0\n");
-    process.env.OPENCODE_BIN = path.join(root, "missing-opencode");
+    delete process.env.OPENCODE_BIN;
+    process.env.PATH = "";
+    process.env.HOME = path.join(root, "no-home");
     const result = await run(root, input);
     expect(result.exitCode).toBe(1);
     const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
     expect(receipt.outcome).toBe("binary-missing");
     expect(receipt.binary).toBeNull();
+  });
+
+
+  test("an invalid explicit OPENCODE_BIN is spawn failure evidence, not fallback proof", async () => {
+    const { root, input } = fixture("#!/bin/sh\nexit 0\n");
+    process.env.OPENCODE_BIN = path.join(root, "missing-opencode");
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("spawn-failed");
+    expect(receipt.binary).toBe(process.env.OPENCODE_BIN);
+    expect(receipt.error).toContain("OPENCODE_BIN");
   });
 
   test("non-zero OpenCode execution writes execution-failed receipt and exits non-zero", async () => {
@@ -89,6 +109,27 @@ describe("rfc.review.dispatch", () => {
     const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
     expect(receipt.outcome).toBe("execution-failed");
     expect(receipt.exitCode).toBe(7);
+  });
+
+
+  test("spawn failure writes spawn-failed receipt and exits non-zero", async () => {
+    const { root, input } = fixture("#!/bin/sh\nexit 0\n");
+    chmodSync(process.env.OPENCODE_BIN!, 0o644);
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("spawn-failed");
+  });
+
+  test("timeout writes timeout receipt and exits non-zero", async () => {
+    const { root, input } = fixture("#!/bin/sh\nsleep 2\nexit 0\n");
+    const result = await runRfcReviewDispatch(
+      { argv: [], flags: { ...input, "timeout-ms": "20" } },
+      context(root),
+    );
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("timeout");
   });
 
   test("reviewer worktree mutation is classified and exits non-zero", async () => {

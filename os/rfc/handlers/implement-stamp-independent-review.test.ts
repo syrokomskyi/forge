@@ -55,13 +55,32 @@ function fakeGit(files: Record<string, string>, diffSinceCandidate = "", diffDet
   };
 }
 
-function receiptYaml(outcome: string): string {
-  return `schema: forge/review-dispatch@1\nbackend: opencode\nmodel: test-model\noutcome: ${outcome}\n`;
+function receiptYaml(outcome: string, model = "test-model"): string {
+  const h = "0".repeat(64);
+  return [
+    "schema: forge/review-dispatch@1",
+    "dispatchId: test-dispatch",
+    "backend: opencode",
+    "binary: /tmp/opencode",
+    `model: ${model}`,
+    "cwd: /tmp/worktree",
+    `promptSha256: '${h}'`,
+    `stdoutSha256: '${h}'`,
+    `stderrSha256: '${h}'`,
+    "startedAt: 2026-12-10T00:00:00.000Z",
+    "finishedAt: 2026-12-10T00:00:01.000Z",
+    "durationMs: 1000",
+    `permissionOverlaySha256: '${h}'`,
+    `outcome: ${outcome}`,
+    "exitCode: 0",
+    "error: null",
+    "",
+  ].join("\n");
 }
 
 function bindReceipt(reportText: string, receipt: string, receiptPath = "docs/reviews/dispatch/test.yaml"): string {
   const hash = createHash("sha256").update(receipt).digest("hex");
-  return reportText.replace("  model: test-model", `  model: test-model\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${hash}`);
+  return reportText.replace(/  model: [^\n]+/, (line) => `${line}\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${hash}`);
 }
 
 function report(opts: {
@@ -72,6 +91,7 @@ function report(opts: {
   semantics?: string;
   surfaces?: string[];
   rfcIds?: string[];
+  model?: string;
 }): string {
   const lines = [
     "---",
@@ -82,7 +102,7 @@ function report(opts: {
     "  skill: fo-review",
     ...(opts.isolation ? [`  isolation: ${opts.isolation}`] : []),
     ...(opts.fallback ? [`  isolationFallback: ${opts.fallback}`] : []),
-    "  model: test-model",
+    `  model: ${opts.model ?? "test-model"}`,
     "date: 2026-12-04",
     ...(opts.blockLevel === "warning" ? ["verdict: needs-revision", "escalation: none", "observations:", "  - tracked warning"] : ["verdict: approved", "escalation: none", "observations: []"]),
     "diffRange: base...HEAD",
@@ -267,6 +287,66 @@ diffRange: base..HEAD
     expect(res.errors).toEqual([]);
   });
 
+
+
+
+  it("rejects a bound dispatch receipt that is not schema-valid", async () => {
+    const receipt = "schema: forge/review-dispatch@1\nbackend: opencode\noutcome: binary-missing\n";
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-1",
+        isolation: "isolated-inline",
+        fallback: "no-subagent-primitive",
+        blockLevel: "warning",
+        semantics: "none",
+      }), receipt),
+    });
+    expect(res.errors[0]!.message).toContain("not a schema-valid");
+  });
+
+  it("rejects an OpenCode subagent report without a bound success receipt", async () => {
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-OC",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "opencode-go/gpt-6-luna",
+      }),
+    });
+    expect(res.errors[0]!.message).toContain("OpenCode subagent review lacks a bound dispatch receipt");
+  });
+
+  it("passes an OpenCode subagent report with a matching success receipt", async () => {
+    const receipt = receiptYaml("success", "opencode-go/gpt-6-luna");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-OC",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "opencode-go/gpt-6-luna",
+      }), receipt),
+    });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("rejects an OpenCode subagent report whose receipt execution failed", async () => {
+    const receipt = receiptYaml("execution-failed", "opencode-go/gpt-6-luna");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-OC",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "opencode-go/gpt-6-luna",
+      }), receipt),
+    });
+    expect(res.errors[0]!.message).toContain("not success");
+  });
 
   it("rejects no-subagent fallback when the bound receipt is not binary-missing", async () => {
     const receipt = receiptYaml("execution-failed");

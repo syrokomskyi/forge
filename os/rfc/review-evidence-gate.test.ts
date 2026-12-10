@@ -6,6 +6,7 @@ and fail-closed unverifiable git evidence.</purpose>
 <non-goals><item>Frontmatter verdict semantics are covered by implement-stamp-independent-review.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0048: integration-facing dispatch receipt gate tests</item>
   <item>RFC-0029: implemented-archive detection regression test</item>
   <item>RFC-0029: integration review evidence gate tests</item>
   <item>RFC-0029: X-RFC trailer and prose-mention detection tests</item>
@@ -13,10 +14,12 @@ and fail-closed unverifiable git evidence.</purpose>
 </CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type { OriginGit } from "./verification-origin.ts";
 import { detectRfcImplementationIds, evaluateIntegrationReviewEvidence } from "./review-evidence-gate.ts";
+import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 
 function fakeSha(index: number): string {
   return String(index + 1).padStart(40, "0");
@@ -198,5 +201,116 @@ describe("evaluateIntegrationReviewEvidence", () => {
     expect(res.failures).toHaveLength(1);
     expect(res.failures[0]!.rfcId).toBe("RFC-0028");
     expect(res.failures[0]!.message).toContain("no committed independent fo-review report");
+  });
+});
+
+
+describe("RFC-0048 — dispatch receipt truth at the integration review gate", () => {
+  const RFC0048_TEST_ID = "RFC-9002";
+  const reviewPath = "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md";
+  const receiptPath = "docs/reviews/dispatch/test.yaml";
+
+  function receiptYaml(outcome: string): string {
+    const h = "0".repeat(64);
+    return [
+      "schema: forge/review-dispatch@1",
+      "dispatchId: test-dispatch",
+      "backend: opencode",
+      "binary: /tmp/opencode",
+      "model: test-model",
+      "cwd: /tmp/worktree",
+      `promptSha256: '${h}'`,
+      `stdoutSha256: '${h}'`,
+      `stderrSha256: '${h}'`,
+      "startedAt: 2026-12-10T00:00:00.000Z",
+      "finishedAt: 2026-12-10T00:00:01.000Z",
+      "durationMs: 1000",
+      `permissionOverlaySha256: '${h}'`,
+      `outcome: ${outcome}`,
+      "exitCode: 0",
+      "error: null",
+      "",
+    ].join("\n");
+  }
+
+  function fallbackReport(receipt?: string): string {
+    const receiptLines = receipt === undefined ? [] : [
+      `  dispatchReceipt: ${receiptPath}`,
+      `  dispatchReceiptSha256: ${createHash("sha256").update(receipt).digest("hex")}`,
+    ];
+    return [
+      "---",
+      "reviewId: REVIEW-FALLBACK",
+      `rfcId: ${RFC0048_TEST_ID}`,
+      "candidateSha: 0123456789abcdef0123456789abcdef01234567",
+      "reviewer:",
+      "  skill: fo-review",
+      "  isolation: isolated-inline",
+      "  isolationFallback: no-subagent-primitive",
+      "  model: test-model",
+      ...receiptLines,
+      "date: 2026-12-04",
+      "verdict: needs-revision",
+      "escalation: none",
+      "observations:",
+      "  - tracked warning",
+      "diffRange: base...HEAD",
+      "filesReviewed:",
+      "  - packages/forge/os/rfc/review-evidence-gate.ts",
+      "blockLevel: warning",
+      "contractSemantics: none",
+      "---",
+      "",
+      "# review",
+    ].join("\n");
+  }
+
+  function committedReviewGit(files: Record<string, string>): OriginGit {
+    const paths = Object.keys(files);
+    const commitFor = (path: string) => `${String(paths.indexOf(path) + 1).padStart(40, "0")}`;
+    return {
+      run: async (args: string[]) => {
+        if (args[0] === "ls-tree") return `${paths.join("\n")}\n`;
+        if (args[0] === "show") {
+          const rel = String(args[1] ?? "").replace(/^HEAD:/, "");
+          return files[rel] ?? null;
+        }
+        if (args[0] === "rev-list" && args.includes("--merges")) return "0\n";
+        if (args[0] === "rev-list" && args.some((arg) => arg.includes("..HEAD"))) return "\n";
+        if (args[0] === "rev-list") return `${paths.map((_, index) => commitFor(paths[paths.length - 1 - index]!)).join("\n")}\n`;
+        if (args[0] === "log") {
+          const path = String(args[args.length - 1] ?? "");
+          return paths.includes(path) ? `${commitFor(path)}\n` : null;
+        }
+        if (args[0] === "diff") return "";
+        return null;
+      },
+      runExit: async () => ({ code: 0, stdout: "" }),
+    };
+  }
+
+  async function evaluate(files: Record<string, string>) {
+    return evaluateIndependentReviewGate({
+      rfcId: RFC0048_TEST_ID,
+      git: committedReviewGit(files),
+      reviewsDir: "docs/reviews",
+    });
+  }
+
+  it("rejects no-subagent-primitive when no valid receipt is bound", async () => {
+    const res = await evaluate({ [reviewPath]: fallbackReport() });
+    expect(res.errors[0]!.message).toContain("no-subagent-primitive fallback lacks a bound dispatch receipt");
+  });
+
+  it("accepts binary-missing but rejects execution-failed as fallback proof", async () => {
+    const missing = receiptYaml("binary-missing");
+    const ok = await evaluate({ [receiptPath]: missing, [reviewPath]: fallbackReport(missing) });
+    expect(ok.errors).toEqual([]);
+
+    for (const outcome of ["execution-failed", "spawn-failed", "timeout", "reviewer-mutated"]) {
+      const failed = receiptYaml(outcome);
+      const res = await evaluate({ [receiptPath]: failed, [reviewPath]: fallbackReport(failed) });
+      expect(res.errors[0]!.message).toContain("not binary-missing");
+    }
   });
 });

@@ -601,6 +601,8 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
           "RFC-0048: mechanically dispatch one artifacts-only reviewer prompt through OpenCode, capture raw output, deny edit/write tools through the standalone permission overlay, detect worktree mutation, and write a forge/review-dispatch@1 receipt. The command never parses findings or assembles review reports.",
         scope: "workspace",
         mutatesState: true,
+        contract: "review-dispatch",
+        rules: [{ id: "RFC-REVIEW-DISPATCH-01", severity: "error" }],
         envInputs: [
           { name: "OPENCODE_BIN", required: false },
           { name: "PATH", required: false },
@@ -613,8 +615,8 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
           model: { kind: "string", default: "opencode-go/gpt-6-luna", description: "OpenCode model." },
           "timeout-ms": { kind: "string", default: "900000", description: "Positive OpenCode timeout in milliseconds." },
         },
-        reads: ["<prompt>", ".git/**"],
-        writes: ["<stdout>", "<stderr>", "<receipt>"],
+        reads: ["**", ".git/**"],
+        writes: ["**"],
         execute: runRfcReviewDispatch,
       },
       {

@@ -826,6 +826,29 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   return failures;
 }
 
+function validReviewDispatchReceipt(receipt: Record<string, unknown>): boolean {
+  const hex = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+  const nullableHex = (value: unknown): boolean => value === null || hex(value);
+  const nullableString = (value: unknown): boolean => value === null || typeof value === "string";
+  const outcomes = new Set(["success", "binary-missing", "spawn-failed", "execution-failed", "timeout", "reviewer-mutated"]);
+  return receipt["schema"] === "forge/review-dispatch@1" &&
+    typeof receipt["dispatchId"] === "string" && receipt["dispatchId"].trim() !== "" &&
+    receipt["backend"] === "opencode" &&
+    nullableString(receipt["binary"]) &&
+    typeof receipt["model"] === "string" && receipt["model"].trim() !== "" &&
+    typeof receipt["cwd"] === "string" && receipt["cwd"].trim() !== "" &&
+    hex(receipt["promptSha256"]) &&
+    nullableHex(receipt["stdoutSha256"]) &&
+    nullableHex(receipt["stderrSha256"]) &&
+    typeof receipt["startedAt"] === "string" && !Number.isNaN(Date.parse(receipt["startedAt"])) &&
+    typeof receipt["finishedAt"] === "string" && !Number.isNaN(Date.parse(receipt["finishedAt"])) &&
+    typeof receipt["durationMs"] === "number" && receipt["durationMs"] >= 0 &&
+    hex(receipt["permissionOverlaySha256"]) &&
+    typeof receipt["outcome"] === "string" && outcomes.has(receipt["outcome"]) &&
+    (receipt["exitCode"] === null || typeof receipt["exitCode"] === "number") &&
+    nullableString(receipt["error"]);
+}
+
 async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview): Promise<string | null> {
   const needsSuccess = review.isolation === "subagent" && typeof review.reviewerModel === "string" && review.reviewerModel.startsWith("opencode-go/");
   const needsMissing = review.isolation === "isolated-inline" && review.isolationFallback === "no-subagent-primitive";
@@ -843,7 +866,7 @@ async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview): 
   try { parsed = yamlParse(content); } catch { return `dispatch receipt ${rel} is invalid YAML`; }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return `dispatch receipt ${rel} is not a mapping`;
   const receipt = parsed as Record<string, unknown>;
-  if (receipt["schema"] !== "forge/review-dispatch@1" || receipt["backend"] !== "opencode") return `dispatch receipt ${rel} is not a forge/review-dispatch@1 OpenCode receipt`;
+  if (!validReviewDispatchReceipt(receipt)) return `dispatch receipt ${rel} is not a schema-valid forge/review-dispatch@1 OpenCode receipt`;
   if (receipt["model"] !== review.reviewerModel && needsSuccess) return `dispatch receipt ${rel} model does not match reviewer.model`;
   const outcome = receipt["outcome"];
   if (needsSuccess && outcome !== "success") return `OpenCode subagent review receipt outcome is ${String(outcome)}, not success`;
