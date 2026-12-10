@@ -79,7 +79,7 @@ If no review is found, run `/fo-review` (or execute its process inline) on the a
 
 ### 1a. Machine-canonical findings consumption (`forge/review-findings@1`)
 
-When the persisted review report declares `findingsSchema: forge/review-findings@1` in its frontmatter (RFC-0046):
+When the persisted review report declares `findingsSchema: forge/review-findings@1` in its frontmatter:
 
 - Consumption is tri-state and fail-closed: absent marker means permanent pre-contract archaeology (heading parsing); exact `forge/review-findings@1` means structured consumption; any other `findingsSchema` value is an error checkpoint — the runtime cannot validate what it does not know.
 - fo-fix enumerates findings exclusively from the structured entries in the frontmatter `observations[]` array — never from heading scanning or body prose. Actionable entries are exactly `kind: finding` with `status: open`; entries already `resolved`/`waived`/`disputed` are evidence of prior rounds, not work items, and entries with `kind: note` carry no fix obligation.
