@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.12] — 2026-12-10
+
+### Added
+
+- Machine-canonical findings contract `forge/review-findings@1` for code review reports (RFC-0046): persisted reports may declare `findingsSchema` and carry structured object entries in `observations[]` — `id`/`kind` (finding|note)/`axis` (A-H)/`severity`/`status` (open|resolved|disputed|waived)/`claim`/`fix` — with stable finding ids across review rounds enabling mechanical round-diffing and staleness detection. `fo-review` gains the producer discipline (structured dispatch output, assembly-as-serialization, create-only persistence with a next-unused-minute collision rule), `fo-fix` gains tri-state fail-closed consumption (structured enumeration for declared-schema reports, permanent heading archaeology for pre-contract artifacts, error checkpoints on malformed entries), and the `rfc.implement.stamp` independent-review gate validates declared-schema reports fail-closed: entry shape, enum membership, id uniqueness, the kind/fix rule, and a complete verdict truth table (open critical requires hard/soft-block, hard-block requires an open critical, warning requires an open entry, pass requires zero open entries). Pre-contract report behavior is unchanged; no migration of persisted evidence. Pilot measurement scaffold at `docs/reviews/pilot-rfc-0046-measurement.md`.
+
 ## [11.0.11] — 2026-12-10
 
 ### Changed
