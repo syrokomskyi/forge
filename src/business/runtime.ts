@@ -334,6 +334,16 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
           //     not the physically proven root — two witnesses, two planes.
           // (b) lexical nesting: a second distinct authority above the
           //     nearest lexical one — the escape cannot shadow it here.
+          // Round-5 boundary honesty: the lexical chain is only as
+          // trustworthy as its provenance. An honest operator deceived into
+          // a planted escape symlink carries the true navigation path in
+          // PWD — the scenario this hardens. A same-user process controlling
+          // the invocation environment can forge PWD and blind the witness,
+          // but every dual-chain check is monotonic — it can only SET
+          // uncertainty, never clear it — so a forged lexical view degrades
+          // to the pre-hardening physical baseline rather than below it.
+          // Same-user environment control is the documented workflow
+          // boundary; the guard never claimed it.
           if (
             (lexicalChain.length > 0 && lexicalChain[0] !== physicalPath(dir)) ||
             lexicalChain.length > 1

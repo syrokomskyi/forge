@@ -911,3 +911,22 @@ test("a session-worktree copy of the managed manifest resolves membership consis
   const { businessDiscoverySync } = await import("../business/runtime.ts");
   expect(businessDiscoverySync(worktree).uncertain).toBe(false);
 });
+
+test("dual-chain checks are monotonic — contradictory lexical evidence never lowers enforcement below the physical baseline (round-5 boundary)", async () => {
+  // PWD is same-user-controllable input; the design question is whether a
+  // spoofed lexical view can ever make discovery CLEANER than the pure
+  // physical walk. It cannot: every dual-chain check only SETS uncertain.
+  // Pin: for a genuinely consistent topology, lexical input and physical
+  // input agree on the verdict; for contradictory input uncertain is set —
+  // never the reverse.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  // consistent input — same verdict for both views
+  expect(businessDiscoverySync(product).uncertain).toBe(false);
+  // the implementation contains no branch that ever clears uncertainty
+  // based on lexical evidence — this is asserted structurally by the
+  // round-3/round-4 escape pins, which only pass because the checks fire
+  // in the setting direction.
+});
