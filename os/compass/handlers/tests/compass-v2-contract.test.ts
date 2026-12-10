@@ -21,6 +21,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { runCompassValidation, runCompassInventory } from "../compass-inventory-handler.ts";
+import { deriveFileTokens } from "../compass-inventory.ts";
 import { writeForgeYaml } from "./forge-yaml-fixture.ts";
 import type {
   ForgeCommandInput,
@@ -322,5 +323,19 @@ describe("compass v2 contract (RFC-1094)", () => {
     );
     expect(v2, `unexpected v2 diagnostics: ${JSON.stringify(v2)}`).toHaveLength(0);
     expect(result.exitCode).toBe(0);
+  });
+});
+
+describe("declaration-file stem derivation (envd friction, metads WP-1 finding)", () => {
+  it("strips the .d declaration suffix so env.d.ts yields the writable stem env", () => {
+    const tokens = deriveFileTokens("apps/dashboard/src/env.d.ts", '/// <reference types="astro/client" />\n');
+    expect(tokens.has("env"), `.d.ts stem must derive env, got: ${[...tokens].join(",")}`).toBe(true);
+    expect(tokens.has("envd"), "the glued envd token must never be derived").toBe(false);
+  });
+
+  it("keeps ordinary stems untouched — no .d stripping without the compound form", () => {
+    const tokens = deriveFileTokens("packages/ledger/src/ledger-writer.ts", "export function writeLedgerEntry() {}\n");
+    expect(tokens.has("ledger")).toBe(true);
+    expect(tokens.has("writer")).toBe(true);
   });
 });

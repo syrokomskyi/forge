@@ -483,8 +483,11 @@ export function deriveFileTokens(pathFromRoot: string, source: string): Set<stri
   const extension = dotIndex > 0 ? filename.slice(dotIndex) : "";
   // RFC-1311: compound suffixes (`.test`, `.spec`) glue the real stem to an
   // unwritable token (`create.test` → "createtest") — strip them so
-  // scaffolded test files get their natural stem tokens.
-  const stem = rawStem.replace(/\.(test|spec)$/i, "");
+  // scaffolded test files get their natural stem tokens. The TypeScript
+  // declaration idiom compounds the same way: `env.d.ts` stems to `env.d`
+  // and normalization glues it into the unwritable `envd` — strip `.d`
+  // alongside the test suffixes so declaration files keep their stem.
+  const stem = rawStem.replace(/\.(test|spec|d)$/i, "");
 
   const tokens = new Set<string>();
   for (const segment of stem.split("-").filter(Boolean)) {
