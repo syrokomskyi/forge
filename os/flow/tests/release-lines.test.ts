@@ -13,6 +13,7 @@ root pins the expected line set.</purpose>
   <item>RFC-1488: step 1 — release-lines discovery tests</item>
   <item>RFC-1488: step 1 — semver helper + release-line discovery (extract.config.yaml workspace globs)</item>
   <item>RFC-1540: count the intake-validator release line in the werkstatt root discovery test</item>
+  <item>RFC-0047 review r2: cover workspace scan failure diagnostics</item>
 </CHANGE_SUMMARY>
 */
 
@@ -74,6 +75,40 @@ describe("discoverReleaseLines", () => {
     });
     const repoLine = lines.find((l) => l.id === "repo");
     expect(repoLine).toMatchObject({ tagPrefix: "v", versionFile: "package.json", paths: [] });
+  });
+
+  it("fails closed when workspace YAML root is not a mapping", async () => {
+    const repo = await tempRepo();
+    await touch(repo, "pnpm-workspace.yaml", "- packages/*\n");
+    const { lines, diagnostics } = await discoverReleaseLines(repo, ambientIo);
+    expect(lines.map((l) => l.id)).toEqual(["repo"]);
+    expect(diagnostics.some((d) => d.ruleId === "FLOW-VER-02" && d.message.includes("root is not a YAML mapping"))).toBe(true);
+  });
+
+  it("fails closed when workspace packages is not an array", async () => {
+    const repo = await tempRepo();
+    await touch(repo, "pnpm-workspace.yaml", "packages: packages/*\n");
+    const { lines, diagnostics } = await discoverReleaseLines(repo, ambientIo);
+    expect(lines.map((l) => l.id)).toEqual(["repo"]);
+    expect(diagnostics.some((d) => d.ruleId === "FLOW-VER-02" && d.message.includes("packages is not an array"))).toBe(true);
+  });
+
+  it("fails closed when workspace packages contains a non-string entry", async () => {
+    const repo = await tempRepo();
+    await touch(repo, "pnpm-workspace.yaml", "packages:\n  - packages/*\n  - 42\n");
+    const { diagnostics } = await discoverReleaseLines(repo, ambientIo);
+    expect(diagnostics.some((d) => d.ruleId === "FLOW-VER-02" && d.message.includes("non-string entry"))).toBe(true);
+  });
+
+  it("fails closed when a workspace directory cannot be scanned", async () => {
+    const repo = await tempRepo();
+    await touch(repo, "package.json", '{ "version": "1.0.0" }\n');
+    await touch(repo, "pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n");
+    await touch(repo, "packages", "not a directory\n");
+
+    const { lines, diagnostics } = await discoverReleaseLines(repo, ambientIo);
+    expect(lines.map((l) => l.id)).toEqual(["repo"]);
+    expect(diagnostics.some((d) => d.ruleId === "FLOW-VER-02" && d.message.includes("cannot read workspace directory"))).toBe(true);
   });
 
   it("reports a null versionFile when the repo has no root package.json", async () => {

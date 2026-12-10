@@ -13,6 +13,8 @@ execute — a declaration that cannot execute is itself a violation.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0047: integrate export-zone evaluation into business.validate</item>
+  <item>RFC-0047 review r1: preserve export evidence on the no-surfaces refusal</item>
+  <item>RFC-0047 review r2: route export topology reads through the injected WorkspaceIO port</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
@@ -53,11 +55,16 @@ const blocked = (
   fixHint: string,
   summary: string,
   nextAction: string,
+  extra?: {
+    exports?: ExportEvaluation | { status: "not-declared" };
+    diagnostics?: Array<{ ruleId: string; severity: string; message: string; fixHint?: string }>;
+  },
 ): BusinessValidateResult => ({
   data: {
     command: "business.validate",
     status: "blocked",
-    diagnostics: [{ ruleId, severity: "error", message, fixHint }],
+    ...(extra?.exports !== undefined ? { exports: extra.exports } : {}),
+    diagnostics: [{ ruleId, severity: "error", message, fixHint }, ...(extra?.diagnostics ?? [])],
   },
   exitCode: 1,
   summary,
@@ -202,10 +209,11 @@ export async function runBusinessValidate(
     );
   }
 
-  const business = await loadBusinessManifest(discovery.root as string);
+  const effectiveIo = context.io ?? ambientIo;
+  const business = await loadBusinessManifest(discovery.root as string, effectiveIo);
   let exportEvaluation: ExportEvaluation | { status: "not-declared" } | undefined;
   if (business?.exportsDir !== undefined) {
-    exportEvaluation = await evaluateExportLines(discovery.root as string, ambientIo);
+    exportEvaluation = await evaluateExportLines(discovery.root as string, effectiveIo);
   } else {
     exportEvaluation = { status: "not-declared" };
   }
@@ -225,6 +233,7 @@ export async function runBusinessValidate(
       "declare business.validation.surfaces (id + run) in the root forge.yaml, then re-run business.validate",
       "[business.validate] refused: BIZ-VAL-01 no declared validation surfaces",
       "declare business.validation.surfaces in the root forge.yaml",
+      { exports: exportEvaluation, diagnostics: exportDiagnostics },
     );
   }
 

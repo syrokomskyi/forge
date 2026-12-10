@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0047 review r2: optional WorkspaceIO mediation for business manifest/roster reads</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
@@ -17,6 +18,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { writeFileAtomic } from "../utils/fs-atomic.ts";
+import { resolveIo } from "../utils/io.ts";
+import type { WorkspaceIO } from "../types.ts";
 import {
   businessManifestSchema,
   businessRosterSchema,
@@ -39,11 +42,12 @@ export class BusinessManifestError extends Error {
 
 type YamlMap = Record<string, unknown>;
 
-async function readYamlMap(filePath: string): Promise<YamlMap | null> {
-  if (!existsSync(filePath)) return null;
+async function readYamlMap(filePath: string, io?: WorkspaceIO): Promise<YamlMap | null> {
+  const fio = resolveIo(io);
+  if (!(await fio.exists(filePath))) return null;
   let parsed: unknown;
   try {
-    parsed = parseYaml(await readFile(filePath, "utf8")) as unknown;
+    parsed = parseYaml(await fio.readFile(filePath)) as unknown;
   } catch (error) {
     throw new BusinessManifestError(`${filePath} is not parseable YAML: ${(error as Error).message}`);
   }
@@ -58,8 +62,8 @@ async function writeYamlMap(filePath: string, value: YamlMap): Promise<void> {
   await writeFileAtomic(filePath, stringifyYaml(value));
 }
 
-export async function readRepositoryBusinessBlock(root: string): Promise<YamlMap | null> {
-  const doc = await readYamlMap(path.join(root, "forge.yaml"));
+export async function readRepositoryBusinessBlock(root: string, io?: WorkspaceIO): Promise<YamlMap | null> {
+  const doc = await readYamlMap(path.join(root, "forge.yaml"), io);
   if (!doc) return null;
   const block = doc["business"];
   if (block === undefined || block === null) return null;
@@ -69,8 +73,8 @@ export async function readRepositoryBusinessBlock(root: string): Promise<YamlMap
   return block as YamlMap;
 }
 
-export async function loadBusinessManifest(root: string): Promise<BusinessManifest | null> {
-  const block = await readRepositoryBusinessBlock(root);
+export async function loadBusinessManifest(root: string, io?: WorkspaceIO): Promise<BusinessManifest | null> {
+  const block = await readRepositoryBusinessBlock(root, io);
   if (!block || block["schema"] !== "forge/business@1") return null;
   const parsed = businessManifestSchema.safeParse(block);
   if (!parsed.success) {
@@ -79,8 +83,8 @@ export async function loadBusinessManifest(root: string): Promise<BusinessManife
   return parsed.data;
 }
 
-export async function loadManagedProductManifest(root: string): Promise<ManagedProductManifest | null> {
-  const block = await readRepositoryBusinessBlock(root);
+export async function loadManagedProductManifest(root: string, io?: WorkspaceIO): Promise<ManagedProductManifest | null> {
+  const block = await readRepositoryBusinessBlock(root, io);
   if (!block || block["schema"] !== "forge/managed-product@1") return null;
   const parsed = managedProductManifestSchema.safeParse(block);
   if (!parsed.success) {
@@ -89,8 +93,8 @@ export async function loadManagedProductManifest(root: string): Promise<ManagedP
   return parsed.data;
 }
 
-export async function loadStandaloneProjectManifest(root: string): Promise<StandaloneProjectManifest | null> {
-  const block = await readRepositoryBusinessBlock(root);
+export async function loadStandaloneProjectManifest(root: string, io?: WorkspaceIO): Promise<StandaloneProjectManifest | null> {
+  const block = await readRepositoryBusinessBlock(root, io);
   if (!block || block["schema"] !== "forge/standalone-project@1") return null;
   const parsed = standaloneProjectManifestSchema.safeParse(block);
   if (!parsed.success) {
@@ -114,15 +118,16 @@ export function rosterPathFor(root: string, manifest?: BusinessManifest): string
   return resolveInside(root, manifest?.roster ?? "system/products.yaml");
 }
 
-async function rosterPathForRoot(root: string): Promise<string> {
-  const manifest = await loadBusinessManifest(root);
+async function rosterPathForRoot(root: string, io?: WorkspaceIO): Promise<string> {
+  const manifest = await loadBusinessManifest(root, io);
   return rosterPathFor(root, manifest ?? undefined);
 }
 
-export async function loadBusinessRoster(root: string): Promise<BusinessRoster> {
-  const filePath = await rosterPathForRoot(root);
-  if (!existsSync(filePath)) return { schema: "forge/business-roster@1", products: [] };
-  const parsedYaml = parseYaml(await readFile(filePath, "utf8")) as unknown;
+export async function loadBusinessRoster(root: string, io?: WorkspaceIO): Promise<BusinessRoster> {
+  const fio = resolveIo(io);
+  const filePath = await rosterPathForRoot(root, fio);
+  if (!(await fio.exists(filePath))) return { schema: "forge/business-roster@1", products: [] };
+  const parsedYaml = parseYaml(await fio.readFile(filePath)) as unknown;
   const parsed = businessRosterSchema.safeParse(parsedYaml);
   if (!parsed.success) {
     throw new BusinessManifestError(`invalid forge/business-roster@1 in ${filePath}: ${parsed.error.message}`);

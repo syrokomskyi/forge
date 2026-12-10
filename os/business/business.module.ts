@@ -7,6 +7,8 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0047 review r1: honest business.validate export-topology read surface</item>
+  <item>RFC-0047 review r3: disclose built-in export topology validation in command copy</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
@@ -111,7 +113,7 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
       {
         name: "business.validate",
         description:
-          "Direct-mode root artifact gate (RFC-0045). Executes the validation surfaces declared in business.validation.surfaces and aggregates them into one verdict; fails closed when no surfaces are declared or a declared surface cannot execute.",
+          "Direct-mode root artifact gate (RFC-0045). When exportsDir is declared, evaluates closed-world export-line topology and aggregates its diagnostics; executes the validation surfaces declared in business.validation.surfaces and aggregates them into one verdict; fails closed when no surfaces are declared or a declared surface cannot execute.",
         scope: "workspace",
         // Honest capability: the gate itself writes nothing through io, but it
         // executes consumer-declared shell surfaces with full consumer
@@ -123,7 +125,14 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
         generates: [],
         coverage: "operator",
         coverageNote: "direct-mode root validation gate — declared surfaces execute with full consumer authority (npm-scripts trust model)",
-        reads: ["forge.yaml"],
+        reads: [
+          "forge.yaml",
+          "system/**",
+          "products/**/pnpm-workspace.yaml",
+          "products/**/extract.config.yaml",
+          "products/**/package.json",
+          "exports/**",
+        ],
         cacheable: false,
         flags: {},
         execute: runBusinessValidate,

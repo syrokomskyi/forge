@@ -10,6 +10,7 @@ the idempotent two-phase repository adoption (FLOW-ADOPT-01..06, -08).</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0047: declare FLOW-PUSH-18 metadata</item>
+  <item>RFC-0047 review r2: declare business export-topology reads for flow.push</item>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
   <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
   <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
@@ -935,6 +936,12 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           "pnpm-workspace.yaml",
           "package.json",
           "packages/*/extract.config.yaml",
+          "<businessRoot>/forge.yaml",
+          "<businessRoot>/system/**",
+          "<businessRoot>/products/**/pnpm-workspace.yaml",
+          "<businessRoot>/products/**/extract.config.yaml",
+          "<businessRoot>/products/**/package.json",
+          "<businessRoot>/exports/**",
         ],
         cacheable: false,
         flags: {

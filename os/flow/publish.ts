@@ -11,7 +11,7 @@ and return the RFC publications[] row for the journal.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>Destination resolution mirrors the retired publish-forge.mjs (RFC-1499) resolveDest(): destBase/destName parsed from extract.config.yaml, anchored at dirname(primary), destBase default "packages".</item>
+  <item>Destination resolution is topology-aware: business mode resolves the declared export zone, while only legacy standalone mode mirrors the retired publish-forge.mjs dirname(primary) anchoring with destBase default "packages".</item>
   <item>Reconcile runs only on non-fast-forward (retired publish-forge.mjs regex) — auth/transient failures never trigger ours-merge.</item>
   <item>verifyLineAtRef extracts into an mkdtemp scratch via `--dest` — the configured destination stays untouched; spawn failure = verification failure.</item>
   <item>preflight-extract-gates reads CHANGELOG/package.json AT `ref` via `git show` — working-tree reads false-refuse legitimate publishes.</item>
@@ -20,6 +20,8 @@ and return the RFC publications[] row for the journal.</purpose>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-0047: business-aware publication destination resolution and explicit --dest</item>
+  <item>RFC-0047 review r3: clarify topology-aware destination comments</item>
+  <item>RFC-0047 review r4: failed extraction rows retain the resolved destination</item>
   <item>RFC-1502: step 7 — remediation entries, docs, deviations, generated indexes</item>
   <item>RFC-1502: review r1 — fix-cut rollback on FLOW-CUT-12/13, populated steps[], hook validation, GIT_* env scrub</item>
   <item>RFC-1517: add preflight-extract-gates — FLOW-PUB-01 changelog check at ref plus shared PKG-HEALTH-10 fixture-path scan for RFC-1517</item>
@@ -62,7 +64,7 @@ export interface PublicationRow {
   error?: string;
 }
 
-/** `destBase`/`destName` from extract.config.yaml, anchored at dirname(primary) (resolveDest parity). */
+/** Legacy standalone compatibility helper — business callers receive the export-zone path from the shared topology-aware resolver. */
 export async function resolveExtractDest(
   primary: string,
   io: WorkspaceIO,
@@ -308,6 +310,7 @@ export async function publishTag(
     row.error = resolution.error ?? `extract destination could not be resolved for ${tag}`;
     return row;
   }
+  row.dest = resolution.dest;
 
   // 2. Extract — the binary lives in the adopting repository's own install.
   // node_modules/.bin/repo-extract is a POSIX sh shim even on Windows (the
@@ -334,7 +337,6 @@ export async function publishTag(
   }
 
   const dest = resolution.dest;
-  row.dest = dest;
   if (!(await io.exists(join(dest, ".git")))) {
     row.status = "failed";
     row.error = `extract destination ${dest} is not a git repository`;

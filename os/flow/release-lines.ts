@@ -18,6 +18,7 @@ FLOW-VER-02.</purpose>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-1488: step 1 — release-line discovery via pnpm-workspace globs + extract.config.yaml</item>
+  <item>RFC-0047 review r2: workspace directory read failures are fail-closed diagnostics</item>
   <item>RFC-1488: step 1 — semver helper + release-line discovery (extract.config.yaml workspace globs)</item>
   <item>RFC-1488: review r1 — parse guard, door/rules metadata, id-exact RFC binding, refname precision, FLOW-09 top-level anchor, test cleanup</item>
 </CHANGE_SUMMARY>
@@ -54,6 +55,31 @@ function diagnostic(ruleId: string, severity: "error" | "warning", message: stri
   return { ruleId, severity, message };
 }
 
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "code" in error && typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : undefined;
+}
+
+/** Existence for governance evidence: absent is a legitimate empty answer,
+ * but an unreadable existing path is unproven evidence and must surface as a
+ * diagnostic rather than masquerading as absence. */
+async function evidenceExists(
+  filePath: string,
+  io: WorkspaceIO,
+  diagnostics: Diagnostic[],
+  label: string,
+): Promise<boolean> {
+  try {
+    await io.stat(filePath);
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return false;
+    diagnostics.push(diagnostic("FLOW-VER-02", "error", `cannot stat ${label} at '${filePath}': ${String(error)}`));
+    return false;
+  }
+}
+
 /** Split a workspace glob into path segments ("packages/star" → ["packages","*"]). */
 function globSegments(glob: string): string[] {
   return glob.split("/").filter((s) => s.length > 0);
@@ -65,7 +91,7 @@ function globSegments(glob: string): string[] {
  * `node_modules` is never descended into. Negated globs are handled by the
  * caller (their matches are subtracted afterwards).
  */
-async function expandGlob(repoRoot: string, glob: string, io: WorkspaceIO): Promise<string[]> {
+async function expandGlob(repoRoot: string, glob: string, io: WorkspaceIO, diagnostics: Diagnostic[]): Promise<string[]> {
   const segments = globSegments(glob);
   if (segments.length === 0) return [];
   let candidates = [""];
@@ -78,7 +104,19 @@ async function expandGlob(repoRoot: string, glob: string, io: WorkspaceIO): Prom
         let entries;
         try {
           entries = await io.readdir(abs);
-        } catch {
+        } catch (error) {
+          // A genuinely absent wildcard parent is an empty match set. Any
+          // other read failure is unproven discovery evidence: silently
+          // continuing would collapse existing package lines into "absent".
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            diagnostics.push(
+              diagnostic(
+                "FLOW-VER-02",
+                "error",
+                `cannot read workspace directory '${dir || "."}' while expanding '${glob}': ${String(error)}`,
+              ),
+            );
+          }
           continue;
         }
         for (const entry of entries) {
@@ -91,7 +129,7 @@ async function expandGlob(repoRoot: string, glob: string, io: WorkspaceIO): Prom
     } else {
       for (const dir of candidates) {
         const child = dir ? `${dir}/${segment}` : segment;
-        if (await io.exists(join(repoRoot, child))) next.push(child);
+        if (await evidenceExists(join(repoRoot, child), io, diagnostics, "workspace glob segment")) next.push(child);
       }
     }
     candidates = next;
@@ -124,7 +162,7 @@ export async function discoverReleaseLines(
 
   const globs: string[] = [];
   const negated: string[] = [];
-  if (await io.exists(join(repoRoot, WORKSPACE_FILE))) {
+  if (await evidenceExists(join(repoRoot, WORKSPACE_FILE), io, diagnostics, WORKSPACE_FILE)) {
     let parsed: { packages?: unknown } | null = null;
     try {
       parsed = parseYaml(await io.readFile(join(repoRoot, WORKSPACE_FILE))) as {
@@ -139,17 +177,47 @@ export async function discoverReleaseLines(
         ),
       );
     }
-    for (const entry of Array.isArray(parsed?.packages) ? parsed?.packages : []) {
-      if (typeof entry !== "string") continue;
-      if (entry.startsWith("!")) negated.push(entry.slice(1));
-      else globs.push(entry);
+    const workspaceMap = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : null;
+    if (workspaceMap === null) {
+      diagnostics.push(
+        diagnostic(
+          "FLOW-VER-02",
+          "error",
+          `${WORKSPACE_FILE} root is not a YAML mapping — package lines cannot be discovered`,
+        ),
+      );
+    } else if (Object.prototype.hasOwnProperty.call(workspaceMap, "packages")) {
+      if (!Array.isArray(workspaceMap.packages)) {
+        diagnostics.push(
+          diagnostic(
+            "FLOW-VER-02",
+            "error",
+            `${WORKSPACE_FILE} packages is not an array — package lines cannot be discovered completely`,
+          ),
+        );
+      } else {
+        for (const entry of workspaceMap.packages) {
+          if (typeof entry !== "string") {
+            diagnostics.push(
+              diagnostic(
+                "FLOW-VER-02",
+                "error",
+                `${WORKSPACE_FILE} packages contains a non-string entry — package lines cannot be discovered completely`,
+              ),
+            );
+            continue;
+          }
+          if (entry.startsWith("!")) negated.push(entry.slice(1));
+          else globs.push(entry);
+        }
+      }
     }
   }
 
   const negatedMatchers = negated.map((g) => picomatch(g, { dot: true }));
   const packageDirs = new Set<string>();
   for (const glob of globs) {
-    for (const dir of await expandGlob(repoRoot, glob, io)) {
+    for (const dir of await expandGlob(repoRoot, glob, io, diagnostics)) {
       if (negatedMatchers.some((m) => m(dir))) continue;
       packageDirs.add(dir);
     }
@@ -158,7 +226,7 @@ export async function discoverReleaseLines(
   const lines: ReleaseLine[] = [repoLine];
   const byId = new Map<string, string[]>();
   for (const dir of [...packageDirs].sort()) {
-    if (!(await io.exists(join(repoRoot, dir, EXTRACT_CONFIG)))) continue;
+    if (!(await evidenceExists(join(repoRoot, dir, EXTRACT_CONFIG), io, diagnostics, EXTRACT_CONFIG))) continue;
     const id = basename(dir);
     const group = byId.get(id) ?? [];
     group.push(dir);

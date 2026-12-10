@@ -7,22 +7,20 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0047: implement export-line contracts, derivation, and destination resolution</item>
+  <item>RFC-0047 review r1: safe-segment ids, zone containment, scan fail-closure, discovery diagnostics</item>
+  <item>RFC-0047 review r2: WorkspaceIO-mediated fail-closed topology evidence</item>
 </CHANGE_SUMMARY>
 */
 
-import { execFile } from "node:child_process";
-import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { parse as parseYaml } from "yaml";
 
 import type { Diagnostic, WorkspaceIO } from "../types.ts";
 import { discoverReleaseLines, type ReleaseLine } from "../../os/flow/release-lines.ts";
 import { loadBusinessManifest, loadBusinessRoster } from "./manifest.ts";
 import { businessDiscoverySync, physicalPath } from "./runtime.ts";
-import { businessExportLinesSchema, type BusinessExportLine, type BusinessExportLines } from "./types.ts";
+import { businessExportLineIdSchema, businessExportLinesSchema, type BusinessExportLine, type BusinessExportLines } from "./types.ts";
 
-const execFileAsync = promisify(execFile);
 export const EXPORT_LINES_REGISTRY = "system/export-lines.yaml";
 
 export type ExportPhysicalState = "absent" | "present-git-repo" | "present-invalid";
@@ -62,13 +60,13 @@ function diag(ruleId: string, message: string, line?: string, fixHint?: string):
   return { ruleId, severity: "error", message, ...(fixHint ? { fixHint } : {}), ...(line ? { lineId: line } : {}) };
 }
 
-export async function loadExportLinesRegistry(root: string): Promise<BusinessExportLines> {
+export async function loadExportLinesRegistry(root: string, io: WorkspaceIO): Promise<BusinessExportLines> {
   const file = path.join(root, EXPORT_LINES_REGISTRY);
   let raw: string;
   try {
-    raw = await readFile(file, "utf8");
+    raw = await io.readFile(file);
   } catch {
-    throw new Error(`missing export-line registry at ${EXPORT_LINES_REGISTRY}`);
+    throw new Error(`missing or unreadable export-line registry at ${EXPORT_LINES_REGISTRY}`);
   }
   const parsed = businessExportLinesSchema.safeParse(parseYaml(raw));
   if (!parsed.success) throw new Error(`invalid forge/business-export-lines@1 in ${EXPORT_LINES_REGISTRY}: ${parsed.error.message}`);
@@ -80,7 +78,9 @@ interface ExtractProjection {
   destName?: string;
   remote?: string;
   destBase?: string;
+  destBasePresent?: boolean;
   lockDestination?: boolean;
+  lockDestinationInvalid?: boolean;
 }
 
 function projection(raw: unknown): ExtractProjection {
@@ -92,30 +92,69 @@ function projection(raw: unknown): ExtractProjection {
     destName: typeof o["destName"] === "string" ? o["destName"] : undefined,
     remote: typeof git["remote"] === "string" ? git["remote"] : undefined,
     destBase: typeof o["destBase"] === "string" ? o["destBase"] : undefined,
+    destBasePresent: Object.prototype.hasOwnProperty.call(o, "destBase"),
     lockDestination: o["lockDestination"] === true,
+    lockDestinationInvalid: Object.prototype.hasOwnProperty.call(o, "lockDestination") && typeof o["lockDestination"] !== "boolean",
   };
 }
 
-async function validExportRepo(dir: string): Promise<boolean> {
+type RealDirectoryState = "missing" | "real" | "invalid" | "unreadable";
+
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "code" in error && typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : undefined;
+}
+
+function sameResolvedPath(left: string, right: string): boolean {
+  return path.resolve(left) === path.resolve(right);
+}
+
+/** Directory reality proof without a lstat port: stat follows links, so the
+ * canonical path must also be the lexical path. A symlinked final component
+ * resolves elsewhere; a real directory proves itself by equality. */
+async function realDirectoryState(io: WorkspaceIO, dir: string): Promise<RealDirectoryState> {
   try {
-    const gitStat = await lstat(path.join(dir, ".git"));
-    if (!gitStat.isDirectory()) return false;
-    const probe = await execFileAsync("git", ["-C", dir, "rev-parse", "--is-inside-work-tree"]);
-    return probe.stdout.trim() === "true";
+    const stat = await io.stat(dir);
+    if (!stat.isDirectory) return "invalid";
+    const physical = await io.realpath(dir);
+    return sameResolvedPath(physical, dir) ? "real" : "invalid";
+  } catch (error) {
+    return errorCode(error) === "ENOENT" ? "missing" : "unreadable";
+  }
+}
+
+async function validExportRepo(dir: string, io: WorkspaceIO): Promise<boolean> {
+  try {
+    if ((await realDirectoryState(io, path.join(dir, ".git"))) !== "real") return false;
+    const probe = await io.exec("git", ["-C", dir, "rev-parse", "--is-inside-work-tree"], { timeoutMs: 10_000 });
+    return probe.exitCode === 0 && probe.stdout.trim() === "true";
   } catch {
     return false;
   }
 }
 
-async function physicalStates(root: string, exportsDir: string, registry: BusinessExportLines): Promise<{ states: Map<string, ExportPhysicalState>; diagnostics: ExportDiagnostic[] }> {
+async function physicalStates(root: string, exportsDir: string, registry: BusinessExportLines, io: WorkspaceIO): Promise<{ states: Map<string, ExportPhysicalState>; diagnostics: ExportDiagnostic[] }> {
   const zone = path.join(root, exportsDir);
   const declared = new Set(registry.lines.map((l) => l.id));
   const states = new Map<string, ExportPhysicalState>(registry.lines.map((l) => [l.id, "absent"]));
   const diagnostics: ExportDiagnostic[] = [];
+  const zoneState = await realDirectoryState(io, zone);
+  if (zoneState === "missing") return { states, diagnostics };
+  if (zoneState !== "real") {
+    diagnostics.push(diag(
+      "BIZ-EXPORTS-10",
+      zoneState === "invalid"
+        ? `physical export zone '${exportsDir}' is not a real directory`
+        : `cannot prove physical export zone '${exportsDir}' is a real readable directory`,
+    ));
+    return { states, diagnostics };
+  }
   let entries;
   try {
-    entries = await readdir(zone, { withFileTypes: true });
-  } catch {
+    entries = await io.readdir(zone);
+  } catch (error) {
+    diagnostics.push(diag("BIZ-EXPORTS-10", `cannot scan physical export zone '${exportsDir}': ${String(error)}`));
     return { states, diagnostics };
   }
   for (const entry of entries) {
@@ -125,11 +164,51 @@ async function physicalStates(root: string, exportsDir: string, registry: Busine
       continue;
     }
     let valid = false;
-    if (entry.isDirectory() && !(await lstat(dir)).isSymbolicLink()) valid = await validExportRepo(dir);
+    let scanError: unknown = null;
+    try {
+      if (entry.isDirectory && (await realDirectoryState(io, dir)) === "real") {
+        valid = await validExportRepo(dir, io);
+      }
+    } catch (error) {
+      scanError = error;
+    }
     states.set(entry.name, valid ? "present-git-repo" : "present-invalid");
-    if (!valid) diagnostics.push(diag("BIZ-EXPORTS-05", `physical export-zone entry '${entry.name}' is not an independent git repository`, entry.name));
+    if (!valid) {
+      diagnostics.push(diag(
+        "BIZ-EXPORTS-05",
+        `physical export-zone entry '${entry.name}' is not an independent git repository${scanError === null ? "" : `; scan failed closed: ${String(scanError)}`}`,
+        entry.name,
+      ));
+    }
   }
   return { states, diagnostics };
+}
+
+/** Prove the rostered primary is exactly the root-contained real directory
+ * it claims to be. realpath equality rejects symlinked ancestors as well as
+ * a symlinked final component: either one means the scanned tree is not the
+ * canonical primary evidence path. */
+async function activePrimaryRoot(root: string, productPath: string, io: WorkspaceIO): Promise<{ root: string | null; error?: string }> {
+  const lexical = path.resolve(root, productPath);
+  let physicalRoot: string;
+  let physicalProduct: string;
+  try {
+    physicalRoot = await io.realpath(path.resolve(root));
+    physicalProduct = await io.realpath(lexical);
+  } catch (error) {
+    return { root: null, error: `cannot scan active product primary '${productPath}': ${String(error)}` };
+  }
+  const expected = path.resolve(physicalRoot, productPath);
+  if (!sameResolvedPath(physicalProduct, expected)) {
+    return { root: null, error: `active product primary '${productPath}' resolves to '${physicalProduct}', not the canonical root-contained path '${expected}'` };
+  }
+  try {
+    const stat = await io.stat(physicalProduct);
+    if (!stat.isDirectory) return { root: null, error: `active product primary '${productPath}' is not a directory` };
+  } catch (error) {
+    return { root: null, error: `cannot scan active product primary '${productPath}': ${String(error)}` };
+  }
+  return { root: physicalProduct };
 }
 
 async function packageNameAt(productRoot: string, projectDir: string, io: WorkspaceIO): Promise<string | null> {
@@ -143,21 +222,43 @@ async function packageNameAt(productRoot: string, projectDir: string, io: Worksp
 
 export async function evaluateExportLines(root: string, io: WorkspaceIO): Promise<ExportEvaluation> {
   const diagnostics: ExportDiagnostic[] = [];
-  const manifest = await loadBusinessManifest(root);
+  // Canonicalize once so a caller passing an alias does not make every realpath
+  // equality proof below classify its own legitimate zone as symlinked evidence.
+  let businessRoot = path.resolve(root);
+  try {
+    businessRoot = await io.realpath(businessRoot);
+  } catch {
+    // The registry/manifest reads below remain the primary absence/malformation
+    // evidence; claimant and zone proofs fail closed independently when their
+    // canonical paths cannot be established.
+  }
+  const manifest = await loadBusinessManifest(businessRoot, io);
   const exportsDir = manifest?.exportsDir ?? "exports";
   let registry: BusinessExportLines;
   try {
-    registry = await loadExportLinesRegistry(root);
+    registry = await loadExportLinesRegistry(businessRoot, io);
   } catch (error) {
     diagnostics.push(diag("BIZ-EXPORTS-01", String(error)));
     registry = { schema: "forge/business-export-lines@1", lines: [] };
   }
-  const roster = await loadBusinessRoster(root);
+  let roster;
+  try {
+    roster = await loadBusinessRoster(businessRoot, io);
+  } catch (error) {
+    diagnostics.push(diag("BIZ-EXPORTS-12", `cannot load active-product roster for export-line derivation: ${String(error)}`));
+    roster = { schema: "forge/business-roster@1" as const, products: [] };
+  }
   const claimants: Array<ExportClaimant & { lineId: string }> = [];
   const invalidClaims: ExportDiagnostic[] = [];
   for (const product of roster.products.filter((p) => p.status === "active")) {
-    const productRoot = path.resolve(root, product.path);
+    const primary = await activePrimaryRoot(businessRoot, product.path, io);
+    if (primary.root === null) {
+      diagnostics.push(diag("BIZ-EXPORTS-11", primary.error ?? `active product primary '${product.path}' cannot be proven`));
+      continue;
+    }
+    const productRoot = primary.root;
     const discovered = await discoverReleaseLines(productRoot, io);
+    diagnostics.push(...discovered.diagnostics);
     for (const line of discovered.lines.filter((l) => l.id !== "repo")) {
       const projectDir = line.paths[0];
       if (projectDir === undefined) continue;
@@ -168,12 +269,12 @@ export async function evaluateExportLines(root: string, io: WorkspaceIO): Promis
         invalidClaims.push(diag("BIZ-EXPORTS-06", `active extraction config at ${product.id}/${projectDir} is unreadable or invalid YAML: ${String(error)}`));
         continue;
       }
-      if (!cfg.destName || cfg.projectDir !== projectDir) {
-        invalidClaims.push(diag("BIZ-EXPORTS-06", `active extraction config at ${product.id}/${projectDir} lacks a valid destName/projectDir`));
+      if (!cfg.destName || cfg.projectDir !== projectDir || !businessExportLineIdSchema.safeParse(cfg.destName).success) {
+        invalidClaims.push(diag("BIZ-EXPORTS-06", `active extraction config at ${product.id}/${projectDir} lacks a valid safe-segment destName/projectDir`));
         continue;
       }
-      if (cfg.destBase !== undefined || cfg.lockDestination === true) {
-        invalidClaims.push(diag("BIZ-EXPORTS-07", `active business extraction config at ${product.id}/${projectDir} declares legacy destination pinning`, cfg.destName));
+      if (cfg.destBasePresent === true || cfg.lockDestination === true || cfg.lockDestinationInvalid === true) {
+        invalidClaims.push(diag("BIZ-EXPORTS-07", `active business extraction config at ${product.id}/${projectDir} declares legacy destination pinning${cfg.lockDestinationInvalid === true ? " with a non-boolean lockDestination value" : ""}`, cfg.destName));
       }
       const registryLine = registry.lines.find((l) => l.id === cfg.destName);
       if (!registryLine) {
@@ -191,13 +292,13 @@ export async function evaluateExportLines(root: string, io: WorkspaceIO): Promis
         packageName,
         remote: cfg.remote ?? null,
         destName: cfg.destName,
-        eligible: !identityMismatch && cfg.destBase === undefined && cfg.lockDestination !== true,
+        eligible: !identityMismatch && cfg.destBasePresent !== true && cfg.lockDestination !== true && cfg.lockDestinationInvalid !== true,
         lineId: registryLine.id,
       });
     }
   }
   diagnostics.push(...invalidClaims);
-  const physical = await physicalStates(root, exportsDir, registry);
+  const physical = await physicalStates(businessRoot, exportsDir, registry, io);
   diagnostics.push(...physical.diagnostics);
   const lines = registry.lines.map((line) => {
     const claims = claimants.filter((c) => c.lineId === line.id && c.eligible);
@@ -226,7 +327,22 @@ export async function resolveExportDestination(primary: string, io: WorkspaceIO,
   const projectDir = line.paths[0];
   if (projectDir === undefined) return { mode: "legacy", dest: null };
   const configPath = path.join(primary, projectDir, "extract.config.yaml");
-  if (!(await io.exists(configPath))) return { mode: "legacy", dest: null };
+  let configPresent = false;
+  let configUnreadable: unknown = null;
+  try {
+    await io.stat(configPath);
+    configPresent = true;
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") configUnreadable = error;
+  }
+  if (!configPresent && configUnreadable === null) return { mode: "legacy", dest: null };
+  if (configUnreadable !== null) {
+    const unreadableDiscovery = businessDiscoverySync(primary);
+    if (unreadableDiscovery.root !== null || unreadableDiscovery.uncertain) {
+      return { mode: "business", dest: null, error: `extract config for line ${line.id} cannot be proven readable: ${String(configUnreadable)}` };
+    }
+    return { mode: "legacy", dest: null };
+  }
   let cfg: ExtractProjection;
   try {
     cfg = projection(parseYaml(await io.readFile(configPath)));
@@ -237,15 +353,18 @@ export async function resolveExportDestination(primary: string, io: WorkspaceIO,
   const discovery = businessDiscoverySync(primary);
   if (discovery.uncertain) return { mode: "business", dest: null, error: `business discovery for line ${line.id} is uncertain` };
   if (discovery.root !== null) {
-    const manifest = await loadBusinessManifest(discovery.root);
+    const manifest = await loadBusinessManifest(discovery.root, io);
     if (!manifest?.exportsDir) {
       return { mode: "business", dest: null, error: `business manifest lacks exportsDir; declare 'exportsDir: exports' before publishing line ${line.id}` };
     }
-    if (cfg.destBase !== undefined || cfg.lockDestination === true) {
-      return { mode: "business", dest: null, error: `line ${line.id} declares legacy destination pinning in business territory` };
+    if (!businessExportLineIdSchema.safeParse(cfg.destName).success) {
+      return { mode: "business", dest: null, error: `line ${line.id} destName '${cfg.destName}' is not a safe single path segment for the business export zone` };
+    }
+    if (cfg.destBasePresent === true || cfg.lockDestination === true || cfg.lockDestinationInvalid === true) {
+      return { mode: "business", dest: null, error: `line ${line.id} declares legacy destination pinning in business territory${cfg.lockDestinationInvalid === true ? " (non-boolean lockDestination)" : ""}` };
     }
     try {
-      const registry = await loadExportLinesRegistry(discovery.root);
+      const registry = await loadExportLinesRegistry(discovery.root, io);
       if (!registry.lines.some((l) => l.id === cfg.destName)) {
         return { mode: "business", dest: null, error: `line ${line.id} claims undeclared export line '${cfg.destName}' in ${EXPORT_LINES_REGISTRY}` };
       }
@@ -257,7 +376,13 @@ export async function resolveExportDestination(primary: string, io: WorkspaceIO,
       const first = evaluation.diagnostics.find((d) => d.severity === "error");
       return { mode: "business", dest: null, error: `export topology is invalid for line ${line.id}: ${first?.ruleId ?? "BIZ-EXPORTS"} — ${first?.message ?? "see business.validate"}` };
     }
-    return { mode: "business", dest: path.resolve(discovery.root, manifest.exportsDir, cfg.destName) };
+    const zoneRoot = path.resolve(discovery.root, manifest.exportsDir);
+    const dest = path.resolve(zoneRoot, cfg.destName);
+    const relative = path.relative(zoneRoot, dest);
+    if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return { mode: "business", dest: null, error: `line ${line.id} resolves outside the declared business export zone` };
+    }
+    return { mode: "business", dest };
   }
   return { mode: "legacy", dest: path.resolve(path.dirname(primary), cfg.destBase ?? "packages", cfg.destName) };
 }

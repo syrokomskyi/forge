@@ -12,6 +12,7 @@
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-0047: export-zone manifest literal and export-line registry contracts</item>
+  <item>RFC-0047 review r1: constrain export-line ids to safe path segments</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 </MODULE_CONTRACT>
@@ -166,10 +167,18 @@ export const businessRosterSchema = z
 export type BusinessRoster = z.infer<typeof businessRosterSchema>;
 
 /** RFC-0047: one export-line registry entry. Lifecycle state is deliberately
- * absent — live/frozen is derived from source-side claimants on every read. */
+ * absent — live/frozen is derived from source-side claimants on every read.
+ * The id is also the direct child directory below the sole export zone, so
+ * it is a conservative single safe path segment rather than an arbitrary
+ * relative path. */
+export const businessExportLineIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/)
+  .max(128);
+
 export const businessExportLineSchema = z
   .object({
-    id: z.string().min(1),
+    id: businessExportLineIdSchema,
     packageName: z.string().min(1),
     remote: z.string().min(1),
   })

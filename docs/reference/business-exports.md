@@ -31,7 +31,7 @@ lines:
     remote: git@github.com:syrokomskyi/forge.git
 ```
 
-The fixed path is convention, not a second knob. Entries carry only `id`, `packageName`, and `remote`. They never carry stored lifecycle state. The schema is strict and closed.
+The fixed path is convention, not a second knob. Entries carry only `id`, `packageName`, and `remote`. They never carry stored lifecycle state. The schema is strict and closed. An `id` is one safe direct-child path segment matching `^[A-Za-z0-9][A-Za-z0-9._-]*$` (maximum 128 characters); separators, parent traversal, leading dots, and whitespace are invalid because the id becomes `<businessRoot>/exports/<id>`.
 
 ## Derived state vocabulary
 
@@ -52,7 +52,7 @@ Session worktrees named `<product>@…` are never scanned. Extract configs copie
 
 Generated publication mirrors are artifacts, not authority. Agents must never edit files inside `exports/`, `packages/` mirror zones, or `products/packages/` mirror zones as a way to fix source behavior. Correct the source package, registry, or control-plane declaration instead.
 
-Physical export-zone scanning is deliberately shallow: only direct children of the zone are classified. A valid materialized mirror is an independent git repository. Missing mirrors are reported as `absent`; because the zone is ignored/generated, absence alone is not a validation failure on a fresh control-plane checkout.
+Physical export-zone scanning is deliberately shallow: only direct children of the zone are classified. A valid materialized mirror is an independent git repository. Missing mirrors are reported as `absent`; because the zone is ignored/generated, absence alone is not a validation failure on a fresh control-plane checkout. A present zone that cannot be scanned is fail-closed evidence (`BIZ-EXPORTS-10`), not an empty zone.
 
 ## Closed-world validation
 
@@ -60,7 +60,7 @@ Physical export-zone scanning is deliberately shallow: only direct children of t
 
 - an undeclared physical zone entry is `BIZ-EXPORTS-04`;
 - an active source extraction config whose `destName` has no registry entry is `BIZ-EXPORTS-09`;
-- duplicate claimants, invalid physical entries, malformed active configs, identity mismatches, and legacy destination pinning are error-severity export diagnostics.
+- duplicate claimants, invalid physical entries, malformed active configs, identity mismatches, unsafe `destName` segments, malformed workspace or `lockDestination` evidence, unscannable physical-zone, roster, or active-primary evidence, and legacy destination pinning are error-severity export diagnostics.
 
 Consumer validation surfaces still execute when export diagnostics exist; export evaluation is additive evidence, not a short-circuit.
 
