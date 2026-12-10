@@ -12,10 +12,8 @@ The gate is a fake hooks/integration-gate.sh recording lock state and env
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: release-marker-aware fake gate lock probe</item>
-  <item>RFC-0029: owner regeneration precedes witnessed review freshness</item>
-  <item>RFC-1589: run the integration gate outside the integration lock</item>
-  <item>RFC-1592: probe-or-retire ratchet for blocking check rules
+<item>RFC-1589: run the integration gate outside the integration lock</item>
+<item>RFC-1592: probe-or-retire ratchet for blocking check rules
 
 Every error-severity check rule now needs liveness evidence — a bound
 gate-probe fixture that has actually run — or an explicit entry in the
@@ -37,10 +35,10 @@ shrink-only unprobed baseline, enforced by gate.probe.catalog --check
 - build-verification policy states blocking rules are probed or retired;
   fo-session-retro preserves probe/retire evidence for escape frictions
 - baseline adopted at 1678 entries (forge/unprobed-baseline@1)</item>
-  <item>RFC-1599: sweep primary dirt into opened worktrees + bind session writes to the owning checkout (RFC-1599)</item>
-  <item>RFC-1622: record RFC-1622 integration phase timings</item>
-  <item>RFC-1622: revalidate RFC-1622 owner on retry</item>
-  <history>RFC-1589</history>
+<item>RFC-1599: sweep primary dirt into opened worktrees + bind session writes to the owning checkout (RFC-1599)</item>
+<item>RFC-1622: record RFC-1622 integration phase timings</item>
+<item>RFC-1622: revalidate RFC-1622 owner on retry</item>
+  <history> RFC-0028, RFC-0029, RFC-1589 </history>
 </CHANGE_SUMMARY>
 */
 

@@ -62,6 +62,9 @@ Round-11 attack surfaces (assumptions the r10 remediation left open):
     exposes the same root cause deterministically, and is the probe.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { execFileSync } from "node:child_process";

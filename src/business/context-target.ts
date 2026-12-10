@@ -6,6 +6,9 @@
   <item>No operator approval policy — topology admission happens before re-entry.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { existsSync } from "node:fs";

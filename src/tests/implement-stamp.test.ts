@@ -8,16 +8,14 @@ Unit tests for implement stamp covering rfc.implement.stamp. It also guards the 
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0029: end-to-end absent-review stamp regression test</item>
-  <item>RFC-0029: migrate stamp fixtures to independent-review evidence</item>
-  <item>RFC-1322: evidence annotation extraction takes the last occurrence — prose mentions no longer shadow the annotation</item>
-  <item>RFC-1383: pins for the --check-criteria remedy hint, residual no-no-op, and N-of-M success output</item>
-  <item>RFC-1483: self-sufficient implement stamp — default repair pass, ordered remediation checklist, --no-repair</item>
-  <item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
+<item>RFC-1322: evidence annotation extraction takes the last occurrence — prose mentions no longer shadow the annotation</item>
+<item>RFC-1383: pins for the --check-criteria remedy hint, residual no-no-op, and N-of-M success output</item>
+<item>RFC-1483: self-sufficient implement stamp — default repair pass, ordered remediation checklist, --no-repair</item>
+<item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
 
 runProbeSet is the single shared execution point: barrier-free segments of test probes sharing one effective bound run in one vitest --reporter=json --outputFile process with per-(file,testName) attribution; missing files/reports yield unverified. run/page/proof and all non-test kinds are barriers. --no-batch escapes to the legacy path on acceptance.run, verification.emit and verification.refresh. rfc.validate reads non-target corpus files frontmatter-only via readRfcFrontmatter (64 KiB bound, full-parse fallback); emit/refresh/acceptance corpus scans use the same accessor. Corpus map slimmed to RfcCorpusEntry {fileName, frontmatter}.</item>
-  <item>RFC-1516: add an evidence-freshness window to the stamp-sync chain for rfc-1516</item>
-  <history>RFC-1310, RFC-1311, RFC-1322</history>
+<item>RFC-1516: add an evidence-freshness window to the stamp-sync chain for rfc-1516</item>
+  <history> RFC-0029, RFC-1310, RFC-1311, RFC-1322 </history>
 </CHANGE_SUMMARY>
 */
 

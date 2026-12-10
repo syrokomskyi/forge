@@ -11,15 +11,12 @@ reads /proc/sys/kernel/random/boot_id when the platform has one.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: token-scoped release markers without holder-side compare-delete</item>
-  <item>RFC-0028: fail-closed election evidence reads and deterministic ordering hooks</item>
-  <item>RFC-0028: permanent-sequence break election and live-breaker heartbeat invalidation</item>
-  <item>RFC-0028: token-aware stale-lock break claims</item>
-  <item>RFC-0028: collect completed election generations and avoid retries behind active tickets</item>
-  <item>RFC-0028: monotonic-ticket stale-lock break election</item>
-  <item>RFC-1504: step 2 — holderIsDead + currentBootId</item>
-  <item>RFC-1504: steps 2-3 — holderIsDead, boot-id payload, dead-holder break in withFlowLock</item>
-  <item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
+<item>RFC-0028: collect completed election generations and avoid retries behind active tickets</item>
+<item>RFC-0028: monotonic-ticket stale-lock break election</item>
+<item>RFC-1504: step 2 — holderIsDead + currentBootId</item>
+<item>RFC-1504: steps 2-3 — holderIsDead, boot-id payload, dead-holder break in withFlowLock</item>
+<item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
+  <history> RFC-0028 </history>
 </CHANGE_SUMMARY>
 */
 

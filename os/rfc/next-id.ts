@@ -20,20 +20,14 @@ file is written.</purpose>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: unique kind/id reservation identities</item>
-  <item>RFC-0028: canonical originRef grammar for reservation routing evidence</item>
-  <item>RFC-0028: strict malformed reservation routing evidence</item>
-  <item>RFC-0028: no-live-age-break reservation serialization with heartbeat and fencing assertions</item>
-  <item>RFC-0028: shared reservation-lock helper for crash-safe task transaction recovery</item>
-  <item>RFC-0028: atomic validated reservations, tombstones, and revalidated materialization</item>
-  <item>RFC-0028: roll back shared reservations when materialization fails</item>
-  <item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
-  <item>RFC-1536: shared governance-id allocation surface (Q-2: RFC + ADR kinds)</item>
-  <item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
-  <item>RFC-1536: type forge flow and rfc io against forge's own WorkspaceIO
+<item>RFC-0028: atomic reservation materialization hook and targeted pruning</item>
+<item>RFC-1536: shared governance-id allocation surface (Q-2: RFC + ADR kinds)</item>
+<item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
+<item>RFC-1536: type forge flow and rfc io against forge's own WorkspaceIO
 
 The standalone forge extract has no @warpgogol/werkstatt-shared; the type-only import failed extract-verify (FLOW-CUT-13) for the 9.4.0 cut.</item>
-  <item>RFC-1590: store append-only shared ledgers as one file per record</item>
+<item>RFC-1590: store append-only shared ledgers as one file per record</item>
+  <history> RFC-0028 </history>
 </CHANGE_SUMMARY>
 */
 

@@ -12,11 +12,10 @@ and atomically mutates ADR frontmatter.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0727: initial implementation — mirrors rfc.implement.stamp for ADRs.</item>
-  <item>RFC-1504: step 4 — shared stamp lock for rfc and adr stamp handlers</item>
-  <item>RFC-0028: release-marked stamp handoff</item>
-  <item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
-  <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
+<item>RFC-1504: step 4 — shared stamp lock for rfc and adr stamp handlers</item>
+<item>RFC-0028: release-marked stamp handoff</item>
+<item>RFC-1504: review fixes — legacy acquiredAt fallback, atomic break claim, verified stamp release, onStale warnings</item>
+<item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
 
 Independent clean-context verification (round 9, candidate 4436339db)
 returned REFUTED with ten live counterexamples against the r8-hardened
@@ -52,7 +51,8 @@ evidence channel — this commit closes all root causes.
 
 The independent r9 probe file and acceptance report land in the
 follow-up port commit.</item>
-  <item>RFC-1616: close r17 refusal-polarity consumers — ADR stamp/validate twins + attested dirty verdict</item>
+<item>RFC-1616: close r17 refusal-polarity consumers — ADR stamp/validate twins + attested dirty verdict</item>
+  <history> RFC-0727 </history>
 </CHANGE_SUMMARY>
 */
 

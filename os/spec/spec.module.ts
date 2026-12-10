@@ -6,14 +6,12 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-1240: --consumer flag on spec.validate/spec.status/spec.materialize; SPEC-12/13 rules in spec.validate description.</item>
-  <item>Handoff xrepo-personal-agent-to-forge-spec-validate-sweep: spec.validate description documents sweep-mode manifest-dir scoping.</item>
-  <item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
-  <item>RFC-1461: declare rules[] severity via CommandRuleDecl workspace-wide (RFC-1461)</item>
-  <item>RFC-1539: amend dna-55 and dna-115 for published spec packages
+<item>RFC-1240: --consumer flag on spec.validate/spec.status/spec.materialize; SPEC-12/13 rules in spec.validate description.</item>
+<item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
+<item>RFC-1461: declare rules[] severity via CommandRuleDecl workspace-wide (RFC-1461)</item>
+<item>RFC-1539: amend dna-55 and dna-115 for published spec packages
 
 Guides, fo-spec-ingest routing, command descriptions and regenerated command docs, remediation entries for SPEC-15..18 and CONF-07..09; resyncs the stale .agents fo-system-dispatch mirror (ADR-0126 source line).</item>
-  <history>RFC-0394, RFC-0396, RFC-0711, RFC-1173, RFC-1230, RFC-1231, RFC-1234</history>
 </CHANGE_SUMMARY>
 */
 

@@ -8,12 +8,10 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-1240: SPEC-12 consumers list hygiene, SPEC-13 consumer-identity warning; warnings no longer fail validation.</item>
-  <item>Handoff xrepo-personal-agent-to-forge-spec-validate-sweep: sweep mode skips dirs without forge-spec.yaml (authored/live areas are not packages), reports them as skippedDirs; --spec keeps SPEC-02.</item>
-  <item>RFC-1302: consumer-aware SPEC-07, narrowed SPEC-10, source-first bin entry (RFC-1302)</item>
-  <item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
-  <item>RFC-1539: package-sourced specs and published consumer validators in Forge</item>
-  <history>RFC-0394</history>
+<item>RFC-1240: SPEC-12 consumers list hygiene, SPEC-13 consumer-identity warning; warnings no longer fail validation.</item>
+<item>RFC-1302: consumer-aware SPEC-07, narrowed SPEC-10, source-first bin entry (RFC-1302)</item>
+<item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
+<item>RFC-1539: package-sourced specs and published consumer validators in Forge</item>
 </CHANGE_SUMMARY>
 */
 

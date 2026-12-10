@@ -17,13 +17,12 @@ pending level plus the next release version it implies.</purpose>
   <item>Inherited repo-window signals apply only after package-path commits were observably consumed by that repo release; an explicit non-empty `packagesImpacted` list may exclude them, while direct line trailers always win.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>F-0011: inherit repo-window RFC bump signals into package-line pending levels</item>
-  <item>RFC-1488: steps 2-4 — release tags, pending level (X-RFC + versionBump), flow.version command</item>
-  <item>RFC-1488: review r1 — parse guard, door/rules metadata, id-exact RFC binding, refname precision, FLOW-09 top-level anchor, test cleanup</item>
-  <item>RFC-1490: step 1 — explicit ref param on tag/level helpers + W1-2 +0.<hash>.dirty shape (AC-12)</item>
-  <item>RFC-1597: atomic cut preflight + covers-resume + worktree-bound owner regen (RFC-1597)</item>
-  <item>RFC-1616: refuse mid-window mmap writes and refusal-to-benign collapse</item>
-  <history>RFC-1488</history>
+<item>RFC-1488: steps 2-4 — release tags, pending level (X-RFC + versionBump), flow.version command</item>
+<item>RFC-1488: review r1 — parse guard, door/rules metadata, id-exact RFC binding, refname precision, FLOW-09 top-level anchor, test cleanup</item>
+<item>RFC-1490: step 1 — explicit ref param on tag/level helpers + W1-2 +0.<hash>.dirty shape (AC-12)</item>
+<item>RFC-1597: atomic cut preflight + covers-resume + worktree-bound owner regen (RFC-1597)</item>
+<item>RFC-1616: refuse mid-window mmap writes and refusal-to-benign collapse</item>
+  <history> F-0011, RFC-1488 </history>
 </CHANGE_SUMMARY>
 */
 

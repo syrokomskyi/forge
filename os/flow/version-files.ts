@@ -16,9 +16,8 @@ maps it to FLOW-CUT-11).</purpose>
   <item>`syncedVersion` is a YAML scalar — regex the whole line keeping leading indentation so comments elsewhere in forge.yaml survive.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-1490: step 2 — verified textual version writes for flow.cut</item>
-  <item>RFC-1490: step 2 — registry fix/port widening, FORGE_FLOW_COMMIT gitCommit helper, verified version-files writes</item>
-  <item>Plugin-manifest version sync: writeLineVersion moves a line's forge.plugin.yaml version scalar with the package version — the pipeline bump previously advanced package.json only, so every release shipped a manifest lying about its artifact's version.</item>
+<item>RFC-1490: step 2 — verified textual version writes for flow.cut</item>
+<item>RFC-1490: step 2 — registry fix/port widening, FORGE_FLOW_COMMIT gitCommit helper, verified version-files writes</item>
 </CHANGE_SUMMARY>
 */
 

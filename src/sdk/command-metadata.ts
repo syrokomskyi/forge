@@ -7,6 +7,9 @@ malformed declaration refuses the whole plugin, exactly like a missing module.
 </purpose>
 <non-goals><item>No semantic cross-checks (glob reachability, rule emission) — those belong to consumer lints.</item></non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import type { CommandModule } from "./types.ts";

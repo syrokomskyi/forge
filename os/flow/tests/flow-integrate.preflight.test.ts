@@ -9,13 +9,12 @@ git/status/invoke seams.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0045: preflight content validators rebind to the integration-candidate worktree — central re-entry regression coverage</item>
-  <item>RFC-1537: classify regenerable worktree dirt and journal integrate refusals cheapest-first</item>
-  <item>RFC-1546: derive-and-repair recoverable state across flow surfaces (AC-1..AC-5)</item>
-  <item>RFC-1544: attribute mission lockfile churn to owning checkout and auto-resolve foreign importer diffs (RFC-1544)</item>
-  <item>ADR-0129: F-0186/F-0187 — FLOW-INT-03 names paths + three-way remedy, FLOW-OPEN-01 same hint, forge CLI kernel-command hint</item>
-  <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
-  <history>RFC-1528</history>
+<item>RFC-1537: classify regenerable worktree dirt and journal integrate refusals cheapest-first</item>
+<item>RFC-1546: derive-and-repair recoverable state across flow surfaces (AC-1..AC-5)</item>
+<item>RFC-1544: attribute mission lockfile churn to owning checkout and auto-resolve foreign importer diffs (RFC-1544)</item>
+<item>ADR-0129: F-0186/F-0187 — FLOW-INT-03 names paths + three-way remedy, FLOW-OPEN-01 same hint, forge CLI kernel-command hint</item>
+<item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
+  <history> RFC-0045, RFC-1528 </history>
 </CHANGE_SUMMARY>
 */
 

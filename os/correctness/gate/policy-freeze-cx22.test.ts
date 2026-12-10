@@ -12,6 +12,9 @@ surface, oracle origin/rfc parity, and the flow-side bootstrap degrade
   <item>No production fixes — probes only.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 // test-adjacency: exempt — verification probes for the correctness gate (RFC-1615 r21)
 

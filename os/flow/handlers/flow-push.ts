@@ -17,13 +17,12 @@ path.</purpose>
   <item>Publication failures are FLOW-PUSH-05 per tag; the command continues with the next tag and exits non-zero at the end.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-1616: close r21 counterexample CX-179 + push-scan refusal polarity</item>
-  <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
-  <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
-  <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
-  <item>RFC-0027: exact-input attestation and absent-digest diagnostics</item>
-  <item>RFC-1643: committed verifier-review baseline for flow.push</item>
-  <history>RFC-1491, RFC-1501, RFC-1503, RFC-1616</history>
+<item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
+<item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
+<item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
+<item>RFC-0027: exact-input attestation and absent-digest diagnostics</item>
+<item>RFC-1643: committed verifier-review baseline for flow.push</item>
+  <history> CX-179, RFC-1491, RFC-1501, RFC-1503, RFC-1616 </history>
 </CHANGE_SUMMARY>
 */
 

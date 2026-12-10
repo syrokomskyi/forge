@@ -10,6 +10,9 @@
   <item>The business block is embedded in forge.yaml so one file remains the repository manifest; schema ids make the nested payloads machine-checkable.</item>
   <item>Operation journals are schema-versioned because adoption/extraction can be interrupted between filesystem phases.</item>
 </KEY_DECISIONS>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 </MODULE_CONTRACT>
 */
 

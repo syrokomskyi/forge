@@ -8,14 +8,12 @@ bindings contract (RFC-0393).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-1481: knowledge-files doctor check reports unresolved ID conflicts and the explicit remediation command.</item>
-  <item>RFC-1481: collapse compass summaries and add missing contract blocks</item>
-  <item>RFC-1481: close REVIEW-CODE-2026-11-01-11 findings on resolver safety, IO boundaries, and reporting</item>
-  <item>RFC-1485: sweep compass headers — forge-src + forge root eslint</item>
-  <item>RFC-0043: resolve doctor through the executing business authority root and skip product-local version sync in managed products</item>
-
-  <item>RFC-1493: step 4 — remove per-commit version bump, PC-01..04, version log; one commit path with universal X-RFC/X-ADR trailers</item>
-  <history>RFC-0391, RFC-0393, RFC-0524, RFC-0539, RFC-0540, RFC-0611, RFC-0640, RFC-0660, RFC-0661, RFC-0663, RFC-0664, RFC-0675, RFC-0704, RFC-0941, RFC-1097, RFC-1224, RFC-1226, RFC-1249, RFC-1255, RFC-1453</history>
+<item>RFC-1481: collapse compass summaries and add missing contract blocks</item>
+<item>RFC-1481: close REVIEW-CODE-2026-11-01-11 findings on resolver safety, IO boundaries, and reporting</item>
+<item>RFC-1485: sweep compass headers — forge-src + forge root eslint</item>
+<item>RFC-0043: resolve doctor through the executing business authority root and skip product-local version sync in managed products</item>
+<item>RFC-1493: step 4 — remove per-commit version bump, PC-01..04, version log; one commit path with universal X-RFC/X-ADR trailers</item>
+  <history> RFC-0391, RFC-0393, RFC-0524, RFC-0539, RFC-0540, RFC-0611, RFC-0640, RFC-0660, RFC-0661, RFC-0663, RFC-0664, RFC-0675, RFC-0704, RFC-0941, RFC-1097, RFC-1224, RFC-1226, RFC-1249, RFC-1255, RFC-1453, RFC-1481 </history>
 </CHANGE_SUMMARY>
 */
 

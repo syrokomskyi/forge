@@ -12,11 +12,8 @@ a JSON evidence envelope to docs/rfcs/verification/<slug>.generated.yaml.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0029: compare per-probe verdict identity in envelope checks</item>
-  <item>RFC-0029: verification envelope identity comparison in check mode</item>
-  <item>RFC-0029: targeted verification checks fail closed when no probe proof can exist</item>
-  <item>RFC-1516: bind evidence reuse to the oldest replayed result and harden committed-envelope reads for rfc-1516</item>
-  <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
+<item>RFC-1516: bind evidence reuse to the oldest replayed result and harden committed-envelope reads for rfc-1516</item>
+<item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
 
 Independent clean-context verification (round 9, candidate 4436339db)
 returned REFUTED with ten live counterexamples against the r8-hardened
@@ -52,10 +49,10 @@ evidence channel — this commit closes all root causes.
 
 The independent r9 probe file and acceptance report land in the
 follow-up port commit.</item>
-  <item>RFC-1616: close RFC-1616 r14 trust-boundary counterexamples</item>
-  <item>RFC-1616: close r17 refusal-polarity consumers — ADR stamp/validate twins + attested dirty verdict</item>
-  <item>RFC-1616: close r19 counterexamples CX-166 through CX-171</item>
-  <history>RFC-0330, RFC-0999, RFC-1237, RFC-1249, RFC-1271, RFC-1320, RFC-1330, RFC-1334, RFC-1372, RFC-1391, RFC-1453, RFC-1458, RFC-1489, RFC-1516</history>
+<item>RFC-1616: close RFC-1616 r14 trust-boundary counterexamples</item>
+<item>RFC-1616: close r17 refusal-polarity consumers — ADR stamp/validate twins + attested dirty verdict</item>
+<item>RFC-1616: close r19 counterexamples CX-166 through CX-171</item>
+  <history> RFC-0029, RFC-0330, RFC-0999, RFC-1237, RFC-1249, RFC-1271, RFC-1320, RFC-1330, RFC-1334, RFC-1372, RFC-1391, RFC-1453, RFC-1458, RFC-1489, RFC-1516 </history>
 </CHANGE_SUMMARY>
 */
 

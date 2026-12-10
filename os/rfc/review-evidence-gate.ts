@@ -7,13 +7,12 @@ verdicts before flow.integrate may land the branch.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0031: terminal lifecycle classification, precise governance claims, and FLOW-INT-22 evidence</item>
-  <item>RFC-0031: direct runtime classifier wiring</item>
-  <item>RFC-0031: preserve composite implementation evidence across later lifecycle bookkeeping</item>
-  <item>RFC-0031: bind terminal claim violations to their evidence commit</item>
-  <item>RFC-0031: remove the bulk-message compatibility seam from claim evidence</item>
-  <item>RFC-0029: integration review evidence gate</item>
-  <history>RFC-0029</history>
+<item>RFC-0031: direct runtime classifier wiring</item>
+<item>RFC-0031: preserve composite implementation evidence across later lifecycle bookkeeping</item>
+<item>RFC-0031: bind terminal claim violations to their evidence commit</item>
+<item>RFC-0031: remove the bulk-message compatibility seam from claim evidence</item>
+<item>RFC-0029: integration review evidence gate</item>
+  <history> RFC-0029, RFC-0031 </history>
 </CHANGE_SUMMARY>
 */
 

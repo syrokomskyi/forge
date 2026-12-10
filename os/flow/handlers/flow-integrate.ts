@@ -21,16 +21,12 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0045: forward invokeRoot into the preflight so content validators rebind to the integration-candidate worktree</item>
-  <item>RFC-0029: fail closed on incomplete duplicate-id evidence and pass exact owner-proven paths</item>
-  <item>RFC-0029: owner-witnessed generated provenance in integration freshness</item>
-  <item>RFC-0029: refuse merge-shaped integration branches before rebase linearization</item>
-  <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
-  <item>RFC-1622: record RFC-1622 integration phase timings</item>
-  <item>RFC-1622: honor RFC-1622 receipt capability</item>
-  <item>RFC-1622: revalidate RFC-1622 owner on retry</item>
-  <item>RFC-1616: ride evidence-flux refusals through the integrate gate phase</item>
-  <history>ADR-0128, ADR-0130, RFC-1487, RFC-1490, RFC-1491, RFC-1504, RFC-1509, RFC-1515, RFC-1528, RFC-1531, RFC-1532, RFC-1536, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1574, RFC-1580, RFC-1589, RFC-1597, RFC-1598, RFC-1599, RFC-1600, RFC-1602, RFC-1616, RFC-1619</history>
+<item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
+<item>RFC-1622: record RFC-1622 integration phase timings</item>
+<item>RFC-1622: honor RFC-1622 receipt capability</item>
+<item>RFC-1622: revalidate RFC-1622 owner on retry</item>
+<item>RFC-1616: ride evidence-flux refusals through the integrate gate phase</item>
+  <history> ADR-0128, ADR-0130, RFC-0029, RFC-0045, RFC-1487, RFC-1490, RFC-1491, RFC-1504, RFC-1509, RFC-1515, RFC-1528, RFC-1531, RFC-1532, RFC-1536, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1574, RFC-1580, RFC-1589, RFC-1597, RFC-1598, RFC-1599, RFC-1600, RFC-1602, RFC-1616, RFC-1619 </history>
 </CHANGE_SUMMARY>
 */
 

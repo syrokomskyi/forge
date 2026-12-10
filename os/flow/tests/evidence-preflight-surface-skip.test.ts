@@ -11,6 +11,9 @@ preflight refuses (null). Default/cached preflights still capture.</purpose>
   <item>No CX-r38..r42 drift coverage — those suites live in os/correctness/gate/trust-boundary-cx3*.test.ts and stay unchanged.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";

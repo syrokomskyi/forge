@@ -5,6 +5,9 @@
   <item>No command execution and no approval policy — resolved product commands are evidence-producing subprocess input only.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import type { ForgeRuntimeContext } from "../../../src/types.ts";

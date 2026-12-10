@@ -7,6 +7,9 @@ forge commands from their declarations; unadopted repositories get none.</purpos
   <item>Not the branch-model section itself — agents-generate-flow.test.ts pins that.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 // Test-Reason: requirement AC-8 (RFC-1573)
 import { execFileSync } from "node:child_process";

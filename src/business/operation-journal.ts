@@ -5,6 +5,9 @@
   <item>No automatic resume execution — this record is the truthful recovery input.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";

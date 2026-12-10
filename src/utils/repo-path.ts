@@ -18,7 +18,7 @@ native real path so comparisons mean what they look like.
   <item>The `\\?\` extended-length prefix native realpath returns on Windows is stripped — plain path.relative/join math still applies to the result.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>T-0007: promoted from os/compass git-revision so os/flow worktree/registry helpers share one canonicalization.</item>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
 

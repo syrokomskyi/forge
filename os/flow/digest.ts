@@ -20,13 +20,12 @@ stay empty by construction.</purpose>
   <item>tagTriggers feeds digestId — a workflow change between digest and push invalidates the quoted id; unparseable patterns warn never block.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
-  <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
-  <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
-  <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
-  <item>RFC-0027: exact semantic digest inputs replace the worktree status proxy; non-persistence is reported</item>
-  <item>RFC-1643: committed verifier-review baseline for flow.push</item>
-  <history>RFC-1491, RFC-1498, RFC-1503, RFC-1580, RFC-1616</history>
+<item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
+<item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
+<item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
+<item>RFC-0027: exact semantic digest inputs replace the worktree status proxy; non-persistence is reported</item>
+<item>RFC-1643: committed verifier-review baseline for flow.push</item>
+  <history> RFC-1491, RFC-1498, RFC-1503, RFC-1580, RFC-1616, RFC-1633 </history>
 </CHANGE_SUMMARY>
 */
 

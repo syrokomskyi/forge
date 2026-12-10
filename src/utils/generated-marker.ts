@@ -11,11 +11,7 @@ source (dependency inversion).</purpose>
   <item>RFC-1237: generatedHeaderFields emits marker data as leading YAML keys (not comment lines) so the emit-canonical envelope header survives yamlParse round-trips — comment headers could not express ownerCommand/regenerateCommand in parsed form.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>Moved from @warpgogol/site-kernel/generated-marker to forge as canonical source.</item>
-  <item>Added optional commandPrefix to GeneratedHeaderInput — defaults to "forge" for autonomous mode; site-kernel passes "pnpm exec werkstatt run".</item>
-  <item>Added editable flag to GeneratedHeaderInput — when true, emits a permissive marker and advisory that encourages agents to edit the file. AGENTS.md files use editable: true; other generated files keep the restrictive marker.</item>
-  <item>RFC-1237: added generatedHeaderFields — structured marker keys for generated YAML files (generatedMarker/doNotEdit/ownerCommand/editInstead/regenerateCommand), the emit-canonical envelope header format.</item>
-  <item>Dedupe the commandPrefix namespace in the Regenerate hint — ownerCommand "forge.agents.generate" under prefix "forge" no longer renders "forge forge.agents.generate".</item>
+<item>RFC-1237: added generatedHeaderFields — structured marker keys for generated YAML files (generatedMarker/doNotEdit/ownerCommand/editInstead/regenerateCommand), the emit-canonical envelope header format.</item>
 </CHANGE_SUMMARY>
 */
 

@@ -9,7 +9,10 @@ any load phase is entirely absent — partial activation impossible — and the 
 failure surfaces as a loud CLI diagnostic, never silent absence.
 </purpose>
 <non-goals><item>No compile cache — plugins ship compiled dist per RFC-1648.</item></non-goals>
-<CHANGE_SUMMARY><item>WP-5/WP-6: initial bridge.</item><item>Plugin commands carry their declarative metadata (flags, reads/writes, envInputs, rules, coverage) into the registry.</item><item>RFC-1656: invocation-local write tracking surfaces filesModified for kernel pipeline parity.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY>
+<item>WP-5/WP-6: initial bridge.</item>
+<item>RFC-1656: invocation-local write tracking surfaces filesModified for kernel pipeline parity.</item>
+</CHANGE_SUMMARY>
 */
 
 import { existsSync, readFileSync } from "node:fs";

@@ -10,6 +10,9 @@ what a plugin command declares.
 </purpose>
 <non-goals><item>No validation of the declarations — lints consume this view.</item></non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";

@@ -15,15 +15,14 @@ reachable, else the version-file value.</purpose>
   <item>Untagged is not an error — it resolves to the version-file value; only a missing or unparsable version file throws.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-1495: steps 2-3 - workshop paths resolver and call-site migration</item>
-  <item>RFC-1519: add advisory gate-verdict store for scoped pass reuse across reruns and the commit-integrate boundary</item>
-  <item>RFC-1549: route generated onboarding-status commits through session flow on fixed branches
+<item>RFC-1519: add advisory gate-verdict store for scoped pass reuse across reruns and the commit-integrate boundary</item>
+<item>RFC-1549: route generated onboarding-status commits through session flow on fixed branches
 
 commitWerkstattSideEffects skips git add+commit when classifyBranch() yields non-flow (protected/nonconforming), reports written outputPaths; status-hook and deploy/leitstand results propagate onboardingStatus metadata; leitstand.promote surfaces an optional session-worktree integration nextStep. Flow-branch commit behavior unchanged; mission-open fixture rebased to conforming auto/task-YYMMDD-NN branch. AC-1..AC-3 checked.</item>
-  <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
-  <item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
-  <item>RFC-1619: bind the integration-gate manifests step to post-rebase regen provenance (RFC-1619)</item>
-  <history>RFC-1493, RFC-1494, RFC-1495</history>
+<item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
+<item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
+<item>RFC-1619: bind the integration-gate manifests step to post-rebase regen provenance (RFC-1619)</item>
+  <history> RFC-1493, RFC-1494, RFC-1495 </history>
 </CHANGE_SUMMARY>
 */
 

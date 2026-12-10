@@ -20,7 +20,7 @@ missing tool still surfaces as spawn ENOENT — callers that map ENOENT to
   <item>Paths and extension-bearing names pass through unresolved — CreateProcess handles them directly on every platform.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>T-0007: Windows forge-tests remediation — one PATH+PATHEXT resolver shared by the ambient exec adapter, the proof runner, and the probe batcher.</item>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
 

@@ -11,6 +11,9 @@ per Werkstatt RFC-1645 is a host-port extension registered by the host's plugin
   <item>Read-only — never mutates mission state; mission lifecycle operations are studio-private and did not transfer to core.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { basename, dirname, join } from "node:path";

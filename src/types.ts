@@ -9,14 +9,12 @@ can be registered in a Warpgogol kernel without direct dependency.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: exclusive-create WorkspaceIO evidence primitive</item>
-  <item>RFC-1486: review r1 — committed-state adoption gate, uncommitted-hook committedness, step-failure trail, idempotency declaration, lazy asset resolution</item>
-  <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
-  <item>RFC-1622: honor RFC-1622 receipt capability</item>
-  <item>RFC-1622: preserve single manifest render during archive replay RFC-1622</item>
-  <item>RFC-1639: revert container-scope contracts — superfolder governance moves to the system hub</item>
-  <item>RFC-1656: report filesystem-port writes on ForgeCommandResult for invoke parity</item>
-  <history>RFC-0518, RFC-1097, RFC-1147, RFC-1231, RFC-1306, RFC-1354, RFC-1360, RFC-1366, RFC-1461, RFC-1463</history>
+<item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
+<item>RFC-1622: honor RFC-1622 receipt capability</item>
+<item>RFC-1622: preserve single manifest render during archive replay RFC-1622</item>
+<item>RFC-1639: revert container-scope contracts — superfolder governance moves to the system hub</item>
+<item>RFC-1656: report filesystem-port writes on ForgeCommandResult for invoke parity</item>
+  <history> RFC-0028, RFC-0518, RFC-1097, RFC-1147, RFC-1231, RFC-1306, RFC-1354, RFC-1360, RFC-1366, RFC-1461, RFC-1463, RFC-1486 </history>
 </CHANGE_SUMMARY>
 */
 

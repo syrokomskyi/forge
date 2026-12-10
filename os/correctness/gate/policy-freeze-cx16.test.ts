@@ -9,6 +9,9 @@ one attack against `correctness.gate` and asserts the fail-closed verdict.</purp
   <item>Never modifies gate source; fixtures are hermetic temp git repos.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { afterEach, describe, expect, it } from "vitest";

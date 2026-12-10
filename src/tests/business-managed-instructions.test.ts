@@ -5,6 +5,9 @@
   <item>No full AGENTS.md generator golden coverage — existing generator tests own generic rendering.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";

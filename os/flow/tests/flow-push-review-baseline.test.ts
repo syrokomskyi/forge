@@ -13,6 +13,9 @@ pseudo-hits and planted tracking refs (CX-82) exempt nothing.</purpose>
   <item>No publication coverage — the scan runs before the extract path.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { writeFile } from "node:fs/promises";

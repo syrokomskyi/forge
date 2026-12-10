@@ -11,6 +11,9 @@ dir (default system/decisions).</purpose>
   <item>No auto-resolution — the operator resolves; the engine records.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import path from "node:path";

@@ -4,6 +4,9 @@
 the TypeScript twin of the hook's awk stream validation. The byte sequences
 here mirror the guard-test variants exactly, so a divergence between the two
 implementations surfaces as a failing pin on whichever side drifts.</purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0045 round-3: initial canonical-parity pins including line-ending mixtures</item>

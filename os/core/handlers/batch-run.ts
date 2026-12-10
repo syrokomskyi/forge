@@ -12,6 +12,9 @@ a top-level YAML/JSON list or under `commands:`.
   <item>No nesting — a batch entry cannot itself be forge.batch.run.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";

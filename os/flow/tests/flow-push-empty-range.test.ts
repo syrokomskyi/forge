@@ -10,7 +10,7 @@ first push (hit bootstrapping the standalone forge repository).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>2026-12-01: empty-local-line regression coverage for the verifier-trailer scan</item>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
 

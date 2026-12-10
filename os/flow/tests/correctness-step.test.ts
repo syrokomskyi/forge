@@ -7,6 +7,9 @@ a product-local forge binary as gate authority (RFC-0045 round-3 review).</purpo
   <item>No end-to-end integration coverage — flow-integrate-correctness-gate tests own it.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";

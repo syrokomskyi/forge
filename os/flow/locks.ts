@@ -15,19 +15,12 @@ locks broken, always released in finally. Used for the short registry lock
   <item>Refused attempts render the holder via describeHeldLock — `stale` serves callers classifying a lock they never waited on.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: verified lock publication and malformed-publication recovery</item>
-  <item>RFC-0028: token-aware stale-lock break claims</item>
-  <item>RFC-0028: heartbeat publication ordered by live-breaker invalidation markers</item>
-  <item>RFC-0028: atomic generation-scoped heartbeat files</item>
-  <item>RFC-0028: fencing-token ownership assertions before lock-protected mutations; heartbeat timestamps are non-identity metadata</item>
-  <item>RFC-0028: heartbeat renewal for live long-running evidence critical sections</item>
-  <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
-  <item>RFC-1515: record rfc-1515 review r1 fixes, key decisions and corrected probe path</item>
-  <item>RFC-1597: atomic cut preflight + covers-resume + worktree-bound owner regen (RFC-1597)</item>
-  <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
-  <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
-  <item>RFC-0028: release-marked lock handoff without compare-delete</item>
-  <history>RFC-1487, RFC-1504, RFC-1515</history>
+<item>RFC-1515: record rfc-1515 review r1 fixes, key decisions and corrected probe path</item>
+<item>RFC-1597: atomic cut preflight + covers-resume + worktree-bound owner regen (RFC-1597)</item>
+<item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
+<item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
+<item>RFC-0028: release-marked lock handoff without compare-delete</item>
+  <history> RFC-0028, RFC-1487, RFC-1504, RFC-1515 </history>
 </CHANGE_SUMMARY>
 */
 

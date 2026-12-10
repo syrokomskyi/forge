@@ -16,13 +16,12 @@ the registry entry and journals the operator's reason.</purpose>
   <item>Task-file preservation runs before teardown, owner.kind task only — a copy failure refuses the discard (FLOW-DIS-02).</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: prune governance reservations on discard</item>
-  <item>RFC-1509: record task-file preservation decisions in flow handlers</item>
-  <item>RFC-1509: close RFC-1509 review r1 findings — mark-failed escape, open-error refusal, dry-run coverage</item>
-  <item>RFC-1509: record RFC-1509 preserve-before-teardown ordering in key decisions</item>
-  <item>RFC-1515: harden forge flow worktree lifecycle against vanished paths, forge-local state, dead-holder locks and generated drift</item>
-  <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
-  <history>RFC-1487, RFC-1491, RFC-1509</history>
+<item>RFC-1509: record task-file preservation decisions in flow handlers</item>
+<item>RFC-1509: close RFC-1509 review r1 findings — mark-failed escape, open-error refusal, dry-run coverage</item>
+<item>RFC-1509: record RFC-1509 preserve-before-teardown ordering in key decisions</item>
+<item>RFC-1515: harden forge flow worktree lifecycle against vanished paths, forge-local state, dead-holder locks and generated drift</item>
+<item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
+  <history> RFC-0028, RFC-1487, RFC-1491, RFC-1509 </history>
 </CHANGE_SUMMARY>
 */
 

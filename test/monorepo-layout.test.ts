@@ -3,7 +3,13 @@
 <purpose>Monorepo layout contract node (Werkstatt RFC-1649 AC-2): exactly the five
 RFC-1645 packages exist with independent semver lines and correct npm identities.
 </purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { describe, expect, it } from "vitest";

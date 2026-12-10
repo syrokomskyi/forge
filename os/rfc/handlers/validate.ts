@@ -6,20 +6,18 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>KERNEL-FLAG-02: Guard --id against non-string values (boolean/array from unvalidated flag input) — throws a clear flag error instead of TypeError in rfcFileMatchesId.</item>
-  <item>RFC-1467: block rfc.create on terminal-kind near-duplicates until --revisit acknowledges + V-52 validate mirror</item>
-  <item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
+<item>RFC-1467: block rfc.create on terminal-kind near-duplicates until --revisit acknowledges + V-52 validate mirror</item>
+<item>RFC-1489: batch test probes through one instrumented Vitest run + frontmatter corpus reads
 
 runProbeSet is the single shared execution point: barrier-free segments of test probes sharing one effective bound run in one vitest --reporter=json --outputFile process with per-(file,testName) attribution; missing files/reports yield unverified. run/page/proof and all non-test kinds are barriers. --no-batch escapes to the legacy path on acceptance.run, verification.emit and verification.refresh. rfc.validate reads non-target corpus files frontmatter-only via readRfcFrontmatter (64 KiB bound, full-parse fallback); emit/refresh/acceptance corpus scans use the same accessor. Corpus map slimmed to RfcCorpusEntry {fileName, frontmatter}.</item>
-  <item>RFC-1534: --fix scoped to V-19 amends/amendedBy asymmetries — re-applies the line-level counterpart merge, then drops repaired violations.</item>
-  <item>RFC-1513: steps 2-4 — batched committed-review reads + run-scoped index
+<item>RFC-1534: --fix scoped to V-19 amends/amendedBy asymmetries — re-applies the line-level counterpart merge, then drops repaired violations.</item>
+<item>RFC-1513: steps 2-4 — batched committed-review reads + run-scoped index
 
 OriginGit gains optional showMany backed by one git cat-file --batch
 process (per-spec null on missing objects, wholesale null on spawn or
 framing failure). collectCommittedReviews prefers it and keeps the
 sequential show loop for stubs. rfc.validate memoizes the index once
 per run and V-49 consumes it — identical diagnostics, one batched read.</item>
-  <history>RFC-0303, RFC-1097</history>
 </CHANGE_SUMMARY>
 */
 

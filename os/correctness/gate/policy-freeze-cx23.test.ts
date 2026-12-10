@@ -9,6 +9,9 @@ bootstrap degrade (a forge downgrade must not drop the gate).</purpose>
   <item>No production fixes — verifier probes only.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";

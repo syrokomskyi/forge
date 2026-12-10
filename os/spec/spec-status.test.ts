@@ -4,8 +4,7 @@
 <non-goals><item>Do not duplicate spec.validate rule coverage — that lives in spec-validate.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>FIX: initial coverage — archived-implemented dependency unblocks front; top-level draft stays a blocker.</item>
-  <item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
+<item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
 </CHANGE_SUMMARY>
 */
 

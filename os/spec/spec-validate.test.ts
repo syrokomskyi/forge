@@ -4,10 +4,9 @@
 <non-goals><item>Do not duplicate individual integrity, graph, or amendment rule tests.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>Gap fix: cover SPEC-07 after terminal RFC archival.</item>
-  <item>Handoff xrepo-personal-agent-to-forge-spec-validate-sweep: cover sweep-mode manifest-dir scoping and skippedDirs.</item>
-  <item>RFC-1302: consumer-aware SPEC-07, narrowed SPEC-10, source-first bin entry (RFC-1302)</item>
-  <item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
+<item>Gap fix: cover SPEC-07 after terminal RFC archival.</item>
+<item>RFC-1302: consumer-aware SPEC-07, narrowed SPEC-10, source-first bin entry (RFC-1302)</item>
+<item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
 </CHANGE_SUMMARY>
 */
 

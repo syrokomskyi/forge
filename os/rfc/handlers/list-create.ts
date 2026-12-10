@@ -6,13 +6,12 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: fail-closed shared ID reservation and exclusive RFC materialization</item>
-  <item>RFC-1534: --amends flag seeds amends: and merges the draft id into the amended file's amendedBy[] in the same pass (line-level, F-0056); unreadable counterpart downgrades to a pending report.</item>
-  <item>RFC-1514: attach corrected invocations to blocking diagnostics so retry is one-shot</item>
-  <item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
-  <item>RFC-1546: derive-and-repair recoverable state across flow surfaces (AC-1..AC-5)</item>
-  <item>RFC-1536: degrade rfc.create session hint when the enclosing repo is unverifiable</item>
-  <history>RFC-0303, RFC-1097, RFC-1138, RFC-1139, RFC-1364, RFC-1467, RFC-1482</history>
+<item>RFC-1534: --amends flag seeds amends: and merges the draft id into the amended file's amendedBy[] in the same pass (line-level, F-0056); unreadable counterpart downgrades to a pending report.</item>
+<item>RFC-1514: attach corrected invocations to blocking diagnostics so retry is one-shot</item>
+<item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
+<item>RFC-1546: derive-and-repair recoverable state across flow surfaces (AC-1..AC-5)</item>
+<item>RFC-1536: degrade rfc.create session hint when the enclosing repo is unverifiable</item>
+  <history> RFC-0028, RFC-0303, RFC-1097, RFC-1138, RFC-1139, RFC-1364, RFC-1467, RFC-1482 </history>
 </CHANGE_SUMMARY>
 */
 

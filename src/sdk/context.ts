@@ -7,7 +7,9 @@ manifest without a capability block receives no filesystem write, no network, no
 spawn, no git mutation. This is auditability, not a sandbox.
 </purpose>
 <non-goals><item>No static circumvention scan — that lives in the contract node.</item></non-goals>
-<CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial capability-enforcing context.</item><item>Denial details name the required level and the held grant ("mkdir requires cacheClone:readwrite (plugin holds cacheClone:read)") — the "has no grant" prefix read as a missing registration when a lower-level grant existed.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY>
+<item>RFC-1648 (WP-5): initial capability-enforcing context.</item>
+</CHANGE_SUMMARY>
 */
 
 import { access, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";

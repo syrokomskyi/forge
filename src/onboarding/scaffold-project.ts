@@ -7,17 +7,16 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>Residual closure: packageManager field denied in profile content (corepack version-selection is create-time execution input); catalog/catalogs values validated as registry-only specs (redirection surface closed); dependency-spec version charset tightened to explicit semver grammar — cmd.exe expansion characters %/! excluded (Windows cmd-shim escaping residual).</item>
-  <item>REVIEW-RFC-0026 round-1 F-2 completion: firstWorkspace installs shape-validated; dependency arguments restricted to registry specifiers (git/url/file protocols refuse); --ignore-scripts injected into every install execution; .pnpmfile.* rejected as programmatic non-declarative content; scaffold prettier pass runs --no-config so profile-written config never executes at create time.</item>
-  <item>REVIEW-RFC-0026 F-1/F-2 hardening: profile-controlled paths validated for containment before any write; install entries constrained to package-manager dependency mutations — fetched profiles carry no executable surface beyond dependency installation.</item>
-  <item>RFC-0542: populate nextSteps in forge.scaffold result.</item>
-  <item>RFC-1097: step 6 — compass.migrate codemod run
+<item>REVIEW-RFC-0026 round-1 F-2 completion: firstWorkspace installs shape-validated; dependency arguments restricted to registry specifiers (git/url/file protocols refuse); --ignore-scripts injected into every install execution; .pnpmfile.* rejected as programmatic non-declarative content; scaffold prettier pass runs --no-config so profile-written config never executes at create time.</item>
+<item>REVIEW-RFC-0026 F-1/F-2 hardening: profile-controlled paths validated for containment before any write; install entries constrained to package-manager dependency mutations — fetched profiles carry no executable surface beyond dependency installation.</item>
+<item>RFC-0542: populate nextSteps in forge.scaffold result.</item>
+<item>RFC-1097: step 6 — compass.migrate codemod run
 
 Mechanical v1 to v2 header migration across the workspace: 942 files rewritten — CHANGE_SUMMARY windows collapsed into history, forbidden v1 blocks stripped, KEY_DECISIONS seeded from @ai-invariant comments (5 files) or TODO placeholders (103 files), blocks reordered to canonical order.</item>
-  <item>RFC-1097: sweep — werkstatt-engine clean
+<item>RFC-1097: sweep — werkstatt-engine clean
 
 Sweep batch 4: 73 Compass headers on headerless engine files (certification, component-runtime, isolation, evolution, testing), real KEY_DECISIONS on 75 files (kernel, cache, dht, swim, gitmesh, runtime), ~80 purpose expansions (CONTRACT-02/PURPOSE-02), non-goals on 13 CONTRACT-03 files, CS-07 history literal fix repo-wide (253 files). Policy: .template.ts/.template.astro excludedPaths. werkstatt-engine now 0 diagnostics.</item>
-  <item>RFC-1585: review wave — write-path corruptions, --check flag, scaffold hydration
+<item>RFC-1585: review wave — write-path corruptions, --check flag, scaffold hydration
 
 Independent fo-review (isolation: subagent) found: empty marker pairs lost
 their open tag on --write, multi-line regions collapsed line numbers, a
@@ -31,8 +30,7 @@ slice cap (KNOWN_TRUNCATED_SCANS is shrink-only), record-tree exclusions
 extended, two real stale claims corrected, profile templates ship empty
 markers hydrated at scaffold write time. RFC amended to implemented
 grammar/result/exclusions; command moved to commands.added.</item>
-  <item>RFC-1125: absorb transient spawn/registry blips in scaffold external calls (RFC-1125 follow-up)</item>
-  <history>RFC-0392</history>
+<item>RFC-1125: absorb transient spawn/registry blips in scaffold external calls (RFC-1125 follow-up)</item>
 </CHANGE_SUMMARY>
 */
 

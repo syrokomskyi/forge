@@ -56,6 +56,9 @@ Round-13 attack surfaces (assumptions the r12 remediation left open):
     byte-compare by the fingerprint reprove, never a stale judgment.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { execFileSync, spawnSync } from "node:child_process";

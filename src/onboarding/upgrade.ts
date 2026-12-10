@@ -11,17 +11,7 @@ With --update-npm, also updates @warpgogol/forge from npm before syncing (skippe
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-1615: round-3 acceptance counterexamples CX-13..CX-20
-
-Operator-granted third fix round. Proto-named top-level keys now visible
-(Object.hasOwn presence), canon()/policyLeaves() distinguish tagged YAML
-scalars and non-finite numbers with a cycle guard, a non-map forge.yaml is a
-structured CORR-GATE-01 never a TypeError or silent inert, the judged side
-reads the HEAD commit (uncommitted reverts/rebinds neither mask nor fabricate
-weakenings), --policy-only accept whitelists only policy paths, freezeFiles
-negation globs are malformed, and forge.upgrade heals a malformed policy:
-block (write-when-absent now reads write-when-not-well-formed).</item>
-  <item>RFC-1615: round-4 acceptance counterexamples CX-21..CX-26
+<item>RFC-1615: round-4 acceptance counterexamples CX-21..CX-26
 
 Operator-granted fourth fix round. policyLeaves unwinds the cycle guard
 after each walk so aliased (anchor-shared) nodes leaf normally — an anchor
@@ -34,17 +24,17 @@ Deletions of frozen files honor the verifier trailer pair like any other
 touch. lastCommitBody uses :(literal) pathspecs so glob-metachar filenames
 cannot borrow a sibling's verifier commit (also closes the same hole in
 origin.ts).</item>
-  <item>RFC-1616: external verification trust boundary
+<item>RFC-1616: external verification trust boundary
 
 policy.digest (canonical SHA-256 over the frozen surface), adversarial.run
 with a 12-scenario catalog replayed through the real gate in a scratch
 clone, flow.push verifier-trailer hard stop (fail-closed on unreadable
 forge.yaml), project.owner + push.requireVerifierReview config, trust-boundary
 scaffold (CODEOWNERS + forge-policy workflow) and reference docs.</item>
-  <item>RFC-1616: close verifier r1 counterexamples for the RFC-1616 trust boundary</item>
-  <item>RFC-1616: close RFC-1616 r5 trust-boundary counterexamples</item>
-  <item>RFC-1617: outcomeBuildTimeoutMs binding for sites exceeding the 15-minute probe build cap; regenerate command manifest; heal SKILL-17 id + twin drift</item>
-  <history>RFC-0543, RFC-0611, RFC-0663, RFC-0664, RFC-1097, RFC-1154, RFC-1224, RFC-1255, RFC-1481, RFC-1500, RFC-1515, RFC-1615</history>
+<item>RFC-1616: close verifier r1 counterexamples for the RFC-1616 trust boundary</item>
+<item>RFC-1616: close RFC-1616 r5 trust-boundary counterexamples</item>
+<item>RFC-1617: outcomeBuildTimeoutMs binding for sites exceeding the 15-minute probe build cap; regenerate command manifest; heal SKILL-17 id + twin drift</item>
+  <history> CX-13, CX-20, RFC-0543, RFC-0611, RFC-0663, RFC-0664, RFC-1097, RFC-1154, RFC-1224, RFC-1255, RFC-1481, RFC-1500, RFC-1515, RFC-1615 </history>
 </CHANGE_SUMMARY>
 */
 

@@ -45,6 +45,9 @@ Round-7 attack surfaces (opened or left over by the r6 hardening):
   <item>Remote-side config (uploadpack.hideRefs on the real remote), real-network MITM, /etc files — infrastructure, noted not probed.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 */
 
 import { execFileSync } from "node:child_process";

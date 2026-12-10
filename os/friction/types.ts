@@ -8,21 +8,14 @@ result type for friction.validate.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: reject unknown friction record keys instead of stripping owner-routing evidence</item>
-  <item>RFC-1433: r3 polish — measure min(1), consistent entries reporting
-
-F3-1: measure empty-string hole closed at shape level — absent or empty
-measure both fail FRICTION-01, matching the session/friction siblings.
-F3-2: pretty output reports reportedEntries (raw count on schema failure),
-consistent with the JSON payload. r3 review verdict: pass.</item>
-  <item>RFC-1460: recurring frictions escalate to mechanical measures — FRICTION-06/07/08, registry flips, session-retro escalation</item>
-  <item>RFC-1466: bound the instruction layer — instructions.budget.validate, scar.migrate, catalog fragment merge</item>
-  <item>RFC-1590: store append-only shared ledgers as one file per record</item>
-  <item>RFC-1601: ledger writers assign + refusals teach the violated rule (RFC-1601)
+<item>RFC-1460: recurring frictions escalate to mechanical measures — FRICTION-06/07/08, registry flips, session-retro escalation</item>
+<item>RFC-1466: bound the instruction layer — instructions.budget.validate, scar.migrate, catalog fragment merge</item>
+<item>RFC-1590: store append-only shared ledgers as one file per record</item>
+<item>RFC-1601: ledger writers assign + refusals teach the violated rule (RFC-1601)
 
 FRICTION-11 flags any out-of-vocabulary friction field value at validate, naming field+value+closed set — the mechanical detector for hand-edit corruption (F-0206/F-0244). queue.decision is the new decision-ledger writer: schema-gated append stamping createdAt/answeredAt, next-free Q-id default, QUEUE-05/QUEUE-DEC-01 refusals carrying the minimal shape. ecosystem.commit --rfc/--adr normalize bare digits or refuse EC-35 with the format statement — the F-0248 silent-injection-skip class is closed, and a summary-record failure now names the id + skipped injection. RFC-IMP-10 refusal leads with the rule statement; pipeline conventions and guides point at the command write path.</item>
-  <item>RFC-1639: additive record fields — level (repo|folder), origin, migratedFrom</item>
-  <history>RFC-1433</history>
+<item>RFC-1639: additive record fields — level (repo|folder), origin, migratedFrom</item>
+  <history> F3, RFC-0028, RFC-1433 </history>
 </CHANGE_SUMMARY>
 */
 

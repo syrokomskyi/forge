@@ -11,13 +11,12 @@ and a held integration lock is waited out.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0029: owner-witnessed generated-manifest freshness integration regression test</item>
-  <item>RFC-1600: require declaration context in the integrate dup-id scan and resolve real friction ids (F-0286)</item>
-  <item>RFC-1600: ignore generated projections in the FLOW-INT-19 duplicate-id scan</item>
-  <item>RFC-1600: keep FLOW-INT-19 fixture ids outside the live rule range (RFC-1600)</item>
-  <item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
-  <item>RFC-1616: close r25 trust-boundary counterexamples — pseudo-ref fingerprinting, resolved-path mutation ownership, origin/scratch spawn watches, transient-refusal retry</item>
-  <history>ADR-0128, RFC-1487, RFC-1515, RFC-1528, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1546, RFC-1574, RFC-1597, RFC-1598, RFC-1599, RFC-1600</history>
+<item>RFC-1600: require declaration context in the integrate dup-id scan and resolve real friction ids (F-0286)</item>
+<item>RFC-1600: ignore generated projections in the FLOW-INT-19 duplicate-id scan</item>
+<item>RFC-1600: keep FLOW-INT-19 fixture ids outside the live rule range (RFC-1600)</item>
+<item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
+<item>RFC-1616: close r25 trust-boundary counterexamples — pseudo-ref fingerprinting, resolved-path mutation ownership, origin/scratch spawn watches, transient-refusal retry</item>
+  <history> ADR-0128, RFC-0029, RFC-1487, RFC-1515, RFC-1528, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1546, RFC-1574, RFC-1597, RFC-1598, RFC-1599, RFC-1600 </history>
 </CHANGE_SUMMARY>
 */
 

@@ -17,24 +17,18 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0029: require owner-run provenance for verification-envelope freshness</item>
-  <item>RFC-0029: witnessed generated-manifest freshness provenance</item>
-  <item>RFC-0029: configured reviewsDir freshness classification</item>
-  <item>RFC-0029: noncanonical committed review evidence visibility</item>
-  <item>RFC-0029: malformed designDeviations typed evidence visibility</item>
-  <item>RFC-0029: strict typed malformed review evidence visibility</item>
-  <item>RFC-0029: merge-aware freshness, archive relocation handling, stricter review consistency</item>
-  <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
-  <item>RFC-1454: deviation gate — committed-review index, RFC-IMP-15, deviations-section parser for V-49.</item>
-  <item>RFC-1454: review deviations recorded in the RFC — IMP-15 gate, V-49 provenance, skill contract</item>
-  <item>RFC-1483: self-sufficient implement stamp — default repair pass, ordered remediation checklist, --no-repair</item>
-  <item>RFC-1513: steps 2-4 — batched committed-review reads + run-scoped index
+<item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
+<item>RFC-1454: deviation gate — committed-review index, RFC-IMP-15, deviations-section parser for V-49.</item>
+<item>RFC-1454: review deviations recorded in the RFC — IMP-15 gate, V-49 provenance, skill contract</item>
+<item>RFC-1483: self-sufficient implement stamp — default repair pass, ordered remediation checklist, --no-repair</item>
+<item>RFC-1513: steps 2-4 — batched committed-review reads + run-scoped index
 
 OriginGit gains optional showMany backed by one git cat-file --batch
 process (per-spec null on missing objects, wholesale null on spawn or
 framing failure). collectCommittedReviews prefers it and keeps the
 sequential show loop for stubs. rfc.validate memoizes the index once
 per run and V-49 consumes it — identical diagnostics, one batched read.</item>
+  <history> RFC-0029 </history>
 </CHANGE_SUMMARY>
 */
 

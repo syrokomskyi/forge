@@ -5,6 +5,9 @@ RFC-1581: tests for codebase.measure — exclusion contour, category
 classification, line metrics, AST symbol counts, honest degradation,
 binary files, read-only default and --out snapshot writing.
 </purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1581: initial test coverage.</item>
