@@ -82,6 +82,13 @@ describe("rfc.review.dispatch", () => {
     expect((result.data as { receiptSha256: string }).receiptSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
+
+  test("rejects aliased evidence paths before dispatch", async () => {
+    const { root, input } = fixture("#!/bin/sh\nexit 0\n");
+    await expect(run(root, { ...input, stderr: input.stdout })).rejects.toThrow("distinct --prompt, --stdout, --stderr, and --receipt paths");
+    await expect(run(root, { ...input, receipt: input.stdout })).rejects.toThrow("distinct --prompt, --stdout, --stderr, and --receipt paths");
+  });
+
   test("missing OpenCode binary writes binary-missing receipt and exits non-zero", async () => {
     const { root, input } = fixture("#!/bin/sh\nexit 0\n");
     delete process.env.OPENCODE_BIN;

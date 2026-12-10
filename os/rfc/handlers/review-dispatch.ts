@@ -100,12 +100,20 @@ export async function runRfcReviewDispatch(
 ): Promise<ForgeCommandResult> {
   const io = context.io ?? ambientIo;
   const cwd = context.workspaceRoot;
-  const promptPath = flag(input, "prompt");
-  const stdoutPath = flag(input, "stdout");
-  const stderrPath = flag(input, "stderr");
-  const receiptPath = flag(input, "receipt");
-  if (!promptPath || !stdoutPath || !stderrPath || !receiptPath) {
+  const promptInput = flag(input, "prompt");
+  const stdoutInput = flag(input, "stdout");
+  const stderrInput = flag(input, "stderr");
+  const receiptInput = flag(input, "receipt");
+  if (!promptInput || !stdoutInput || !stderrInput || !receiptInput) {
     throw new Error("rfc.review.dispatch requires --prompt, --stdout, --stderr, and --receipt");
+  }
+  const resolveInputPath = (value: string): string => path.isAbsolute(value) ? path.normalize(value) : path.resolve(cwd, value);
+  const promptPath = resolveInputPath(promptInput);
+  const stdoutPath = resolveInputPath(stdoutInput);
+  const stderrPath = resolveInputPath(stderrInput);
+  const receiptPath = resolveInputPath(receiptInput);
+  if (new Set([promptPath, stdoutPath, stderrPath, receiptPath]).size !== 4) {
+    throw new Error("rfc.review.dispatch requires distinct --prompt, --stdout, --stderr, and --receipt paths");
   }
   const model = flag(input, "model") ?? DEFAULT_REVIEW_MODEL;
   const timeoutRaw = flag(input, "timeout-ms");
@@ -199,7 +207,7 @@ export async function runRfcReviewDispatch(
       command: "rfc.review.dispatch",
       status: outcome === "success" ? "ok" : "fail",
       outcome,
-      receipt: receiptPath,
+      receipt: receiptInput,
       receiptSha256,
       exitCode: commandExit,
       diagnostics: error === null ? [] : [{ ruleId: "RFC-REVIEW-DISPATCH-01", severity: "error", message: error }],

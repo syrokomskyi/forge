@@ -122,7 +122,7 @@ export function validReviewDispatchReceipt(receipt: Record<string, unknown>): bo
     case "binary-missing": return binary === null && exitCode === null && failureError;
     case "spawn-failed": return typeof binary === "string" && exitCode === null && failureError;
     case "execution-failed": return typeof binary === "string" && typeof exitCode === "number" && exitCode !== 0 && failureError;
-    case "timeout": return typeof binary === "string" && exitCode === null && failureError;
+    case "timeout": return typeof binary === "string" && failureError;
     case "reviewer-mutated": return typeof binary === "string" && failureError;
     case "mutation-detection-failed": return failureError;
     default: return false;

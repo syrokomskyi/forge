@@ -399,6 +399,22 @@ diffRange: base..HEAD
     expect(res.errors[0]!.message).toContain("malformed");
   });
 
+
+  it("accepts the schema shape of a timeout receipt that observed a zero termination exit", async () => {
+    const receipt = receiptYaml("timeout", "opencode-go/gpt-6-luna").replace("exitCode: null", "exitCode: 0");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-TIMEOUT-ZERO",
+        isolation: "isolated-inline",
+        fallback: "no-subagent-primitive",
+        blockLevel: "warning",
+        semantics: "none",
+      }), receipt),
+    });
+    expect(res.errors[0]?.message ?? "").not.toContain("invalid forge/review-dispatch@1");
+  });
+
   it("passes a platform-native subagent report without backend or receipt", async () => {
     const res = await gate({
       "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
