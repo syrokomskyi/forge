@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0048: classify product-shaped mechanical review dispatch</item>
   <item>RFC-0045: dual-scope optional-context classification for forge.doctor</item>
 </CHANGE_SUMMARY>
 */
@@ -161,6 +162,7 @@ const REQUIRE_PRODUCT_CONTEXT = [
   "motion.status",
   "repo.extract.plan.validate",
   "repo.extract.provenance.validate",
+  "rfc.review.dispatch",
   "ts.barrel.validate",
   "ts.import.boundaries.validate",
   "ts.package.exports.validate",

@@ -606,6 +606,7 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         envInputs: [
           { name: "OPENCODE_BIN", required: false },
           { name: "PATH", required: false },
+          { name: "HOME", required: false },
         ],
         flags: {
           prompt: { kind: "string", required: true, description: "Reviewer prompt file." },

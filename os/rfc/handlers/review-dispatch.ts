@@ -75,7 +75,7 @@ async function resolveOpenCodeBinary(io: WorkspaceIO): Promise<{ binary: string 
 
 async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
   try {
-    const result = await io.exec("git", ["status", "--porcelain"], { cwd, timeoutMs: 10_000 });
+    const result = await io.exec("git", ["status", "--porcelain=v1", "--untracked-files=all"], { cwd, timeoutMs: 10_000 });
     return result.exitCode === 0 ? result.stdout : null;
   } catch {
     return null;
