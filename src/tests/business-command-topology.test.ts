@@ -8,7 +8,7 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadForgeCommandModules } from "../command-modules.ts";
@@ -431,6 +431,159 @@ test("an extracted roster entry no longer vouches for a live declaration (item 9
   );
   const { businessDiscoverySync } = await import("../business/runtime.ts");
   expect(businessDiscoverySync(product).uncertain).toBe(true);
+});
+
+test("a vouched id declared from a non-roster directory does not classify as product territory — seam documented (round-0 F3 collision)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const ghost = path.join(tempDir, "products", "ghost");
+  await mkdir(ghost, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(ghost, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(ghost).uncertain).toBe(false);
+  expect(controlPlaneEnforcementActive(ghost)).toBe(true);
+});
+
+test("a symlinked roster escaping the root never vouches (round-0 F1)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const external = await mkdtemp(path.join(tmpdir(), "external-roster-"));
+  await writeFile(
+    path.join(external, "real-roster.yaml"),
+    "schema: forge/business-roster@1\nproducts:\n  - id: alpha\n    path: products/alpha\n    profile: forge-shell\n    status: active\n",
+    "utf8",
+  );
+  const { symlink, rm: rmf } = await import("node:fs/promises");
+  await rmf(path.join(tempDir, "system", "products.yaml"));
+  await symlink(path.join(external, "real-roster.yaml"), path.join(tempDir, "system", "products.yaml"));
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(product).uncertain).toBe(true);
+});
+
+test("a roster path inside products/ is product-controlled and never vouches (round-0 F1)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const { stringify, parse } = await import("yaml");
+  const cp = parse(await readFile(path.join(tempDir, "forge.yaml"), "utf8")) as Record<string, unknown>;
+  (cp["business"] as Record<string, unknown>)["roster"] = "products/products.yaml";
+  await writeFile(path.join(tempDir, "forge.yaml"), stringify(cp), "utf8");
+  await writeFile(
+    path.join(tempDir, "products", "products.yaml"),
+    "schema: forge/business-roster@1\nproducts:\n  - id: alpha\n    path: products/alpha\n    profile: forge-shell\n    status: active\n",
+    "utf8",
+  );
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(product).uncertain).toBe(true);
+});
+
+test("a roster with duplicate ids invalidates vouching entirely — loader parity (round-0 F2)", async () => {
+  await writeMinimalBusiness(tempDir, []);
+  await writeFile(
+    path.join(tempDir, "system", "products.yaml"),
+    "schema: forge/business-roster@1\nproducts:\n  - id: alpha\n    path: products/alpha\n    profile: forge-shell\n    status: active\n  - id: alpha\n    path: products/other\n    profile: forge-shell\n    status: active\n",
+    "utf8",
+  );
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(product).uncertain).toBe(true);
+});
+
+test("mixed membership — vouched and unvouched declarations — each walk fails or passes by its own evidence (round-0 F3)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const alpha = path.join(tempDir, "products", "alpha");
+  const ghost = path.join(tempDir, "products", "ghost");
+  await mkdir(alpha, { recursive: true });
+  await mkdir(ghost, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(path.join(alpha, "forge.yaml"), stringify({
+    business: {
+      schema: "forge/managed-product@1",
+      role: "managed-product",
+      mode: "session",
+      id: "alpha",
+      profile: "forge-shell",
+      businessRoot: tempDir,
+      generatedAt: "2026-12-09T00:00:00Z",
+    },
+  }), "utf8");
+  await writeFile(path.join(ghost, "forge.yaml"), stringify({
+    business: {
+      schema: "forge/managed-product@1",
+      role: "managed-product",
+      mode: "session",
+      id: "ghost",
+      profile: "forge-shell",
+      businessRoot: tempDir,
+      generatedAt: "2026-12-09T00:00:00Z",
+    },
+  }), "utf8");
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(ghost).uncertain).toBe(true);
+  expect(businessDiscoverySync(alpha).uncertain).toBe(false);
 });
 
 test("orphaned managed declaration activates enforcement — no self-authority escape (round-6)", async () => {

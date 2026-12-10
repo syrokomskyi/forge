@@ -149,15 +149,45 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
             const rosterPath = path.join(dir, typeof rosterRel === "string" ? rosterRel : "system/products.yaml");
             let vouchedIds: Set<string> | null = null;
             try {
-              const rosterParsed = businessRosterSchema.safeParse(
-                parseYaml(readFileSync(rosterPath, "utf8")),
-              );
-              if (rosterParsed.success) {
-                vouchedIds = new Set(
-                  rosterParsed.data.products
-                    .filter((product) => product.status !== "extracted")
-                    .map((product) => product.id),
+              // Round-0 F1 — the roster is authority evidence: it must be
+              // root-owned. The schema blocks lexical traversal, but a
+              // symlinked roster file can resolve outside the root, and a
+              // lexically valid path inside products/ is product-controlled
+              // territory — either one would let product content vouch for
+              // its own membership. Require the physical resolution to stay
+              // inside the proven root and outside products/.
+              const rosterPhysical = realpathSync(rosterPath);
+              const rootPhysical = physicalPath(dir);
+              const productsPhysical = path.join(rootPhysical, "products");
+              const insideRoot = rosterPhysical === rootPhysical || rosterPhysical.startsWith(rootPhysical + path.sep);
+              const insideProducts = rosterPhysical === productsPhysical || rosterPhysical.startsWith(productsPhysical + path.sep);
+              if (!insideRoot || insideProducts) {
+                vouchedIds = null;
+              } else {
+                const rosterParsed = businessRosterSchema.safeParse(
+                  parseYaml(readFileSync(rosterPath, "utf8")),
                 );
+                // Round-0 F2 — parity with loadBusinessRoster validation:
+                // duplicate ids and escaping product paths invalidate the
+                // whole roster here exactly as the async loader rejects
+                // them, otherwise discovery would honour evidence the
+                // authority path itself refuses to load.
+                if (rosterParsed.success) {
+                  let rosterSound = true;
+                  const seen = new Set<string>();
+                  for (const product of rosterParsed.data.products) {
+                    if (seen.has(product.id)) rosterSound = false;
+                    seen.add(product.id);
+                    if (path.isAbsolute(product.path) || product.path.split(/[\\/]/).includes("..")) rosterSound = false;
+                  }
+                  if (rosterSound) {
+                    vouchedIds = new Set(
+                      rosterParsed.data.products
+                        .filter((product) => product.status !== "extracted")
+                        .map((product) => product.id),
+                    );
+                  }
+                }
               }
             } catch {
               vouchedIds = null;
