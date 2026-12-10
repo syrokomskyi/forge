@@ -48,7 +48,7 @@ function usageTotals(events: readonly TelemetryEvent[]): Array<Record<string, un
       const existing = totals.get(key);
       totals.set(key, existing === undefined
         ? { name: usage.name, value: usage.value, semantic: usage.semantic, unit: usage.unit, source: usage.source, fidelity: usage.fidelity }
-        : { ...existing, value: existing["value"] as number + usage.value });
+        : { ...existing, value: (existing["value"] as number) + usage.value });
     }
   }
   return [...totals.values()].sort((a, b) => String(a["name"]).localeCompare(String(b["name"])));
