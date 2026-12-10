@@ -65,7 +65,7 @@ async function addPackageLine(repo: string): Promise<void> {
   await mkdir(join(repo, "packages", "lib"), { recursive: true });
   await writeFile(
     join(repo, "packages", "lib", "extract.config.yaml"),
-    "standalone: true\ndestName: lib-export\ngit:\n  remote: git@example.test/lib-export.git\n",
+    "standalone: true\nprojectDir: packages/lib\ndestName: lib-export\ngit:\n  remote: git@example.test/lib-export.git\n",
     "utf8",
   );
   await writeFile(join(repo, "packages", "lib", "package.json"), `${JSON.stringify({ name: "lib", version: "2.1.0" }, null, 2)}\n`, "utf8");

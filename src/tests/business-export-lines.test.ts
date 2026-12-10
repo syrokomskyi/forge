@@ -47,7 +47,7 @@ async function fixture(): Promise<string> {
   await writeFile(path.join(product, "packages", "lib", "package.json"), JSON.stringify({ name: "lib", version: "1.0.0" }), "utf8");
   await writeFile(
     path.join(product, "packages", "lib", "extract.config.yaml"),
-    "standalone: true\ndestName: lib\ngit:\n  remote: git@example.test/lib.git\n",
+    "standalone: true\nprojectDir: packages/lib\ndestName: lib\ngit:\n  remote: git@example.test/lib.git\n",
     "utf8",
   );
   return root;

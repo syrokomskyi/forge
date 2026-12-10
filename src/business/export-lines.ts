@@ -168,7 +168,7 @@ export async function evaluateExportLines(root: string, io: WorkspaceIO): Promis
         invalidClaims.push(diag("BIZ-EXPORTS-06", `active extraction config at ${product.id}/${projectDir} is unreadable or invalid YAML: ${String(error)}`));
         continue;
       }
-      if (!cfg.destName || (cfg.projectDir !== undefined && cfg.projectDir !== projectDir)) {
+      if (!cfg.destName || cfg.projectDir !== projectDir) {
         invalidClaims.push(diag("BIZ-EXPORTS-06", `active extraction config at ${product.id}/${projectDir} lacks a valid destName/projectDir`));
         continue;
       }
@@ -235,8 +235,8 @@ export async function resolveExportDestination(primary: string, io: WorkspaceIO,
   }
   if (!cfg.destName) return { mode: "legacy", dest: null };
   const discovery = businessDiscoverySync(primary);
+  if (discovery.uncertain) return { mode: "business", dest: null, error: `business discovery for line ${line.id} is uncertain` };
   if (discovery.root !== null) {
-    if (discovery.uncertain) return { mode: "business", dest: null, error: `business discovery for line ${line.id} is uncertain` };
     const manifest = await loadBusinessManifest(discovery.root);
     if (!manifest?.exportsDir) {
       return { mode: "business", dest: null, error: `business manifest lacks exportsDir; declare 'exportsDir: exports' before publishing line ${line.id}` };
@@ -251,6 +251,11 @@ export async function resolveExportDestination(primary: string, io: WorkspaceIO,
       }
     } catch (error) {
       return { mode: "business", dest: null, error: `cannot load export-line registry for line ${line.id}: ${String(error)}` };
+    }
+    const evaluation = await evaluateExportLines(discovery.root, io);
+    if (evaluation.status === "fail") {
+      const first = evaluation.diagnostics.find((d) => d.severity === "error");
+      return { mode: "business", dest: null, error: `export topology is invalid for line ${line.id}: ${first?.ruleId ?? "BIZ-EXPORTS"} — ${first?.message ?? "see business.validate"}` };
     }
     return { mode: "business", dest: path.resolve(discovery.root, manifest.exportsDir, cfg.destName) };
   }

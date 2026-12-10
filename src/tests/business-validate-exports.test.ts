@@ -42,7 +42,7 @@ async function fixture(mutate?: (root: string) => Promise<void>): Promise<string
   await writeFile(path.join(product, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n", "utf8");
   await mkdir(path.join(product, "packages", "lib"), { recursive: true });
   await writeFile(path.join(product, "packages", "lib", "package.json"), JSON.stringify({ name: "lib", version: "1.0.0" }), "utf8");
-  await writeFile(path.join(product, "packages", "lib", "extract.config.yaml"), "destName: lib\ngit:\n  remote: git@example.test/lib.git\n", "utf8");
+  await writeFile(path.join(product, "packages", "lib", "extract.config.yaml"), "projectDir: packages/lib\ndestName: lib\ngit:\n  remote: git@example.test/lib.git\n", "utf8");
   if (mutate) await mutate(root);
   return root;
 }
@@ -55,7 +55,7 @@ describe("RFC-0047 business.validate exports", () => {
   test("AC-6: undeclared physical entries and undeclared source claims fail the aggregate verdict", async () => {
     const root = await fixture(async (r) => {
       await mkdir(path.join(r, "exports", "stray"), { recursive: true });
-      await writeFile(path.join(r, "products", "forge", "packages", "lib", "extract.config.yaml"), "destName: stray-source\ngit:\n  remote: git@example.test/lib.git\n", "utf8");
+      await writeFile(path.join(r, "products", "forge", "packages", "lib", "extract.config.yaml"), "projectDir: packages/lib\ndestName: stray-source\ngit:\n  remote: git@example.test/lib.git\n", "utf8");
     });
     const result = await run(root);
     expect(result.exitCode).toBe(1);
@@ -69,7 +69,7 @@ describe("RFC-0047 business.validate exports", () => {
     const root = await fixture(async (r) => {
       await mkdir(path.join(r, "products", "forge", "packages", "copy"), { recursive: true });
       await writeFile(path.join(r, "products", "forge", "packages", "copy", "package.json"), JSON.stringify({ name: "lib", version: "1.0.0" }), "utf8");
-      await writeFile(path.join(r, "products", "forge", "packages", "copy", "extract.config.yaml"), "destName: lib\ngit:\n  remote: git@example.test/lib.git\n", "utf8");
+      await writeFile(path.join(r, "products", "forge", "packages", "copy", "extract.config.yaml"), "projectDir: packages/copy\ndestName: lib\ngit:\n  remote: git@example.test/lib.git\n", "utf8");
     });
     const result = await run(root);
     expect(result.exitCode).toBe(1);
@@ -78,7 +78,7 @@ describe("RFC-0047 business.validate exports", () => {
 
   test("AC-8: package or remote identity mismatch is BIZ-EXPORTS-08", async () => {
     const root = await fixture(async (r) => {
-      await writeFile(path.join(r, "products", "forge", "packages", "lib", "extract.config.yaml"), "destName: lib\ngit:\n  remote: git@example.test/other.git\n", "utf8");
+      await writeFile(path.join(r, "products", "forge", "packages", "lib", "extract.config.yaml"), "projectDir: packages/lib\ndestName: lib\ngit:\n  remote: git@example.test/other.git\n", "utf8");
     });
     const result = await run(root);
     expect(result.exitCode).toBe(1);
