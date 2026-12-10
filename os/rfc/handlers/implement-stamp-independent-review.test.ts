@@ -368,6 +368,23 @@ diffRange: base..HEAD
     expect(res.errors[0]!.message).toContain("inconsistent with non-subagent isolation");
   });
 
+
+  it("rejects a platform-native backend contradicted by an OpenCode model", async () => {
+    const receipt = receiptYaml("success", "opencode-go/gpt-6-luna");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-BACKEND-MODEL-CONTRADICTION",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "opencode-go/gpt-6-luna",
+        backend: "platform-native",
+      }), receipt),
+    });
+    expect(res.errors[0]!.message).toContain("platform-native backend contradicts OpenCode model");
+  });
+
   it("fails closed when reviewer.backend is present but not a string", async () => {
     const text = report({
       id: "REVIEW-BAD-BACKEND",
