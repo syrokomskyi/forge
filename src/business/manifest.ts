@@ -8,7 +8,7 @@
 </MODULE_CONTRACT>
 */
 
-import { businessDiscoverySync, physicalPath } from "./runtime.ts";
+import { businessDiscoverySync } from "./runtime.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";

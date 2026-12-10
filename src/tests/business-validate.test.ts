@@ -7,7 +7,7 @@ that cannot execute is itself a violation.</purpose>
 </MODULE_CONTRACT>
 */
 
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";

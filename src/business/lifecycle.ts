@@ -27,7 +27,6 @@ import { runCreate, type CreateOptions } from "../onboarding/create.ts";
 import { writeFileAtomic } from "../utils/fs-atomic.ts";
 import {
   assertProductId,
-  findBusinessRoot,
   loadBusinessManifest,
   loadBusinessRoster,
   removeRosterProduct,
