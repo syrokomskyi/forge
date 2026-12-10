@@ -10,6 +10,7 @@ node — the map validates itself. Silent loss is impossible.
 <non-goals>
   <item>No remediation machinery — proof emission only.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3): initial coverage proof.</item>
 </CHANGE_SUMMARY>

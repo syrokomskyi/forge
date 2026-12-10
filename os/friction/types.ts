@@ -15,7 +15,7 @@ result type for friction.validate.</purpose>
 
 FRICTION-11 flags any out-of-vocabulary friction field value at validate, naming field+value+closed set — the mechanical detector for hand-edit corruption (F-0206/F-0244). queue.decision is the new decision-ledger writer: schema-gated append stamping createdAt/answeredAt, next-free Q-id default, QUEUE-05/QUEUE-DEC-01 refusals carrying the minimal shape. ecosystem.commit --rfc/--adr normalize bare digits or refuse EC-35 with the format statement — the F-0248 silent-injection-skip class is closed, and a summary-record failure now names the id + skipped injection. RFC-IMP-10 refusal leads with the rule statement; pipeline conventions and guides point at the command write path.</item>
 <item>RFC-1639: additive record fields — level (repo|folder), origin, migratedFrom</item>
-  <history> F3, RFC-0028, RFC-1433 </history>
+  <history> F-0003, RFC-0028, RFC-1433 </history>
 </CHANGE_SUMMARY>
 */
 

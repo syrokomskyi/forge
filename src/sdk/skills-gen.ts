@@ -6,6 +6,10 @@ core skills plus all active plugins' skills into one UNTRACKED tree, content-has
 inputs, incremental regeneration. Tracked twins are gone by construction: single
 source, generated view — nothing to drift.
 </purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial skills generation.</item></CHANGE_SUMMARY>
 */
 

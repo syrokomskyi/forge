@@ -16,6 +16,9 @@ triggerPhrases: ["run this task in the product", "execute the planted brief", "w
   <item>Do not look for or touch the repository that sent the brief — the product session knows only its own worktree.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 -->
 
 # fo-task-run

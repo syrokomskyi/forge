@@ -8,6 +8,7 @@ Mutable bookkeeping is separated from evidence per RFC-1646.
 <non-goals>
   <item>No drain/store logic — types only.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1647 (WP-4): initial queue contracts.</item>
 </CHANGE_SUMMARY>

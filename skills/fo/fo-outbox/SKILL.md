@@ -16,6 +16,9 @@ triggerPhrases: ["request a contract", "add an outbox entry", "I need something 
   <item>Do not decide which product serves the contract — the system matches needs to offers.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
 -->
 
 # fo-outbox

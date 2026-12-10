@@ -10,6 +10,7 @@ frozen values.
 <non-goals>
   <item>No scheduler logic — digests only; cone computation lives in the evaluator.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3): initial fingerprinting machinery.</item>
 </CHANGE_SUMMARY>

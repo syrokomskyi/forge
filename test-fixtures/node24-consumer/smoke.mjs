@@ -1,4 +1,17 @@
 #!/usr/bin/env node
+
+/*
+<MODULE_CONTRACT>
+<purpose>smoke — tarball smoke test for the packed forge artifact under Node 24: packs, verifies the manifest, installs offline and exercises the CLI entrypoint.</purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+</CHANGE_SUMMARY>
+*/
+
 /*
   Tarball smoke test for @warpgogol/forge under Node 24 (RFC-0854).
   Packs the forge package, verifies the packed manifest, installs offline,

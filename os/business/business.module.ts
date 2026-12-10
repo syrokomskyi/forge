@@ -1,6 +1,6 @@
 /*
 <MODULE_CONTRACT>
-<purpose>Register RFC-0043 business control-plane lifecycle commands: project.create, business.create, business.project.create/adopt/extract.</purpose>
+<purpose>business.module — registers the RFC-0043 business control-plane lifecycle commands into the forge registry: project.create, business.create and the business.project create/adopt/extract family for managed-product governance.</purpose>
 <non-goals>
   <item>No handler logic here — implementations live in src/business/lifecycle.ts.</item>
   <item>No Warpgogol-specific migration command.</item>

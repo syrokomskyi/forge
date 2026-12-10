@@ -8,6 +8,7 @@ change unit. Schema-only: no evaluation or storage logic lives here.
 <non-goals>
   <item>Not the scheduler, not the executor runtime — those consume these types.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3): initial schema contracts.</item>
 </CHANGE_SUMMARY>

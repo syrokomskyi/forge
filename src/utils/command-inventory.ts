@@ -11,6 +11,9 @@ dispatch path (RFC-1518 r1, deviation D-001).</purpose>
   <item>No kernel or engine imports — portable src-layer helper.</item>
 </non-goals>
 </MODULE_CONTRACT>
+<KEY_DECISIONS>
+  <item>Registry-only reads are insufficient — lazy-loaded modules stay invisible, so the inventory reads the generated manifest.</item>
+</KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-1528: initial — loadManifestCommandEntries + loadLiveCommandInventory (review F-1 fix).</item>
   <item>RFC-1528: close review findings — manifest-union command inventory for regen/preflight</item>

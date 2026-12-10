@@ -5,6 +5,7 @@
   <item>No operator approval policy — mutating commands can still require review in the control plane.</item>
   <item>No product-local permission model — this catalog only decides business-root dispatch.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0045: dual-scope optional-context classification for forge.doctor</item>
 </CHANGE_SUMMARY>

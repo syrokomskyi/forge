@@ -8,6 +8,7 @@ expanded into an ephemeral filesystem root via git archive; callers own cleanup.
 <non-goals>
   <item>No caching of materializations — evaluation frequency is human-scale.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1647 (WP-4): initial materializer.</item>
 </CHANGE_SUMMARY>

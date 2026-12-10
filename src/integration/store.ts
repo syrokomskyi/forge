@@ -10,6 +10,7 @@ as never-enqueued.
 <non-goals>
   <item>No lease or drain logic — persistence only.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1647 (WP-4): initial queue store.</item>
 </CHANGE_SUMMARY>

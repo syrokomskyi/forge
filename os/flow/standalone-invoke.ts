@@ -10,7 +10,7 @@ worktree, allowlisted to the declared generated-path owners only.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>Spawn over in-process dispatch — the standalone CLI has no registry surface; `pnpm exec forge` resolves the worktree's own forge and plugins.</item>
+  <item>Spawn over in-process dispatch — the standalone CLI has no registry; the worktree's own forge resolves plugins.</item>
   <item>The allowlist is caller-derived (verdict.owners) — classifyRebaseConflicts names only recovered/generated-marker owners.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

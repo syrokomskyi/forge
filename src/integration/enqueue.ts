@@ -11,6 +11,7 @@ re-enqueue is a new id.
 <non-goals>
   <item>No drain triggers as daemons — enqueueing commands may trigger an on-demand drain.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1647 (WP-4): initial enqueue + observability.</item>
 </CHANGE_SUMMARY>

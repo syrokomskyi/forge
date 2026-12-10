@@ -19,16 +19,15 @@ manifest's `reachableVia` edges and unions them with live doc-mention edges
   <item>Barrel re-exports are followed to depth 5; bare specifiers resolve through workspace package.json exports.</item>
   <item>The tracked-file scan is memoized per workspace so several probes in one run share it.</item>
   <item>Command mode unions manifest edges with live doc-mention edges; mentions under frozen trees never count.</item>
-  <item>Mention enumeration is `git ls-files --cached --others` — the channel strips `--exclude-standard` from the spawned argv so a session-authored `.gitignore` can never hide files from coverage (CX-142); a git failure surfaces in the probe detail.</item>
+  <item>Mention enumeration strips --exclude-standard — a session-authored .gitignore can never hide files from the scan.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: prove standalone CLI command registration without a generated manifest</item>
-  <item>RFC-1351: review F-1/F-2 — doc-scan fs.glob parity + surfaced scan failure + guarded-initializer note</item>
-  <item>RFC-1351: review report persisted + KEY_DECISIONS enumeration note
+<item>RFC-1351: review F-1/F-2 — doc-scan fs.glob parity + surfaced scan failure + guarded-initializer note</item>
+<item>RFC-1351: review report persisted + KEY_DECISIONS enumeration note
 
 fo-review REVIEW-CODE-2026-10-20-01 (subagent isolation, blockLevel warning) — F-1/F-2 fixed in the previous commit; reachable-symbol KEY_DECISIONS item now records the doc-mention enumeration contract.</item>
-  <item>RFC-1485: sweep compass headers — forge-os-rfc</item>
-  <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
+<item>RFC-1485: sweep compass headers — forge-os-rfc</item>
+<item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
 
 Independent clean-context verification (round 9, candidate 4436339db)
 returned REFUTED with ten live counterexamples against the r8-hardened
@@ -64,8 +63,8 @@ evidence channel — this commit closes all root causes.
 
 The independent r9 probe file and acceptance report land in the
 follow-up port commit.</item>
-  <item>RFC-1616: close RFC-1616 r14 trust-boundary counterexamples</item>
-  <history>RFC-1334, RFC-1351</history>
+<item>RFC-1616: close RFC-1616 r14 trust-boundary counterexamples</item>
+  <history> RFC-0028, RFC-1334, RFC-1351 </history>
 </CHANGE_SUMMARY>
 */
 

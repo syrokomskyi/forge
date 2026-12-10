@@ -11,10 +11,11 @@ outside markers that contradict the registry.
   <item>Does not rewrite prose outside marked regions — claim drift is reported, never auto-fixed.</item>
   <item>Does not count project skill packs (RFC-0539) — the rendered registry is FORGE_SKILLS; pack-specific count claims carry an exemption marker.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <KEY_DECISIONS>
   <item>Paired open/close HTML markers (forge:custom discipline, RFC-1153) — content between markers is generated, everything outside is authored.</item>
-  <item>Claim grammar is intentionally narrow (three literal forms) — ambiguous prose is never flagged; authors exempt intentional claims with a same-line `<!-- forge-skill-count:ok: <reason> -->` marker.</item>
-  <item>Historical record trees (rfcs/adrs/audits/reviews/plans/queues, changelogs, generated docs) are excluded from the claim lint — dated statements quote the registry of their day.</item>
+  <item>Claim grammar is intentionally narrow — ambiguous prose never flags; authors exempt with a same-line marker.</item>
+  <item>Historical record trees are excluded from the claim lint — dated statements quote the registry of their day.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-1585: initial implementation — markers, render, drift check, claim lint, doc surface discovery.</item>

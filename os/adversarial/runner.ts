@@ -12,7 +12,7 @@ leaves only a tmp dir.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>forge argv resolution: explicit forgeArgv option (tests) → FORGE_ADVERSARIAL_BIN env → process argv pair → the package's own bin/cli.js. The spawned gate is the install's real binary, never an in-process call — that is what the demonstration proves.</item>
+  <item>forge argv resolves option, env, argv pair, then own bin — the spawned gate is the install's real binary.</item>
   <item>{base} in the invoke template binds the pre-attack HEAD — the same base the integrate step passes.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

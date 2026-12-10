@@ -13,6 +13,7 @@ both cacheable — evidence of failure is still evidence.
   verification of command-output determinism — scheduler maturity lands with the
   transactional queue integration (WP-4). This evaluator proves the schema semantics.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3): initial evaluator.</item>
 </CHANGE_SUMMARY>

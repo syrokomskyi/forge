@@ -11,6 +11,7 @@ re-creation — no orphan states.
 <non-goals>
   <item>No parallelism, no speculative pre-evaluation — strict FIFO v1.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1647 (WP-4): initial drain worker.</item>
 </CHANGE_SUMMARY>

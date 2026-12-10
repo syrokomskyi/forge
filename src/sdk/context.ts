@@ -7,6 +7,7 @@ manifest without a capability block receives no filesystem write, no network, no
 spawn, no git mutation. This is auditability, not a sandbox.
 </purpose>
 <non-goals><item>No static circumvention scan — that lives in the contract node.</item></non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
 <item>RFC-1648 (WP-5): initial capability-enforcing context.</item>
 </CHANGE_SUMMARY>

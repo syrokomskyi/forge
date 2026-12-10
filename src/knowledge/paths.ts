@@ -11,6 +11,7 @@ checkout resolves, the writer falls back to `&lt;start&gt;/.agents-local/`
   <item>No knowledge-file schema — writers keep their own formats; this resolves the target root only.</item>
   <item>No migration — knowledge already in a primary stays; new writes bind forward.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <KEY_DECISIONS>
   <item>The nearest `.git` wins — nested worktrees and submodule checkouts bind to their own checkout, matching git's own worktree resolution.</item>
   <item>`.git` as a FILE (gitfile) classifies "worktree"; `.git` as a DIRECTORY classifies "primary" — no common-dir parsing needed.</item>

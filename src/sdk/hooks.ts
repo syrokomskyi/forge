@@ -7,6 +7,10 @@ never silently swallowed; one hook's failure does not prevent the remaining
 implementations of the same hook from running (each is isolated, all errors
 collected). Hook execution order is plugin load order — deterministic.
 </purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-1648 WP-5 completion: initial invocation surface.</item></CHANGE_SUMMARY>
 */
 

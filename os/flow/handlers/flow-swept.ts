@@ -13,8 +13,8 @@ flow.swept.gc deletes refs older than --keep-days and only with --apply
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>Ref shape refs/forge/swept/&lt;wtName&gt;/&lt;ts&gt; — wtName is the sanitized worktree basename (no slashes), ts a UTC compact timestamp; for-each-ref output splits deterministically on that 5-segment shape.</item>
-  <item>Age is judged by the ref's creatordate (the sweep commit's commit time), not the ref update time — they coincide at creation.</item>
+  <item>Swept refs carry sanitized worktree name and UTC timestamp — for-each-ref output splits deterministically.</item>
+  <item>Age judges by the ref creatordate, not update time — they coincide at creation.</item>
   <item>gc refuses nothing: no --apply prints the deletion plan with applied:false and exits 0, matching the hygiene.gc manual-only contract.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

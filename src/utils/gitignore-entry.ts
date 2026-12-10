@@ -3,6 +3,13 @@
 <purpose>Ensure a .gitignore entry exists — idempotent, line-exact, append-only.
 Generated-artifact writers (skills tree, forge state) use this so generated
 output never counts as worktree dirt. Never reorders or rewrites existing lines.</purpose>
+<non-goals>
+  <item>Do not broaden this module's scope beyond its exports — sibling responsibilities live in their own modules of the same package.</item>
+</non-goals>
+</MODULE_CONTRACT>
+<KEY_DECISIONS>
+  <item>Generated-artifact writers route through one helper so ignore entries land consistently instead of per-writer conventions.</item>
+</KEY_DECISIONS>
 <CHANGE_SUMMARY><item>RFC-1648 WP-5-depth: initial — skills-tree untracking support.</item></CHANGE_SUMMARY>
 */
 

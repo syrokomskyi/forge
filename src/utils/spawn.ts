@@ -16,7 +16,7 @@ missing tool still surfaces as spawn ENOENT — callers that map ENOENT to
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>Resolution is upfront, not retry-on-ENOENT — a retry via cmd would turn a genuinely missing binary into exit 9009 and silently change "unavailable" verdicts into refusals.</item>
+  <item>Resolution is upfront, never retry-on-ENOENT — a cmd retry would silently change unavailable verdicts into refusals.</item>
   <item>Paths and extension-bearing names pass through unresolved — CreateProcess handles them directly on every platform.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

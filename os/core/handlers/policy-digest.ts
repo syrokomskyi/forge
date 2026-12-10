@@ -14,9 +14,9 @@ advanced.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>mutable keys are excluded — a free change must not churn the attestation file; additive keys are included whole because any leaf change (add or edit) is policy-relevant.</item>
+  <item>mutable keys excluded from the digest — free changes must not churn attestation; additive keys included whole.</item>
   <item>attestedBy defaults to operator:<user> — the flag --attested-by overrides; the file ownership (CODEOWNERS) is the anchor, the field is informational.</item>
-  <item>absent policy: section → exit 1 "no policy surface declared" — the digest anchors the declared surface, nothing declared means nothing to attest.</item>
+  <item>absent policy section exits 1 — the digest anchors the declared surface; nothing declared means nothing to attest.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-1616: close verifier r1 counterexamples for the RFC-1616 trust boundary</item>

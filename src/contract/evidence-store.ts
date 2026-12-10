@@ -11,6 +11,7 @@ key namespace — old records are garbage-collected, never migrated.
 <non-goals>
   <item>No verdict semantics — the evaluator decides what is worth storing.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3): initial evidence store.</item>
 </CHANGE_SUMMARY>

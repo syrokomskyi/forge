@@ -7,6 +7,7 @@ this-run merge-target selection (RFC-0711, RFC-0957, RFC-1230).</purpose>
   <item>Do not implement command handlers — spec.live.merge/validate/rebuild handlers live in their own files.</item>
   <item>Do not touch the filesystem — these helpers are pure; IO stays in handlers.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1230: extracted shared helpers from live-spec-merge.ts; added removeNamespacedSections, seedSpecPrefix, and collectLiveMergeTargets for the idempotent-merge + rebuild design.</item>
   <item>RFC-1230: review findings — scoped droppedSections to namespaced headings, warn on unreadable spec, fail-fast merge on corrupt frontmatter, CHANGE_SUMMARY dedupe</item>

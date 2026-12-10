@@ -7,8 +7,6 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-<item>REVIEW-RFC-0026 round-1 F-2 completion: firstWorkspace installs shape-validated; dependency arguments restricted to registry specifiers (git/url/file protocols refuse); --ignore-scripts injected into every install execution; .pnpmfile.* rejected as programmatic non-declarative content; scaffold prettier pass runs --no-config so profile-written config never executes at create time.</item>
-<item>REVIEW-RFC-0026 F-1/F-2 hardening: profile-controlled paths validated for containment before any write; install entries constrained to package-manager dependency mutations — fetched profiles carry no executable surface beyond dependency installation.</item>
 <item>RFC-0542: populate nextSteps in forge.scaffold result.</item>
 <item>RFC-1097: step 6 — compass.migrate codemod run
 
@@ -31,6 +29,7 @@ extended, two real stale claims corrected, profile templates ship empty
 markers hydrated at scaffold write time. RFC amended to implemented
 grammar/result/exclusions; command moved to commands.added.</item>
 <item>RFC-1125: absorb transient spawn/registry blips in scaffold external calls (RFC-1125 follow-up)</item>
+  <history> F-1, F-2, RFC-0026 </history>
 </CHANGE_SUMMARY>
 */
 

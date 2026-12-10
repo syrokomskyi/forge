@@ -1,6 +1,6 @@
 /*
 <MODULE_CONTRACT>
-<purpose>spec.status handler — read-only roadmap progress projection (RFC-0396).</purpose>
+<purpose>spec.status — read-only roadmap progress projection: per-node implementation states, blockers and the executable front computed from the governed spec and RFC corpus (RFC-0396).</purpose>
 <non-goals>
   <item>Do not mutate any files — status is read-only.</item>
 </non-goals>
@@ -8,7 +8,6 @@
 <CHANGE_SUMMARY>
   <item>RFC-0396: initial spec.status handler — per-node states, blockers, front, progress.</item>
   <item>RFC-1240: consumer-aware front — foreignOwned flag/list, foreign deps are not local blockers, --consumer flag resolution.</item>
-  <item>FIX: loadRfcStatuses delegated to loadRfcStatusMap (recursive) — archived implemented RFCs resolve their status, so terminal dependencies unblock the front instead of collapsing nodes to stale draft.</item>
   <item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
   <item>RFC-1539: package-sourced specs and published consumer validators in Forge</item>
 </CHANGE_SUMMARY>

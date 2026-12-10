@@ -12,8 +12,8 @@ path.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>The digest must be quoted: a recomputed digestId mismatch refuses FLOW-PUSH-02 and names the new id, so the operator always pushes what they reviewed.</item>
-  <item>Publication candidates are this run's pushed tags only — journal `push` records are suppressor-only (R13-C): they can hide a tag from digest.tags but never mint eligibility, so a pushed-but-unpublished tag leaves the candidate set rather than trusting a session-writable retry ledger.</item>
+  <item>The digest is quoted: recomputed mismatch refuses FLOW-PUSH-02 — the operator always pushes what they reviewed.</item>
+  <item>Publication candidates are this run's pushed tags only — journal records suppress, never mint eligibility (R13-C).</item>
   <item>Publication failures are FLOW-PUSH-05 per tag; the command continues with the next tag and exits non-zero at the end.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

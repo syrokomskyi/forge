@@ -8,6 +8,7 @@ and other plugins — never consumer internals, core internals outside the SDK, 
 scopeless shared packages.
 </purpose>
 <non-goals><item>No runtime sandboxing — auditability only, by design.</item></non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial scan executors.</item></CHANGE_SUMMARY>
 */
 

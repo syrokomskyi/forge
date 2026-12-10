@@ -20,63 +20,12 @@ triggerPhrases: ["завершаем", "протокол завершения", 
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-1590: store append-only shared ledgers as one file per record</item>
-  <item>RFC-1592: probe-or-retire ratchet for blocking check rules
-
-Every error-severity check rule now needs liveness evidence — a bound
-gate-probe fixture that has actually run — or an explicit entry in the
-shrink-only unprobed baseline, enforced by gate.probe.catalog --check
-(PROBE-06/07) and wired into the worktree gate as probe-ratchet.
-
-- probe-runs journal (docs/.index/gate-probes/runs.jsonl) records each
-  gate.probe fixture execution; shared liveness.ts joins fixtures x
-  journal for catalog + contribution report (liveness: none|fixture|fired)
-- gate.probe.catalog --check/--write-baseline: PROBE-06 unprobed error
-  rule, PROBE-07 stale baseline entry, PROBE-08 baseline growth refusal
-  (shrink-only, no file modification), PROBE-09 expired/undeclared
-  warnOnly provisional step
-- checks.contribution.report adds liveness to every rule record
-- KernelPipelineStep/RuleDescriptor gain provisionalUntil; the two
-  warnOnly pipeline steps carry future dates
-- worktree gate adds probe-ratchet step; gate-domains + forge pre-lock
-  DELTA_STEP_SPECS mirror updated
-- build-verification policy states blocking rules are probed or retired;
-  fo-session-retro preserves probe/retire evidence for escape frictions
-- baseline adopted at 1678 entries (forge/unprobed-baseline@1)</item>
-  <item>RFC-1591: typed agent tool surface generated from the command manifest
-
-command.tools.generate projects docs/command-manifest.generated.yaml plus
-forge.yaml agentTools.{front,deny} into docs/agent-tools.generated.json
-(forge/agent-tools@1); forge agent-tools serve (forge-tools in .mcp.json)
-serves it over stdio MCP — three meta tools (command_search /
-command_describe / command_run) plus one typed tool per front entry.
-Agents now call kernel commands as schema-validated tools instead of
-shell strings (F-0037/F-0054/F-0083/F-0116/F-0239 signature).
-
-- flag→JSON-Schema mapping (string/boolean/string[]/enum; flagsOpen keeps
-  additionalProperties); required list mirrors the manifest's required
-  flags; annotations derive from mutatesState
-- command_run refuses AGENT-TOOL-01 on undeclared args (RFC-1514
-  nearest-flag suggestion inlined for autonomy), AGENT-TOOL-02 on the
-  deny list, AGENT-TOOL-05 on unknown names; detachable commands spawn
-  with --detach and return the gate-run id; runner is pnpm exec
-  forge where the bin resolves, pnpm exec forge otherwise
-- generator refusals: AGENT-TOOL-03 (>40 front), AGENT-TOOL-04 (front
-  name absent from the manifest); --check fails on byte drift
-- serve regenerates the file in memory on manifestHash drift and warns;
-  agent-tools.generated.json joins the flow.integrate step-(3b) owner
-  registry
-- forge.yaml seeds 20 front + 7 deny entries; agent-operations guide
-  prefers typed tools, shell strings stay the no-server fallback
-- werkstatt-engine extract excludes build-input-set.test.ts (reads the
-  werkstatt-site boilerplate — monorepo-only); fo-session-retro restores
-  the 'recurrences' wording the addressed-match routing test pins</item>
-  <item>RFC-1615: declare and freeze the policy surface at integration</item>
-  <item>RFC-1616: close RFC-1616 r13 trust-boundary counterexamples</item>
-  <item>ADR-0133: forbid --detach on session-end flow.integrate (F-0301)</item>
-  <item>RFC-1617: outcomeBuildTimeoutMs binding for sites exceeding the 15-minute probe build cap; regenerate command manifest; heal SKILL-17 id + twin drift</item>
-  <item>RFC-1617: drop platform ADR id from fo-session-retro instruction text (SKILL-17)</item>
-  <history>ADR-0119, ADR-0121, ADR-0126, RFC-1097, RFC-1247, RFC-1433, RFC-1460, RFC-1487, RFC-1491, RFC-1528, RFC-1531, RFC-1534, RFC-1573, RFC-1590</history>
+<item>RFC-1615: declare and freeze the policy surface at integration</item>
+<item>RFC-1616: close RFC-1616 r13 trust-boundary counterexamples</item>
+<item>ADR-0133: forbid --detach on session-end flow.integrate (F-0301)</item>
+<item>RFC-1617: outcomeBuildTimeoutMs binding for sites exceeding the 15-minute probe build cap; regenerate command manifest; heal SKILL-17 id + twin drift</item>
+<item>RFC-1617: drop platform ADR id from fo-session-retro instruction text (SKILL-17)</item>
+  <history> ADR-0119, ADR-0121, ADR-0126, F-0037, F-0054, F-0083, F-0116, F-0239, RFC-1097, RFC-1247, RFC-1433, RFC-1460, RFC-1487, RFC-1491, RFC-1514, RFC-1528, RFC-1531, RFC-1534, RFC-1573, RFC-1590, RFC-1591, RFC-1592 </history>
 </CHANGE_SUMMARY>
 -->
 

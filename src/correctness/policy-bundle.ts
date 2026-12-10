@@ -11,7 +11,7 @@ attestation metadata a CODEOWNERS rule can own. policy.digest --write emits it;
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>Digest input is a canonical JSON form (sorted keys at every level, LF-normalized file text) so a digest is reproducible across platforms and YAML spellings — the digest covers parsed content, never raw bytes of forge.yaml.</item>
+  <item>Digest input is canonical JSON with LF-normalized text — reproducible across platforms and YAML spellings.</item>
   <item>covers[] records which surface parts contributed so a reviewer sees the digest's scope without recomputing.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

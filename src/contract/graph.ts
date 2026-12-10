@@ -9,6 +9,7 @@ inputs refused at registration. A graph that fails validation never loads.
 <non-goals>
   <item>No evaluation — the loader produces validated immutable graph structure only.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3): initial loader.</item>
 </CHANGE_SUMMARY>

@@ -10,6 +10,7 @@ documentation are data, not dependency edges.
 <non-goals>
   <item>No test harness — pure scan returning violations; callers wire verdicts.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3c): extracted from the AC-3 contract test for graph reuse.</item>
 </CHANGE_SUMMARY>

@@ -10,6 +10,7 @@ order yields the canonical spec; hand-applied edits are dropped by design.</purp
   <item>Do not validate — spec.live.validate reports what rebuild must repair.</item>
   <item>Do not delete spec files — empty-history or missing specs are skipped, never removed.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1230: initial spec.live.rebuild handler — dedupe history, single RFC scan, replay via shared section mechanics, unchanged-detection modulo updatedAt.</item>
   <item>RFC-1230: review findings — scoped droppedSections to namespaced headings, warn on unreadable spec, fail-fast merge on corrupt frontmatter, CHANGE_SUMMARY dedupe</item>

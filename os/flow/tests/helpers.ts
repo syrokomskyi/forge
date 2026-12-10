@@ -11,7 +11,7 @@ flow.install does it (committed hooks dir + core.hooksPath).</purpose>
 <KEY_DECISIONS>
   <item>Hooks live in &lt;repo&gt;/hooks (committed), never .git/hooks — worktrees check out committed content (AUDIT-RFC-1486-G1).</item>
   <item>FORGE_FLOW_OP is always set explicitly ("" for the unset cases) so a leaked outer value cannot make tests non-deterministic.</item>
-  <item>Fixtures exclude docs/.index/ via a self-ignoring root .gitignore — the kernel counters journal regenerates it on every rule evaluation, and unignored it rides the flow.open sweep into branch trees and collides merges. `.git/info/exclude` cannot carry the patterns: CX-141 made effective content there refuse the evidence channel outright.</item>
+  <item>Fixtures self-ignore docs/.index/ — the counters journal regenerates it, and unignored it rides the flow.open sweep.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-1603: key the artifact cache on the copied tree and end mission.close with a converging tail sync</item>

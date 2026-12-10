@@ -12,6 +12,7 @@ candidate survives independent of any scratch lifetime.
 <non-goals>
   <item>No evaluation or verdict logic — git mechanics only.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1647 (WP-4): plumbing-only — merge-tree/commit-tree, zero worktrees.</item>
 </CHANGE_SUMMARY>

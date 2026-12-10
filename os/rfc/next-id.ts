@@ -14,7 +14,7 @@ file is written.</purpose>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
   <item>The reservation file is shared local state under the common git dir, never a tracked artifact.</item>
-  <item>RFC/ADR creation must fail closed when shared surfaces are unreadable or reservation/materialization fails; a local-only fallback is informational, never a create authorization.</item>
+  <item>RFC/ADR creation fails closed when shared surfaces are unreadable — a local-only fallback never authorizes creation.</item>
   <item>Entries carry `kind` so the RFC and ADR namespaces share one file without sharing a number space (Q-2).</item>
   <item>An unwritable surface degrades to max(scans)+1 with a warning — draft creation never hard-fails on reservations.</item>
   <item>A reservation whose draft never lands stays a harmless gap; flow.integrate prunes only its own session's entries.</item>

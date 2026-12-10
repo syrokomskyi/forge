@@ -14,7 +14,7 @@ pending level plus the next release version it implies.</purpose>
   <item>`patch` is the floor for any commit — `none` only when zero commits touched the line.</item>
   <item>Missing/unreadable RFC file counts as `patch` plus a FLOW-VER-03 warning — the RFC contract, and a safer under- than over-statement.</item>
   <item>RFC frontmatter is read only via `listRfcFiles`/`readAndParseRfc` (RFC-1465) — never re-parsed locally.</item>
-  <item>Inherited repo-window signals apply only after package-path commits were observably consumed by that repo release; an explicit non-empty `packagesImpacted` list may exclude them, while direct line trailers always win.</item>
+  <item>Inherited repo-window signals apply only after observably consumed package-path commits; explicit packagesImpacted may exclude them.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
 <item>RFC-1488: steps 2-4 — release tags, pending level (X-RFC + versionBump), flow.version command</item>

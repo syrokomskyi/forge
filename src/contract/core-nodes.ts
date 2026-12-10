@@ -11,6 +11,7 @@ the map validating itself — silent loss impossible by construction.
   <item>Not the full v9 protection decomposition — families node-ify gradually
   as the migration map completes; this is the demonstrated-live seed set.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1646 (WP-3c): first real node registrations.</item>
 </CHANGE_SUMMARY>

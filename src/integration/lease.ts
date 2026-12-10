@@ -10,6 +10,7 @@ duplicate work is one unit evaluation, never one corruption.
 <non-goals>
   <item>No multi-host fencing — v1 is single-machine scope by design.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-1647 (WP-4): initial lease machinery.</item>
 </CHANGE_SUMMARY>

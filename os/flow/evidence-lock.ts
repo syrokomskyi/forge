@@ -12,10 +12,11 @@ it — they already run inside the holder's serialized window.</purpose>
   <item>No commonGitDir consult — resolution is pure fs (.git gitfile + commondir); the registry's commonGitDir(io) helper rides gitEvidence and would recurse through the lock itself.</item>
   <item>No preflight/watch/settle work — the consult body owns judgment; this module owns scheduling only.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <KEY_DECISIONS>
   <item>Per-attempt scope, not per-call: the flux ride-out releases the lock between retries (RFC-1633 enhance — convoy fairness).</item>
-  <item>Reentrancy via AsyncLocalStorage: a consult invoked INSIDE a held consult's fn inherits the consult context and skips re-locking; a concurrent consult has its own context and waits — same-process serialization is preserved (AC-1).</item>
-  <item>Unresolvable commonGitDir skips the lock — a repo whose .git cannot even be read fails closed in preflight on its own merits.</item>
+  <item>AsyncLocalStorage reentrancy: nested consults inherit context and skip re-locking; concurrent consults wait their own turn.</item>
+  <item>Unresolvable commonGitDir skips the lock — such a repo fails closed in preflight on its own merits.</item>
   <item>Journal events append on break/refusal only (bounded cardinality) — acquire/release would spam journal.jsonl, whose event union is closed.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

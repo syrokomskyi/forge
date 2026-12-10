@@ -7,6 +7,7 @@ PluginContext ports through which ALL platform interaction flows. Plugins never
 touch raw node capabilities.
 </purpose>
 <non-goals><item>No loader or enforcement logic — contracts only.</item></non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial SDK contracts.</item></CHANGE_SUMMARY>
 */
 

@@ -9,6 +9,7 @@ present in spec history[] is skipped as already-merged unless --force re-merges 
   <item>Do not validate living specs — that is spec.live.validate.</item>
   <item>Do not repair corrupted specs — that is spec.live.rebuild.</item>
 </non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0711: initial spec.live.merge handler with delta extraction, classification, and atomic writes.</item>
   <item>RFC-0957: namespace headings by RFC ID, remove conflict detection (structurally impossible with namespacing).</item>

@@ -8,6 +8,7 @@ dependencies resolve refuse-on-conflict (never silent dedupe, never multi-instan
 Public npm and project-local plugins are the same species — one code path.
 </purpose>
 <non-goals><item>No compile cache in v1 — plugins ship compiled dist or plain-JS.</item></non-goals>
+</MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial loader.</item></CHANGE_SUMMARY>
 */
 

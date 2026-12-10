@@ -7,7 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
-  <item>The business block is embedded in forge.yaml so one file remains the repository manifest; schema ids make the nested payloads machine-checkable.</item>
+  <item>The business block embeds in forge.yaml — one file remains the repository manifest; schema ids make payloads machine-checkable.</item>
   <item>Operation journals are schema-versioned because adoption/extraction can be interrupted between filesystem phases.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>

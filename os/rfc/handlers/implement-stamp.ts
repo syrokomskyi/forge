@@ -12,13 +12,12 @@ verification evidence, and atomically mutates RFC frontmatter.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0028: release-marked stamp handoff</item>
-  <item>RFC-1516: add an evidence-freshness window to the stamp-sync chain for rfc-1516</item>
-  <item>RFC-1569: lint rfc evidence annotations and transient probe targets</item>
-  <item>RFC-1578: correctness manifest, validator, promotes gate
+<item>RFC-1516: add an evidence-freshness window to the stamp-sync chain for rfc-1516</item>
+<item>RFC-1569: lint rfc evidence annotations and transient probe targets</item>
+<item>RFC-1578: correctness manifest, validator, promotes gate
 
 Add os/correctness (forge/correctness-manifest@1, correctness.manifest.validate CORR-01..09), bindings.paths.correctnessManifest, bindings.commands.checkRun and the correctness section, promotes with V-55 and RFC-IMP-16, the typescript profile skeleton, reference pages, and the promotes marking in fo-idea-create-rfc/fo-idea-audit. Repoint the RFC-1391 AC-8 registry test at src/command-modules.ts (stale since RFC-1573) and close the types.ts header comment without a glob-shaped terminator (EC-33).</item>
-  <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
+<item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
 
 Independent clean-context verification (round 9, candidate 4436339db)
 returned REFUTED with ten live counterexamples against the r8-hardened
@@ -54,8 +53,8 @@ evidence channel — this commit closes all root causes.
 
 The independent r9 probe file and acceptance report land in the
 follow-up port commit.</item>
-  <item>RFC-1616: close RFC-1616 r16 trust-boundary counterexamples</item>
-  <history>RFC-0268, RFC-0476, RFC-0756, RFC-0795, RFC-0997, RFC-1053, RFC-1097, RFC-1249, RFC-1271, RFC-1306, RFC-1310, RFC-1321, RFC-1322, RFC-1330, RFC-1333, RFC-1383, RFC-1391, RFC-1453, RFC-1454, RFC-1483, RFC-1504, RFC-IMP-07</history>
+<item>RFC-1616: close RFC-1616 r16 trust-boundary counterexamples</item>
+  <history> RFC-0028, RFC-0268, RFC-0476, RFC-0756, RFC-0795, RFC-0997, RFC-1053, RFC-1097, RFC-1249, RFC-1271, RFC-1306, RFC-1310, RFC-1321, RFC-1322, RFC-1330, RFC-1333, RFC-1383, RFC-1391, RFC-1453, RFC-1454, RFC-1483, RFC-1504 </history>
 </CHANGE_SUMMARY>
 */
 
