@@ -1893,7 +1893,7 @@ async function integrateFlowBranchAttempt(
       }
       if (integrateLog.stdout.trim().length > 0) {
         return refuse(
-          "FLOW-INT-25",
+          "FLOW-INT-27",
           `the branch carries a commit whose subject contains the install-owned adoption vocabulary '${ADOPTION_COMMIT_SUBJECT}' — adoption evidence enters develop only through flow.install itself, never session branches`,
           "reword the commit to drop the reserved subject; the adoption commit is created by flow.install directly on develop",
           { branch, developBefore, rebased: entry.port === null, gate },

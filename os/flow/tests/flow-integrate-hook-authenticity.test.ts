@@ -161,7 +161,7 @@ describe("flow.integrate hook authenticity ownership (RFC-0045 item 9 round-1)",
     expect(result.integrated).toBe(true);
   });
 
-  it("refuses FLOW-INT-25 when the branch forges the install-owned adoption subject (round-5)", async () => {
+  it("refuses FLOW-INT-27 when the branch forges the install-owned adoption subject (round-5)", async () => {
     const repo = await plainRepo();
     const session = await sessionWithFiles(repo, "forged-adoption", {
       "docs/note.txt": "ordinary content\n",
@@ -178,10 +178,10 @@ describe("flow.integrate hook authenticity ownership (RFC-0045 item 9 round-1)",
     expect(reword.exitCode).toBe(0);
     const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
     expect(result.integrated).not.toBe(true);
-    expect(JSON.stringify(result)).toContain("FLOW-INT-25");
+    expect(JSON.stringify(result)).toContain("FLOW-INT-27");
   });
 
-  it("refuses FLOW-INT-25 for substring-superset subjects, matching the detection class exactly", async () => {
+  it("refuses FLOW-INT-27 for substring-superset subjects, matching the detection class exactly", async () => {
     const repo = await plainRepo();
     const session = await sessionWithFiles(repo, "forged-adoption-superset", {
       "docs/note.txt": "ordinary content\n",
@@ -195,10 +195,10 @@ describe("flow.integrate hook authenticity ownership (RFC-0045 item 9 round-1)",
     expect(reword.exitCode).toBe(0);
     const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
     expect(result.integrated).not.toBe(true);
-    expect(JSON.stringify(result)).toContain("FLOW-INT-25");
+    expect(JSON.stringify(result)).toContain("FLOW-INT-27");
   });
 
-  it("refuses FLOW-INT-25 when the adoption vocabulary hides in the commit BODY (round-6 F1)", async () => {
+  it("refuses FLOW-INT-27 when the adoption vocabulary hides in the commit BODY (round-6 F1)", async () => {
     // rev-list --grep matches the full commit message — a body-only carrier
     // would pass a subject-only scan yet authenticate as adoption later.
     const repo = await plainRepo();
@@ -214,7 +214,7 @@ describe("flow.integrate hook authenticity ownership (RFC-0045 item 9 round-1)",
     expect(reword.exitCode).toBe(0);
     const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
     expect(result.integrated).not.toBe(true);
-    expect(JSON.stringify(result)).toContain("FLOW-INT-25");
+    expect(JSON.stringify(result)).toContain("FLOW-INT-27");
   });
 
   it("refuses FLOW-INT-22 when an owned hook is RENAMED out of hooks/ (round-6 F2)", async () => {

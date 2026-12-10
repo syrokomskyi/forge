@@ -346,7 +346,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "FLOW-INT-22", severity: "error" },
           { id: "FLOW-INT-23", severity: "error" },
           { id: "FLOW-INT-24", severity: "error" },
-          { id: "FLOW-INT-25", severity: "error" },
+          { id: "FLOW-INT-27", severity: "error" },
           { id: "FLOW-07", severity: "error" },
           { id: "WT-GATE-01", severity: "error" },
         ],
