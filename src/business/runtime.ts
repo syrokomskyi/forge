@@ -43,6 +43,43 @@ export function physicalPath(input: string): string {
   }
 }
 
+/**
+ * Round-2 — root shadowing: a managed product can plant a nested directory
+ * carrying its own valid control-plane manifest and roster. The nearest-first
+ * walk honours that nested plane as the authority for everything beneath it,
+ * and with no managed declarations below, no consistency check ever fires —
+ * central policy is bypassed with product-controlled files alone. Authority
+ * is singular per topology: a proven control plane with ANOTHER valid
+ * control-plane declaration anywhere above it is nested authority —
+ * contradictory evidence, never clean. Only strictly valid second proofs
+ * count; malformed noise in ancestor directories is not proof of authority
+ * and must not poison legitimate single-plane topologies.
+ */
+function hasControlPlaneAncestor(startDir: string): boolean {
+  let dir = path.dirname(startDir);
+  for (;;) {
+    const forgeYaml = path.join(dir, "forge.yaml");
+    try {
+      const parsed = parseYaml(readFileSync(forgeYaml, "utf8")) as Record<string, unknown> | null;
+      const business = parsed?.["business"];
+      if (
+        typeof business === "object" &&
+        business !== null &&
+        (business as Record<string, unknown>)["schema"] === "forge/business@1" &&
+        (business as Record<string, unknown>)["role"] === "business-control-plane" &&
+        businessManifestSchema.safeParse(business).success
+      ) {
+        return true;
+      }
+    } catch {
+      // absent or unreadable — not evidence of a second authority
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
 export function businessDiscoverySync(start: string): BusinessDiscovery {
   // Symlink containment: a path outside the business tree aliasing a nested
   // workspace must not escape containment — discovery walks physical parents.
@@ -234,6 +271,9 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
                 }
               }
             }
+          }
+          if (hasControlPlaneAncestor(dir)) {
+            uncertain = true;
           }
           return { root: dir, uncertain };
         }

@@ -696,3 +696,51 @@ test("a roster aliased into symlinked product territory never vouches (round-1 F
   const { businessDiscoverySync } = await import("../business/runtime.ts");
   expect(businessDiscoverySync(shared).uncertain).toBe(true);
 });
+
+test("a nested control plane planted inside product territory never shadows central authority (round-2 root-shadowing)", async () => {
+  // The reviewer's bypass: products/alpha/fake carries a valid business@1
+  // manifest and its own roster vouching a child path — without the probe,
+  // discovery returns the nested plane and enforcement switches off inside.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const product = path.join(tempDir, "products", "alpha");
+  const fake = path.join(product, "fake");
+  const escape = path.join(fake, "products", "escape");
+  await mkdir(escape, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(fake, "forge.yaml"),
+    stringify({
+      schema: "forge/config@1",
+      business: {
+        schema: "forge/business@1",
+        role: "business-control-plane",
+        mode: "direct",
+        forgeVersion: "11.0.0",
+        productsDir: "products",
+        roster: "system/products.yaml",
+      },
+    }),
+    "utf8",
+  );
+  await mkdir(path.join(fake, "system"), { recursive: true });
+  await writeFile(
+    path.join(fake, "system", "products.yaml"),
+    "schema: forge/business-roster@1\nproducts:\n  - id: escape\n    path: products/escape\n    profile: forge-shell\n    status: active\n",
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(escape);
+  // The nested plane IS the nearest proof — but the real control plane
+  // above it makes it nested authority: uncertain, enforcement active.
+  expect(discovery.root).toBe(fake);
+  expect(discovery.uncertain).toBe(true);
+  expect(controlPlaneEnforcementActive(escape)).toBe(true);
+});
+
+test("the outer control plane itself is not flagged as nested when no authority sits above it (round-2 false-positive guard)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  const discovery = businessDiscoverySync(tempDir);
+  expect(discovery.root).toBe(tempDir);
+  expect(discovery.uncertain).toBe(false);
+});
