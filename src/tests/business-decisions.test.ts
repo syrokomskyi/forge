@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { execFileSync, execSync } from "node:child_process";
 
 import { runBusinessDecisionCreate, runBusinessDecisionResolve, runBusinessDecisionList } from "../business/decisions.ts";
+import { createForgeBusinessModule } from "../../os/business/business.module.ts";
+import { resolveCliFlags } from "../cli-flags.ts";
 import type { ForgeRuntimeContext } from "../types.ts";
 
 let root: string;
@@ -59,10 +61,32 @@ async function seed() {
 }
 
 afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
+  // Tests that exercise the CLI seam rather than the handler fixture never
+  // seed — root stays undefined for them.
+  if (root) await rm(root, { recursive: true, force: true });
 });
 
 describe("AC-8: serializable operator decision records", () => {
+  test("CLI seam: the real module declaration parses repeated --option into a list", async () => {
+    // Regression pin for the 2026-12-10 integration gap: the handler reads
+    // flagList("option") while the module declared kind "string", so the
+    // kernel refused repeated --option before execution — the documented
+    // "repeatable" contract was unreachable through the real CLI, and the
+    // handler-level tests never saw it because they pass arrays directly.
+    // This pin exercises the REAL module declaration through the kernel
+    // parser exactly the way bin/cli.ts does.
+    const module = await createForgeBusinessModule();
+    const create = module.commands.find((c) => c.name === "business.decision.create");
+    expect(create).toBeDefined();
+    expect(create?.flags?.option?.kind).toBe("string[]");
+    const parsed = resolveCliFlags(
+      ["--id", "D-0001", "--question", "q?", "--option", "keep:keep", "--option", "retire:retire"],
+      create as never,
+    );
+    expect(parsed.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(parsed.flags["option"]).toEqual(["keep:keep", "retire:retire"]);
+  });
+
   test("create writes a committed-shape decision record recoverable from files alone", async () => {
     await seed();
     const created = await runBusinessDecisionCreate(

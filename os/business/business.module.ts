@@ -62,7 +62,7 @@ export async function createForgeBusinessModule(): Promise<ForgeModule> {
         flags: {
           id: { kind: "string", required: true, description: "Decision id (D-NNNN)." },
           question: { kind: "string", required: true, description: "The decision question." },
-          option: { kind: "string", required: true, description: "Option as <label>:<consequence>; repeatable." },
+          option: { kind: "string[]", required: true, description: "Option as <label>:<consequence>; repeatable." },
           "resolution-path": { kind: "string", description: "Resolution path vocabulary (default operator)." },
         },
         execute: runBusinessDecisionCreate,
