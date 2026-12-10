@@ -177,7 +177,7 @@ describe("AC-8: serializable operator decision records", () => {
   test("a path-shaped id is refused typed before any path construction (round-0/round-8)", async () => {
     await seed();
     const refused = await runBusinessDecisionResolve(
-      { flags: { id: "../../../etc/passwd", choice: "a", by: "op" } } as never,
+      { flags: { id: "../../../etc/passwd", choice: "a", by: "op" } } as never, // pkg-health-10: adversarial fixture input — typed traversal rejection is the behavior under test
       context(),
     );
     // Typed refusal, never a thrown exception — the command contract holds
