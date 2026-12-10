@@ -34,6 +34,8 @@ export interface ExecResult {
   exitCode: number | null;
   stdout: string;
   stderr: string;
+  /** True when the caller timeout fired before process close; exitCode remains the observed process result. */
+  timedOut?: boolean;
 }
 
 /**

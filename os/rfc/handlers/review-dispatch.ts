@@ -149,7 +149,8 @@ export async function runRfcReviewDispatch(
       exitCode = run.exitCode;
       stdout = run.stdout;
       stderr = run.stderr;
-      outcome = exitCode === null ? "timeout" : exitCode === 0 ? "success" : "execution-failed";
+      const timedOut = run.timedOut === true || (run.timedOut === undefined && exitCode === null);
+      outcome = timedOut ? "timeout" : exitCode === 0 ? "success" : "execution-failed";
       if (outcome === "execution-failed") error = stderr.trim().split("\n").at(-1) ?? `opencode exited ${exitCode}`;
       if (outcome === "timeout") error = `opencode exceeded timeoutMs ${timeoutMs}`;
     } catch (cause) {

@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest";
 import type { OriginGit } from "./verification-origin.ts";
 import { detectRfcImplementationIds, evaluateIntegrationReviewEvidence } from "./review-evidence-gate.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
-import { implementationSurface, reviewDispatchReceiptSurface } from "./implementation-surface.ts";
+import { implementationSurface, reviewDispatchReceiptSurface, provenReviewDispatchReceiptBlob } from "./implementation-surface.ts";
 
 function fakeSha(index: number): string {
   return String(index + 1).padStart(40, "0");
@@ -74,8 +74,9 @@ function gitFor(opts: {
 describe("RFC-0048 dispatch receipt freshness classification", () => {
   it("treats canonical dispatch receipts as process evidence, not implementation mutation", () => {
     expect(reviewDispatchReceiptSurface("docs/reviews/dispatch/test.yaml")).toBe(true);
-    expect(implementationSurface("docs/reviews/dispatch/test.yaml")).toBe(false);
+    expect(implementationSurface("docs/reviews/dispatch/test.yaml")).toBe(true);
     expect(implementationSurface("docs/reviews/dispatch/nested/test.yaml")).toBe(true);
+    expect(provenReviewDispatchReceiptBlob("docs/reviews/dispatch/test.yaml", "schema: forge/review-dispatch@1\n")).toBe(false);
   });
 });
 

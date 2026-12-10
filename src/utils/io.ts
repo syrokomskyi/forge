@@ -61,18 +61,27 @@ async function execImpl(command: string, args: string[], opts?: ExecOptions): Pr
     child.stderr?.on("data", (chunk) => {
       stderr += chunk;
     });
+    let timedOut = false;
+    let forceTimer: NodeJS.Timeout | undefined;
     const timer = opts?.timeoutMs
       ? setTimeout(() => {
+          timedOut = true;
           child.kill();
+          forceTimer = setTimeout(() => {
+            child.kill("SIGKILL");
+          }, 1_000);
+          forceTimer.unref?.();
         }, opts.timeoutMs)
       : undefined;
     timer?.unref?.();
     child.on("close", (exitCode) => {
       if (timer) clearTimeout(timer);
-      resolve({ exitCode, stdout, stderr });
+      if (forceTimer) clearTimeout(forceTimer);
+      resolve({ exitCode, stdout, stderr, ...(timedOut ? { timedOut: true } : {}) });
     });
     child.on("error", (error) => {
       if (timer) clearTimeout(timer);
+      if (forceTimer) clearTimeout(forceTimer);
       reject(error);
     });
   });

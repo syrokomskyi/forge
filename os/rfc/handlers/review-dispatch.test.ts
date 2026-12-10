@@ -133,6 +133,30 @@ describe("rfc.review.dispatch", () => {
   });
 
 
+
+  test("timeout dominates a zero exit after termination", async () => {
+    const { root, input } = fixture("#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do :; done\n");
+    const result = await runRfcReviewDispatch(
+      { argv: [], flags: { ...input, "timeout-ms": "20" } },
+      context(root),
+    );
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("timeout");
+  });
+
+  test("timeout remains bounded when the reviewer ignores termination", async () => {
+    const { root, input } = fixture("#!/bin/sh\ntrap '' TERM\nwhile :; do :; done\n");
+    const result = await runRfcReviewDispatch(
+      { argv: [], flags: { ...input, "timeout-ms": "20" } },
+      context(root),
+    );
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("timeout");
+    expect(receipt.exitCode).toBeNull();
+  });
+
   test("mutation is classified even when reviewer execution exits non-zero", async () => {
     const { root, input } = fixture("#!/bin/sh\nprintf x > mutated.txt\nexit 7\n");
     execFileSync("git", ["init", "-q"], { cwd: root });

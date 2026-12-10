@@ -11,7 +11,7 @@ and which are proven process or generated evidence.</purpose>
   <item>RFC-0029: generated evidence provenance floor</item>
   <item>RFC-0029: command/ecosystem manifests require witnessed owner regeneration, not self-hash trust</item>
   <item>RFC-0029: implementation surface classifier for review freshness</item>
-  <item>RFC-0048: dispatch receipts are canonical review process evidence</item>
+  <item>RFC-0048: schema-proven dispatch receipts are canonical review process evidence</item>
 </CHANGE_SUMMARY>
 */
 
@@ -89,6 +89,46 @@ export function provenGeneratedEvidenceBlob(path: string, content: string): bool
   return false;
 }
 
+
+/** Schema and outcome-coherence validation for forge/review-dispatch@1 receipts. */
+export function validReviewDispatchReceipt(receipt: Record<string, unknown>): boolean {
+  const hex = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+  const nullableHex = (value: unknown): boolean => value === null || hex(value);
+  const nullableString = (value: unknown): boolean => value === null || typeof value === "string";
+  const outcomes = new Set(["success", "binary-missing", "spawn-failed", "execution-failed", "timeout", "reviewer-mutated", "mutation-detection-failed"]);
+  const shapeValid = receipt["schema"] === "forge/review-dispatch@1" &&
+    typeof receipt["dispatchId"] === "string" && receipt["dispatchId"].trim() !== "" &&
+    receipt["backend"] === "opencode" &&
+    nullableString(receipt["binary"]) &&
+    typeof receipt["model"] === "string" && receipt["model"].trim() !== "" &&
+    typeof receipt["cwd"] === "string" && receipt["cwd"].trim() !== "" &&
+    hex(receipt["promptSha256"]) &&
+    nullableHex(receipt["stdoutSha256"]) &&
+    nullableHex(receipt["stderrSha256"]) &&
+    typeof receipt["startedAt"] === "string" && !Number.isNaN(Date.parse(receipt["startedAt"])) &&
+    typeof receipt["finishedAt"] === "string" && !Number.isNaN(Date.parse(receipt["finishedAt"])) &&
+    typeof receipt["durationMs"] === "number" && receipt["durationMs"] >= 0 &&
+    hex(receipt["permissionOverlaySha256"]) &&
+    typeof receipt["outcome"] === "string" && outcomes.has(receipt["outcome"]) &&
+    (receipt["exitCode"] === null || typeof receipt["exitCode"] === "number") &&
+    nullableString(receipt["error"]);
+  if (!shapeValid) return false;
+  const binary = receipt["binary"];
+  const exitCode = receipt["exitCode"];
+  const error = receipt["error"];
+  const failureError = typeof error === "string" && error.trim() !== "";
+  switch (receipt["outcome"]) {
+    case "success": return typeof binary === "string" && exitCode === 0 && error === null && hex(receipt["stdoutSha256"]) && hex(receipt["stderrSha256"]);
+    case "binary-missing": return binary === null && exitCode === null && failureError;
+    case "spawn-failed": return typeof binary === "string" && exitCode === null && failureError;
+    case "execution-failed": return typeof binary === "string" && typeof exitCode === "number" && exitCode !== 0 && failureError;
+    case "timeout": return typeof binary === "string" && exitCode === null && failureError;
+    case "reviewer-mutated": return typeof binary === "string" && failureError;
+    case "mutation-detection-failed": return failureError;
+    default: return false;
+  }
+}
+
 const DEFAULT_REVIEWS_DIR = "docs/reviews";
 
 function normalizedRelativeRoot(root: string | undefined): string | null {
@@ -134,6 +174,13 @@ export function reviewDispatchReceiptSurface(path: string, reviewsDir?: string):
   return [...roots].some((root) => canonicalDispatchReceiptPath(path, root));
 }
 
+/** Path and content floor for treating an added dispatch artifact as process evidence. */
+export function provenReviewDispatchReceiptBlob(path: string, content: string, reviewsDir?: string): boolean {
+  if (!reviewDispatchReceiptSurface(path, reviewsDir)) return false;
+  const record = yamlRecord(content);
+  return record !== null && validReviewDispatchReceipt(record);
+}
+
 /**
  * Review reports are process evidence in both the conventional root and the
  * repository's configured root. The exact root path itself is not evidence:
@@ -146,7 +193,7 @@ export function reviewEvidenceSurface(path: string, reviewsDir?: string): boolea
   // Only canonical persisted review reports are process evidence. Arbitrary
   // files merely located beneath the review root can carry implementation or
   // contract semantics and must remain freshness-blocking.
-  return [...roots].some((root) => canonicalReviewReportPath(path, root) || canonicalDispatchReceiptPath(path, root));
+  return [...roots].some((root) => canonicalReviewReportPath(path, root));
 }
 
 /**

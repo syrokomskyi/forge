@@ -37,7 +37,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 import { createHash } from "node:crypto";
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
-import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface, reviewDispatchReceiptSurface } from "../implementation-surface.ts";
+import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface, reviewDispatchReceiptSurface, validReviewDispatchReceipt, provenReviewDispatchReceiptBlob } from "../implementation-surface.ts";
 import { parseRfcFile } from "../frontmatter-io.ts";
 import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
 
@@ -585,7 +585,12 @@ async function blockingImplementationEntries(
   );
   const consumed = new Set<number>();
   for (const [index, entry] of entries.entries()) {
-    if (!generatedEvidenceSurface(entry.path)) continue;
+    if (entry.status !== "A" || !reviewDispatchReceiptSurface(entry.path, reviewsDir)) continue;
+    const after = await git.run(["show", `${afterSpec}:${entry.path}`]);
+    if (after !== null && provenReviewDispatchReceiptBlob(entry.path, after, reviewsDir)) consumed.add(index);
+  }
+  for (const [index, entry] of entries.entries()) {
+    if (consumed.has(index) || !generatedEvidenceSurface(entry.path)) continue;
     if (provenGeneratedPaths?.has(entry.path)) {
       consumed.add(index);
       continue;
@@ -836,44 +841,6 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     failures.push("candidateSha missing or not a full commit id");
   }
   return failures;
-}
-
-function validReviewDispatchReceipt(receipt: Record<string, unknown>): boolean {
-  const hex = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
-  const nullableHex = (value: unknown): boolean => value === null || hex(value);
-  const nullableString = (value: unknown): boolean => value === null || typeof value === "string";
-  const outcomes = new Set(["success", "binary-missing", "spawn-failed", "execution-failed", "timeout", "reviewer-mutated", "mutation-detection-failed"]);
-  const shapeValid = receipt["schema"] === "forge/review-dispatch@1" &&
-    typeof receipt["dispatchId"] === "string" && receipt["dispatchId"].trim() !== "" &&
-    receipt["backend"] === "opencode" &&
-    nullableString(receipt["binary"]) &&
-    typeof receipt["model"] === "string" && receipt["model"].trim() !== "" &&
-    typeof receipt["cwd"] === "string" && receipt["cwd"].trim() !== "" &&
-    hex(receipt["promptSha256"]) &&
-    nullableHex(receipt["stdoutSha256"]) &&
-    nullableHex(receipt["stderrSha256"]) &&
-    typeof receipt["startedAt"] === "string" && !Number.isNaN(Date.parse(receipt["startedAt"])) &&
-    typeof receipt["finishedAt"] === "string" && !Number.isNaN(Date.parse(receipt["finishedAt"])) &&
-    typeof receipt["durationMs"] === "number" && receipt["durationMs"] >= 0 &&
-    hex(receipt["permissionOverlaySha256"]) &&
-    typeof receipt["outcome"] === "string" && outcomes.has(receipt["outcome"]) &&
-    (receipt["exitCode"] === null || typeof receipt["exitCode"] === "number") &&
-    nullableString(receipt["error"]);
-  if (!shapeValid) return false;
-  const binary = receipt["binary"];
-  const exitCode = receipt["exitCode"];
-  const error = receipt["error"];
-  const failureError = typeof error === "string" && error.trim() !== "";
-  switch (receipt["outcome"]) {
-    case "success": return typeof binary === "string" && exitCode === 0 && error === null && hex(receipt["stdoutSha256"]) && hex(receipt["stderrSha256"]);
-    case "binary-missing": return binary === null && exitCode === null && failureError;
-    case "spawn-failed": return typeof binary === "string" && exitCode === null && failureError;
-    case "execution-failed": return typeof binary === "string" && typeof exitCode === "number" && exitCode !== 0 && failureError;
-    case "timeout": return typeof binary === "string" && exitCode === null && failureError;
-    case "reviewer-mutated": return typeof binary === "string" && failureError;
-    case "mutation-detection-failed": return failureError;
-    default: return false;
-  }
 }
 
 async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview, reviewsDir?: string): Promise<string | null> {
