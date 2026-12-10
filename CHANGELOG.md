@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.9] — 2026-12-10
+
+### Fixed
+
+- `flow.integrate` no longer reports vacuous success on mainline or non-grammar branch names. The RFC-1538 already-integrated short-circuit classified any unregistered branch whose tip is contained in develop as a successfully integrated session — and because develop is trivially an ancestor of itself, a bare invocation at a mainline checkout (exactly what central `--product` targeting resolves when no `--branch` is passed) printed exit-0 "integrated, cleanup done" while no merge, no cleanup, and no ref movement ever happened. The containment idempotence is now gated on the flow branch grammar: only `auto/<kind>-<YYMMDD>-<NN>-<slug>` names can classify as already-integrated; other names refuse FLOW-INT-06 with the documented `--branch` hint. Legitimate idempotence semantics are pinned unchanged; regression pins cover mainline names and contained non-grammar branches, red-first verified.
+
 ## [11.0.8] — 2026-12-10
 
 ### Fixed
