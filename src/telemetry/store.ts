@@ -1,13 +1,12 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0051 repo-local append-only telemetry JSONL storage rooted at the resolved git common directory, with fail-open writes and strict/tolerant reads.</purpose>
+<purpose>RFC-0051 repo-local append-only telemetry JSONL storage rooted at the resolved git common directory, with fail-open writes and strict/tolerant reads through WorkspaceIO.</purpose>
 <non-goals><item>No destructive retention, network export, or cross-machine ingestion.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0050: best-effort telemetry-health self-accounting for dropped writes</item><item>RFC-0051: common-git-dir telemetry append-only JSONL store</item></CHANGE_SUMMARY>
 */
 
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import type { WorkspaceIO } from "../types.ts";
@@ -29,7 +28,7 @@ export interface TelemetryReadResult {
 
 export async function resolveTelemetryGitCommonDir(io: WorkspaceIO, cwd: string): Promise<string | undefined> {
   try {
-    const result = await io.exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs: 10_000 });
+    const result = await io.exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs: 1_000 });
     if (result.exitCode !== 0) return undefined;
     const resolved = result.stdout.trim();
     return resolved === "" ? undefined : path.resolve(resolved);
@@ -42,6 +41,22 @@ export function telemetryEventsDir(commonGitDir: string): string {
   return path.join(commonGitDir, TELEMETRY_RELATIVE_DIR);
 }
 
+async function appendRawEvents(io: WorkspaceIO, commonGitDir: string, events: readonly TelemetryEvent[]): Promise<number> {
+  const grouped = new Map<string, TelemetryEvent[]>();
+  for (const event of events) {
+    const day = event.at.slice(0, 10);
+    grouped.set(day, [...(grouped.get(day) ?? []), event]);
+  }
+  const dir = telemetryEventsDir(commonGitDir);
+  await io.mkdir(dir);
+  let written = 0;
+  for (const [day, dayEvents] of grouped) {
+    await io.appendFile(path.join(dir, `${day}.jsonl`), dayEvents.map((event) => JSON.stringify(event)).join("\n") + "\n");
+    written += dayEvents.length;
+  }
+  return written;
+}
+
 /** Append events fail-open. A telemetry write failure is returned as a warning and never thrown into the observed command path. */
 export async function appendTelemetryEvents(
   io: WorkspaceIO,
@@ -50,25 +65,15 @@ export async function appendTelemetryEvents(
 ): Promise<TelemetryWriteResult> {
   if (events.length === 0) return { written: 0 };
   try {
-    await stat(cwd);
+    await io.stat(cwd);
   } catch {
     return { written: 0, warning: `telemetry skipped: workspace root ${cwd} no longer exists` };
   }
   const common = await resolveTelemetryGitCommonDir(io, cwd);
   if (common === undefined) return { written: 0, warning: "telemetry skipped: git common dir could not be resolved" };
-  const grouped = new Map<string, TelemetryEvent[]>();
-  for (const event of events) {
-    const day = event.at.slice(0, 10);
-    grouped.set(day, [...(grouped.get(day) ?? []), event]);
-  }
-  const dir = telemetryEventsDir(common);
   let written = 0;
   try {
-    await mkdir(dir, { recursive: true });
-    for (const [day, dayEvents] of grouped) {
-      await appendFile(path.join(dir, `${day}.jsonl`), dayEvents.map((event) => JSON.stringify(event)).join("\n") + "\n", "utf8");
-      written += dayEvents.length;
-    }
+    written = await appendRawEvents(io, common, events);
     return { written };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -91,8 +96,7 @@ export async function appendTelemetryEvents(
       payload: { reasonClass: "append-failure", errorType: error instanceof Error ? error.name : "unknown" },
     };
     try {
-      await mkdir(dir, { recursive: true });
-      await appendFile(path.join(dir, `${health.at.slice(0, 10)}.jsonl`), JSON.stringify(health) + "\n", "utf8");
+      await appendRawEvents(io, common, [health]);
       return { written, warning: `telemetry append failed: ${message}; dropped=${dropped}; self-accounted as ${healthId}` };
     } catch (healthError) {
       const healthMessage = healthError instanceof Error ? healthError.message : String(healthError);
@@ -101,19 +105,19 @@ export async function appendTelemetryEvents(
   }
 }
 
-/** Tolerant reader for offline projections: valid records are returned, malformed non-tail lines are counted, and a JSON-truncated final line is dropped as a crash tail. */
-export async function readTelemetryEvents(commonGitDir: string): Promise<TelemetryReadResult> {
+/** Tolerant reader for offline projections: valid records are returned, malformed complete lines are counted, and only an unterminated invalid final line is dropped as a crash tail. */
+export async function readTelemetryEvents(io: WorkspaceIO, commonGitDir: string): Promise<TelemetryReadResult> {
   const result: TelemetryReadResult = { events: [], malformedLines: 0, truncatedTail: false, issues: [] };
   const dir = telemetryEventsDir(commonGitDir);
   let names: string[] = [];
   try {
-    names = (await readdir(dir)).filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return result;
-    throw error;
+    names = (await io.readdir(dir)).map((entry) => entry.name).filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort();
+  } catch {
+    return result;
   }
   for (const name of names) {
-    const text = await readFile(path.join(dir, name), "utf8");
+    const text = await io.readFile(path.join(dir, name));
+    const newlineTerminated = text.endsWith("\n");
     const lines = text.split("\n");
     if (lines.at(-1) === "") lines.pop();
     for (let index = 0; index < lines.length; index++) {
@@ -122,7 +126,7 @@ export async function readTelemetryEvents(commonGitDir: string): Promise<Telemet
       try {
         parsed = JSON.parse(line);
       } catch {
-        if (index === lines.length - 1) result.truncatedTail = true;
+        if (index === lines.length - 1 && !newlineTerminated) result.truncatedTail = true;
         else result.malformedLines++;
         continue;
       }

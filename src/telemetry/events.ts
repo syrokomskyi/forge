@@ -61,7 +61,27 @@ export const telemetryUsageMeasurementSchema = z.object({
   unit: z.enum(TELEMETRY_USAGE_UNITS),
   source: z.enum(TELEMETRY_USAGE_SOURCES),
   fidelity: z.enum(TELEMETRY_USAGE_FIDELITIES),
-}).strict();
+}).strict().superRefine((measurement, context) => {
+  const tokenSemantics = new Set(["input", "visible-output", "reasoning", "cache-read", "cache-write", "provider-output-including-reasoning"]);
+  if (tokenSemantics.has(measurement.semantic) && measurement.unit !== "token") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["unit"], message: "token semantics require token unit" });
+  }
+  if (measurement.semantic === "cost" && !["usd", "provider-cost-unit"].includes(measurement.unit)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["unit"], message: "cost semantics require usd or provider-cost-unit" });
+  }
+  if (measurement.semantic === "duration" && measurement.unit !== "ms") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["unit"], message: "duration semantics require ms unit" });
+  }
+  if (measurement.semantic === "bytes" && measurement.unit !== "byte") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["unit"], message: "bytes semantics require byte unit" });
+  }
+  if (measurement.semantic === "count" && !["count", "ratio"].includes(measurement.unit)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["unit"], message: "count semantics require count or ratio unit" });
+  }
+  if (measurement.source === "opencode-stdout" && measurement.fidelity === "provider-reported") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["fidelity"], message: "opencode-stdout measurements are client-reported, not provider-reported" });
+  }
+});
 
 export const telemetryArtifactRefSchema = z.object({
   path: z.string().min(1),

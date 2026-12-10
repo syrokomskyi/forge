@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
-import { telemetryEventSchema } from "./events.ts";
+import { telemetryEventSchema, validateTelemetryEvent } from "./events.ts";
 import { extractOpenCodeUsage } from "./opencode.ts";
 
 function event(overrides: Record<string, unknown> = {}) {
@@ -41,6 +41,28 @@ describe("extractOpenCodeUsage", () => {
     expect(extracted.usage.find((u) => u.name === "reasoningTokens")?.value).toBe(10);
     expect(extracted.usage.find((u) => u.name === "cacheWriteTokens")?.source).toBe("opencode-stdout");
     expect(extracted.usage.every((u) => u.fidelity === "client-reported")).toBe(true);
+  });
+
+
+  test("rejects incoherent usage semantic/unit/source/fidelity combinations", () => {
+    const incoherent = validateTelemetryEvent({
+      ...event(),
+      usage: [{ name: "inputTokens", value: 3, semantic: "input", unit: "usd", source: "opencode-stdout", fidelity: "client-reported" }],
+    });
+    expect(incoherent.event).toBeUndefined();
+    const impossibleFidelity = validateTelemetryEvent({
+      ...event(),
+      usage: [{ name: "inputTokens", value: 3, semantic: "input", unit: "token", source: "opencode-stdout", fidelity: "provider-reported" }],
+    });
+    expect(impossibleFidelity.event).toBeUndefined();
+  });
+
+  test("non-finite OpenCode measurements stay missing and produce extraction diagnostics", () => {
+    const line = `{"type":"step_finish","sessionID":"ses_bad","part":{"cost":1e999,"tokens":{"input":3}}}`;
+    const extracted = extractOpenCodeUsage(`${line}\n`);
+    expect(extracted.usage.find((u) => u.name === "opencodeCost")).toBeUndefined();
+    expect(extracted.usage.find((u) => u.name === "inputTokens")?.value).toBe(3);
+    expect(extracted.issues.length).toBeGreaterThan(0);
   });
 
   test("preserves an observed zero cost while leaving absent measurements missing", () => {

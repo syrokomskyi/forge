@@ -101,11 +101,11 @@ exit 0
     execFileSync("git", ["init", "-q"], { cwd: root });
     const result = await run(root, input);
     expect(result.exitCode).toBe(0);
-    const read = await readTelemetryEvents(path.join(root, ".git"));
+    const read = await readTelemetryEvents(ambientIo, path.join(root, ".git"));
     expect(read.malformedLines).toBe(0);
     const events = read.events.filter((event) => event.kind === "external-agent");
-    expect(events.map((event) => event.phase).sort()).toEqual(["completed", "started"]);
-    const terminal = events.find((event) => event.phase === "completed");
+    expect(events.map((event) => event.phase).sort()).toEqual(["finished", "started"]);
+    const terminal = events.find((event) => event.phase === "finished");
     expect(terminal?.traceId).toBe(terminal?.invocationId);
     expect(terminal?.payload?.["externalSessionId"]).toBe("ses_test");
     expect(terminal?.usage.find((usage) => usage.name === "reasoningTokens")?.value).toBe(5);

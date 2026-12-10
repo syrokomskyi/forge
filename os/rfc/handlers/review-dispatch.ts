@@ -20,7 +20,7 @@ import type {
 import { ambientIo } from "../../../src/utils/io.ts";
 import type { TelemetryEvent } from "../../../src/telemetry/events.ts";
 import { extractOpenCodeUsage } from "../../../src/telemetry/opencode.ts";
-import { appendTelemetryEvents } from "../../../src/telemetry/store.ts";
+import { appendTelemetryEvents, type TelemetryWriteResult } from "../../../src/telemetry/store.ts";
 
 export const REVIEW_DISPATCH_SCHEMA = "forge/review-dispatch@1";
 export const DEFAULT_REVIEW_MODEL = "opencode-go/gpt-6-luna";
@@ -87,6 +87,22 @@ async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
 }
 
 
+
+const TELEMETRY_WRITE_BUDGET_MS = 1_000;
+
+async function appendTelemetryWithinBudget(io: WorkspaceIO, cwd: string, events: readonly TelemetryEvent[]): Promise<TelemetryWriteResult> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<TelemetryWriteResult>((resolve) => {
+    timer = setTimeout(() => resolve({ written: 0, warning: `telemetry write exceeded ${TELEMETRY_WRITE_BUDGET_MS}ms budget` }), TELEMETRY_WRITE_BUDGET_MS);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([appendTelemetryEvents(io, cwd, events), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function readProductName(io: WorkspaceIO, cwd: string): Promise<string> {
   try {
     const parsed = parseYaml(await io.readFile(path.join(cwd, "forge.yaml"))) as Record<string, unknown>;
@@ -100,7 +116,7 @@ async function readProductName(io: WorkspaceIO, cwd: string): Promise<string> {
 function externalAgentTelemetryEvent(input: {
   dispatchId: string;
   product: string;
-  phase: "started" | "completed";
+  phase: TelemetryEvent["phase"];
   at: Date;
   model: string;
   outcome?: TelemetryEvent["outcome"];
@@ -175,7 +191,7 @@ export async function runRfcReviewDispatch(
   const startedAt = new Date();
   const product = await readProductName(io, cwd);
   const telemetryWarnings: string[] = [];
-  const startedTelemetry = await appendTelemetryEvents(io, cwd, [externalAgentTelemetryEvent({
+  const startedTelemetry = await appendTelemetryWithinBudget(io, cwd, [externalAgentTelemetryEvent({
     dispatchId,
     product,
     phase: "started",
@@ -264,11 +280,13 @@ export async function runRfcReviewDispatch(
   };
   const { receiptSha256 } = await writeReceipt(io, receiptPath, receipt);
   const extraction = extractOpenCodeUsage(stdout);
+  telemetryWarnings.push(...extraction.issues);
   const telemetryOutcome: TelemetryEvent["outcome"] = outcome === "success" ? "success" : outcome === "timeout" ? "timeout" : outcome === "reviewer-mutated" ? "mutated" : "failure";
-  const terminalTelemetry = await appendTelemetryEvents(io, cwd, [externalAgentTelemetryEvent({
+  const telemetryPhase: TelemetryEvent["phase"] = outcome === "success" ? "finished" : "failed";
+  const terminalTelemetry = await appendTelemetryWithinBudget(io, cwd, [externalAgentTelemetryEvent({
     dispatchId,
     product,
-    phase: "completed",
+    phase: telemetryPhase,
     at: finishedAt,
     model,
     outcome: telemetryOutcome,

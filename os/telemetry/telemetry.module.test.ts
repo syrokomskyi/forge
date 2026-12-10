@@ -43,7 +43,7 @@ function context(root: string): ForgeRuntimeContext {
   };
 }
 
-function event(phase: "started" | "completed", invocationId = "dispatch-1"): TelemetryEvent {
+function event(phase: "started" | "finished" | "completed", invocationId = "dispatch-1"): TelemetryEvent {
   return {
     schema: "forge/telemetry-event@1",
     eventId: randomUUID(),
@@ -54,8 +54,8 @@ function event(phase: "started" | "completed", invocationId = "dispatch-1"): Tel
     traceId: invocationId,
     invocationId,
     actor: { type: "external-agent", name: "opencode" },
-    ...(phase === "completed" ? { outcome: "success" } : {}),
-    usage: phase === "completed" ? [{ name: "reasoningTokens", value: 5, semantic: "reasoning", unit: "token", source: "opencode-stdout", fidelity: "client-reported" }] : [],
+    ...(phase !== "started" ? { outcome: "success" } : {}),
+    usage: phase !== "started" ? [{ name: "reasoningTokens", value: 5, semantic: "reasoning", unit: "token", source: "opencode-stdout", fidelity: "client-reported" }] : [],
     artifacts: [],
     redaction: "metadata-only",
   };
@@ -64,7 +64,7 @@ function event(phase: "started" | "completed", invocationId = "dispatch-1"): Tel
 describe("telemetry.validate/export", () => {
   test("validate accepts schema-valid events and export writes a curated metadata-only aggregate", async () => {
     const root = fixture();
-    await appendTelemetryEvents(ambientIo, root, [event("started"), event("completed")]);
+    await appendTelemetryEvents(ambientIo, root, [event("started"), event("finished")]);
     const valid = await runTelemetryValidate({ argv: [], flags: {} }, context(root));
     expect(valid.exitCode).toBe(0);
     const exported = await runTelemetryExport({ argv: [], flags: {} }, context(root));
@@ -91,6 +91,28 @@ describe("telemetry.validate/export", () => {
     const todayFile = path.join(telemetryEventsDir(common), `${new Date().toISOString().slice(0, 10)}.jsonl`);
     const health = readFileSync(todayFile, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(health.some((entry) => entry["kind"] === "telemetry-health" && (entry["payload"] as Record<string, unknown>)["reasonClass"] === "append-failure")).toBe(true);
+  });
+
+
+  test("newline-terminated invalid final JSON is malformed rather than a crash tail", async () => {
+    const root = fixture();
+    const dir = telemetryEventsDir(path.join(root, ".git"));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `${new Date().toISOString().slice(0, 10)}.jsonl`), "not-json\n", "utf8");
+    const valid = await runTelemetryValidate({ argv: [], flags: {} }, context(root));
+    expect(valid.exitCode).toBe(1);
+    expect((valid.data as { malformedLines: number }).malformedLines).toBe(1);
+    expect((valid.data as { truncatedTail: boolean }).truncatedTail).toBe(false);
+  });
+
+  test("terminal lifecycle events without correlated starts fail validation and export", async () => {
+    const root = fixture();
+    await appendTelemetryEvents(ambientIo, root, [event("finished", "orphan")]);
+    const valid = await runTelemetryValidate({ argv: [], flags: {} }, context(root));
+    expect(valid.exitCode).toBe(1);
+    expect((valid.data as { terminalWithoutStart: number }).terminalWithoutStart).toBe(1);
+    const exported = await runTelemetryExport({ argv: [], flags: {} }, context(root));
+    expect(exported.exitCode).toBe(1);
   });
 
   test("validate rejects malformed non-tail records and export refuses them", async () => {

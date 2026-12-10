@@ -12,6 +12,7 @@ export interface OpenCodeUsageExtraction {
   externalSessionId?: string;
   stepFinishCount: number;
   usage: TelemetryUsageMeasurement[];
+  issues: string[];
 }
 
 function add(usage: TelemetryUsageMeasurement[], name: string, semantic: TelemetryUsageMeasurement["semantic"], unit: TelemetryUsageMeasurement["unit"], value: number, present: boolean): void {
@@ -24,6 +25,7 @@ export function extractOpenCodeUsage(stdout: string): OpenCodeUsageExtraction {
   let externalSessionId: string | undefined;
   let stepFinishCount = 0;
   const totals = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  const issues: string[] = [];
   const present = { input: false, output: false, reasoning: false, cacheRead: false, cacheWrite: false, cost: false };
   for (const line of stdout.split("\n")) {
     if (line.trim() === "") continue;
@@ -42,12 +44,21 @@ export function extractOpenCodeUsage(stdout: string): OpenCodeUsageExtraction {
     const tokens = typeof part["tokens"] === "object" && part["tokens"] !== null ? part["tokens"] as Record<string, unknown> : {};
     const cache = typeof tokens["cache"] === "object" && tokens["cache"] !== null ? tokens["cache"] as Record<string, unknown> : {};
     const number = (value: unknown): number => typeof value === "number" && Number.isFinite(value) ? value : 0;
-    if (typeof tokens["input"] === "number") present.input = true;
-    if (typeof tokens["output"] === "number") present.output = true;
-    if (typeof tokens["reasoning"] === "number") present.reasoning = true;
-    if (typeof cache["read"] === "number") present.cacheRead = true;
-    if (typeof cache["write"] === "number") present.cacheWrite = true;
-    if (typeof part["cost"] === "number") present.cost = true;
+    const observe = (container: Record<string, unknown>, key: string, label: string): boolean => {
+      const value = container[key];
+      if (typeof value !== "number") return false;
+      if (!Number.isFinite(value)) {
+        issues.push(`non-finite ${label} measurement in step_finish ${stepFinishCount} left missing`);
+        return false;
+      }
+      return true;
+    };
+    if (observe(tokens, "input", "inputTokens")) present.input = true;
+    if (observe(tokens, "output", "visibleOutputTokens")) present.output = true;
+    if (observe(tokens, "reasoning", "reasoningTokens")) present.reasoning = true;
+    if (observe(cache, "read", "cacheReadTokens")) present.cacheRead = true;
+    if (observe(cache, "write", "cacheWriteTokens")) present.cacheWrite = true;
+    if (observe(part, "cost", "opencodeCost")) present.cost = true;
     totals.input += number(tokens["input"]);
     totals.output += number(tokens["output"]);
     totals.reasoning += number(tokens["reasoning"]);
@@ -62,5 +73,5 @@ export function extractOpenCodeUsage(stdout: string): OpenCodeUsageExtraction {
   add(usage, "cacheReadTokens", "cache-read", "token", totals.cacheRead, present.cacheRead);
   add(usage, "cacheWriteTokens", "cache-write", "token", totals.cacheWrite, present.cacheWrite);
   add(usage, "opencodeCost", "cost", "provider-cost-unit", totals.cost, present.cost);
-  return { externalSessionId, stepFinishCount, usage };
+  return { externalSessionId, stepFinishCount, usage, issues };
 }

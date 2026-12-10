@@ -6,7 +6,6 @@
 <CHANGE_SUMMARY><item>RFC-0051: telemetry validate and curated export commands</item></CHANGE_SUMMARY>
 */
 
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
@@ -58,17 +57,18 @@ async function loadStore(context: ForgeRuntimeContext) {
   const io = context.io ?? ambientIo;
   const common = await resolveTelemetryGitCommonDir(io, context.workspaceRoot);
   if (common === undefined) return { io, error: "git common dir could not be resolved" } as const;
-  return { io, common, read: await readTelemetryEvents(common) } as const;
+  return { io, common, read: await readTelemetryEvents(io, common) } as const;
 }
 
 export async function runTelemetryValidate(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
   const loaded = await loadStore(context);
   if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.validate: unresolvable store" };
   const { read } = loaded;
-  const started = new Set(read.events.filter((event) => event.phase === "started").map((event) => event.invocationId));
-  const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled", "completed"].includes(event.phase) && !started.has(event.invocationId)).length;
+  const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
+  const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
+  const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
   const malformed = read.malformedLines + read.issues.length;
-  const ok = malformed === 0;
+  const ok = malformed === 0 && terminalWithoutStart === 0;
   return {
     data: {
       command: "telemetry.validate",
@@ -81,6 +81,7 @@ export async function runTelemetryValidate(input: ForgeCommandInput, context: Fo
       diagnostics: [
         ...read.issues.map((issue) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message: `${issue.file}:${issue.line} ${issue.path}: ${issue.message}` })),
         ...(read.truncatedTail ? [{ ruleId: "TELEMETRY-VALIDATE-02", severity: "warning", message: "crash-truncated final JSONL record ignored" }] : []),
+        ...(terminalWithoutStart > 0 ? [{ ruleId: "TELEMETRY-VALIDATE-03", severity: "error", message: `${terminalWithoutStart} terminal lifecycle event(s) have no correlated started event` }] : []),
       ],
     },
     exitCode: ok ? 0 : 1,
@@ -92,7 +93,10 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
   const loaded = await loadStore(context);
   if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.export: unresolvable store" };
   const { io, common, read } = loaded;
-  if (read.malformedLines > 0 || read.issues.length > 0) {
+  const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
+  const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
+  const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
+  if (read.malformedLines > 0 || read.issues.length > 0 || terminalWithoutStart > 0) {
     return { data: { status: "fail", error: "raw telemetry failed strict validation; export refused" }, exitCode: 1, summary: "telemetry.export: refused" };
   }
   const events = [...read.events].sort((a, b) => a.at.localeCompare(b.at));
@@ -116,8 +120,8 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
     usage: usageTotals(events),
     source: { store: "<git-common-dir>/forge/telemetry/events", rawExported: false },
   };
-  await mkdir(path.dirname(outPath), { recursive: true });
-  await writeFile(outPath, stringifyYaml(bundle), "utf8");
+  await io.mkdir(path.dirname(outPath));
+  await io.writeFile(outPath, stringifyYaml(bundle));
   return {
     data: { command: "telemetry.export", status: "ok", out: outPath, events: events.length, usageMeasurements: bundle.usage.length, rawExported: false },
     exitCode: 0,
@@ -143,6 +147,7 @@ export function createForgeTelemetryModule(): ForgeModule {
         rules: [
           { id: "TELEMETRY-VALIDATE-01", severity: "error" },
           { id: "TELEMETRY-VALIDATE-02", severity: "warning" },
+          { id: "TELEMETRY-VALIDATE-03", severity: "error" },
         ],
         reads: [".git/forge/telemetry/events/**/*.jsonl"],
         execute: runTelemetryValidate,
