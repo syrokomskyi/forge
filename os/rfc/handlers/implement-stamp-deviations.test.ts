@@ -434,6 +434,19 @@ describe("RFC-0046 — YAML frontmatter to gate path coverage", () => {
     expect(persistedReviewContractFailures(reviews[0]!)).toHaveLength(0);
   });
 
+  it("non-string findingsSchema marks the report malformed at extraction", async () => {
+    const obs = "  - id: OBS-A-1\n    kind: finding\n    axis: A\n    severity: warning\n    status: resolved\n    claim: x\n    fix: y\n";
+    const git = {
+      run: async (args: string[]) => {
+        if (args[0] === "ls-tree") return "docs/reviews/code/packages-test/review-2026-12-10-12-00-packages-test.md\n";
+        if (args[0] === "show") return yamlReport(obs, "findingsSchema: 42\n");
+        return null;
+      },
+    } as unknown as OriginGit;
+    const reviews = await collectCommittedReviews(git, "docs/reviews");
+    expect(reviews[0]!.malformed).toBe(true);
+  });
+
   it("out-of-enum YAML severity is caught through the extraction path", async () => {
     const obs = "  - id: OBS-A-1\n    kind: finding\n    axis: A\n    severity: major\n    status: open\n    claim: x\n    fix: y\n";
     const git = {

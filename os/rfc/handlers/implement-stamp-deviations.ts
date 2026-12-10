@@ -759,7 +759,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     // RFC-0046 complete verdict truth table (uniform across kinds — severity and status
     // drive verdict arithmetic; kind governs only the fix-field rule):
     //   hard-block  requires >=1 open critical entry; open critical requires hard|soft.
-    //   soft-block  is justified by operator escalation OR open entries (no open-entry requirement).
+    //   soft-block  requires escalation: operator (pre-existing enforced rule); open entries may accompany it.
     //   warning     requires >=1 open entry.
     //   pass        requires zero open entries (an empty array is consistent only with pass).
     const objectEntries = review.observations.filter(
