@@ -9,6 +9,7 @@ the idempotent two-phase repository adoption (FLOW-ADOPT-01..06, -08).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0047: declare FLOW-PUSH-18 metadata</item>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
   <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
   <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
@@ -885,7 +886,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           "— quote the current flow.digest id), FLOW-PUSH-03 (origin " +
           "diverged), FLOW-PUSH-06 (package line without a valid " +
           "forge.generated.yaml marker) and FLOW-PUSH-07 (repo-extract " +
-          "missing), then pushes develop + main + new release tags in one " +
+          "missing) and FLOW-PUSH-18 (business export destination cannot be resolved), then pushes develop + main + new release tags in one " +
           "atomic push under FORGE_FLOW_OP=push (FLOW-PUSH-04 on failure) " +
           "and publishes each package-line tag through repo-extract " +
           "(FLOW-PUSH-05 per failure, ours-merge reconcile on " +
@@ -912,6 +913,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "FLOW-PUSH-15", severity: "error" },
           { id: "FLOW-PUSH-16", severity: "warning" },
           { id: "FLOW-PUSH-17", severity: "warning" },
+          { id: "FLOW-PUSH-18", severity: "error" },
           { id: "FLOW-PUB-01", severity: "error" },
           { id: "PKG-HEALTH-10", severity: "error" },
           { id: "FLOW-07", severity: "error" },

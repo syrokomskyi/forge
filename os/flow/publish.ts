@@ -19,6 +19,7 @@ and return the RFC publications[] row for the journal.</purpose>
   <item>The fixture scan enumerates `../` candidates AT `ref` via `git grep` — judged by the PKG-HEALTH-10 literal core (RFC-1517 r1).</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0047: business-aware publication destination resolution and explicit --dest</item>
   <item>RFC-1502: step 7 — remediation entries, docs, deviations, generated indexes</item>
   <item>RFC-1502: review r1 — fix-cut rollback on FLOW-CUT-12/13, populated steps[], hook validation, GIT_* env scrub</item>
   <item>RFC-1517: add preflight-extract-gates — FLOW-PUB-01 changelog check at ref plus shared PKG-HEALTH-10 fixture-path scan for RFC-1517</item>
@@ -47,6 +48,7 @@ import {
 import { git, gitCommit } from "./git.ts";
 import { runFlowScript, type FlowScriptResult } from "./scripts.ts";
 import type { ReleaseLine } from "./release-lines.ts";
+import { resolveExportDestination } from "../../src/business/export-lines.ts";
 
 export interface PublicationRow {
   tag: string;
@@ -66,16 +68,7 @@ export async function resolveExtractDest(
   io: WorkspaceIO,
   line: ReleaseLine,
 ): Promise<string | null> {
-  const dir = line.paths[0];
-  if (dir === undefined) return null;
-  const configPath = join(primary, dir, "extract.config.yaml");
-  if (!(await io.exists(configPath))) return null;
-  const raw = await io.readFile(configPath);
-  const unquote = (v: string | undefined): string | undefined => v?.replace(/^["']|["']$/g, "");
-  const destBase = unquote(raw.match(/^destBase:\s*(\S+)\s*$/m)?.[1]);
-  const destName = unquote(raw.match(/^destName:\s*(\S+)\s*$/m)?.[1]);
-  if (destName === undefined) return null;
-  return resolve(dirname(primary), destBase ?? "packages", destName);
+  return (await resolveExportDestination(primary, io, line)).dest;
 }
 
 /** The annotation's `level:` field — baseline tags are never published. */
@@ -306,20 +299,32 @@ export async function publishTag(
     return row;
   }
 
-  // 1. Extract — the binary lives in the adopting repository's own install.
+  // 1. Destination resolution precedes extraction: business topology owns an
+  // explicit export-zone destination, while legacy standalone topology keeps
+  // the extractor's historical no-`--dest` behavior.
+  const resolution = await resolveExportDestination(primary, io, line);
+  if (resolution.error !== undefined || resolution.dest === null) {
+    row.status = "failed";
+    row.error = resolution.error ?? `extract destination could not be resolved for ${tag}`;
+    return row;
+  }
+
+  // 2. Extract — the binary lives in the adopting repository's own install.
   // node_modules/.bin/repo-extract is a POSIX sh shim even on Windows (the
   // package ships one file), so the extract runs through `sh` — same seam
   // flow scripts already use — rather than spawning the shim as an exec.
+  const extractArgs = [
+    join(primary, "node_modules", ".bin", "repo-extract"),
+    "--config",
+    `${dir}/extract.config.yaml`,
+    "--ref",
+    tag,
+    "--no-push",
+    ...(resolution.mode === "business" ? ["--dest", resolution.dest] : []),
+  ];
   const extract = await io.exec(
     "sh",
-    [
-      join(primary, "node_modules", ".bin", "repo-extract"),
-      "--config",
-      `${dir}/extract.config.yaml`,
-      "--ref",
-      tag,
-      "--no-push",
-    ],
+    extractArgs,
     { cwd: primary },
   );
   if (extract.exitCode !== 0) {
@@ -328,12 +333,11 @@ export async function publishTag(
     return row;
   }
 
-  // 2. Destination — same resolution as the retired publish-forge.mjs (RFC-1499).
-  const dest = await resolveExtractDest(primary, io, line);
+  const dest = resolution.dest;
   row.dest = dest;
-  if (dest === null || !(await io.exists(join(dest, ".git")))) {
+  if (!(await io.exists(join(dest, ".git")))) {
     row.status = "failed";
-    row.error = `extract destination could not be resolved for ${tag} (destName in ${dir}/extract.config.yaml)`;
+    row.error = `extract destination ${dest} is not a git repository`;
     return row;
   }
 

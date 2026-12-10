@@ -17,6 +17,7 @@ path.</purpose>
   <item>Publication failures are FLOW-PUSH-05 per tag; the command continues with the next tag and exits non-zero at the end.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0047: pre-push business export destination preflight</item>
 <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
 <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
 <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
@@ -69,6 +70,7 @@ import { discoverReleaseLines, type ReleaseLine } from "../release-lines.ts";
 import { compareVersions, formatVersion } from "../semver.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import { readRootOwnedPushConfig } from "../business-policy.ts";
+import { resolveExportDestination } from "../../../src/business/export-lines.ts";
 
 export interface FlowPushData {
   digestId: string;
@@ -1040,6 +1042,17 @@ export async function pushFlow(
       `${extractBin} is missing while ${publishable.length} tag(s) wait to publish`,
       "install the workspace dependencies so repo-extract is linked",
     );
+  }
+
+  for (const { line } of publishable) {
+    const resolution = await resolveExportDestination(primary, io, line);
+    if (resolution.error !== undefined || resolution.dest === null) {
+      return refuseChecked(
+        "FLOW-PUSH-18",
+        `cannot resolve publication destination for package line ${line.id}: ${resolution.error ?? "no destination"}`,
+        "declare exportsDir plus the line in system/export-lines.yaml at the business root, or remove legacy destination pinning from the source extract.config.yaml",
+      );
+    }
   }
 
   // Sha-pinned refspecs — the push ships exactly the reviewed tips; a local
