@@ -20,7 +20,8 @@ reports, null reviewsDir, and fenced-example immunity.
 */
 
 import { describe, expect, it } from "vitest";
-import { evaluateDeviationGate, parseDeviationsSection } from "./implement-stamp-deviations.ts";
+import { evaluateDeviationGate, parseDeviationsSection, persistedReviewContractFailures } from "./implement-stamp-deviations.ts";
+import type { CommittedReview } from "./implement-stamp-deviations.ts";
 import type { OriginGit } from "../verification-origin.ts";
 
 const RFC_ID = "RFC-9001";
@@ -260,5 +261,107 @@ describe("parseDeviationsSection", () => {
       "## Deviations\n\n- just a note without provenance\n",
     );
     expect(malformed).toHaveLength(1);
+  });
+});
+
+
+describe("RFC-0046 — forge/review-findings@1 schema validation", () => {
+  const sha = "a".repeat(40);
+  const base = (overrides: Partial<CommittedReview>): CommittedReview => ({
+    path: "docs/reviews/code/packages-test/review-2026-12-10-12-00-packages-test.md",
+    reviewId: "REVIEW-X",
+    reviewerSkill: "fo-review",
+    reviewerModel: "test-model",
+    date: "2026-12-10",
+    diffRange: "abc...HEAD",
+    filesReviewed: ["a.ts"],
+    observations: [],
+    verdict: "approved",
+    blockLevel: "pass",
+    candidateSha: sha,
+    contractSemantics: "none",
+    deviations: [],
+    ...overrides,
+  });
+  const entry = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: "OBS-1",
+    kind: "finding",
+    axis: "A",
+    severity: "warning",
+    status: "resolved",
+    claim: "something is wrong",
+    fix: "do the fix",
+    ...overrides,
+  });
+
+  it("valid declared-schema report with all-resolved entries and pass verdict passes", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry()] });
+    expect(persistedReviewContractFailures(review)).toHaveLength(0);
+  });
+
+  it("valid open warning entry with warning verdict passes", () => {
+    const review = base({
+      findingsSchema: "forge/review-findings@1",
+      observations: [entry({ status: "open" })],
+      blockLevel: "warning",
+      verdict: "needs-revision",
+    });
+    expect(persistedReviewContractFailures(review)).toHaveLength(0);
+  });
+
+  it("mixed string/object array refuses", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: ["legacy string", entry()] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("mixed string/object"))).toBe(true);
+  });
+
+  it("out-of-enum severity refuses", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry({ severity: "major" })] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("severity outside closed vocabulary"))).toBe(true);
+  });
+
+  it("duplicate id refuses", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry(), entry()] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("duplicate finding id OBS-1"))).toBe(true);
+  });
+
+  it("note carrying fix refuses", () => {
+    const note = { ...entry({ kind: "note" }) };
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [note] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("must not carry fix"))).toBe(true);
+  });
+
+  it("finding missing fix refuses", () => {
+    const broken = entry();
+    delete broken["fix"];
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [broken] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("missing fix"))).toBe(true);
+  });
+
+  it("open critical with warning verdict refuses", () => {
+    const review = base({
+      findingsSchema: "forge/review-findings@1",
+      observations: [entry({ status: "open", severity: "critical" })],
+      blockLevel: "warning",
+      verdict: "needs-revision",
+    });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("open critical findings require hard-block or soft-block"))).toBe(true);
+  });
+
+  it("open finding with pass verdict refuses", () => {
+    const review = base({
+      findingsSchema: "forge/review-findings@1",
+      observations: [entry({ status: "open" })],
+    });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("pass"))).toBe(true);
+  });
+
+  it("pre-contract regression: pass with string observations still fails the count rule", () => {
+    const review = base({ observations: ["some legacy observation"] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("pass verdict carries observations"))).toBe(true);
+  });
+
+  it("pre-contract regression: warning with empty observations still fails the count rule", () => {
+    const review = base({ observations: [], blockLevel: "warning", verdict: "needs-revision" });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("warning verdict carries no tracked observations"))).toBe(true);
   });
 });

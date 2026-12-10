@@ -20,6 +20,7 @@ triggerPhrases: ["проверим всё ли сделали правильно
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0046: machine-canonical findings — forge/review-findings@1 schema, producer discipline, verdict consistency</item>
 <item>RFC-1250: review wave — QUEUE-07 gates un-parked opens only, ledger binding checks, fail-closed loader
 
 REVIEW-RFC-1250-01 findings: QUEUE-07 no longer fires on parked entries
@@ -286,6 +287,60 @@ If no spec is available, state: "No spec available — spec compliance skipped."
 Present the findings in this structure in `aiLanguage`. **Translate all labels, headings, and axis names to `aiLanguage`** — the template below is structural only. Only identifiers (file paths, DNA invariant ids, RFC/ADR ids) stay untranslated. Keep it concise — each finding is one to three sentences with evidence (quote the code line, cite the file path, or reference the DNA invariant).
 
 ```
+## Machine-canonical findings — `forge/review-findings@1`
+
+Every persisted review report carries machine-canonical structured observations (RFC-0046). The structured entries are the sole operative source for downstream consumption; body prose is non-operative elaboration.
+
+### Schema
+
+The report declares `findingsSchema: forge/review-findings@1` at frontmatter top level, and every entry in `observations[]` is an object — never mixed with strings:
+
+```yaml
+observations:
+  - id: OBS-A-1            # unique within the report; re-used across rounds for persisting findings
+    kind: finding          # finding | note
+    axis: A                # A | B | C | D | E | F | G
+    severity: warning      # critical | warning | observation
+    status: open           # open | resolved | disputed | waived
+    location:              # optional
+      path: path/to/file.ts
+      line: 42             # optional
+    claim: "One observable statement of what is wrong or observed."
+    fix: "Imperative, self-contained corrective instruction. Required iff kind: finding; forbidden on notes."
+    resolution: "Optional — attribution when resolved/waived/disputed."
+```
+
+```ts
+interface ReviewObservation {
+  id: string;
+  kind: "finding" | "note";
+  axis: "A" | "B" | "C" | "D" | "E" | "F" | "G";
+  severity: "critical" | "warning" | "observation";
+  status: "open" | "resolved" | "disputed" | "waived";
+  location?: { path: string; line?: number };
+  claim: string;
+  fix?: string;        // required iff kind === "finding"
+  resolution?: string;
+}
+```
+
+- `kind: finding` is actionable and carries `fix`; `kind: note` records accepted residuals, scope boundaries, trust-basis remarks — no fix obligation.
+- `id` is unique within the report. When reviewing round N+1, the dispatcher includes the prior report's open-entry ids and claims in the review dispatch prompt; a finding that persists keeps its id — round diffs become mechanical.
+
+### Producer discipline
+
+- In `independent` mode the dispatch prompt asks the reviewer for structured entries in this schema directly.
+- The dispatcher validates every entry before persisting: required fields present, enums exact (`open | resolved | disputed | waived`, `critical | warning | observation`, `finding | note`), ids unique, `fix` present on findings and absent on notes. A malformed entry is an assembly failure — retry the round once, then park per review-blocking semantics; never write a malformed entry through.
+- Assembly is serialization, not prose authoring: frontmatter plus a thin body. Body prose per observation is optional elaboration derived from the entries, never the reverse.
+
+### Verdict consistency (validated mechanically at the stamping gate)
+
+| Entries present | Required blockLevel |
+|---|---|
+| any `critical` finding with `status: open` | `hard-block` or `soft-block` — never `pass`/`warning` |
+| no open critical, at least one entry `status: open` | `warning` minimum — never `pass` |
+| every entry `resolved`/`waived`/`disputed` | `pass` is consistent |
+
 ## <Code Review in aiLanguage>: <diff range or file list>
 
 ### Verdict: <Approved | Needs revision | Rejected> (blockLevel: <pass | warning | soft-block | hard-block>)

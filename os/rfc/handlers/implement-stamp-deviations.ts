@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0046: forge/review-findings@1 — declared-schema object-entry validation and verdict consistency in persistedReviewContractFailures; count-based verdict rules superseded by status-aware rules for schema reports only, pre-contract reports unchanged</item>
 <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
 <item>RFC-1454: deviation gate — committed-review index, RFC-IMP-15, deviations-section parser for V-49.</item>
 <item>RFC-1454: review deviations recorded in the RFC — IMP-15 gate, V-49 provenance, skill contract</item>
@@ -66,6 +67,7 @@ export interface CommittedReview {
   reviewerModel?: string;
   date?: string;
   observations?: unknown[];
+  findingsSchema?: string;
   verdict?: string;
   escalation?: string;
   diffRange?: string;
@@ -225,6 +227,7 @@ export async function collectCommittedReviews(
           : undefined,
       date: fm && typeof fm["date"] === "string" ? fm["date"] : undefined,
       observations: fm && Array.isArray(fm["observations"]) ? (fm["observations"] as unknown[]) : undefined,
+      findingsSchema: fm && typeof fm["findingsSchema"] === "string" ? fm["findingsSchema"] : undefined,
       verdict: fm && typeof fm["verdict"] === "string" ? fm["verdict"] : undefined,
       escalation: fm && typeof fm["escalation"] === "string" ? fm["escalation"] : undefined,
       diffRange: fm && typeof fm["diffRange"] === "string" ? fm["diffRange"] : undefined,
@@ -715,6 +718,49 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   if (!Array.isArray(review.filesReviewed) || review.filesReviewed.length === 0 || review.filesReviewed.some((f) => typeof f !== "string" || f.trim() === "")) failures.push("filesReviewed missing, empty, or blank");
   if (!Array.isArray(review.observations)) failures.push("observations missing");
   else if (review.observations.some((observation) => observation === null || (typeof observation === "string" && observation.trim() === "") || (typeof observation !== "string" && typeof observation !== "object"))) failures.push("observations contains malformed entries");
+  const schemaDeclared = review.findingsSchema === "forge/review-findings@1";
+  if (schemaDeclared && Array.isArray(review.observations)) {
+    const AXES = new Set(["A", "B", "C", "D", "E", "F", "G"]);
+    const KINDS = new Set(["finding", "note"]);
+    const SEVERITIES = new Set(["critical", "warning", "observation"]);
+    const STATUSES = new Set(["open", "resolved", "disputed", "waived"]);
+    const seenIds = new Set<string>();
+    for (const entry of review.observations) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        failures.push("forge/review-findings@1 observations must all be object entries — mixed string/object arrays are malformed");
+        break;
+      }
+      const record = entry as Record<string, unknown>;
+      const id = typeof record["id"] === "string" ? record["id"].trim() : "";
+      if (id === "") failures.push("forge/review-findings@1 entry missing id");
+      else if (seenIds.has(id)) failures.push(`forge/review-findings@1 duplicate finding id ${id}`);
+      else seenIds.add(id);
+      if (typeof record["kind"] !== "string" || !KINDS.has(record["kind"])) failures.push(`forge/review-findings@1 entry ${id || "?"} kind outside closed vocabulary`);
+      if (typeof record["axis"] !== "string" || !AXES.has(record["axis"])) failures.push(`forge/review-findings@1 entry ${id || "?"} axis outside closed vocabulary`);
+      if (typeof record["severity"] !== "string" || !SEVERITIES.has(record["severity"])) failures.push(`forge/review-findings@1 entry ${id || "?"} severity outside closed vocabulary`);
+      if (typeof record["status"] !== "string" || !STATUSES.has(record["status"])) failures.push(`forge/review-findings@1 entry ${id || "?"} status outside closed vocabulary`);
+      if (typeof record["claim"] !== "string" || record["claim"].trim() === "") failures.push(`forge/review-findings@1 entry ${id || "?"} claim missing`);
+      if (record["kind"] === "finding" && (typeof record["fix"] !== "string" || (record["fix"] as string).trim() === "")) failures.push(`forge/review-findings@1 finding ${id || "?"} missing fix`);
+      if (record["kind"] === "note" && "fix" in record) failures.push(`forge/review-findings@1 note ${id || "?"} must not carry fix`);
+    }
+    const objectEntries = review.observations.filter(
+      (entry): entry is Record<string, unknown> => entry !== null && typeof entry === "object" && !Array.isArray(entry),
+    );
+    const openEntries = objectEntries.filter((entry) => entry["status"] === "open");
+    const openCritical = openEntries.some((entry) => entry["severity"] === "critical");
+    if (openCritical && review.blockLevel !== "hard-block" && review.blockLevel !== "soft-block") {
+      failures.push("open critical findings require hard-block or soft-block");
+    }
+    if (!openCritical && openEntries.length > 0 && review.blockLevel === "pass") {
+      failures.push("open findings inconsistent with pass verdict");
+    }
+    if ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && openEntries.length === 0 && objectEntries.length > 0) {
+      failures.push(`${review.blockLevel} verdict carries no open findings`);
+    }
+    if (review.blockLevel === "pass" && objectEntries.some((entry) => entry["status"] === "open")) {
+      failures.push("pass verdict carries open findings");
+    }
+  }
   if (review.isolation !== undefined && !["subagent", "isolated-inline", "inline"].includes(review.isolation)) failures.push("isolation outside closed vocabulary");
   if (review.isolationFallback !== undefined && !["no-subagent-primitive", "policy-forbids-dispatch"].includes(review.isolationFallback)) failures.push("isolationFallback outside closed vocabulary");
   if (review.escalation !== undefined && review.escalation !== "none" && review.escalation !== "operator") failures.push("escalation outside closed vocabulary");
@@ -728,10 +774,10 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && review.verdict === "needs-revision") ||
     (review.blockLevel === "hard-block" && review.verdict === "rejected");
   if (!consistent) failures.push("verdict inconsistent with blockLevel");
-  if ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && (review.observations === undefined || review.observations.length === 0)) {
+  if (!schemaDeclared && (review.blockLevel === "warning" || review.blockLevel === "soft-block") && (review.observations === undefined || review.observations.length === 0)) {
     failures.push(`${review.blockLevel} verdict carries no tracked observations`);
   }
-  if (review.blockLevel === "pass" && Array.isArray(review.observations) && review.observations.length > 0) {
+  if (!schemaDeclared && review.blockLevel === "pass" && Array.isArray(review.observations) && review.observations.length > 0) {
     failures.push("pass verdict carries observations");
   }
   if (review.blockLevel === "soft-block" && review.escalation !== "operator") failures.push("soft-block requires escalation: operator");

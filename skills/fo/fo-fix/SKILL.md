@@ -20,6 +20,7 @@ triggerPhrases: ["исправим", "примени findings", "fix all", "fix 
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0046: machine-canonical findings consumption — block-first enumeration, malformed-entry error checkpoint, no prose fallback</item>
   <item>RFC-1332: step 4 — reason-gated tests in fo-idea-implement, fo-add-tests, fo-fix</item>
   <item>RFC-1440: fo-reproduce skill + pipeline wiring
 
@@ -75,6 +76,15 @@ Scan the current session for evidence of a review:
 - A user statement such as "fix the issues from the review".
 
 If no review is found, run `/fo-review` (or execute its process inline) on the artifact, wait for the review output, and use that as the fix list.
+
+### 1a. Machine-canonical findings consumption (`forge/review-findings@1`)
+
+When the persisted review report declares `findingsSchema: forge/review-findings@1` in its frontmatter (RFC-0046):
+
+- fo-fix enumerates findings exclusively from the structured entries in the frontmatter `observations[]` array — entries with `kind: finding` — never from heading scanning or body prose. Entries with `kind: note` carry no fix obligation.
+- "No discretionary skipping" is checkable: every finding entry with `status: open` must end the fix loop either `resolved` (verified in a follow-up round) or reclassified `disputed`/`waived` with attribution recorded.
+- A malformed structured entry (missing required field, out-of-enum value, duplicate id, `fix` missing on a finding or present on a note) is an error checkpoint: stop and report — never fall back to prose parsing of that report, since silent fallback would void the canonicalness the contract creates.
+- Reports without the marker (pre-contract artifacts) are consumed by the existing heading-based parsing unchanged — persisted reports are immutable evidence and heading parsing for them is permanent.
 
 ### 2. Apply fixes
 
