@@ -832,3 +832,82 @@ test("an operator alias into the SAME control plane is consistent — no false p
   const discovery = businessDiscoverySync(cwd);
   expect(discovery.uncertain).toBe(false);
 });
+
+test("a MISSING roster file never vouches — fail closed (round-4 coverage)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const { rm: rmf } = await import("node:fs/promises");
+  await rmf(path.join(tempDir, "system", "products.yaml"));
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(product).uncertain).toBe(true);
+});
+
+test("a YAML-parse-error roster never vouches — fail closed (round-4 coverage)", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  await writeFile(path.join(tempDir, "system", "products.yaml"), "\t\tnot: [valid, yaml\n  broken", "utf8");
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  await writeFile(
+    path.join(product, "forge.yaml"),
+    stringify({
+      business: {
+        schema: "forge/managed-product@1",
+        role: "managed-product",
+        mode: "session",
+        id: "alpha",
+        profile: "forge-shell",
+        businessRoot: tempDir,
+        generatedAt: "2026-12-09T00:00:00Z",
+      },
+    }),
+    "utf8",
+  );
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(product).uncertain).toBe(true);
+});
+
+test("a session-worktree copy of the managed manifest resolves membership consistently (round-4 coverage)", async () => {
+  // Session worktrees carry a byte copy of the product manifest. With a
+  // relative businessRoot the copy still resolves to the same control plane
+  // because worktrees are siblings at the same depth; membership is vouched
+  // and discovery stays clean — the legitimate session workflow is intact.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const product = path.join(tempDir, "products", "alpha");
+  await mkdir(product, { recursive: true });
+  const { stringify } = await import("yaml");
+  const manifest = stringify({
+    business: {
+      schema: "forge/managed-product@1",
+      role: "managed-product",
+      mode: "session",
+      id: "alpha",
+      profile: "forge-shell",
+      businessRoot: "../..",
+      generatedAt: "2026-12-09T00:00:00Z",
+    },
+  });
+  await writeFile(path.join(product, "forge.yaml"), manifest, "utf8");
+  const worktree = path.join(tempDir, "products", "alpha@auto-session-x");
+  await mkdir(worktree, { recursive: true });
+  await writeFile(path.join(worktree, "forge.yaml"), manifest, "utf8");
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(worktree).uncertain).toBe(false);
+});

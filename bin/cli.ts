@@ -54,7 +54,7 @@ shell strings (F-0037/F-0054/F-0083/F-0116/F-0239 signature).
 
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -302,6 +302,23 @@ function resolveForgeRootFromCli(): string | undefined {
  * only when `docs/command-manifest.generated.yaml` exists and lists the
  * name — forge-only consumer repos (no manifest) keep the old output.
  */
+/**
+ * The operator-facing cwd, preferring the shell's lexical PWD when it
+ * verifiably resolves to the same physical directory as process.cwd().
+ */
+function lexicalCwd(): string {
+  const cwd = process.cwd();
+  const pwd = process.env["PWD"];
+  if (pwd !== undefined && pwd.length > 0 && pwd.startsWith("/")) {
+    try {
+      if (realpathSync(pwd) === realpathSync(cwd)) return pwd;
+    } catch {
+      // unresolvable PWD — fall back to the physical cwd
+    }
+  }
+  return cwd;
+}
+
 function kernelCommandHint(
   commandName: string,
   workspaceRoot: string,
@@ -442,7 +459,13 @@ async function main(): Promise<void> {
 
   const commandName = argv[0];
   const rest = argv.slice(1);
-  const workspaceRoot = resolve(process.cwd());
+  // The operator's cwd is lexical evidence: shells preserve the navigation
+  // path in PWD while process.cwd() resolves to the physical location. The
+  // dual-chain authority consistency check (RFC-0045 item 9 residue) can
+  // only fire when the lexical form survives to discovery — prefer PWD when
+  // it verifiably resolves to the same directory, exactly the trust pattern
+  // shells themselves use. A mismatched or unresolvable PWD is ignored.
+  const workspaceRoot = resolve(lexicalCwd());
 
   // Internal metadata probe used by context targeting. It runs only in the
   // re-entered child process inside the product checkout; operators never set
