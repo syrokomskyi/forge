@@ -53,13 +53,13 @@ async function execImpl(command: string, args: string[], opts?: ExecOptions): Pr
       env: opts?.env ? { ...process.env, ...opts.env } : undefined,
       windowsVerbatimArguments: plan.verbatim,
     });
-    let stdout = "";
-    let stderr = "";
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
     child.stdout?.on("data", (chunk) => {
-      stdout += chunk;
+      stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     });
     child.stderr?.on("data", (chunk) => {
-      stderr += chunk;
+      stderrChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     });
     let timedOut = false;
     let forceTimer: NodeJS.Timeout | undefined;
@@ -77,7 +77,12 @@ async function execImpl(command: string, args: string[], opts?: ExecOptions): Pr
     child.on("close", (exitCode) => {
       if (timer) clearTimeout(timer);
       if (forceTimer) clearTimeout(forceTimer);
-      resolve({ exitCode, stdout, stderr, ...(timedOut ? { timedOut: true } : {}) });
+      resolve({
+        exitCode,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        ...(timedOut ? { timedOut: true } : {}),
+      });
     });
     child.on("error", (error) => {
       if (timer) clearTimeout(timer);

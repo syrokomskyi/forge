@@ -10,6 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, test } from "vitest";
 import { parse as parseYaml } from "yaml";
 
@@ -63,15 +64,18 @@ async function run(root: string, input: Record<string, string>) {
 
 describe("rfc.review.dispatch", () => {
   test("successful OpenCode run captures raw streams and writes a success receipt", async () => {
-    const { root, input } = fixture('#!/bin/sh\nprintf "%s" "$OPENCODE_CONFIG_CONTENT" > overlay.txt\nprintf "%s" "$*" > args.txt\nprintf "{\\"type\\":\\"text\\"}\\n"\nprintf stderr-line >&2\nexit 0\n');
+    const { root, input } = fixture('#!/bin/sh\nprintf "%s" "$OPENCODE_CONFIG_CONTENT" > overlay.txt\nprintf "%s" "$*" > args.txt\nprintf "{\\"type\\":\\"text\\",\\"text\\":\\"héllo 😊\\"}\\n"\nprintf stderr-line >&2\nexit 0\n');
     const result = await run(root, input);
     expect(result.exitCode).toBe(0);
-    expect(readFileSync(input.stdout, "utf8")).toContain('{"type":"text"}');
+    expect(readFileSync(input.stdout, "utf8")).toContain('"type":"text"');
     expect(readFileSync(input.stderr, "utf8")).toContain("stderr-line");
     const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
     expect(receipt.schema).toBe("forge/review-dispatch@1");
     expect(receipt.outcome).toBe("success");
     expect(receipt.model).toBe("opencode-go/gpt-6-luna");
+    const stdoutText = readFileSync(input.stdout, "utf8");
+    expect(stdoutText).toContain("héllo 😊");
+    expect(receipt.stdoutSha256).toBe(createHash("sha256").update(stdoutText, "utf8").digest("hex"));
     expect(receipt.permissionOverlaySha256).toMatch(/^[0-9a-f]{64}$/);
     expect(readFileSync(path.join(root, "overlay.txt"), "utf8")).toBe('{"permission":{"edit":"deny"}}');
     expect(readFileSync(path.join(root, "args.txt"), "utf8")).toContain("run --standalone --format json --auto --model opencode-go/gpt-6-luna");
