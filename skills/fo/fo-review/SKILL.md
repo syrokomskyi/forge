@@ -336,7 +336,7 @@ The table is uniform across kinds — severity and status drive verdict arithmet
 |---|---|
 | any entry with `severity: critical` + `status: open` | blockLevel MUST be `hard-block` or `soft-block` |
 | `hard-block` | requires at least one open critical entry — otherwise inconsistent |
-| `soft-block` | justified by operator escalation or open entries — no open-entry requirement |
+| `soft-block` | requires `escalation: operator` (pre-existing enforced rule); open entries may accompany it but never substitute for escalation |
 | `warning` | requires at least one open entry of any severity or kind |
 | `pass` | requires zero open entries; an empty observations array is consistent only with `pass` |
 
@@ -465,7 +465,7 @@ The `reviewer.model` field must record the AI model identifier the skill is runn
 
 For each finding where the implementation **intentionally differs** from the RFC's Design or an acceptance criterion, record it under `designDeviations` with a `resolution`: `fix` when the code returns to the RFC (it also appears as an ordinary finding — the deviation record is bookkeeping, not a separate channel), `amend` when the RFC changes to match the code. A malformed record (missing `id`/`resolution`, unknown resolution) blocks the RFC's stamp (RFC-IMP-15) just like an unrecorded `amend` — never emit a partial record.
 
-Report files are create-only, never overwritten — persisted reviews are immutable committed evidence. On a same-minute filename collision the one canonical mechanism is the next-unused-minute rule: advance the minute field to the first value whose canonical filename is unused (never a discriminator suffix — the gate filename grammar accepts exactly `review-<YYYY-MM-DD>-<HH>-<MM>-<moduleFolder>.md`).
+Report files are create-only, never overwritten — persisted reviews are immutable committed evidence. On a same-minute filename collision the one canonical mechanism is the next-unused-minute rule: advance the minute field to the first value whose canonical filename is unused (never a discriminator suffix — the gate filename grammar accepts exactly `review-<YYYY-MM-DD>-<HH>-<MM>-<moduleFolder>.md`). At the last minute of an hour the rule advances into the next hour, which the grammar and ordering accept.
 
 ### 8. Stop
 

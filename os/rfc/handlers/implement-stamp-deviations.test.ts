@@ -20,7 +20,7 @@ reports, null reviewsDir, and fenced-example immunity.
 */
 
 import { describe, expect, it } from "vitest";
-import { evaluateDeviationGate, parseDeviationsSection, persistedReviewContractFailures } from "./implement-stamp-deviations.ts";
+import { collectCommittedReviews, evaluateDeviationGate, parseDeviationsSection, persistedReviewContractFailures } from "./implement-stamp-deviations.ts";
 import type { CommittedReview } from "./implement-stamp-deviations.ts";
 import type { OriginGit } from "../verification-origin.ts";
 
@@ -410,5 +410,41 @@ describe("RFC-0046 — forge/review-findings@1 schema validation", () => {
   it("pre-contract regression: warning with empty observations still fails the count rule", () => {
     const review = base({ observations: [], blockLevel: "warning", verdict: "needs-revision" });
     expect(persistedReviewContractFailures(review).some((f) => f.includes("warning verdict carries no tracked observations"))).toBe(true);
+  });
+});
+
+describe("RFC-0046 — YAML frontmatter to gate path coverage", () => {
+  const sha = "b".repeat(40);
+  const yamlReport = (observations: string, extra = "") =>
+    `---\nreviewId: REVIEW-CODE-2026-12-10-09\nrfcId: RFC-9002\ndate: 2026-12-10\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\nblockLevel: pass\nverdict: approved\ncontractSemantics: none\nescalation: none\ncandidateSha: ${sha}\ndiffRange: abc...HEAD\nfilesReviewed:\n  - a.ts\nfindingsSchema: forge/review-findings@1\n${extra}observations:\n${observations}---\n\n# review\n`;
+
+  it("valid YAML object entries survive extraction and pass the gate", async () => {
+    const obs = "  - id: OBS-A-1\n    kind: finding\n    axis: A\n    severity: warning\n    status: resolved\n    claim: x\n    fix: y\n";
+    const git = {
+      run: async (args: string[]) => {
+        if (args[0] === "ls-tree") return "docs/reviews/code/packages-test/review-2026-12-10-12-00-packages-test.md\n";
+        if (args[0] === "show") return yamlReport(obs);
+        return null;
+      },
+    } as unknown as OriginGit;
+    const reviews = await collectCommittedReviews(git, "docs/reviews");
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]!.findingsSchema).toBe("forge/review-findings@1");
+    expect(reviews[0]!.malformed).toBe(false);
+    expect(persistedReviewContractFailures(reviews[0]!)).toHaveLength(0);
+  });
+
+  it("out-of-enum YAML severity is caught through the extraction path", async () => {
+    const obs = "  - id: OBS-A-1\n    kind: finding\n    axis: A\n    severity: major\n    status: open\n    claim: x\n    fix: y\n";
+    const git = {
+      run: async (args: string[]) => {
+        if (args[0] === "ls-tree") return "docs/reviews/code/packages-test/review-2026-12-10-12-00-packages-test.md\n";
+        if (args[0] === "show") return yamlReport(obs);
+        return null;
+      },
+    } as unknown as OriginGit;
+    const reviews = await collectCommittedReviews(git, "docs/reviews");
+    const failures = persistedReviewContractFailures(reviews[0]!);
+    expect(failures.some((f) => f.includes("severity outside closed vocabulary"))).toBe(true);
   });
 });
