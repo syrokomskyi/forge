@@ -31,7 +31,7 @@ describe("forge/telemetry-event@1", () => {
     expect(telemetryEventSchema.safeParse(event({ payload: { prompt: "secret prompt" } })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ payload: { promptText: "secret prompt" } })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ payload: { message: "raw content" } })).success).toBe(false);
-    expect(telemetryEventSchema.safeParse(event({ payload: { dispatchId: "abc", model: "m" } })).success).toBe(true);
+    expect(telemetryEventSchema.safeParse(event({ payload: { dispatchId: "123e4567-e89b-42d3-a456-426614174000", model: "m" } })).success).toBe(true);
   });
 
   test("rejects unknown top-level fields and bad vocabulary", () => {

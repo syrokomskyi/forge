@@ -133,6 +133,13 @@ async function readProductName(io: WorkspaceIO, cwd: string): Promise<string> {
   }
 }
 
+function artifactPath(cwd: string, inputPath: string, digest: string): string {
+  const absolute = path.isAbsolute(inputPath) ? inputPath : path.resolve(cwd, inputPath);
+  const relative = path.relative(cwd, absolute);
+  if (!relative.startsWith("..") && !path.isAbsolute(relative)) return relative;
+  return `external-artifact/${digest.slice(0, 16)}`;
+}
+
 function externalAgentTelemetryEvent(input: {
   dispatchId: string;
   product: string;
@@ -207,6 +214,7 @@ export async function runRfcReviewDispatch(
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new Error("--timeout-ms must be a positive integer");
 
   const prompt = await io.readFile(promptPath);
+  const promptSha256 = sha256(prompt);
   const dispatchId = randomUUID();
   const startedAt = new Date();
   const product = await readProductName(io, cwd);
@@ -217,7 +225,7 @@ export async function runRfcReviewDispatch(
     phase: "started",
     at: startedAt,
     model,
-    artifacts: [{ path: promptInput, role: "prompt", sha256: sha256(prompt), bytes: Buffer.byteLength(prompt) }],
+    artifacts: [{ path: artifactPath(cwd, promptInput, promptSha256), role: "prompt", sha256: promptSha256, bytes: Buffer.byteLength(prompt) }],
   })]);
   if (startedTelemetry.warning !== undefined) telemetryWarnings.push(startedTelemetry.warning);
   const mutationProbeRequired = await io.exists(path.join(cwd, ".git"));
@@ -314,10 +322,10 @@ export async function runRfcReviewDispatch(
     externalSessionId: extraction.externalSessionId,
     exitCode,
     artifacts: [
-      { path: promptInput, role: "prompt", sha256: sha256(prompt), bytes: Buffer.byteLength(prompt) },
-      { path: stdoutInput, role: "stdout", sha256: sha256(stdout), bytes: Buffer.byteLength(stdout) },
-      { path: stderrInput, role: "stderr", sha256: sha256(stderr), bytes: Buffer.byteLength(stderr) },
-      { path: receiptInput, role: "receipt", sha256: receiptSha256 },
+      { path: artifactPath(cwd, promptInput, promptSha256), role: "prompt", sha256: promptSha256, bytes: Buffer.byteLength(prompt) },
+      { path: artifactPath(cwd, stdoutInput, sha256(stdout)), role: "stdout", sha256: sha256(stdout), bytes: Buffer.byteLength(stdout) },
+      { path: artifactPath(cwd, stderrInput, sha256(stderr)), role: "stderr", sha256: sha256(stderr), bytes: Buffer.byteLength(stderr) },
+      { path: artifactPath(cwd, receiptInput, receiptSha256), role: "receipt", sha256: receiptSha256 },
     ],
   })]);
   if (terminalTelemetry.warning !== undefined) telemetryWarnings.push(terminalTelemetry.warning);

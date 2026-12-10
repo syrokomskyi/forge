@@ -91,7 +91,7 @@ describe("rfc.review.dispatch", () => {
   });
 
   test("successful dispatch writes correlated started and terminal telemetry events", async () => {
-    const usageLine = '{"type":"step_finish","sessionID":"ses_test","part":{"cost":0,"tokens":{"input":2,"output":3,"reasoning":5,"cache":{"read":7,"write":11}}}}';
+    const usageLine = '{"type":"step_finish","sessionID":"ses_test123456789","part":{"cost":0,"tokens":{"input":2,"output":3,"reasoning":5,"cache":{"read":7,"write":11}}}}';
     const { root, input } = fixture(`#!/bin/sh
 cat <<'JSON'
 ${usageLine}
@@ -107,7 +107,7 @@ exit 0
     expect(events.map((event) => event.phase).sort()).toEqual(["finished", "started"]);
     const terminal = events.find((event) => event.phase === "finished");
     expect(terminal?.traceId).toBe(terminal?.invocationId);
-    expect(terminal?.payload?.["externalSessionId"]).toBe("ses_test");
+    expect(terminal?.payload?.["externalSessionId"]).toBe("ses_test123456789");
     expect(terminal?.usage.find((usage) => usage.name === "reasoningTokens")?.value).toBe(5);
     expect(terminal?.usage.find((usage) => usage.name === "cacheReadTokens")?.fidelity).toBe("client-reported");
   });

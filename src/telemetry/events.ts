@@ -119,6 +119,18 @@ export const telemetryEventSchema = z.object({
   for (const key of Object.keys(event.payload)) {
     if (!allowedPayloadKeys.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message: "metadata-only payload key is outside the pilot allow-list" });
   }
+  const payload = event.payload;
+  const issue = (key: string, message: string) => context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message });
+  const safeId = (value: unknown, pattern: RegExp) => typeof value === "string" && pattern.test(value);
+  if (payload["dispatchId"] !== undefined && !safeId(payload["dispatchId"],/^[0-9a-fA-F-]{36}$/)) issue("dispatchId","dispatchId must be a uuid-shaped identifier");
+  if (payload["backend"] !== undefined && payload["backend"] !== "opencode") issue("backend","backend outside pilot closed vocabulary");
+  if (payload["model"] !== undefined && !safeId(payload["model"],/^[a-z0-9][a-z0-9._/-]{0,100}$/i)) issue("model","model must be a bounded identifier");
+  if (payload["externalSessionId"] !== undefined && !safeId(payload["externalSessionId"],/^ses_[A-Za-z0-9_]{8,80}$/)) issue("externalSessionId","externalSessionId must be a bounded OpenCode session identifier");
+  if (payload["exitCode"] !== undefined && (!Number.isInteger(payload["exitCode"]) || (payload["exitCode"] as number) < -1 || (payload["exitCode"] as number) > 255)) issue("exitCode","exitCode must be an integer process code");
+  if (payload["reasonClass"] !== undefined && !["append-failure","write-timeout"].includes(String(payload["reasonClass"]))) issue("reasonClass","reasonClass outside closed vocabulary");
+  if (payload["errorType"] !== undefined && !safeId(payload["errorType"],/^[A-Za-z0-9_.$-]{1,80}$/)) issue("errorType","errorType must be a bounded symbolic identifier");
+  if (payload["writeOutcome"] !== undefined && payload["writeOutcome"] !== "timeout-uncertain") issue("writeOutcome","writeOutcome outside closed vocabulary");
+  if (payload["originalInvocationIds"] !== undefined && (!Array.isArray(payload["originalInvocationIds"]) || payload["originalInvocationIds"].length > 100 || payload["originalInvocationIds"].some((value) => typeof value !== "string" || value.length > 100))) issue("originalInvocationIds","originalInvocationIds must be a bounded identifier array");
   const forbiddenKey = /(?:^|_)(?:prompt|content|text|diff|stdout|stderr|code|secret|token)(?:$|_)/i;
   const check = (value: unknown, path: Array<string | number>, depth: number): void => {
     if (depth > 4) context.addIssue({ code: z.ZodIssueCode.custom, path, message: "metadata-only payload exceeds depth budget" });
