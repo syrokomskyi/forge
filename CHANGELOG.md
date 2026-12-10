@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.7] — 2026-12-10
+
+### Fixed
+
+- Removed pre-existing dead imports in business lifecycle, manifest, and validation test surfaces that the stricter standalone-repository lint rejects; the extracted publication pipeline now passes CI cleanly. (11.0.6 was tagged but never reached npm for this reason.)
+
 ## [11.0.6] — 2026-12-10
 
 ### Added
