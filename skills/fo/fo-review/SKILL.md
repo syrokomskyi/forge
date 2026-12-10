@@ -330,11 +330,15 @@ interface ReviewObservation {
 
 ### Verdict consistency (validated mechanically at the stamping gate)
 
-| Entries present | Required blockLevel |
+The table is uniform across kinds — severity and status drive verdict arithmetic; `kind` governs only the `fix`-field rule. The machine `blockLevel` vocabulary is exactly `pass | warning | soft-block | hard-block`; "pass-with-observations" is prose shorthand for a `pass` whose entries are all closed, never a separate value.
+
+| Condition | Rule |
 |---|---|
-| any `critical` finding with `status: open` | `hard-block` or `soft-block` — never `pass`/`warning` |
-| no open critical, at least one entry `status: open` | `warning` minimum — never `pass` |
-| every entry `resolved`/`waived`/`disputed` | `pass` is consistent |
+| any entry with `severity: critical` + `status: open` | blockLevel MUST be `hard-block` or `soft-block` |
+| `hard-block` | requires at least one open critical entry — otherwise inconsistent |
+| `soft-block` | justified by operator escalation or open entries — no open-entry requirement |
+| `warning` | requires at least one open entry of any severity or kind |
+| `pass` | requires zero open entries; an empty observations array is consistent only with `pass` |
 
 ### 6. Produce the report
 
@@ -461,7 +465,7 @@ The `reviewer.model` field must record the AI model identifier the skill is runn
 
 For each finding where the implementation **intentionally differs** from the RFC's Design or an acceptance criterion, record it under `designDeviations` with a `resolution`: `fix` when the code returns to the RFC (it also appears as an ordinary finding — the deviation record is bookkeeping, not a separate channel), `amend` when the RFC changes to match the code. A malformed record (missing `id`/`resolution`, unknown resolution) blocks the RFC's stamp (RFC-IMP-15) just like an unrecorded `amend` — never emit a partial record.
 
-Report files are create-only, never overwritten — persisted reviews are immutable committed evidence. On a same-minute filename collision, widen the minute field or append a discriminator; never replace an existing report.
+Report files are create-only, never overwritten — persisted reviews are immutable committed evidence. On a same-minute filename collision the one canonical mechanism is the next-unused-minute rule: advance the minute field to the first value whose canonical filename is unused (never a discriminator suffix — the gate filename grammar accepts exactly `review-<YYYY-MM-DD>-<HH>-<MM>-<moduleFolder>.md`).
 
 ### 8. Stop
 

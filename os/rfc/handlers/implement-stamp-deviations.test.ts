@@ -385,6 +385,28 @@ describe("RFC-0046 — forge/review-findings@1 schema validation", () => {
     expect(persistedReviewContractFailures(review).some((f) => f.includes("no open findings"))).toBe(true);
   });
 
+  it("hard-block with no open critical refuses", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry()], blockLevel: "hard-block", verdict: "rejected" });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("no open critical"))).toBe(true);
+  });
+
+  it("hard-block with an open critical passes", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry({ status: "open", severity: "critical" })], blockLevel: "hard-block", verdict: "rejected" });
+    expect(persistedReviewContractFailures(review)).toHaveLength(0);
+  });
+
+  it("soft-block with operator escalation and no open entries passes (escalation-justified)", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry()], blockLevel: "soft-block", verdict: "needs-revision", escalation: "operator" });
+    expect(persistedReviewContractFailures(review)).toHaveLength(0);
+  });
+
+  it("empty observations with warning verdict refuses; with pass passes", () => {
+    const warn = base({ findingsSchema: "forge/review-findings@1", observations: [], blockLevel: "warning", verdict: "needs-revision" });
+    expect(persistedReviewContractFailures(warn).some((f) => f.includes("no open findings"))).toBe(true);
+    const passR = base({ findingsSchema: "forge/review-findings@1", observations: [] });
+    expect(persistedReviewContractFailures(passR)).toHaveLength(0);
+  });
+
   it("pre-contract regression: warning with empty observations still fails the count rule", () => {
     const review = base({ observations: [], blockLevel: "warning", verdict: "needs-revision" });
     expect(persistedReviewContractFailures(review).some((f) => f.includes("warning verdict carries no tracked observations"))).toBe(true);

@@ -756,21 +756,27 @@ export function persistedReviewContractFailures(review: CommittedReview): string
       }
       if ("resolution" in record && typeof record["resolution"] !== "string") failures.push(`forge/review-findings@1 entry ${id || "?"} resolution must be a string`);
     }
+    // RFC-0046 complete verdict truth table (uniform across kinds — severity and status
+    // drive verdict arithmetic; kind governs only the fix-field rule):
+    //   hard-block  requires >=1 open critical entry; open critical requires hard|soft.
+    //   soft-block  is justified by operator escalation OR open entries (no open-entry requirement).
+    //   warning     requires >=1 open entry.
+    //   pass        requires zero open entries (an empty array is consistent only with pass).
     const objectEntries = review.observations.filter(
       (entry): entry is Record<string, unknown> => entry !== null && typeof entry === "object" && !Array.isArray(entry),
     );
     const openEntries = objectEntries.filter((entry) => entry["status"] === "open");
-    const openCritical = openEntries.some((entry) => entry["severity"] === "critical");
-    if (openCritical && review.blockLevel !== "hard-block" && review.blockLevel !== "soft-block") {
+    const openCriticalCount = openEntries.filter((entry) => entry["severity"] === "critical").length;
+    if (openCriticalCount > 0 && review.blockLevel !== "hard-block" && review.blockLevel !== "soft-block") {
       failures.push("open critical findings require hard-block or soft-block");
     }
-    if (!openCritical && openEntries.length > 0 && review.blockLevel === "pass") {
-      failures.push("open findings inconsistent with pass verdict");
+    if (review.blockLevel === "hard-block" && openCriticalCount === 0) {
+      failures.push("hard-block verdict carries no open critical findings");
     }
-    if ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && openEntries.length === 0) {
-      failures.push(`${review.blockLevel} verdict carries no open findings`);
+    if (review.blockLevel === "warning" && openEntries.length === 0) {
+      failures.push("warning verdict carries no open findings");
     }
-    if (review.blockLevel === "pass" && objectEntries.some((entry) => entry["status"] === "open")) {
+    if (review.blockLevel === "pass" && openEntries.length > 0) {
       failures.push("pass verdict carries open findings");
     }
   }

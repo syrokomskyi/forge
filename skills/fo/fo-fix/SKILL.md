@@ -81,7 +81,8 @@ If no review is found, run `/fo-review` (or execute its process inline) on the a
 
 When the persisted review report declares `findingsSchema: forge/review-findings@1` in its frontmatter (RFC-0046):
 
-- fo-fix enumerates findings exclusively from the structured entries in the frontmatter `observations[]` array — entries with `kind: finding` — never from heading scanning or body prose. Entries with `kind: note` carry no fix obligation.
+- Consumption is tri-state and fail-closed: absent marker means permanent pre-contract archaeology (heading parsing); exact `forge/review-findings@1` means structured consumption; any other `findingsSchema` value is an error checkpoint — the runtime cannot validate what it does not know.
+- fo-fix enumerates findings exclusively from the structured entries in the frontmatter `observations[]` array — never from heading scanning or body prose. Actionable entries are exactly `kind: finding` with `status: open`; entries already `resolved`/`waived`/`disputed` are evidence of prior rounds, not work items, and entries with `kind: note` carry no fix obligation.
 - "No discretionary skipping" is checkable: every finding entry with `status: open` must end the fix loop either `resolved` (verified in a follow-up round) or reclassified `disputed`/`waived` with attribution recorded.
 - A malformed structured entry (missing required field, out-of-enum value, duplicate id, `fix` missing on a finding or present on a note) is an error checkpoint: stop and report — never fall back to prose parsing of that report, since silent fallback would void the canonicalness the contract creates.
 - Reports without the marker (pre-contract artifacts) are consumed by the existing heading-based parsing unchanged — persisted reports are immutable evidence and heading parsing for them is permanent.
