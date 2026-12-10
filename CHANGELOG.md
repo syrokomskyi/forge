@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.6] — 2026-12-10
+
+### Added
+
+- Business discovery now cross-checks roster membership: a valid managed declaration whose id is not vouched by the proven control plane's own roster is inconsistent evidence and fails closed, closing the last enforcement-authenticity gap of RFC-0045 evidence item 9.
+- Nested control-plane authority detection: a valid `forge/business@1` manifest planted inside managed-product territory no longer shadows central policy — discovery probes upward for a second strictly valid control-plane declaration and treats nested authority as contradictory evidence.
+- Dual-chain escape consistency: discovery additionally walks the lexical ancestor chain so a symlink inside product territory redirecting into an external control plane cannot hide the central plane from classification; the CLI prefers the shell's verifiable PWD so honest operator navigation reaches the check. Every dual-chain check is monotonic — enforcement can only increase, never decrease below the physical baseline.
+- Flow guard hook matching is now authenticated end to end: `flow.install` pins `core.hooksPath` to the absolute primary checkout, managed hook entrypoints resolve the guard through their own invocation path, and `flow.integrate` enforces hook-path ownership, canonical generated-marker shape, and install-owned adoption vocabulary at the merge point (FLOW-INT-22/23/24/27).
+
+### Fixed
+
+- Session-worktree classification now requires bidirectional git-worktree linkage instead of trusting the `<id>@…` directory name, and declared `businessRoot` pointers must physically agree with the proven topology.
+- The roster read path is authority evidence: strict physical equality of the roster location, exclusion of product-controlled physical resolutions, and loader validation parity (duplicate ids, escaping product paths) all fail closed.
+- Business decision lifecycle hardening across direct mode: race-free resolution locking, io-adapter threading, schema-level integrity, platform-aware process-tree termination, and honest mutation-capability declarations.
+
 ## [11.0.5] — 2026-12-09
 
 ### Fixed
