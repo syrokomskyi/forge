@@ -1,0 +1,105 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0050 automatic command lifecycle telemetry capture for CLI and in-process invocation boundaries.</purpose>
+<non-goals><item>No raw argv, prompts, secrets, network data, or high-frequency tool/file capture.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0050: automatic command lifecycle capture helper</item></CHANGE_SUMMARY>
+*/
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+
+import type { WorkspaceIO } from "../types.ts";
+import type { TelemetryEvent } from "./events.ts";
+import { appendTelemetryWithinBudget, readTelemetryProductName } from "./producer.ts";
+
+export const FORGE_TELEMETRY_INVOCATION_ID_ENV = "FORGE_TELEMETRY_INVOCATION_ID";
+export const FORGE_TELEMETRY_TRACE_ID_ENV = "FORGE_TELEMETRY_TRACE_ID";
+
+const correlationStorage = new AsyncLocalStorage<{ invocationId: string; traceId: string }>();
+
+/** Current in-process command correlation, safe for concurrent nested invocations. */
+export function currentTelemetryCorrelation(): { invocationId: string; traceId: string } | undefined {
+  return correlationStorage.getStore();
+}
+
+function commandEvent(input: {
+  invocationId: string;
+  traceId: string;
+  parentInvocationId?: string;
+  product: string;
+  phase: "started" | "finished" | "failed";
+  at: Date;
+  commandName: string;
+  argvCount: number;
+  dryRun?: boolean;
+  outputFormat?: string;
+  exitCode?: number;
+  durationMs?: number;
+}): TelemetryEvent {
+  return {
+    schema: "forge/telemetry-event@1",
+    eventId: randomUUID(),
+    kind: "command",
+    phase: input.phase,
+    at: input.at.toISOString(),
+    product: input.product,
+    traceId: input.traceId,
+    invocationId: input.invocationId,
+    ...(input.parentInvocationId === undefined ? {} : { parentInvocationId: input.parentInvocationId }),
+    actor: { type: "forge", name: "forge-cli" },
+    ...(input.phase === "started" ? {} : { outcome: input.exitCode === 0 ? "success" : "failure" }),
+    usage: input.durationMs === undefined ? [] : [{ name: "durationMs", value: input.durationMs, semantic: "duration", unit: "ms", source: "forge-runtime", fidelity: "derived" }],
+    artifacts: [],
+    redaction: "metadata-only",
+    payload: {
+      commandName: input.commandName,
+      argvCount: input.argvCount,
+      ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
+      ...(input.outputFormat === undefined ? {} : { outputFormat: input.outputFormat }),
+      ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
+    },
+  };
+}
+
+/** Run a command boundary with correlated start/terminal telemetry. Raw argv and command output are never captured. */
+export async function captureCommandLifecycle<T>(input: {
+  io: WorkspaceIO;
+  cwd: string;
+  commandName: string;
+  argvCount: number;
+  dryRun?: boolean;
+  outputFormat?: string;
+  execute: () => Promise<T>;
+}): Promise<T> {
+  const invocationId = randomUUID();
+  const parentCorrelation = correlationStorage.getStore();
+  const parentInvocationId = parentCorrelation?.invocationId ?? process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
+  const traceId = parentCorrelation?.traceId ?? process.env[FORGE_TELEMETRY_TRACE_ID_ENV] ?? invocationId;
+  return correlationStorage.run({ invocationId, traceId }, async () => {
+    const product = await readTelemetryProductName(input.io, input.cwd);
+    const startedAt = new Date();
+    const base = {
+      invocationId,
+      traceId,
+      ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
+      product,
+      commandName: input.commandName,
+      argvCount: input.argvCount,
+      ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
+      ...(input.outputFormat === undefined ? {} : { outputFormat: input.outputFormat }),
+    };
+    await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "started", at: startedAt })]);
+    try {
+      const result = await input.execute();
+      const exitCode = typeof result === "object" && result !== null && "exitCode" in result && typeof (result as { exitCode?: unknown }).exitCode === "number"
+        ? (result as { exitCode: number }).exitCode
+        : 0;
+      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - startedAt.getTime() })]);
+      return result;
+    } catch (error) {
+      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - startedAt.getTime() })]);
+      throw error;
+    }
+  });
+}

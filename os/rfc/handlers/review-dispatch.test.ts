@@ -16,6 +16,7 @@ import { parse as parseYaml } from "yaml";
 
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
+import { FORGE_TELEMETRY_INVOCATION_ID_ENV } from "../../../src/telemetry/capture.ts";
 import { readTelemetryEvents } from "../../../src/telemetry/store.ts";
 import { runRfcReviewDispatch } from "./review-dispatch.ts";
 
@@ -23,11 +24,14 @@ const dirs: string[] = [];
 const originalBin = process.env.OPENCODE_BIN;
 const originalPath = process.env.PATH;
 const originalHome = process.env.HOME;
+const originalTelemetryInvocation = process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
 afterEach(() => {
   if (originalBin === undefined) delete process.env.OPENCODE_BIN;
   else process.env.OPENCODE_BIN = originalBin;
   process.env.PATH = originalPath;
   process.env.HOME = originalHome;
+  if (originalTelemetryInvocation === undefined) delete process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
+  else process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV] = originalTelemetryInvocation;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -99,6 +103,7 @@ JSON
 exit 0
 `);
     execFileSync("git", ["init", "-q"], { cwd: root });
+    process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV] = "123e4567-e89b-42d3-a456-426614174000";
     const result = await run(root, input);
     expect(result.exitCode).toBe(0);
     const read = await readTelemetryEvents(ambientIo, path.join(root, ".git"));
@@ -107,6 +112,7 @@ exit 0
     expect(events.map((event) => event.phase).sort()).toEqual(["finished", "started"]);
     const terminal = events.find((event) => event.phase === "finished");
     expect(terminal?.traceId).toBe(terminal?.invocationId);
+    expect(terminal?.parentInvocationId).toBe("123e4567-e89b-42d3-a456-426614174000");
     expect(terminal?.payload?.["externalSessionId"]).toBe("ses_test123456789");
     expect(terminal?.usage.find((usage) => usage.name === "reasoningTokens")?.value).toBe(5);
     expect(terminal?.usage.find((usage) => usage.name === "cacheReadTokens")?.fidelity).toBe("client-reported");

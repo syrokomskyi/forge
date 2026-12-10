@@ -34,6 +34,15 @@ describe("forge/telemetry-event@1", () => {
     expect(telemetryEventSchema.safeParse(event({ payload: { dispatchId: "123e4567-e89b-42d3-a456-426614174000", model: "m" } })).success).toBe(true);
   });
 
+  test("rejects arbitrary content-shaped metadata strings under metadata-only redaction", () => {
+    expect(telemetryEventSchema.safeParse(event({ usage: [{ name: "token password leak", value: 1, semantic: "count", unit: "count", source: "forge-runtime", fidelity: "derived" }] })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ artifacts: [{ path: "../outside", role: "stdout" }] })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ artifacts: [{ path: "docs/file with spaces.txt", role: "stdout" }] })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ artifacts: [{ path: ".review-dispatch/prompt.md", role: "prompt" }] })).success).toBe(true);
+    expect(telemetryEventSchema.safeParse(event({ payload: { originalInvocationIds: ["not a bounded identifier with spaces"] } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ payload: { commandName: "telemetry.validate", argvCount: 2, dryRun: false, outputFormat: "json" } })).success).toBe(true);
+  });
+
   test("rejects unknown top-level fields and bad vocabulary", () => {
     expect(telemetryEventSchema.safeParse(event({ extra: true })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ outcome: "zero" })).success).toBe(false);

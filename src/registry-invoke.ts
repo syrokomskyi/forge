@@ -11,6 +11,7 @@ context, and reports the minimal ForgeInvokeResult shape.
   <item>No flag parsing — flags arrive already typed from the caller.</item>
 </non-goals>
 <CHANGE_SUMMARY>
+  <item>RFC-0050: nested command lifecycle telemetry capture</item>
   <item>RFC-1656: timeout-aware invocation — callers may pass an explicit budget and command metadata supplies the default, matching the kernel executor's fail-report semantics without pretending in-process async work can be force-killed.</item>
   <item>RFC-1656: carry child filesModified through the invoke result when the command host reports it.</item>
 </CHANGE_SUMMARY>
@@ -23,6 +24,8 @@ import type {
   ForgeInvokeCommand,
   ForgeRuntimeContext,
 } from "./types.ts";
+import { captureCommandLifecycle } from "./telemetry/capture.ts";
+import { resolveIo } from "./utils/io.ts";
 
 class InvokeTimeoutError extends Error {
   constructor(commandName: string, timeoutMs: number) {
@@ -52,12 +55,20 @@ export function createRegistryInvoke(
     }
     const timeoutMs = options.timeoutMs ?? command.timeoutMs;
     const execute = () =>
-      Promise.resolve(
-        command.execute(
-          { argv: [], flags },
-          context(),
-        ) as ForgeCommandResult | void,
-      );
+      captureCommandLifecycle({
+        io: resolveIo(context().io),
+        cwd: context().workspaceRoot,
+        commandName: command.name,
+        argvCount: 0,
+        outputFormat: context().outputFormat,
+        execute: () =>
+          Promise.resolve(
+            command.execute(
+              { argv: [], flags },
+              context(),
+            ) as ForgeCommandResult | void,
+          ),
+      });
     try {
       let result: ForgeCommandResult | void;
       if (timeoutMs !== undefined && timeoutMs > 0) {

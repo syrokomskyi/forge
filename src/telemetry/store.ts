@@ -64,6 +64,7 @@ export async function appendTelemetryEvents(
   io: WorkspaceIO,
   cwd: string,
   events: readonly TelemetryEvent[],
+  options: { selfAccountOnFailure?: boolean } = {},
 ): Promise<TelemetryWriteResult> {
   if (events.length === 0) return { written: 0 };
   try {
@@ -106,6 +107,9 @@ export async function appendTelemetryEvents(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const dropped = events.length - written;
+    if (options.selfAccountOnFailure === false) {
+      return { written, warning: `telemetry append failed: ${message}; dropped=${dropped}; accounting delegated to caller` };
+    }
     const healthId = randomUUID();
     const health: TelemetryEvent = {
       schema: "forge/telemetry-event@1",

@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { stringify as stringifyYaml } from "yaml";
 
 import type {
   ForgeCommandInput,
@@ -20,7 +20,8 @@ import type {
 import { ambientIo } from "../../../src/utils/io.ts";
 import type { TelemetryEvent } from "../../../src/telemetry/events.ts";
 import { extractOpenCodeUsage } from "../../../src/telemetry/opencode.ts";
-import { appendTelemetryEvents, type TelemetryWriteResult } from "../../../src/telemetry/store.ts";
+import { currentTelemetryCorrelation, FORGE_TELEMETRY_INVOCATION_ID_ENV } from "../../../src/telemetry/capture.ts";
+import { appendTelemetryWithinBudget, readTelemetryProductName } from "../../../src/telemetry/producer.ts";
 
 export const REVIEW_DISPATCH_SCHEMA = "forge/review-dispatch@1";
 export const DEFAULT_REVIEW_MODEL = "opencode-go/gpt-6-luna";
@@ -88,50 +89,7 @@ async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
 
 
 
-const TELEMETRY_WRITE_BUDGET_MS = 1_000;
 
-async function appendTelemetryWithinBudget(io: WorkspaceIO, cwd: string, events: readonly TelemetryEvent[]): Promise<TelemetryWriteResult> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<TelemetryWriteResult>((resolve) => {
-    timer = setTimeout(() => resolve({ written: 0, warning: `telemetry write exceeded ${TELEMETRY_WRITE_BUDGET_MS}ms budget` }), TELEMETRY_WRITE_BUDGET_MS);
-    timer.unref?.();
-  });
-  const write = appendTelemetryEvents(io, cwd, events);
-  const result = await Promise.race([write, timeout]);
-  if (timer !== undefined) clearTimeout(timer);
-  if (result.warning?.includes("exceeded")) {
-    const healthId = randomUUID();
-    const health: TelemetryEvent = {
-      schema: "forge/telemetry-event@1",
-      eventId: healthId,
-      kind: "telemetry-health",
-      phase: "completed",
-      at: new Date().toISOString(),
-      product: events[0]?.product ?? "unknown",
-      traceId: healthId,
-      invocationId: healthId,
-      actor: { type: "forge", name: "forge-review-dispatch" },
-      outcome: "unknown",
-      usage: [{ name: "uncertainTelemetryEvents", value: events.length, semantic: "count", unit: "count", source: "forge-runtime", fidelity: "derived" }],
-      artifacts: [],
-      redaction: "metadata-only",
-      payload: { reasonClass: "write-timeout", writeOutcome: "timeout-uncertain", originalInvocationIds: events.map((event) => event.invocationId) },
-    };
-    void appendTelemetryEvents(io, cwd, [health]).catch(() => undefined);
-    return { written: 0, warning: `${result.warning}; outcome uncertain; one-shot telemetry-health accounting dispatched` };
-  }
-  return result;
-}
-
-async function readProductName(io: WorkspaceIO, cwd: string): Promise<string> {
-  try {
-    const parsed = parseYaml(await io.readFile(path.join(cwd, "forge.yaml"))) as Record<string, unknown>;
-    const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
-    return typeof project?.["name"] === "string" && project["name"] !== "" ? project["name"] as string : "unknown";
-  } catch {
-    return "unknown";
-  }
-}
 
 function artifactPath(cwd: string, inputPath: string, digest: string): string {
   const absolute = path.isAbsolute(inputPath) ? inputPath : path.resolve(cwd, inputPath);
@@ -151,6 +109,7 @@ function externalAgentTelemetryEvent(input: {
   artifacts?: TelemetryEvent["artifacts"];
   externalSessionId?: string;
   exitCode?: number | null;
+  parentInvocationId?: string;
 }): TelemetryEvent {
   return {
     schema: "forge/telemetry-event@1",
@@ -162,6 +121,7 @@ function externalAgentTelemetryEvent(input: {
     traceId: input.dispatchId,
     invocationId: input.dispatchId,
     actor: { type: "external-agent", name: "opencode" },
+    ...(input.parentInvocationId === undefined ? {} : { parentInvocationId: input.parentInvocationId }),
     ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
     usage: input.usage ?? [],
     artifacts: input.artifacts ?? [],
@@ -217,7 +177,8 @@ export async function runRfcReviewDispatch(
   const promptSha256 = sha256(prompt);
   const dispatchId = randomUUID();
   const startedAt = new Date();
-  const product = await readProductName(io, cwd);
+  const product = await readTelemetryProductName(io, cwd);
+  const parentInvocationId = currentTelemetryCorrelation()?.invocationId ?? process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
   const telemetryWarnings: string[] = [];
   const startedTelemetry = await appendTelemetryWithinBudget(io, cwd, [externalAgentTelemetryEvent({
     dispatchId,
@@ -225,6 +186,7 @@ export async function runRfcReviewDispatch(
     phase: "started",
     at: startedAt,
     model,
+    ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
     artifacts: [{ path: artifactPath(cwd, promptInput, promptSha256), role: "prompt", sha256: promptSha256, bytes: Buffer.byteLength(prompt) }],
   })]);
   if (startedTelemetry.warning !== undefined) telemetryWarnings.push(startedTelemetry.warning);
@@ -317,6 +279,7 @@ export async function runRfcReviewDispatch(
     phase: telemetryPhase,
     at: finishedAt,
     model,
+    ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
     outcome: telemetryOutcome,
     usage: extraction.usage,
     externalSessionId: extraction.externalSessionId,

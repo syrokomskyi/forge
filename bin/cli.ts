@@ -10,6 +10,7 @@ registers forge modules and dispatches commands. Works autonomously without
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0050: automatic command lifecycle telemetry capture at the CLI execution boundary</item>
   <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
   <item>RFC-1573: step 3 — single forge command-module list
 
@@ -112,6 +113,7 @@ import type {
 import { loadForgeCommandModules } from "../src/command-modules.ts";
 import { adaptCommand, loadConsumerPlugins } from "../src/sdk/cli-bridge.ts";
 import { createRegistryInvoke } from "../src/registry-invoke.ts";
+import { captureCommandLifecycle } from "../src/telemetry/capture.ts";
 import { resolveIo } from "../src/utils/io.ts";
 import { commonGitDir } from "../os/flow/registry.ts";
 import {
@@ -724,10 +726,15 @@ async function main(): Promise<void> {
   }
 
   try {
-    const result = (await command.execute(
-      input,
-      context,
-    )) as ForgeCommandResult | void;
+    const result = (await captureCommandLifecycle({
+      io: resolveIo(undefined),
+      cwd: workspaceRoot,
+      commandName: command.name,
+      argvCount: rest.length,
+      dryRun,
+      outputFormat,
+      execute: async () => (await command.execute(input, context)) as ForgeCommandResult | void,
+    })) as ForgeCommandResult | void;
     if (result && outputFormat === "json") {
       const output = shapeJsonOutput(result);
       console.log(JSON.stringify(output, null, 2));

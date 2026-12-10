@@ -126,12 +126,27 @@ export const telemetryEventSchema = z.object({
   redaction: z.enum(TELEMETRY_REDACTION_CLASSES),
   payload: z.record(z.string(), z.unknown()).optional(),
 }).strict().superRefine((event, context) => {
-  if (event.redaction !== "metadata-only" || event.payload === undefined) return;
-  const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds"]);
-  for (const key of Object.keys(event.payload)) {
+  if (event.redaction !== "metadata-only") return;
+  const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}$/;
+  const metadataIssue = (path: Array<string | number>, message: string) => context.addIssue({ code: z.ZodIssueCode.custom, path, message });
+  if (!/^[a-z0-9][a-z0-9-]{0,80}$/.test(event.product)) metadataIssue(["product"], "product must be a bounded kebab-case identifier");
+  if (!identifierPattern.test(event.traceId)) metadataIssue(["traceId"], "traceId must be a bounded content-free identifier");
+  if (!identifierPattern.test(event.invocationId)) metadataIssue(["invocationId"], "invocationId must be a bounded content-free identifier");
+  if (event.parentInvocationId !== undefined && !identifierPattern.test(event.parentInvocationId)) metadataIssue(["parentInvocationId"], "parentInvocationId must be a bounded content-free identifier");
+  if (event.sessionId !== undefined && !identifierPattern.test(event.sessionId)) metadataIssue(["sessionId"], "sessionId must be a bounded content-free identifier");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/.test(event.actor.name)) metadataIssue(["actor", "name"], "actor name must be a bounded content-free identifier");
+  for (const [usageIndex, usage] of event.usage.entries()) {
+    if (!/^[a-z][A-Za-z0-9]{0,80}$/.test(usage.name)) metadataIssue(["usage", usageIndex, "name"], "usage measurement name must be a bounded alphanumeric identifier");
+  }
+  for (const [artifactIndex, artifact] of event.artifacts.entries()) {
+    if (!/^[A-Za-z0-9._@+-][A-Za-z0-9._/@+-]{0,239}$/.test(artifact.path) || artifact.path.split("/").includes("..")) metadataIssue(["artifacts", artifactIndex, "path"], "artifact path must be a bounded content-free relative or opaque reference");
+    if (!/^[a-z][a-z0-9-]{0,40}$/.test(artifact.role)) metadataIssue(["artifacts", artifactIndex, "role"], "artifact role must be a bounded kebab-case identifier");
+  }
+  const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds", "commandName", "argvCount", "dryRun", "outputFormat"]);
+  const payload = event.payload ?? {};
+  for (const key of Object.keys(payload)) {
     if (!allowedPayloadKeys.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message: "metadata-only payload key is outside the pilot allow-list" });
   }
-  const payload = event.payload;
   const issue = (key: string, message: string) => context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message });
   const safeId = (value: unknown, pattern: RegExp) => typeof value === "string" && pattern.test(value);
   if (payload["dispatchId"] !== undefined && !safeId(payload["dispatchId"],/^[0-9a-fA-F-]{36}$/)) issue("dispatchId","dispatchId must be a uuid-shaped identifier");
@@ -142,7 +157,11 @@ export const telemetryEventSchema = z.object({
   if (payload["reasonClass"] !== undefined && !["append-failure","write-timeout","schema-invalid"].includes(String(payload["reasonClass"]))) issue("reasonClass","reasonClass outside closed vocabulary");
   if (payload["errorType"] !== undefined && !safeId(payload["errorType"],/^[A-Za-z0-9_.$-]{1,80}$/)) issue("errorType","errorType must be a bounded symbolic identifier");
   if (payload["writeOutcome"] !== undefined && payload["writeOutcome"] !== "timeout-uncertain") issue("writeOutcome","writeOutcome outside closed vocabulary");
-  if (payload["originalInvocationIds"] !== undefined && (!Array.isArray(payload["originalInvocationIds"]) || payload["originalInvocationIds"].length > 100 || payload["originalInvocationIds"].some((value) => typeof value !== "string" || value.length > 100))) issue("originalInvocationIds","originalInvocationIds must be a bounded identifier array");
+  if (payload["commandName"] !== undefined && !safeId(payload["commandName"],/^[a-z0-9][a-z0-9.-]{0,100}$/)) issue("commandName","commandName must be a bounded command identifier");
+  if (payload["argvCount"] !== undefined && (!Number.isInteger(payload["argvCount"]) || (payload["argvCount"] as number) < 0 || (payload["argvCount"] as number) > 1000)) issue("argvCount","argvCount must be a bounded nonnegative integer");
+  if (payload["dryRun"] !== undefined && typeof payload["dryRun"] !== "boolean") issue("dryRun","dryRun must be boolean");
+  if (payload["outputFormat"] !== undefined && !["pretty","json"].includes(String(payload["outputFormat"]))) issue("outputFormat","outputFormat outside closed vocabulary");
+  if (payload["originalInvocationIds"] !== undefined && (!Array.isArray(payload["originalInvocationIds"]) || payload["originalInvocationIds"].length > 100 || payload["originalInvocationIds"].some((value) => typeof value !== "string" || !identifierPattern.test(value)))) issue("originalInvocationIds","originalInvocationIds must be a bounded identifier array");
   const forbiddenKey = /(?:^|_)(?:prompt|content|text|diff|stdout|stderr|code|secret|token)(?:$|_)/i;
   const check = (value: unknown, path: Array<string | number>, depth: number): void => {
     if (depth > 4) context.addIssue({ code: z.ZodIssueCode.custom, path, message: "metadata-only payload exceeds depth budget" });
@@ -155,7 +174,7 @@ export const telemetryEventSchema = z.object({
       }
     }
   };
-  for (const [key, value] of Object.entries(event.payload)) {
+  for (const [key, value] of Object.entries(payload)) {
     if (forbiddenKey.test(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message: "metadata-only payload rejects content-bearing field name" });
     check(value, ["payload", key], 0);
   }
