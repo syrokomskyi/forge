@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.10] — 2026-12-10
+
+### Fixed
+
+- Compass stem token derivation strips the `.d` compound suffix of TypeScript declaration files (`env.d.ts` now yields the writable stem token `env` instead of the glued, unwritable `envd`), making COMPASS-PURPOSE-02 satisfiable in honest prose for every `.d.ts` file. Extends the RFC-1311 compound-suffix handling; red-first pinned on `deriveFileTokens`.
+
 ## [11.0.9] — 2026-12-10
 
 ### Fixed
