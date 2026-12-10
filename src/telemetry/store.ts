@@ -1,0 +1,109 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0051 repo-local append-only telemetry JSONL storage rooted at the resolved git common directory, with fail-open writes and strict/tolerant reads.</purpose>
+<non-goals><item>No destructive retention, network export, or cross-machine ingestion.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0051: common-git-dir telemetry append-only JSONL store</item></CHANGE_SUMMARY>
+*/
+
+import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+
+import type { WorkspaceIO } from "../types.ts";
+import { validateTelemetryEvent, type TelemetryEvent, type TelemetryValidationIssue } from "./events.ts";
+
+export const TELEMETRY_RELATIVE_DIR = path.join("forge", "telemetry", "events");
+
+export interface TelemetryWriteResult {
+  written: number;
+  warning?: string;
+}
+
+export interface TelemetryReadResult {
+  events: TelemetryEvent[];
+  malformedLines: number;
+  truncatedTail: boolean;
+  issues: Array<TelemetryValidationIssue & { file: string; line: number }>;
+}
+
+export async function resolveTelemetryGitCommonDir(io: WorkspaceIO, cwd: string): Promise<string | undefined> {
+  try {
+    const result = await io.exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs: 10_000 });
+    if (result.exitCode !== 0) return undefined;
+    const resolved = result.stdout.trim();
+    return resolved === "" ? undefined : path.resolve(resolved);
+  } catch {
+    return undefined;
+  }
+}
+
+export function telemetryEventsDir(commonGitDir: string): string {
+  return path.join(commonGitDir, TELEMETRY_RELATIVE_DIR);
+}
+
+/** Append events fail-open. A telemetry write failure is returned as a warning and never thrown into the observed command path. */
+export async function appendTelemetryEvents(
+  io: WorkspaceIO,
+  cwd: string,
+  events: readonly TelemetryEvent[],
+): Promise<TelemetryWriteResult> {
+  if (events.length === 0) return { written: 0 };
+  try {
+    await stat(cwd);
+  } catch {
+    return { written: 0, warning: `telemetry skipped: workspace root ${cwd} no longer exists` };
+  }
+  const common = await resolveTelemetryGitCommonDir(io, cwd);
+  if (common === undefined) return { written: 0, warning: "telemetry skipped: git common dir could not be resolved" };
+  const grouped = new Map<string, TelemetryEvent[]>();
+  for (const event of events) {
+    const day = event.at.slice(0, 10);
+    grouped.set(day, [...(grouped.get(day) ?? []), event]);
+  }
+  try {
+    const dir = telemetryEventsDir(common);
+    await mkdir(dir, { recursive: true });
+    for (const [day, dayEvents] of grouped) {
+      await appendFile(path.join(dir, `${day}.jsonl`), dayEvents.map((event) => JSON.stringify(event)).join("\n") + "\n", "utf8");
+    }
+    return { written: events.length };
+  } catch (error) {
+    return { written: 0, warning: `telemetry append failed: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/** Tolerant reader for offline projections: valid records are returned, malformed non-tail lines are counted, and a JSON-truncated final line is dropped as a crash tail. */
+export async function readTelemetryEvents(commonGitDir: string): Promise<TelemetryReadResult> {
+  const result: TelemetryReadResult = { events: [], malformedLines: 0, truncatedTail: false, issues: [] };
+  const dir = telemetryEventsDir(commonGitDir);
+  let names: string[] = [];
+  try {
+    names = (await readdir(dir)).filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return result;
+    throw error;
+  }
+  for (const name of names) {
+    const text = await readFile(path.join(dir, name), "utf8");
+    const lines = text.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index]!;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        if (index === lines.length - 1) result.truncatedTail = true;
+        else result.malformedLines++;
+        continue;
+      }
+      const validated = validateTelemetryEvent(parsed);
+      if (validated.event) result.events.push(validated.event);
+      else {
+        result.malformedLines++;
+        for (const issue of validated.issues) result.issues.push({ ...issue, file: name, line: index + 1 });
+      }
+    }
+  }
+  return result;
+}

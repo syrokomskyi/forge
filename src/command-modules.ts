@@ -9,6 +9,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0051: register telemetry validation/export module</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
@@ -30,6 +31,7 @@ export async function loadForgeCommandModules(): Promise<ForgeModule[]> {
     await import("../os/naming/naming.module.ts").then((m) => m.createForgeNamingModule()),
     await import("../os/compass/compass.module.ts").then((m) => m.forgeCompassModule),
     await import("../os/session/session.module.ts").then((m) => m.createForgeSessionModule()),
+    await import("../os/telemetry/telemetry.module.ts").then((m) => m.createForgeTelemetryModule()),
     await import("../os/exploration/exploration.module.ts").then((m) =>
       m.createForgeExplorationModule(),
     ),

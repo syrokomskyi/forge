@@ -13,6 +13,7 @@ Writes to docs/metrics/rfcs/<rfc-id>.metrics.yaml via writeFileAtomic.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0052: modern YAML frontmatter/observations review parsing replaces filename and legacy-heading dependence as canonical interpretation.</item>
   <item>RFC-1321: getRfcCommits grep hardened — --fixed-strings + --regexp-ignore-case so a lowercase rfcId still finds canonical subjects.</item>
   <item>RFC-1053: initial generateRfcMetrics pure function.</item>
   <item>RFC-1616: close RFC-1616 r9 trust-boundary counterexamples
@@ -146,6 +147,18 @@ function classifyCommit(message: string): { step: string; skill: string | null }
 
 // ─── Review report parsing ───────────────────────────────────────────────────
 
+function frontmatter(content: string): Record<string, unknown> | null {
+  if (!content.startsWith("---\n")) return null;
+  const end = content.indexOf("\n---", 4);
+  if (end < 0) return null;
+  try {
+    const parsed = yamlParse(content.slice(4, end)) as unknown;
+    return typeof parsed === "object" && parsed !== null ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
 async function findReviewReport(workspaceRoot: string, rfcId: string): Promise<string | null> {
   const reviewDir = join(workspaceRoot, "docs", "reviews", "code");
   let files: string[];
@@ -155,22 +168,47 @@ async function findReviewReport(workspaceRoot: string, rfcId: string): Promise<s
     return null;
   }
 
+  const candidates: string[] = [];
   const rfcLower = rfcId.toLowerCase();
-  for (const file of files) {
+  for (const file of files.sort().reverse()) {
     if (!file.endsWith(".md")) continue;
-    if (file.toLowerCase().includes(rfcLower)) {
-      try {
-        const content = await io.readFile(join(reviewDir, file));
-        return content;
-      } catch {
-        continue;
-      }
+    try {
+      const content = await io.readFile(join(reviewDir, file));
+      const fm = frontmatter(content);
+      if (fm?.["rfcId"] === rfcId) return content;
+      if (file.toLowerCase().includes(rfcLower)) candidates.push(content);
+    } catch {
+      continue;
     }
   }
-  return null;
+  return candidates[0] ?? null;
+}
+
+function parseModernReviewReport(fm: Record<string, unknown>): ReviewMetrics | null {
+  if (!Array.isArray(fm["observations"])) return null;
+  const findingsByAxis: Record<string, number> = {};
+  let findingsCount = 0;
+  for (const entry of fm["observations"] as unknown[]) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const observation = entry as Record<string, unknown>;
+    if (observation["kind"] !== "finding") continue;
+    findingsCount++;
+    const axis = typeof observation["axis"] === "string" ? observation["axis"] : "unknown";
+    findingsByAxis[axis] = (findingsByAxis[axis] ?? 0) + 1;
+  }
+  return {
+    findingsCount,
+    findingsByAxis,
+    verdict: typeof fm["verdict"] === "string" ? fm["verdict"] : null,
+  };
 }
 
 function parseReviewReport(content: string): ReviewMetrics {
+  const fm = frontmatter(content);
+  if (fm !== null) {
+    const modern = parseModernReviewReport(fm);
+    if (modern !== null) return modern;
+  }
   const findingsByAxis: Record<string, number> = {};
   let findingsCount = 0;
   let verdict: string | null = null;

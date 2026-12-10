@@ -1,0 +1,164 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0051 telemetry validation and curated export commands over the repo-local event store.</purpose>
+<non-goals><item>No raw-event export, network ingestion, or destructive retention.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0051: telemetry validate and curated export commands</item></CHANGE_SUMMARY>
+*/
+
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+
+import type { ForgeModule } from "../../src/forge-module.ts";
+import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../src/types.ts";
+import { ambientIo } from "../../src/utils/io.ts";
+import type { TelemetryEvent } from "../../src/telemetry/events.ts";
+import { readTelemetryEvents, resolveTelemetryGitCommonDir } from "../../src/telemetry/store.ts";
+
+function flag(input: ForgeCommandInput, name: string): string | undefined {
+  const value = input.flags[name];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+async function productName(io: typeof ambientIo, cwd: string): Promise<string> {
+  try {
+    const parsed = parseYaml(await io.readFile(path.join(cwd, "forge.yaml"))) as Record<string, unknown>;
+    const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
+    return typeof project?.["name"] === "string" ? project["name"] as string : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function countBy(events: readonly TelemetryEvent[], key: "kind" | "phase" | "outcome"): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const event of events) {
+    const value = event[key] ?? "missing";
+    counts[value] = (counts[value] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function usageTotals(events: readonly TelemetryEvent[]): Array<Record<string, unknown>> {
+  const totals = new Map<string, Record<string, unknown>>();
+  for (const event of events) {
+    for (const usage of event.usage) {
+      const key = [usage.name, usage.semantic, usage.unit, usage.source, usage.fidelity].join("|");
+      const existing = totals.get(key);
+      totals.set(key, existing === undefined
+        ? { name: usage.name, value: usage.value, semantic: usage.semantic, unit: usage.unit, source: usage.source, fidelity: usage.fidelity }
+        : { ...existing, value: existing["value"] as number + usage.value });
+    }
+  }
+  return [...totals.values()].sort((a, b) => String(a["name"]).localeCompare(String(b["name"])));
+}
+
+async function loadStore(context: ForgeRuntimeContext) {
+  const io = context.io ?? ambientIo;
+  const common = await resolveTelemetryGitCommonDir(io, context.workspaceRoot);
+  if (common === undefined) return { io, error: "git common dir could not be resolved" } as const;
+  return { io, common, read: await readTelemetryEvents(common) } as const;
+}
+
+export async function runTelemetryValidate(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
+  const loaded = await loadStore(context);
+  if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.validate: unresolvable store" };
+  const { read } = loaded;
+  const started = new Set(read.events.filter((event) => event.phase === "started").map((event) => event.invocationId));
+  const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled", "completed"].includes(event.phase) && !started.has(event.invocationId)).length;
+  const malformed = read.malformedLines + read.issues.length;
+  const ok = malformed === 0;
+  return {
+    data: {
+      command: "telemetry.validate",
+      status: ok ? "ok" : "fail",
+      events: read.events.length,
+      malformedLines: read.malformedLines,
+      schemaIssues: read.issues,
+      truncatedTail: read.truncatedTail,
+      terminalWithoutStart,
+      diagnostics: [
+        ...read.issues.map((issue) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message: `${issue.file}:${issue.line} ${issue.path}: ${issue.message}` })),
+        ...(read.truncatedTail ? [{ ruleId: "TELEMETRY-VALIDATE-02", severity: "warning", message: "crash-truncated final JSONL record ignored" }] : []),
+      ],
+    },
+    exitCode: ok ? 0 : 1,
+    summary: `telemetry.validate: ${read.events.length} events, ${malformed} malformed`,
+  };
+}
+
+export async function runTelemetryExport(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
+  const loaded = await loadStore(context);
+  if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.export: unresolvable store" };
+  const { io, common, read } = loaded;
+  if (read.malformedLines > 0 || read.issues.length > 0) {
+    return { data: { status: "fail", error: "raw telemetry failed strict validation; export refused" }, exitCode: 1, summary: "telemetry.export: refused" };
+  }
+  const events = [...read.events].sort((a, b) => a.at.localeCompare(b.at));
+  const out = flag(input, "out") ?? path.join(common, "forge", "telemetry", "exports", "latest.yaml");
+  const outPath = path.isAbsolute(out) ? out : path.resolve(context.workspaceRoot, out);
+  const product = await productName(io, context.workspaceRoot);
+  const bundle = {
+    schema: "forge/telemetry-export@1",
+    generatedAt: new Date().toISOString(),
+    product,
+    redaction: "metadata-only",
+    window: { firstEventAt: events[0]?.at ?? null, lastEventAt: events.at(-1)?.at ?? null },
+    coverage: {
+      events: events.length,
+      malformedLines: read.malformedLines,
+      validationIssues: read.issues.length,
+      truncatedTail: read.truncatedTail,
+      missing: events.length === 0,
+    },
+    totals: { byKind: countBy(events, "kind"), byPhase: countBy(events, "phase"), byOutcome: countBy(events, "outcome") },
+    usage: usageTotals(events),
+    source: { store: "<git-common-dir>/forge/telemetry/events", rawExported: false },
+  };
+  await mkdir(path.dirname(outPath), { recursive: true });
+  await writeFile(outPath, stringifyYaml(bundle), "utf8");
+  return {
+    data: { command: "telemetry.export", status: "ok", out: outPath, events: events.length, usageMeasurements: bundle.usage.length, rawExported: false },
+    exitCode: 0,
+    summary: `telemetry.export: ${events.length} events`,
+    filesModified: [outPath],
+  };
+}
+
+export function createForgeTelemetryModule(): ForgeModule {
+  return {
+    name: "telemetry",
+    version: "0.1.0",
+    runtime: "autonomous",
+    declarations: [],
+    commands: [
+      {
+        name: "telemetry.validate",
+        description: "Strictly validate repo-local forge/telemetry-event@1 JSONL evidence and report correlation/schema defects.",
+        scope: "workspace",
+        mutatesState: false,
+        execOnReadOnly: true,
+        contract: "telemetry",
+        rules: [
+          { id: "TELEMETRY-VALIDATE-01", severity: "error" },
+          { id: "TELEMETRY-VALIDATE-02", severity: "warning" },
+        ],
+        reads: [".git/forge/telemetry/events/**/*.jsonl"],
+        execute: runTelemetryValidate,
+      },
+      {
+        name: "telemetry.export",
+        description: "Write a curated metadata-only forge/telemetry-export@1 aggregate. Raw telemetry events are never exported.",
+        scope: "workspace",
+        mutatesState: true,
+        contract: "telemetry",
+        flags: { out: { kind: "string", description: "Export bundle output path; defaults to <git-common-dir>/forge/telemetry/exports/latest.yaml." } },
+        reads: [".git/forge/telemetry/events/**/*.jsonl"],
+        writes: [".git/forge/telemetry/exports/**", "docs/telemetry/**"],
+        execute: runTelemetryExport,
+      },
+    ],
+    pipelines: [],
+  };
+}

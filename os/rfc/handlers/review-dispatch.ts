@@ -3,13 +3,13 @@
 <purpose>RFC-0048 — mechanical OpenCode review dispatch and forge/review-dispatch@1 receipt writer.</purpose>
 <non-goals><item>No semantic parsing of reviewer output and no review report assembly.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0048: mechanical OpenCode review dispatch receipts</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0052: correlated external-agent telemetry lifecycle and typed usage capture</item><item>RFC-0048: mechanical OpenCode review dispatch receipts</item></CHANGE_SUMMARY>
 */
 
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
-import { stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import type {
   ForgeCommandInput,
@@ -18,6 +18,9 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
+import type { TelemetryEvent } from "../../../src/telemetry/events.ts";
+import { extractOpenCodeUsage } from "../../../src/telemetry/opencode.ts";
+import { appendTelemetryEvents } from "../../../src/telemetry/store.ts";
 
 export const REVIEW_DISPATCH_SCHEMA = "forge/review-dispatch@1";
 export const DEFAULT_REVIEW_MODEL = "opencode-go/gpt-6-luna";
@@ -83,6 +86,53 @@ async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
   }
 }
 
+
+async function readProductName(io: WorkspaceIO, cwd: string): Promise<string> {
+  try {
+    const parsed = parseYaml(await io.readFile(path.join(cwd, "forge.yaml"))) as Record<string, unknown>;
+    const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
+    return typeof project?.["name"] === "string" && project["name"] !== "" ? project["name"] as string : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function externalAgentTelemetryEvent(input: {
+  dispatchId: string;
+  product: string;
+  phase: "started" | "completed";
+  at: Date;
+  model: string;
+  outcome?: TelemetryEvent["outcome"];
+  usage?: TelemetryEvent["usage"];
+  artifacts?: TelemetryEvent["artifacts"];
+  externalSessionId?: string;
+  exitCode?: number | null;
+}): TelemetryEvent {
+  return {
+    schema: "forge/telemetry-event@1",
+    eventId: randomUUID(),
+    kind: "external-agent",
+    phase: input.phase,
+    at: input.at.toISOString(),
+    product: input.product,
+    traceId: input.dispatchId,
+    invocationId: input.dispatchId,
+    actor: { type: "external-agent", name: "opencode" },
+    ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
+    usage: input.usage ?? [],
+    artifacts: input.artifacts ?? [],
+    redaction: "metadata-only",
+    payload: {
+      dispatchId: input.dispatchId,
+      backend: "opencode",
+      model: input.model,
+      ...(input.externalSessionId === undefined ? {} : { externalSessionId: input.externalSessionId }),
+      ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
+    },
+  };
+}
+
 async function writeReceipt(
   io: WorkspaceIO,
   receiptPath: string,
@@ -121,7 +171,19 @@ export async function runRfcReviewDispatch(
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new Error("--timeout-ms must be a positive integer");
 
   const prompt = await io.readFile(promptPath);
+  const dispatchId = randomUUID();
   const startedAt = new Date();
+  const product = await readProductName(io, cwd);
+  const telemetryWarnings: string[] = [];
+  const startedTelemetry = await appendTelemetryEvents(io, cwd, [externalAgentTelemetryEvent({
+    dispatchId,
+    product,
+    phase: "started",
+    at: startedAt,
+    model,
+    artifacts: [{ path: promptInput, role: "prompt", sha256: sha256(prompt), bytes: Buffer.byteLength(prompt) }],
+  })]);
+  if (startedTelemetry.warning !== undefined) telemetryWarnings.push(startedTelemetry.warning);
   const mutationProbeRequired = await io.exists(path.join(cwd, ".git"));
   const beforeStatus = mutationProbeRequired ? await gitStatus(io, cwd) : null;
   const resolution = await resolveOpenCodeBinary(io);
@@ -184,7 +246,7 @@ export async function runRfcReviewDispatch(
   const finishedAt = new Date();
   const receipt: ReviewDispatchReceipt = {
     schema: REVIEW_DISPATCH_SCHEMA,
-    dispatchId: randomUUID(),
+    dispatchId,
     backend: "opencode",
     binary,
     model,
@@ -201,6 +263,26 @@ export async function runRfcReviewDispatch(
     error,
   };
   const { receiptSha256 } = await writeReceipt(io, receiptPath, receipt);
+  const extraction = extractOpenCodeUsage(stdout);
+  const telemetryOutcome: TelemetryEvent["outcome"] = outcome === "success" ? "success" : outcome === "timeout" ? "timeout" : outcome === "reviewer-mutated" ? "mutated" : "failure";
+  const terminalTelemetry = await appendTelemetryEvents(io, cwd, [externalAgentTelemetryEvent({
+    dispatchId,
+    product,
+    phase: "completed",
+    at: finishedAt,
+    model,
+    outcome: telemetryOutcome,
+    usage: extraction.usage,
+    externalSessionId: extraction.externalSessionId,
+    exitCode,
+    artifacts: [
+      { path: promptInput, role: "prompt", sha256: sha256(prompt), bytes: Buffer.byteLength(prompt) },
+      { path: stdoutInput, role: "stdout", sha256: sha256(stdout), bytes: Buffer.byteLength(stdout) },
+      { path: stderrInput, role: "stderr", sha256: sha256(stderr), bytes: Buffer.byteLength(stderr) },
+      { path: receiptInput, role: "receipt", sha256: receiptSha256 },
+    ],
+  })]);
+  if (terminalTelemetry.warning !== undefined) telemetryWarnings.push(terminalTelemetry.warning);
   const commandExit = outcome === "success" ? 0 : 1;
   return {
     data: {
@@ -210,7 +292,11 @@ export async function runRfcReviewDispatch(
       receipt: receiptInput,
       receiptSha256,
       exitCode: commandExit,
-      diagnostics: error === null ? [] : [{ ruleId: "RFC-REVIEW-DISPATCH-01", severity: "error", message: error }],
+      diagnostics: [
+        ...(error === null ? [] : [{ ruleId: "RFC-REVIEW-DISPATCH-01", severity: "error", message: error }]),
+        ...telemetryWarnings.map((warning) => ({ ruleId: "RFC-TELEMETRY-01", severity: "warning", message: warning })),
+      ],
+      telemetry: { externalSessionId: extraction.externalSessionId ?? null, usageMeasurements: extraction.usage.length, warnings: telemetryWarnings },
     },
     exitCode: commandExit,
     summary: `rfc.review.dispatch: ${outcome}`,

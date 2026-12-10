@@ -16,6 +16,7 @@ import { parse as parseYaml } from "yaml";
 
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
+import { readTelemetryEvents } from "../../../src/telemetry/store.ts";
 import { runRfcReviewDispatch } from "./review-dispatch.ts";
 
 const dirs: string[] = [];
@@ -87,6 +88,28 @@ describe("rfc.review.dispatch", () => {
     const { root, input } = fixture("#!/bin/sh\nexit 0\n");
     await expect(run(root, { ...input, stderr: input.stdout })).rejects.toThrow("distinct --prompt, --stdout, --stderr, and --receipt paths");
     await expect(run(root, { ...input, receipt: input.stdout })).rejects.toThrow("distinct --prompt, --stdout, --stderr, and --receipt paths");
+  });
+
+  test("successful dispatch writes correlated started and terminal telemetry events", async () => {
+    const usageLine = '{"type":"step_finish","sessionID":"ses_test","part":{"cost":0,"tokens":{"input":2,"output":3,"reasoning":5,"cache":{"read":7,"write":11}}}}';
+    const { root, input } = fixture(`#!/bin/sh
+cat <<'JSON'
+${usageLine}
+JSON
+exit 0
+`);
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(0);
+    const read = await readTelemetryEvents(path.join(root, ".git"));
+    expect(read.malformedLines).toBe(0);
+    const events = read.events.filter((event) => event.kind === "external-agent");
+    expect(events.map((event) => event.phase).sort()).toEqual(["completed", "started"]);
+    const terminal = events.find((event) => event.phase === "completed");
+    expect(terminal?.traceId).toBe(terminal?.invocationId);
+    expect(terminal?.payload?.["externalSessionId"]).toBe("ses_test");
+    expect(terminal?.usage.find((usage) => usage.name === "reasoningTokens")?.value).toBe(5);
+    expect(terminal?.usage.find((usage) => usage.name === "cacheReadTokens")?.fidelity).toBe("client-reported");
   });
 
   test("missing OpenCode binary writes binary-missing receipt and exits non-zero", async () => {

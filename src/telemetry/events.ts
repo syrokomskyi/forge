@@ -1,0 +1,116 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0049 canonical forge/telemetry-event@1 envelope, closed vocabularies, typed usage measurements, and strict validation helpers.</purpose>
+<non-goals><item>No transport, raw-content capture, hidden normalization, or analytics interpretation.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0049: canonical telemetry event envelope and measurement fidelity contract</item></CHANGE_SUMMARY>
+*/
+
+import { z } from "zod";
+
+export const TELEMETRY_EVENT_SCHEMA = "forge/telemetry-event@1";
+
+export const TELEMETRY_EVENT_KINDS = [
+  "session",
+  "skill",
+  "command",
+  "external-agent",
+  "model-request",
+  "tool",
+  "file",
+  "network",
+  "browser",
+  "artifact",
+  "validation",
+  "export",
+  "telemetry-health",
+] as const;
+
+export const TELEMETRY_PHASES = ["started", "finished", "failed", "cancelled", "completed"] as const;
+export const TELEMETRY_OUTCOMES = ["success", "failure", "cancelled", "timeout", "mutated", "unknown"] as const;
+export const TELEMETRY_ACTOR_TYPES = ["forge", "skill", "external-agent", "operator", "system"] as const;
+export const TELEMETRY_REDACTION_CLASSES = ["metadata-only", "hash-only", "classified-path", "restricted"] as const;
+export const TELEMETRY_USAGE_SOURCES = [
+  "forge-runtime",
+  "opencode-stdout",
+  "opencode-sqlite",
+  "opencode-provider-export",
+  "derived",
+  "estimated",
+  "unknown",
+] as const;
+export const TELEMETRY_USAGE_SEMANTICS = [
+  "input",
+  "visible-output",
+  "reasoning",
+  "cache-read",
+  "cache-write",
+  "provider-output-including-reasoning",
+  "cost",
+  "duration",
+  "bytes",
+  "count",
+] as const;
+export const TELEMETRY_USAGE_UNITS = ["token", "usd", "provider-cost-unit", "ms", "byte", "count", "ratio"] as const;
+export const TELEMETRY_USAGE_FIDELITIES = ["provider-reported", "client-reported", "derived", "estimated", "unknown"] as const;
+
+export const telemetryUsageMeasurementSchema = z.object({
+  name: z.string().min(1),
+  value: z.number().finite(),
+  semantic: z.enum(TELEMETRY_USAGE_SEMANTICS),
+  unit: z.enum(TELEMETRY_USAGE_UNITS),
+  source: z.enum(TELEMETRY_USAGE_SOURCES),
+  fidelity: z.enum(TELEMETRY_USAGE_FIDELITIES),
+}).strict();
+
+export const telemetryArtifactRefSchema = z.object({
+  path: z.string().min(1),
+  role: z.string().min(1),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  bytes: z.number().int().nonnegative().optional(),
+}).strict();
+
+export const telemetryActorSchema = z.object({
+  type: z.enum(TELEMETRY_ACTOR_TYPES),
+  name: z.string().min(1),
+  version: z.string().min(1).optional(),
+}).strict();
+
+export const telemetryEventSchema = z.object({
+  schema: z.literal(TELEMETRY_EVENT_SCHEMA),
+  eventId: z.string().uuid(),
+  kind: z.enum(TELEMETRY_EVENT_KINDS),
+  phase: z.enum(TELEMETRY_PHASES),
+  at: z.string().datetime(),
+  product: z.string().min(1),
+  traceId: z.string().min(1),
+  invocationId: z.string().min(1),
+  parentInvocationId: z.string().min(1).optional(),
+  sessionId: z.string().min(1).optional(),
+  actor: telemetryActorSchema,
+  outcome: z.enum(TELEMETRY_OUTCOMES).optional(),
+  usage: z.array(telemetryUsageMeasurementSchema),
+  artifacts: z.array(telemetryArtifactRefSchema),
+  redaction: z.enum(TELEMETRY_REDACTION_CLASSES),
+  payload: z.record(z.string(), z.unknown()).optional(),
+}).strict();
+
+export type TelemetryUsageMeasurement = z.infer<typeof telemetryUsageMeasurementSchema>;
+export type TelemetryArtifactRef = z.infer<typeof telemetryArtifactRefSchema>;
+export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
+
+export interface TelemetryValidationIssue {
+  path: string;
+  message: string;
+}
+
+export function validateTelemetryEvent(value: unknown): { event?: TelemetryEvent; issues: TelemetryValidationIssue[] } {
+  const parsed = telemetryEventSchema.safeParse(value);
+  if (parsed.success) return { event: parsed.data, issues: [] };
+  return {
+    issues: parsed.error.issues.map((issue) => ({
+      path: issue.path.join(".") || "<root>",
+      message: issue.message,
+    })),
+  };
+}

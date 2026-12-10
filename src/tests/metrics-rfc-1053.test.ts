@@ -153,6 +153,48 @@ owners:
     expect(fileContent).toContain("skill: fo-fix");
   });
 
+  it("parses modern review frontmatter and observations without filename heuristics", async () => {
+    const rfcId = "RFC-7778";
+    const reviewDir = join(tmpDir, "docs", "reviews", "code", "packages-forge");
+    await mkdir(reviewDir, { recursive: true });
+    await writeFile(join(reviewDir, "review-2026-12-10-22-39-packages-forge.md"), `---
+reviewId: REVIEW-X
+rfcId: ${rfcId}
+reviewer:
+  skill: fo-review
+  isolation: subagent
+  model: opencode-go/gpt-6-luna
+verdict: needs-revision
+blockLevel: warning
+observations:
+  - id: F-1
+    kind: finding
+    axis: A
+    severity: warning
+    status: open
+  - id: F-2
+    kind: finding
+    axis: B
+    severity: critical
+    status: resolved
+  - id: N-1
+    kind: note
+    axis: G
+    severity: observation
+    status: open
+---
+
+Body headings deliberately do not use the legacy format.
+`);
+
+    const metricsPath = await generateRfcMetrics(tmpDir, rfcId, noopLogger);
+    const fileContent = await readFile(join(tmpDir, metricsPath), "utf-8");
+    expect(fileContent).toContain("findingsCount: 2");
+    expect(fileContent).toContain("A: 1");
+    expect(fileContent).toContain("B: 1");
+    expect(fileContent).toContain("verdict: needs-revision");
+  });
+
   it("handles RFC with no commits gracefully", async () => {
     const rfcId = "RFC-7777";
     const metricsPath = await generateRfcMetrics(tmpDir, rfcId, noopLogger);
