@@ -141,6 +141,7 @@ export async function collectCommittedReviews(
       stringArrayFieldMalformed("contractImpactSurfaces") ||
       ("observations" in fm && !Array.isArray(fm["observations"])) ||
       ("candidateSha" in fm && typeof fm["candidateSha"] !== "string") ||
+      ("findingsSchema" in fm && typeof fm["findingsSchema"] !== "string") ||
       ("verdict" in fm && typeof fm["verdict"] !== "string") ||
       ("blockLevel" in fm && typeof fm["blockLevel"] !== "string") ||
       ("contractSemantics" in fm && typeof fm["contractSemantics"] !== "string") ||
@@ -718,9 +719,12 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   if (!Array.isArray(review.filesReviewed) || review.filesReviewed.length === 0 || review.filesReviewed.some((f) => typeof f !== "string" || f.trim() === "")) failures.push("filesReviewed missing, empty, or blank");
   if (!Array.isArray(review.observations)) failures.push("observations missing");
   else if (review.observations.some((observation) => observation === null || (typeof observation === "string" && observation.trim() === "") || (typeof observation !== "string" && typeof observation !== "object"))) failures.push("observations contains malformed entries");
+  if (review.findingsSchema !== undefined && review.findingsSchema !== "forge/review-findings@1") {
+    failures.push(`unknown findingsSchema ${review.findingsSchema} — this runtime cannot validate it`);
+  }
   const schemaDeclared = review.findingsSchema === "forge/review-findings@1";
   if (schemaDeclared && Array.isArray(review.observations)) {
-    const AXES = new Set(["A", "B", "C", "D", "E", "F", "G"]);
+    const AXES = new Set(["A", "B", "C", "D", "E", "F", "G", "H"]);
     const KINDS = new Set(["finding", "note"]);
     const SEVERITIES = new Set(["critical", "warning", "observation"]);
     const STATUSES = new Set(["open", "resolved", "disputed", "waived"]);
@@ -742,6 +746,15 @@ export function persistedReviewContractFailures(review: CommittedReview): string
       if (typeof record["claim"] !== "string" || record["claim"].trim() === "") failures.push(`forge/review-findings@1 entry ${id || "?"} claim missing`);
       if (record["kind"] === "finding" && (typeof record["fix"] !== "string" || (record["fix"] as string).trim() === "")) failures.push(`forge/review-findings@1 finding ${id || "?"} missing fix`);
       if (record["kind"] === "note" && "fix" in record) failures.push(`forge/review-findings@1 note ${id || "?"} must not carry fix`);
+      if ("location" in record) {
+        const loc = record["location"];
+        if (loc === null || typeof loc !== "object" || Array.isArray(loc) ||
+            typeof (loc as Record<string, unknown>)["path"] !== "string" || ((loc as Record<string, unknown>)["path"] as string).trim() === "" ||
+            ("line" in (loc as Record<string, unknown>) && typeof (loc as Record<string, unknown>)["line"] !== "number")) {
+          failures.push(`forge/review-findings@1 entry ${id || "?"} location malformed`);
+        }
+      }
+      if ("resolution" in record && typeof record["resolution"] !== "string") failures.push(`forge/review-findings@1 entry ${id || "?"} resolution must be a string`);
     }
     const objectEntries = review.observations.filter(
       (entry): entry is Record<string, unknown> => entry !== null && typeof entry === "object" && !Array.isArray(entry),
@@ -754,7 +767,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     if (!openCritical && openEntries.length > 0 && review.blockLevel === "pass") {
       failures.push("open findings inconsistent with pass verdict");
     }
-    if ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && openEntries.length === 0 && objectEntries.length > 0) {
+    if ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && openEntries.length === 0) {
       failures.push(`${review.blockLevel} verdict carries no open findings`);
     }
     if (review.blockLevel === "pass" && objectEntries.some((entry) => entry["status"] === "open")) {

@@ -360,6 +360,31 @@ describe("RFC-0046 — forge/review-findings@1 schema validation", () => {
     expect(persistedReviewContractFailures(review).some((f) => f.includes("pass verdict carries observations"))).toBe(true);
   });
 
+  it("unknown schema id refuses", () => {
+    const review = base({ findingsSchema: "forge/review-findings@2", observations: [] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("unknown findingsSchema"))).toBe(true);
+  });
+
+  it("malformed location refuses", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry({ location: { path: "" } })] });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("location malformed"))).toBe(true);
+  });
+
+  it("valid location passes", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry({ location: { path: "a.ts", line: 3 } })] });
+    expect(persistedReviewContractFailures(review)).toHaveLength(0);
+  });
+
+  it("axis H is valid", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [entry({ axis: "H" })] });
+    expect(persistedReviewContractFailures(review)).toHaveLength(0);
+  });
+
+  it("warning verdict with empty observations in a schema report refuses", () => {
+    const review = base({ findingsSchema: "forge/review-findings@1", observations: [], blockLevel: "warning", verdict: "needs-revision" });
+    expect(persistedReviewContractFailures(review).some((f) => f.includes("no open findings"))).toBe(true);
+  });
+
   it("pre-contract regression: warning with empty observations still fails the count rule", () => {
     const review = base({ observations: [], blockLevel: "warning", verdict: "needs-revision" });
     expect(persistedReviewContractFailures(review).some((f) => f.includes("warning verdict carries no tracked observations"))).toBe(true);

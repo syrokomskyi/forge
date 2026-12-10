@@ -88,7 +88,7 @@ When the persisted review report declares `findingsSchema: forge/review-findings
 
 ### 2. Apply fixes
 
-Use the review findings as the fix list. The verdict is **not** a stop signal — even an `Approved` review (legacy or lax criteria) may contain findings that must be fixed. Read every axis section and process every finding, regardless of what the verdict line says.
+Use the review findings as the fix list. The verdict is **not** a stop signal — even an `Approved` review (legacy or lax criteria) may contain findings that must be fixed. For reports declaring `findingsSchema: forge/review-findings@1`, the fix list is exactly the structured `kind: finding` entries (per §1a) — axis-section prose is non-operative elaboration, read it only when an entry’s `fix` instruction needs context. For pre-contract reports, read every axis section and process every finding, regardless of what the verdict line says.
 
 **Before removing anything, read `_shared/fo-pipeline-conventions.md` §Removal discipline.** A fix that removes a field, prop, function, or config entry without investigating its origin is a contract violation. Validation errors often mean the schema hasn't caught up with the intended model — the fix is to extend the schema, not to strip the content.
 

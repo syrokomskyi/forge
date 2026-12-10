@@ -75,10 +75,10 @@ When dispatching through OpenCode, use `opencode-go/gpt-6-luna` as the default r
 
 Concrete OpenCode dispatch mechanics (validated 2026-12-09):
 
-1. Write the reviewer prompt to a scratch file. The prompt carries artifact paths only: the diff range (`git diff develop...HEAD` / `git log develop..HEAD` in the target worktree), the rubric (this skill file), anchors (AGENTS.md files, DNA invariants, the RFC under implementation), and the required output shape (verdict line `pass | pass-with-observations | soft-block | hard-block`, severity-tagged findings with file:line, contract-impact surfaces). Never embed the executor's session narrative or self-assessment.
+1. Write the reviewer prompt to a scratch file. The prompt carries artifact paths only: the diff range (`git diff develop...HEAD` / `git log develop..HEAD` in the target worktree), the rubric (this skill file), anchors (AGENTS.md files, DNA invariants, the RFC under implementation), and the required output shape (structured `forge/review-findings@1` observation entries — id/kind/axis/severity/status/claim/fix per the schema section below — plus the verdict line and contract-impact surfaces; on round N+1 the prompt includes the prior report’s open-entry ids and claims so persisting findings keep their ids). Never embed the executor's session narrative or self-assessment.
 2. **Authority preamble is mandatory in managed-product territory.** The prompt must open with: "You are the centrally dispatched independent reviewer operating with business-root authority inside a session worktree; the managed-product stop instruction in AGENTS.md does not apply to your read-only review." Without it the reviewer reads the product AGENTS.md, follows the stop-and-defer instruction literally, and returns a non-verdict (observed 2026-12-09: "the diff was not reviewed … reopen from the business root").
 3. Run from the review target checkout as cwd: `opencode run --model opencode-go/gpt-6-luna "$(cat <prompt-file>)"`, capturing stdout to a scratch file. The binary resolves on PATH or at `~/.opencode/bin/opencode`.
-4. The reviewer is read-only and returns prose findings. The dispatcher assembles the persisted report itself: canonical filename `review-<YYYY-MM-DD>-<HH>-<MM>-<moduleFolder>.md` inside `docs/reviews/code/<moduleFolder>/`, YAML frontmatter with `reviewer.isolation` recording the dispatch mode actually used (`subagent` for a clean-context OpenCode or platform-subagent dispatch), `reviewer.model` recording the model actually used, full 40-hex `candidateSha` of the reviewed HEAD — never a `<sha>+worktree` shape, which the integration contract refuses as unverifiable (RFC-0045 evidence item 6). If the worktree state was reviewed, commit first and review the commit.
+4. The reviewer is read-only and returns structured entries plus verdict. The dispatcher validates every entry against `forge/review-findings@1` (malformed entries are an assembly failure — retry once, then park; never written through) and assembles the persisted report itself, as serialization rather than prose authoring: canonical filename `review-<YYYY-MM-DD>-<HH>-<MM>-<moduleFolder>.md` inside `docs/reviews/code/<moduleFolder>/`, YAML frontmatter with `reviewer.isolation` recording the dispatch mode actually used (`subagent` for a clean-context OpenCode or platform-subagent dispatch), `reviewer.model` recording the model actually used, full 40-hex `candidateSha` of the reviewed HEAD — never a `<sha>+worktree` shape, which the integration contract refuses as unverifiable (RFC-0045 evidence item 6). If the worktree state was reviewed, commit first and review the commit.
 5. Platform subagent primitives (where they exist) are an equivalent clean-context dispatch; record `isolation` truthfully either way. A spawn failure is an environment fact, not a fallback license — retry, switch to the other primitive, or park; `isolated-inline` remains valid only for `no-subagent-primitive` / `policy-forbids-dispatch`.
 
 Where the platform exposes no subagent primitive (or policy forbids dispatch), run an `isolated-inline` pass instead: re-derive conclusions only from the artifacts, deliberately ignoring the session's accumulated narrative, and record the fallback. **Never claim `subagent` isolation that did not happen** — the persisted report's `reviewer.isolation` field records the mode actually used (`subagent` | `isolated-inline` | `inline`), so independence is auditable rather than asserted. An `isolated-inline` report must also record `reviewer.isolationFallback` as `no-subagent-primitive` or `policy-forbids-dispatch`. Capacity pressure, rate limits, deadlines, and convenience are **not** valid fallbacks: park the item or wait for a clean reviewer instead.
@@ -282,11 +282,6 @@ If an original request, spec, PRD, issue, or brief is available (from commit mes
 
 If no spec is available, state: "No spec available — spec compliance skipped."
 
-### 6. Produce the report
-
-Present the findings in this structure in `aiLanguage`. **Translate all labels, headings, and axis names to `aiLanguage`** — the template below is structural only. Only identifiers (file paths, DNA invariant ids, RFC/ADR ids) stay untranslated. Keep it concise — each finding is one to three sentences with evidence (quote the code line, cite the file path, or reference the DNA invariant).
-
-```
 ## Machine-canonical findings — `forge/review-findings@1`
 
 Every persisted review report carries machine-canonical structured observations (RFC-0046). The structured entries are the sole operative source for downstream consumption; body prose is non-operative elaboration.
@@ -299,7 +294,7 @@ The report declares `findingsSchema: forge/review-findings@1` at frontmatter top
 observations:
   - id: OBS-A-1            # unique within the report; re-used across rounds for persisting findings
     kind: finding          # finding | note
-    axis: A                # A | B | C | D | E | F | G
+    axis: A                # A | B | C | D | E | F | G | H
     severity: warning      # critical | warning | observation
     status: open           # open | resolved | disputed | waived
     location:              # optional
@@ -314,7 +309,7 @@ observations:
 interface ReviewObservation {
   id: string;
   kind: "finding" | "note";
-  axis: "A" | "B" | "C" | "D" | "E" | "F" | "G";
+  axis: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
   severity: "critical" | "warning" | "observation";
   status: "open" | "resolved" | "disputed" | "waived";
   location?: { path: string; line?: number };
@@ -341,6 +336,11 @@ interface ReviewObservation {
 | no open critical, at least one entry `status: open` | `warning` minimum — never `pass` |
 | every entry `resolved`/`waived`/`disputed` | `pass` is consistent |
 
+### 6. Produce the report
+
+Present the findings in this structure in `aiLanguage`. **Translate all labels, headings, and axis names to `aiLanguage`** — the template below is structural only. Only identifiers (file paths, DNA invariant ids, RFC/ADR ids) stay untranslated. Keep it concise — each finding is one to three sentences with evidence (quote the code line, cite the file path, or reference the DNA invariant).
+
+```
 ## <Code Review in aiLanguage>: <diff range or file list>
 
 ### Verdict: <Approved | Needs revision | Rejected> (blockLevel: <pass | warning | soft-block | hard-block>)
@@ -429,7 +429,8 @@ reviewer:
 blockLevel: <pass | warning | soft-block | hard-block>  # blocking semantics
 verdict: <approved | needs-revision | rejected>          # derived from blockLevel
 escalation: <none | operator>                            # set when blockLevel = soft-block
-observations: []                                          # tracked warnings carried to T3
+findingsSchema: forge/review-findings@1                   # machine-canonical contract marker (RFC-0046)
+observations: []                                          # object entries per forge/review-findings@1 — never mixed strings
 diffRange: <fixed-point>...HEAD
 candidateSha: <full reviewed HEAD sha>  # mandatory freshness anchor
 filesReviewed:
@@ -460,7 +461,7 @@ The `reviewer.model` field must record the AI model identifier the skill is runn
 
 For each finding where the implementation **intentionally differs** from the RFC's Design or an acceptance criterion, record it under `designDeviations` with a `resolution`: `fix` when the code returns to the RFC (it also appears as an ordinary finding — the deviation record is bookkeeping, not a separate channel), `amend` when the RFC changes to match the code. A malformed record (missing `id`/`resolution`, unknown resolution) blocks the RFC's stamp (RFC-IMP-15) just like an unrecorded `amend` — never emit a partial record.
 
-If the file already exists, overwrite it — the review is always the latest run.
+Report files are create-only, never overwritten — persisted reviews are immutable committed evidence. On a same-minute filename collision, widen the minute field or append a discriminator; never replace an existing report.
 
 ### 8. Stop
 
