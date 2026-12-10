@@ -7,6 +7,7 @@ source checkout's dist/ is older than the newest src/ file (RFC-1151).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>fix: correct the npm-installed fixture to resolve forgeRoot inside node_modules — the test now exercises the production npm-layout branch instead of a nonexistent source checkout.</item>
   <item>RFC-1151: initial dist-freshness tests.</item>
 </CHANGE_SUMMARY>
 */
@@ -134,7 +135,7 @@ test("dist-freshness skips an npm-installed forge even with a stale dist", async
   await utimes(join(pkg, "dist", "index.js"), old, old);
 
   const input: ForgeCommandInput = { argv: [], flags: {} };
-  const result = await runDoctor(input, makeContext());
+  const result = await runDoctor(input, { ...makeContext(), forgeRoot: pkg });
 
   const check = result.data!.checks.find((c) => c.name === "dist-freshness");
   expect(check).toBeDefined();
