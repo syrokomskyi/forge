@@ -1,0 +1,194 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0048 — mechanical OpenCode review dispatch and forge/review-dispatch@1 receipt writer.</purpose>
+<non-goals><item>No semantic parsing of reviewer output and no review report assembly.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0048: mechanical OpenCode review dispatch receipts</item></CHANGE_SUMMARY>
+*/
+
+import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import path from "node:path";
+import { stringify as stringifyYaml } from "yaml";
+
+import type {
+  ForgeCommandInput,
+  ForgeCommandResult,
+  ForgeRuntimeContext,
+  WorkspaceIO,
+} from "../../../src/types.ts";
+import { ambientIo } from "../../../src/utils/io.ts";
+
+export const REVIEW_DISPATCH_SCHEMA = "forge/review-dispatch@1";
+export const DEFAULT_REVIEW_MODEL = "opencode-go/gpt-6-luna";
+export const REVIEW_PERMISSION_OVERLAY = JSON.stringify({ permission: { edit: "deny" } });
+
+export type ReviewDispatchOutcome =
+  | "success"
+  | "binary-missing"
+  | "spawn-failed"
+  | "execution-failed"
+  | "timeout"
+  | "reviewer-mutated";
+
+export interface ReviewDispatchReceipt {
+  schema: typeof REVIEW_DISPATCH_SCHEMA;
+  dispatchId: string;
+  backend: "opencode";
+  binary: string | null;
+  model: string;
+  cwd: string;
+  promptSha256: string;
+  stdoutSha256: string | null;
+  stderrSha256: string | null;
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  permissionOverlaySha256: string;
+  outcome: ReviewDispatchOutcome;
+  exitCode: number | null;
+  error: string | null;
+}
+
+function sha256(text: string | Uint8Array): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+function flag(input: ForgeCommandInput, name: string): string | undefined {
+  const value = input.flags[name];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+async function resolveOpenCodeBinary(io: WorkspaceIO): Promise<string | null> {
+  const override = process.env.OPENCODE_BIN;
+  if (override !== undefined && override !== "") {
+    return (await io.exists(override)) ? override : null;
+  }
+  const pathEnv = process.env.PATH ?? "";
+  for (const dir of pathEnv.split(path.delimiter).filter(Boolean)) {
+    const candidate = path.join(dir, process.platform === "win32" ? "opencode.exe" : "opencode");
+    if (await io.exists(candidate)) return candidate;
+  }
+  const home = path.join(homedir(), ".opencode", "bin", process.platform === "win32" ? "opencode.exe" : "opencode");
+  return (await io.exists(home)) ? home : null;
+}
+
+async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
+  try {
+    const result = await io.exec("git", ["status", "--porcelain"], { cwd, timeoutMs: 10_000 });
+    return result.exitCode === 0 ? result.stdout : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeReceipt(
+  io: WorkspaceIO,
+  receiptPath: string,
+  receipt: ReviewDispatchReceipt,
+): Promise<{ receiptSha256: string }> {
+  const text = stringifyYaml(receipt);
+  await io.mkdir(path.dirname(receiptPath));
+  await io.writeFile(receiptPath, text);
+  return { receiptSha256: sha256(text) };
+}
+
+export async function runRfcReviewDispatch(
+  input: ForgeCommandInput,
+  context: ForgeRuntimeContext,
+): Promise<ForgeCommandResult> {
+  const io = context.io ?? ambientIo;
+  const cwd = context.workspaceRoot;
+  const promptPath = flag(input, "prompt");
+  const stdoutPath = flag(input, "stdout");
+  const stderrPath = flag(input, "stderr");
+  const receiptPath = flag(input, "receipt");
+  if (!promptPath || !stdoutPath || !stderrPath || !receiptPath) {
+    throw new Error("rfc.review.dispatch requires --prompt, --stdout, --stderr, and --receipt");
+  }
+  const model = flag(input, "model") ?? DEFAULT_REVIEW_MODEL;
+  const timeoutRaw = flag(input, "timeout-ms");
+  const timeoutMs = timeoutRaw === undefined ? 900_000 : Number(timeoutRaw);
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new Error("--timeout-ms must be a positive integer");
+
+  const prompt = await io.readFile(promptPath);
+  const startedAt = new Date();
+  const beforeStatus = await gitStatus(io, cwd);
+  const binary = await resolveOpenCodeBinary(io);
+  let outcome: ReviewDispatchOutcome;
+  let exitCode: number | null = null;
+  let error: string | null = null;
+  let stdout = "";
+  let stderr = "";
+
+  if (binary === null) {
+    outcome = "binary-missing";
+    error = "OpenCode binary could not be resolved from OPENCODE_BIN, PATH, or ~/.opencode/bin/opencode";
+  } else {
+    try {
+      const run = await io.exec(
+        binary,
+        ["run", "--standalone", "--format", "json", "--auto", "--model", model, prompt],
+        {
+          cwd,
+          timeoutMs,
+          env: { OPENCODE_CONFIG_CONTENT: REVIEW_PERMISSION_OVERLAY },
+        },
+      );
+      exitCode = run.exitCode;
+      stdout = run.stdout;
+      stderr = run.stderr;
+      outcome = exitCode === null ? "timeout" : exitCode === 0 ? "success" : "execution-failed";
+      if (outcome === "execution-failed") error = stderr.trim().split("\n").at(-1) ?? `opencode exited ${exitCode}`;
+      if (outcome === "timeout") error = `opencode exceeded timeoutMs ${timeoutMs}`;
+    } catch (cause) {
+      outcome = "spawn-failed";
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
+  const afterStatus = await gitStatus(io, cwd);
+  if (outcome === "success" && beforeStatus !== null && afterStatus !== null && beforeStatus !== afterStatus) {
+    outcome = "reviewer-mutated";
+    error = "git status changed during reviewer execution";
+  }
+
+  await io.mkdir(path.dirname(stdoutPath));
+  await io.writeFile(stdoutPath, stdout);
+  await io.mkdir(path.dirname(stderrPath));
+  await io.writeFile(stderrPath, stderr);
+  const finishedAt = new Date();
+  const receipt: ReviewDispatchReceipt = {
+    schema: REVIEW_DISPATCH_SCHEMA,
+    dispatchId: randomUUID(),
+    backend: "opencode",
+    binary,
+    model,
+    cwd,
+    promptSha256: sha256(prompt),
+    stdoutSha256: sha256(stdout),
+    stderrSha256: sha256(stderr),
+    startedAt: startedAt.toISOString(),
+    finishedAt: finishedAt.toISOString(),
+    durationMs: finishedAt.getTime() - startedAt.getTime(),
+    permissionOverlaySha256: sha256(REVIEW_PERMISSION_OVERLAY),
+    outcome,
+    exitCode,
+    error,
+  };
+  const { receiptSha256 } = await writeReceipt(io, receiptPath, receipt);
+  const commandExit = outcome === "success" ? 0 : 1;
+  return {
+    data: {
+      command: "rfc.review.dispatch",
+      status: outcome === "success" ? "ok" : "fail",
+      outcome,
+      receipt: receiptPath,
+      receiptSha256,
+      exitCode: commandExit,
+      diagnostics: error === null ? [] : [{ ruleId: "RFC-REVIEW-DISPATCH-01", severity: "error", message: error }],
+    },
+    exitCode: commandExit,
+    summary: `rfc.review.dispatch: ${outcome}`,
+  };
+}

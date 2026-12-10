@@ -8,6 +8,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
 <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
+<item>RFC-0048: register mechanical review dispatch command</item>
 <item>RFC-1580: digest trail, manifest review export, operating model and skills
 
 flow.digest lists X-Correctness-Weakening trailers and verifier-trailer commits (correctnessTrail, part of digestId); rfc.verify.workspace --manifest exports the oracle-review surface with MANIFEST-REVIEW-BUNDLE.md hashes; operating model §7 product tiers and §8 'a self oracle never covers an anchor of a product correctness manifest'; fo-review oracle review mode producing forge/oracle-review@1; fo-idea-implement step 4.4c; correctness-gate reference page; forge AGENTS.md gate rules.</item>
@@ -59,6 +60,7 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
   const { runRfcImplementStamp } = await import("./handlers/implement-stamp.ts");
   const { runRfcEvidenceSync } = await import("./handlers/rfc-evidence-sync.ts");
   const { runRfcVerifyWorkspace } = await import("./verify-workspace.ts");
+  const { runRfcReviewDispatch } = await import("./handlers/review-dispatch.ts");
   // ── rfc.list ─────────────────────────────────────────────────────────────;
   return {
     name: "rfc",
@@ -592,6 +594,28 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         },
         reads: ["docs/rfcs/**/*.md"],
         execute: runRfcPipelineStatus,
+      },
+      {
+        name: "rfc.review.dispatch",
+        description:
+          "RFC-0048: mechanically dispatch one artifacts-only reviewer prompt through OpenCode, capture raw output, deny edit/write tools through the standalone permission overlay, detect worktree mutation, and write a forge/review-dispatch@1 receipt. The command never parses findings or assembles review reports.",
+        scope: "workspace",
+        mutatesState: true,
+        envInputs: [
+          { name: "OPENCODE_BIN", required: false },
+          { name: "PATH", required: false },
+        ],
+        flags: {
+          prompt: { kind: "string", required: true, description: "Reviewer prompt file." },
+          stdout: { kind: "string", required: true, description: "Raw stdout capture path." },
+          stderr: { kind: "string", required: true, description: "Raw stderr capture path." },
+          receipt: { kind: "string", required: true, description: "forge/review-dispatch@1 receipt output path." },
+          model: { kind: "string", default: "opencode-go/gpt-6-luna", description: "OpenCode model." },
+          "timeout-ms": { kind: "string", default: "900000", description: "Positive OpenCode timeout in milliseconds." },
+        },
+        reads: ["<prompt>", ".git/**"],
+        writes: ["<stdout>", "<stderr>", "<receipt>"],
+        execute: runRfcReviewDispatch,
       },
       {
         name: "rfc.implement.stamp",

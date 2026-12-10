@@ -1,0 +1,105 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0048 review dispatch command contract tests.</purpose>
+<non-goals><item>No semantic review prompt validation.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0048: cover mechanical dispatch outcomes and receipts</item></CHANGE_SUMMARY>
+*/
+
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { afterEach, describe, expect, test } from "vitest";
+import { parse as parseYaml } from "yaml";
+
+import type { ForgeRuntimeContext } from "../../../src/types.ts";
+import { ambientIo } from "../../../src/utils/io.ts";
+import { runRfcReviewDispatch } from "./review-dispatch.ts";
+
+const dirs: string[] = [];
+const originalBin = process.env.OPENCODE_BIN;
+afterEach(() => {
+  if (originalBin === undefined) delete process.env.OPENCODE_BIN;
+  else process.env.OPENCODE_BIN = originalBin;
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function context(root: string): ForgeRuntimeContext {
+  return {
+    workspaceRoot: root,
+    logger: { info() {}, success() {}, warn() {}, error() {}, section() {} },
+    dryRun: false,
+    outputFormat: "json",
+    io: ambientIo,
+  };
+}
+
+function fixture(script: string): { root: string; input: Record<string, string> } {
+  const root = mkdtempSync(path.join(tmpdir(), "review-dispatch-"));
+  dirs.push(root);
+  mkdirSync(path.join(root, "bin"), { recursive: true });
+  const bin = path.join(root, "bin", "opencode");
+  writeFileSync(bin, script);
+  chmodSync(bin, 0o755);
+  process.env.OPENCODE_BIN = bin;
+  const input = {
+    prompt: path.join(root, "prompt.md"),
+    stdout: path.join(root, "out.jsonl"),
+    stderr: path.join(root, "err.txt"),
+    receipt: path.join(root, "receipt.yaml"),
+  };
+  writeFileSync(input.prompt, "review prompt\n");
+  return { root, input };
+}
+
+async function run(root: string, input: Record<string, string>) {
+  return runRfcReviewDispatch({ argv: [], flags: input }, context(root));
+}
+
+describe("rfc.review.dispatch", () => {
+  test("successful OpenCode run captures raw streams and writes a success receipt", async () => {
+    const { root, input } = fixture('#!/bin/sh\nprintf "{\\"type\\":\\"text\\"}\\n"\nprintf stderr-line >&2\nexit 0\n');
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(input.stdout, "utf8")).toContain('{"type":"text"}');
+    expect(readFileSync(input.stderr, "utf8")).toContain("stderr-line");
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.schema).toBe("forge/review-dispatch@1");
+    expect(receipt.outcome).toBe("success");
+    expect(receipt.model).toBe("opencode-go/gpt-6-luna");
+    expect(receipt.permissionOverlaySha256).toMatch(/^[0-9a-f]{64}$/);
+    expect((result.data as { receiptSha256: string }).receiptSha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("missing OpenCode binary writes binary-missing receipt and exits non-zero", async () => {
+    const { root, input } = fixture("#!/bin/sh\nexit 0\n");
+    process.env.OPENCODE_BIN = path.join(root, "missing-opencode");
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("binary-missing");
+    expect(receipt.binary).toBeNull();
+  });
+
+  test("non-zero OpenCode execution writes execution-failed receipt and exits non-zero", async () => {
+    const { root, input } = fixture("#!/bin/sh\nprintf bad >&2\nexit 7\n");
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("execution-failed");
+    expect(receipt.exitCode).toBe(7);
+  });
+
+  test("reviewer worktree mutation is classified and exits non-zero", async () => {
+    const { root, input } = fixture("#!/bin/sh\nprintf x > mutated.txt\nexit 0\n");
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "prompt.md"], { cwd: root });
+    const before = execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" });
+    expect(before).not.toContain("mutated.txt");
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.outcome).toBe("reviewer-mutated");
+  });
+});

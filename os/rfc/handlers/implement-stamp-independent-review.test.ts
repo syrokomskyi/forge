@@ -10,6 +10,7 @@ about contract-semantics scope.</purpose>
 </CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type { OriginGit } from "../verification-origin.ts";
@@ -52,6 +53,15 @@ function fakeGit(files: Record<string, string>, diffSinceCandidate = "", diffDet
     },
     runExit: async () => ({ code: 0, stdout: "" }),
   };
+}
+
+function receiptYaml(outcome: string): string {
+  return `schema: forge/review-dispatch@1\nbackend: opencode\nmodel: test-model\noutcome: ${outcome}\n`;
+}
+
+function bindReceipt(reportText: string, receipt: string, receiptPath = "docs/reviews/dispatch/test.yaml"): string {
+  const hash = createHash("sha256").update(receipt).digest("hex");
+  return reportText.replace("  model: test-model", `  model: test-model\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${hash}`);
 }
 
 function report(opts: {
@@ -243,16 +253,34 @@ diffRange: base..HEAD
   });
 
   it("passes isolated-inline only with a platform/policy fallback reason", async () => {
+    const receipt = receiptYaml("binary-missing");
     const res = await gate({
-      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
         id: "REVIEW-1",
         isolation: "isolated-inline",
         fallback: "no-subagent-primitive",
         blockLevel: "warning",
         semantics: "none",
-      }),
+      }), receipt),
     });
     expect(res.errors).toEqual([]);
+  });
+
+
+  it("rejects no-subagent fallback when the bound receipt is not binary-missing", async () => {
+    const receipt = receiptYaml("execution-failed");
+    const res = await gate({
+      "docs/reviews/dispatch/test.yaml": receipt,
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": bindReceipt(report({
+        id: "REVIEW-1",
+        isolation: "isolated-inline",
+        fallback: "no-subagent-primitive",
+        blockLevel: "warning",
+        semantics: "none",
+      }), receipt),
+    });
+    expect(res.errors[0]!.message).toContain("not binary-missing");
   });
 
   it("uses the newest timestamped report, so a later hard-block invalidates an older pass", async () => {

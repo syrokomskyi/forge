@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0048: dispatch receipt truth for OpenCode and no-primitive fallback evidence</item>
 <item>RFC-0046: forge/review-findings@1 — declared-schema object-entry validation and verdict consistency in persistedReviewContractFailures; count-based verdict rules superseded by status-aware rules for schema reports only, pre-contract reports unchanged</item>
 <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
 <item>RFC-1454: deviation gate — committed-review index, RFC-IMP-15, deviations-section parser for V-49.</item>
@@ -33,6 +34,7 @@ per run and V-49 consumes it — identical diagnostics, one batched read.</item>
 </CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
 import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface } from "../implementation-surface.ts";
@@ -65,6 +67,8 @@ export interface CommittedReview {
   candidateSha?: string;
   reviewerSkill?: string;
   reviewerModel?: string;
+  dispatchReceipt?: string;
+  dispatchReceiptSha256?: string;
   date?: string;
   observations?: unknown[];
   findingsSchema?: string;
@@ -225,6 +229,14 @@ export async function collectCommittedReviews(
       reviewerModel:
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["model"] === "string"
           ? ((reviewer as Record<string, unknown>)["model"] as string)
+          : undefined,
+      dispatchReceipt:
+        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceipt"] === "string"
+          ? ((reviewer as Record<string, unknown>)["dispatchReceipt"] as string)
+          : undefined,
+      dispatchReceiptSha256:
+        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceiptSha256"] === "string"
+          ? ((reviewer as Record<string, unknown>)["dispatchReceiptSha256"] as string)
           : undefined,
       date: fm && typeof fm["date"] === "string" ? fm["date"] : undefined,
       observations: fm && Array.isArray(fm["observations"]) ? (fm["observations"] as unknown[]) : undefined,
@@ -814,6 +826,31 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   return failures;
 }
 
+async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview): Promise<string | null> {
+  const needsSuccess = review.isolation === "subagent" && typeof review.reviewerModel === "string" && review.reviewerModel.startsWith("opencode-go/");
+  const needsMissing = review.isolation === "isolated-inline" && review.isolationFallback === "no-subagent-primitive";
+  if (!needsSuccess && !needsMissing) return null;
+  const rel = review.dispatchReceipt;
+  const expectedHash = review.dispatchReceiptSha256;
+  if (!rel || !expectedHash || !/^[0-9a-f]{64}$/.test(expectedHash)) {
+    return needsSuccess ? "OpenCode subagent review lacks a bound dispatch receipt" : "no-subagent-primitive fallback lacks a bound dispatch receipt";
+  }
+  if (rel.startsWith("/") || rel.includes("..")) return "dispatchReceipt must be a workspace-relative non-escaping path";
+  const content = await git.run(["show", `HEAD:${rel}`]);
+  if (content === null) return `dispatch receipt ${rel} is not committed`;
+  if (createHash("sha256").update(content).digest("hex") !== expectedHash) return `dispatch receipt ${rel} hash does not match dispatchReceiptSha256`;
+  let parsed: unknown;
+  try { parsed = yamlParse(content); } catch { return `dispatch receipt ${rel} is invalid YAML`; }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return `dispatch receipt ${rel} is not a mapping`;
+  const receipt = parsed as Record<string, unknown>;
+  if (receipt["schema"] !== "forge/review-dispatch@1" || receipt["backend"] !== "opencode") return `dispatch receipt ${rel} is not a forge/review-dispatch@1 OpenCode receipt`;
+  if (receipt["model"] !== review.reviewerModel && needsSuccess) return `dispatch receipt ${rel} model does not match reviewer.model`;
+  const outcome = receipt["outcome"];
+  if (needsSuccess && outcome !== "success") return `OpenCode subagent review receipt outcome is ${String(outcome)}, not success`;
+  if (needsMissing && outcome !== "binary-missing") return `no-subagent-primitive fallback receipt outcome is ${String(outcome)}, not binary-missing`;
+  return null;
+}
+
 /**
  * RFC-0029 / RFC-IMP-17 — implementation stamping may not rely on narrative
  * review claims. The newest committed code review bound to the RFC must be an
@@ -908,6 +945,10 @@ export async function evaluateIndependentReviewGate(input: {
   const closable = latest.blockLevel === "pass" || latest.blockLevel === "warning";
   if (!independent || !fallbackHonest || !closable) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is not a closable independent verdict (isolation=${latest.isolation ?? "missing"}, isolationFallback=${latest.isolationFallback ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass or warning" }] };
+  }
+  const receiptFailure = await dispatchReceiptFailure(input.git, latest);
+  if (receiptFailure !== null) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not satisfy dispatch evidence truth: ${receiptFailure}`, fixHint: "dispatch OpenCode through rfc.review.dispatch and bind the committed receipt, or retry/park instead of claiming fallback" }] };
   }
   const semanticsDeclared = latest.contractSemantics === "none" || latest.contractSemantics === "reviewed";
   const surfacesComplete =
