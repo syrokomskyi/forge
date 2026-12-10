@@ -104,7 +104,7 @@ function report(opts: {
     ...(opts.isolation ? [`  isolation: ${opts.isolation}`] : []),
     ...(opts.fallback ? [`  isolationFallback: ${opts.fallback}`] : []),
     `  model: ${opts.model ?? "test-model"}`,
-    ...((opts.backend ?? (opts.isolation === "subagent" ? "platform-native" : undefined)) ? [`  backend: ${opts.backend ?? "platform-native"}`] : []),
+    ...(opts.backend ? [`  backend: ${opts.backend}`] : []),
     "date: 2026-12-04",
     ...(opts.blockLevel === "warning" ? ["verdict: needs-revision", "escalation: none", "observations:", "  - tracked warning"] : ["verdict: approved", "escalation: none", "observations: []"]),
     "diffRange: base...HEAD",
@@ -350,6 +350,20 @@ diffRange: base..HEAD
     expect(res.errors[0]!.message).toContain("not success");
   });
 
+
+
+  it("passes a platform-native subagent report without backend or receipt", async () => {
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-NATIVE",
+        isolation: "subagent",
+        blockLevel: "pass",
+        semantics: "none",
+        model: "platform-native-model",
+      }),
+    });
+    expect(res.errors).toEqual([]);
+  });
 
   it("rejects an explicitly OpenCode-backed custom-model report without a receipt", async () => {
     const res = await gate({
