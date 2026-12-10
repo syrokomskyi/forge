@@ -18,9 +18,18 @@ export const TELEMETRY_WRITE_BUDGET_MS = 1_000;
 
 export async function readTelemetryProductName(io: WorkspaceIO, cwd: string): Promise<string> {
   try {
-    const parsed = parseYaml(await io.readFile(path.join(cwd, "forge.yaml"))) as Record<string, unknown>;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("product name resolution timeout")), 200);
+      timer.unref?.();
+    });
+    const text = await Promise.race([io.readFile(path.join(cwd, "forge.yaml")), timeout]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+    });
+    const parsed = parseYaml(text) as Record<string, unknown>;
     const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
-    return typeof project?.["name"] === "string" && project["name"] !== "" ? project["name"] as string : "unknown";
+    const name = typeof project?.["name"] === "string" ? project["name"] as string : "unknown";
+    return /^[a-z0-9][a-z0-9-]{0,80}$/.test(name) ? name : "unknown";
   } catch {
     return "unknown";
   }

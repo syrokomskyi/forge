@@ -27,12 +27,6 @@ import type {
 import { captureCommandLifecycle } from "./telemetry/capture.ts";
 import { resolveIo } from "./utils/io.ts";
 
-class InvokeTimeoutError extends Error {
-  constructor(commandName: string, timeoutMs: number) {
-    super(`invoke ${commandName} timed out after ${timeoutMs}ms`);
-    this.name = "InvokeTimeoutError";
-  }
-}
 
 export function createRegistryInvoke(
   registry: Pick<CommandRegistry, "getCommand">,
@@ -55,48 +49,37 @@ export function createRegistryInvoke(
     }
     const timeoutMs = options.timeoutMs ?? command.timeoutMs;
     const execute = () =>
-      captureCommandLifecycle({
+      captureCommandLifecycle<ForgeCommandResult | void>({
         io: resolveIo(context().io),
         cwd: context().workspaceRoot,
         commandName: command.name,
         argvCount: 0,
         outputFormat: context().outputFormat,
-        execute: () =>
-          Promise.resolve(
+        execute: async () => {
+          const commandPromise = Promise.resolve(
             command.execute(
               { argv: [], flags },
               context(),
             ) as ForgeCommandResult | void,
-          ),
+          );
+          if (timeoutMs === undefined || timeoutMs <= 0) return await commandPromise;
+          let timer: NodeJS.Timeout | undefined;
+          const timeoutResult = new Promise<ForgeCommandResult & { timedOut?: boolean }>((resolve) => {
+            timer = setTimeout(() => resolve({
+              exitCode: 1,
+              summary: `invoke ${command.name} timed out after ${timeoutMs}ms`,
+              timedOut: true,
+            }), timeoutMs);
+          });
+          try {
+            return await Promise.race([commandPromise, timeoutResult]);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        },
       });
     try {
-      let result: ForgeCommandResult | void;
-      if (timeoutMs !== undefined && timeoutMs > 0) {
-        let timer: NodeJS.Timeout | undefined;
-        const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new InvokeTimeoutError(command.name, timeoutMs)),
-            timeoutMs,
-          );
-        });
-        try {
-          result = await Promise.race([execute(), timeout]);
-        } catch (error) {
-          if (error instanceof InvokeTimeoutError) {
-            return {
-              exitCode: 1,
-              ok: false,
-              summary: error.message,
-              timedOut: true,
-            };
-          }
-          throw error;
-        } finally {
-          if (timer) clearTimeout(timer);
-        }
-      } else {
-        result = await execute();
-      }
+      const result = await execute();
       const exitCode = result?.exitCode ?? 0;
       return {
         exitCode,
@@ -106,6 +89,7 @@ export function createRegistryInvoke(
         ...(result?.filesModified !== undefined
           ? { filesModified: result.filesModified }
           : {}),
+        ...((result as { timedOut?: boolean } | undefined)?.timedOut === true ? { timedOut: true } : {}),
       };
     } catch (error) {
       return {

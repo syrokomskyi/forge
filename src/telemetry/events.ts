@@ -105,7 +105,7 @@ export const telemetryArtifactRefSchema = z.object({
 export const telemetryActorSchema = z.object({
   type: z.enum(TELEMETRY_ACTOR_TYPES),
   name: z.string().min(1),
-  version: z.string().min(1).optional(),
+  version: z.string().regex(/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{0,40})?$/).optional(),
 }).strict();
 
 export const telemetryEventSchema = z.object({
@@ -139,7 +139,7 @@ export const telemetryEventSchema = z.object({
     if (!/^[a-z][A-Za-z0-9]{0,80}$/.test(usage.name)) metadataIssue(["usage", usageIndex, "name"], "usage measurement name must be a bounded alphanumeric identifier");
   }
   for (const [artifactIndex, artifact] of event.artifacts.entries()) {
-    if (!/^[A-Za-z0-9._@+-][A-Za-z0-9._/@+-]{0,239}$/.test(artifact.path) || artifact.path.split("/").includes("..")) metadataIssue(["artifacts", artifactIndex, "path"], "artifact path must be a bounded content-free relative or opaque reference");
+    if (!/^(?:external-artifact\/[0-9a-f]{16}|docs\/reviews\/dispatch\/[a-z0-9][a-z0-9.-]{0,120}\.yaml)$/.test(artifact.path)) metadataIssue(["artifacts", artifactIndex, "path"], "artifact path must be an opaque artifact reference or governed dispatch receipt path");
     if (!/^[a-z][a-z0-9-]{0,40}$/.test(artifact.role)) metadataIssue(["artifacts", artifactIndex, "role"], "artifact role must be a bounded kebab-case identifier");
   }
   const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds", "commandName", "argvCount", "dryRun", "outputFormat"]);
@@ -151,7 +151,7 @@ export const telemetryEventSchema = z.object({
   const safeId = (value: unknown, pattern: RegExp) => typeof value === "string" && pattern.test(value);
   if (payload["dispatchId"] !== undefined && !safeId(payload["dispatchId"],/^[0-9a-fA-F-]{36}$/)) issue("dispatchId","dispatchId must be a uuid-shaped identifier");
   if (payload["backend"] !== undefined && payload["backend"] !== "opencode") issue("backend","backend outside pilot closed vocabulary");
-  if (payload["model"] !== undefined && !safeId(payload["model"],/^[a-z0-9][a-z0-9._/-]{0,100}$/i)) issue("model","model must be a bounded identifier");
+  if (payload["model"] !== undefined && !safeId(payload["model"],/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/)) issue("model","model must be a strict lowercase provider/model identifier");
   if (payload["externalSessionId"] !== undefined && !safeId(payload["externalSessionId"],/^ses_[A-Za-z0-9_]{8,80}$/)) issue("externalSessionId","externalSessionId must be a bounded OpenCode session identifier");
   if (payload["exitCode"] !== undefined && (!Number.isInteger(payload["exitCode"]) || (payload["exitCode"] as number) < -1 || (payload["exitCode"] as number) > 255)) issue("exitCode","exitCode must be an integer process code");
   if (payload["reasonClass"] !== undefined && !["append-failure","write-timeout","schema-invalid"].includes(String(payload["reasonClass"]))) issue("reasonClass","reasonClass outside closed vocabulary");

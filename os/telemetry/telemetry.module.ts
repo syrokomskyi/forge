@@ -7,13 +7,14 @@
 */
 
 import path from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 
 import type { ForgeModule } from "../../src/forge-module.ts";
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../src/types.ts";
 import { ambientIo } from "../../src/utils/io.ts";
 import type { TelemetryEvent } from "../../src/telemetry/events.ts";
+import { readTelemetryProductName } from "../../src/telemetry/producer.ts";
 import { readTelemetryEvents, resolveTelemetryGitCommonDir } from "../../src/telemetry/store.ts";
 
 function flag(input: ForgeCommandInput, name: string): string | undefined {
@@ -22,13 +23,7 @@ function flag(input: ForgeCommandInput, name: string): string | undefined {
 }
 
 async function productName(io: typeof ambientIo, cwd: string): Promise<string> {
-  try {
-    const parsed = parseYaml(await io.readFile(path.join(cwd, "forge.yaml"))) as Record<string, unknown>;
-    const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
-    return typeof project?.["name"] === "string" ? project["name"] as string : "unknown";
-  } catch {
-    return "unknown";
-  }
+  return readTelemetryProductName(io, cwd);
 }
 
 function countBy(events: readonly TelemetryEvent[], key: "kind" | "phase" | "outcome"): Record<string, number> {

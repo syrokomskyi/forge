@@ -36,6 +36,7 @@ function commandEvent(input: {
   outputFormat?: string;
   exitCode?: number;
   durationMs?: number;
+  timedOut?: boolean;
 }): TelemetryEvent {
   return {
     schema: "forge/telemetry-event@1",
@@ -48,7 +49,7 @@ function commandEvent(input: {
     invocationId: input.invocationId,
     ...(input.parentInvocationId === undefined ? {} : { parentInvocationId: input.parentInvocationId }),
     actor: { type: "forge", name: "forge-cli" },
-    ...(input.phase === "started" ? {} : { outcome: input.exitCode === 0 ? "success" : "failure" }),
+    ...(input.phase === "started" ? {} : { outcome: input.timedOut === true ? "timeout" : input.exitCode === 0 ? "success" : "failure" }),
     usage: input.durationMs === undefined ? [] : [{ name: "durationMs", value: input.durationMs, semantic: "duration", unit: "ms", source: "forge-runtime", fidelity: "derived" }],
     artifacts: [],
     redaction: "metadata-only",
@@ -95,7 +96,8 @@ export async function captureCommandLifecycle<T>(input: {
       const exitCode = typeof result === "object" && result !== null && "exitCode" in result && typeof (result as { exitCode?: unknown }).exitCode === "number"
         ? (result as { exitCode: number }).exitCode
         : 0;
-      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - startedAt.getTime() })]);
+      const timedOut = typeof result === "object" && result !== null && (result as { timedOut?: unknown }).timedOut === true;
+      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - startedAt.getTime(), timedOut })]);
       return result;
     } catch (error) {
       await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - startedAt.getTime() })]);

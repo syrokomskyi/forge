@@ -9,7 +9,13 @@
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { ambientIo } from "./utils/io.ts";
+import { readTelemetryEvents } from "./telemetry/store.ts";
 import { createRegistryInvoke } from "./registry-invoke.ts";
 import type { ForgeCommandDefinition, ForgeRuntimeContext } from "./types.ts";
 
@@ -30,6 +36,33 @@ const registry = (defs: ForgeCommandDefinition[]) => {
 const ctx = { workspaceRoot: "/ws" } as unknown as ForgeRuntimeContext;
 
 describe("createRegistryInvoke", () => {
+
+  it("records caller-visible timeout as the single terminal command outcome", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "invoke-timeout-telemetry-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      writeFileSync(path.join(root, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: forge\n");
+      const timedCtx = { ...ctx, workspaceRoot: root, io: ambientIo } as unknown as ForgeRuntimeContext;
+      const invoke = createRegistryInvoke(
+        registry([
+          def("slow.telemetry", async () => {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            return { exitCode: 0 };
+          }),
+        ]),
+        () => timedCtx,
+      );
+      const result = await invoke("slow.telemetry", {}, { timeoutMs: 5 });
+      expect(result.timedOut).toBe(true);
+      const read = await readTelemetryEvents(ambientIo, path.join(root, ".git"));
+      const events = read.events.filter((event) => event.kind === "command" && event.payload?.["commandName"] === "slow.telemetry");
+      expect(events.map((event) => event.phase)).toEqual(["started", "failed"]);
+      expect(events[1]?.outcome).toBe("timeout");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("runs the named command with the given flags and the caller context", async () => {
     let seen: unknown;
     const invoke = createRegistryInvoke(

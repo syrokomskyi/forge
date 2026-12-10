@@ -11,7 +11,7 @@ import { describe, expect, test } from "vitest";
 
 import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
-import { appendTelemetryWithinBudget } from "./producer.ts";
+import { appendTelemetryWithinBudget, readTelemetryProductName } from "./producer.ts";
 
 function event(): TelemetryEvent {
   const id = randomUUID();
@@ -33,6 +33,11 @@ function event(): TelemetryEvent {
 }
 
 describe("appendTelemetryWithinBudget", () => {
+  test("invalid display-style project names fall back to unknown instead of poisoning event schema", async () => {
+    const io = { readFile: async () => "project:\n  name: My Project\n" } as unknown as WorkspaceIO;
+    expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
+  });
+
   test("caller-owned append-failure accounting writes one health attempt without duplicate store self-accounting", async () => {
     let appendCalls = 0;
     const io = {

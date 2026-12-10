@@ -94,7 +94,7 @@ async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
 function artifactPath(cwd: string, inputPath: string, digest: string): string {
   const absolute = path.isAbsolute(inputPath) ? inputPath : path.resolve(cwd, inputPath);
   const relative = path.relative(cwd, absolute);
-  if (!relative.startsWith("..") && !path.isAbsolute(relative)) return relative;
+  if (/^docs\/reviews\/dispatch\/[a-z0-9][a-z0-9.-]{0,120}\.yaml$/.test(relative)) return relative;
   return `external-artifact/${digest.slice(0, 16)}`;
 }
 
