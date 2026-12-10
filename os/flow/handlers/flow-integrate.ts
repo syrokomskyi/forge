@@ -45,6 +45,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
+import { parseFlowBranch } from "../branch-name.ts";
 import { ADOPTION_COMMIT_SUBJECT } from "../guard-files.ts";
 import { EVIDENCE_REFUSED_PREFIX } from "../../../src/utils/verifier-git.ts";
 import {
@@ -678,6 +679,19 @@ async function integrateFlowBranchAttempt(
   }
   const { common, entry } = resolved;
   if (entry === null) {
+    // The already-integrated idempotence below exists for flow session/task
+    // branches only. A name outside the branch grammar — develop, main, or
+    // any arbitrary ref — must never be whitewashed by containment: develop
+    // is trivially an ancestor of itself, so without this gate every bare
+    // invocation on a mainline checkout reported vacuous success.
+    if (parseFlowBranch(branch) === null) {
+      return refuse(
+        "FLOW-INT-06",
+        `${branch} is not a flow session/task branch`,
+        "pass --branch auto/<kind>-<YYMMDD>-<NN>-<slug> explicitly",
+        { branch },
+      );
+    }
     // RFC-1538: a second integrate after a successful one finds no entry —
     // report "already-integrated" (exit 0) instead of FLOW-INT-06 when the
     // journal proves the branch landed or develop already contains its tip.

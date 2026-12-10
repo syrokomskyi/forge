@@ -745,6 +745,33 @@ describe("flow.integrate — RFC-1538 post-lock revalidation, session engine, au
     expect(data.disposition).toBeUndefined();
   }, 20_000);
 
+  it("a mainline branch name never classifies as already-integrated — develop/main/protected refuse (vacuous-green regression pin)", async () => {
+    const repo = await governedRepo();
+    for (const mainline of ["develop", "main"]) {
+      const data = await integrateFlowBranch(repo, ambientIo, {
+        branch: mainline,
+        dryRun: false,
+        now: NOW,
+      });
+      expect(data.disposition).toBeUndefined();
+      expect(data.integrated).toBe(false);
+      expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-06");
+    }
+  }, 20_000);
+
+  it("a non-grammar branch fully contained in develop still refuses — containment never whitewashes arbitrary names", async () => {
+    const repo = await governedRepo();
+    await gitExec(repo, ["branch", "feature-random"]);
+    const data = await integrateFlowBranch(repo, ambientIo, {
+      branch: "feature-random",
+      dryRun: false,
+      now: NOW,
+    });
+    expect(data.disposition).toBeUndefined();
+    expect(data.integrated).toBe(false);
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-06");
+  }, 20_000);
+
   it("an unregistered branch fully contained in develop reports already-integrated — nothing to do", async () => {
     const repo = await governedRepo();
     await gitExec(repo, ["branch", "auto/session-261108-99-merged"]);
