@@ -3,9 +3,10 @@
 <purpose>RFC-0051 repo-local append-only telemetry JSONL storage rooted at the resolved git common directory, with fail-open writes and strict/tolerant reads.</purpose>
 <non-goals><item>No destructive retention, network export, or cross-machine ingestion.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0051: common-git-dir telemetry append-only JSONL store</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0050: best-effort telemetry-health self-accounting for dropped writes</item><item>RFC-0051: common-git-dir telemetry append-only JSONL store</item></CHANGE_SUMMARY>
 */
 
+import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -60,15 +61,43 @@ export async function appendTelemetryEvents(
     const day = event.at.slice(0, 10);
     grouped.set(day, [...(grouped.get(day) ?? []), event]);
   }
+  const dir = telemetryEventsDir(common);
+  let written = 0;
   try {
-    const dir = telemetryEventsDir(common);
     await mkdir(dir, { recursive: true });
     for (const [day, dayEvents] of grouped) {
       await appendFile(path.join(dir, `${day}.jsonl`), dayEvents.map((event) => JSON.stringify(event)).join("\n") + "\n", "utf8");
+      written += dayEvents.length;
     }
-    return { written: events.length };
+    return { written };
   } catch (error) {
-    return { written: 0, warning: `telemetry append failed: ${error instanceof Error ? error.message : String(error)}` };
+    const message = error instanceof Error ? error.message : String(error);
+    const dropped = events.length - written;
+    const healthId = randomUUID();
+    const health: TelemetryEvent = {
+      schema: "forge/telemetry-event@1",
+      eventId: healthId,
+      kind: "telemetry-health",
+      phase: "completed",
+      at: new Date().toISOString(),
+      product: events[0]?.product ?? "unknown",
+      traceId: healthId,
+      invocationId: healthId,
+      actor: { type: "forge", name: "forge-telemetry-store" },
+      outcome: "failure",
+      usage: [{ name: "droppedTelemetryEvents", value: dropped, semantic: "count", unit: "count", source: "forge-runtime", fidelity: "derived" }],
+      artifacts: [],
+      redaction: "metadata-only",
+      payload: { reasonClass: "append-failure", errorType: error instanceof Error ? error.name : "unknown" },
+    };
+    try {
+      await mkdir(dir, { recursive: true });
+      await appendFile(path.join(dir, `${health.at.slice(0, 10)}.jsonl`), JSON.stringify(health) + "\n", "utf8");
+      return { written, warning: `telemetry append failed: ${message}; dropped=${dropped}; self-accounted as ${healthId}` };
+    } catch (healthError) {
+      const healthMessage = healthError instanceof Error ? healthError.message : String(healthError);
+      return { written, warning: `telemetry append failed: ${message}; dropped=${dropped}; telemetry-health self-accounting also failed: ${healthMessage}` };
+    }
   }
 }
 

@@ -79,6 +79,20 @@ describe("telemetry.validate/export", () => {
     expect(JSON.stringify(bundle)).toContain("reasoningTokens");
   });
 
+  test("append failure is fail-open and self-accounted as telemetry-health metadata", async () => {
+    const root = fixture();
+    const future = event("completed");
+    future.at = "2099-01-01T00:00:00.000Z";
+    const common = path.join(root, ".git");
+    mkdirSync(path.join(telemetryEventsDir(common), "2099-01-01.jsonl"), { recursive: true });
+    const result = await appendTelemetryEvents(ambientIo, root, [future]);
+    expect(result.written).toBe(0);
+    expect(result.warning).toContain("self-accounted");
+    const todayFile = path.join(telemetryEventsDir(common), `${new Date().toISOString().slice(0, 10)}.jsonl`);
+    const health = readFileSync(todayFile, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(health.some((entry) => entry["kind"] === "telemetry-health" && (entry["payload"] as Record<string, unknown>)["reasonClass"] === "append-failure")).toBe(true);
+  });
+
   test("validate rejects malformed non-tail records and export refuses them", async () => {
     const root = fixture();
     await appendTelemetryEvents(ambientIo, root, [event("started")]);
