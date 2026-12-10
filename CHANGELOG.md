@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.8] — 2026-12-10
+
+### Fixed
+
+- `business.decision.create` now accepts repeated `--option` flags through the real CLI: the module declaration is `string[]`, closing the kernel-parsing integration gap that made multi-option decision windows unreachable. Includes a CLI-seam regression pin mutation-verified against the former single-string declaration.
+
+### Added
+
+- RFC-0045 OBS-2/OBS-3 composition coverage: end-to-end pins exercising the guard-ordering and containment-unproven input shapes through hook execution, flow.check enforcement selection, and push-policy resolution in shared scenarios (test-only).
+
 ## [11.0.7] — 2026-12-10
 
 ### Fixed
