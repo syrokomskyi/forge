@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.0.11] — 2026-12-10
+
+### Changed
+
+- Compass contract hygiene across the governed tree: 643 files now carry complete, honest MODULE_CONTRACT, KEY_DECISIONS, and CHANGE_SUMMARY metadata with zero diagnostics — 99 missing contracts authored from each file's own substantive documentation, 42 pre-existing unclosed contract headers repaired, and overlong key decisions compressed to the cap while preserving their CX/RFC evidence citations. Documentation-only; no behavioral change.
+- The authoring monorepo's business lifecycle profile aligned from `forge-shell` to `typescript` with a composite build+typecheck validate binding, activating artifact-level validation for the workspace.
+
 ## [11.0.10] — 2026-12-10
 
 ### Fixed
