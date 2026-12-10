@@ -29,6 +29,8 @@ describe("forge/telemetry-event@1", () => {
 
   test("rejects content-bearing payload fields under metadata-only redaction", () => {
     expect(telemetryEventSchema.safeParse(event({ payload: { prompt: "secret prompt" } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ payload: { promptText: "secret prompt" } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ payload: { message: "raw content" } })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ payload: { dispatchId: "abc", model: "m" } })).success).toBe(true);
   });
 
@@ -69,6 +71,15 @@ describe("extractOpenCodeUsage", () => {
     expect(extracted.usage.find((u) => u.name === "opencodeCost")).toBeUndefined();
     expect(extracted.usage.find((u) => u.name === "inputTokens")?.value).toBe(3);
     expect(extracted.issues.length).toBeGreaterThan(0);
+  });
+
+
+  test("omits partial multi-step OpenCode aggregates instead of fabricating totals", () => {
+    const a = JSON.stringify({ type: "step_finish", sessionID: "ses_mix", part: { cost: 1, tokens: { input: 2 } } });
+    const b = JSON.stringify({ type: "step_finish", sessionID: "ses_mix", part: { cost: 1, tokens: {} } });
+    const extracted = extractOpenCodeUsage(`${a}\n${b}\n`);
+    expect(extracted.usage.find((u) => u.name === "inputTokens")).toBeUndefined();
+    expect(extracted.usage.find((u) => u.name === "opencodeCost")?.value).toBe(2);
   });
 
   test("preserves an observed zero cost while leaving absent measurements missing", () => {

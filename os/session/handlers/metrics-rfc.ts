@@ -168,20 +168,17 @@ async function findReviewReport(workspaceRoot: string, rfcId: string): Promise<s
     return null;
   }
 
-  const candidates: string[] = [];
-  const rfcLower = rfcId.toLowerCase();
   for (const file of files.sort().reverse()) {
     if (!file.endsWith(".md")) continue;
     try {
       const content = await io.readFile(join(reviewDir, file));
       const fm = frontmatter(content);
       if (fm?.["rfcId"] === rfcId || (Array.isArray(fm?.["rfcIds"]) && (fm["rfcIds"] as unknown[]).includes(rfcId))) return content;
-      if (file.toLowerCase().includes(rfcLower)) candidates.push(content);
     } catch {
       continue;
     }
   }
-  return candidates[0] ?? null;
+  return null;
 }
 
 function parseModernReviewReport(fm: Record<string, unknown>): ReviewMetrics | null {
@@ -209,33 +206,7 @@ function parseReviewReport(content: string): ReviewMetrics {
     const modern = parseModernReviewReport(fm);
     if (modern !== null) return modern;
   }
-  const findingsByAxis: Record<string, number> = {};
-  let findingsCount = 0;
-  let verdict: string | null = null;
-
-  const verdictMatch = content.match(/##\s*Verdict[:\s]+(.+)/i);
-  if (verdictMatch) {
-    verdict = verdictMatch[1]!.trim().toLowerCase();
-  }
-
-  const axisRegex = /##\s*Axis\s+[A-Z]\s*—\s*(.+)/gi;
-  let match;
-  while ((match = axisRegex.exec(content)) !== null) {
-    const axisName = match[1]!.trim();
-    const sectionStart = match.index! + match[0].length;
-    const nextAxisMatch = content.slice(sectionStart).match(/##\s*Axis\s+[A-Z]\s*—/i);
-    const sectionEnd = nextAxisMatch ? sectionStart + nextAxisMatch.index! : content.length;
-    const section = content.slice(sectionStart, sectionEnd);
-
-    const failMatches = section.match(/\*\*FAIL\*\*/g);
-    const failCount = failMatches ? failMatches.length : 0;
-    if (failCount > 0) {
-      findingsByAxis[axisName] = failCount;
-      findingsCount += failCount;
-    }
-  }
-
-  return { findingsCount, findingsByAxis, verdict };
+  return { findingsCount: 0, findingsByAxis: {}, verdict: null };
 }
 
 // ─── Verification evidence parsing ───────────────────────────────────────────

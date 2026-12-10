@@ -26,7 +26,7 @@ export function extractOpenCodeUsage(stdout: string): OpenCodeUsageExtraction {
   let stepFinishCount = 0;
   const totals = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   const issues: string[] = [];
-  const present = { input: false, output: false, reasoning: false, cacheRead: false, cacheWrite: false, cost: false };
+  const validCount = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   for (const line of stdout.split("\n")) {
     if (line.trim() === "") continue;
     let record: unknown;
@@ -44,21 +44,21 @@ export function extractOpenCodeUsage(stdout: string): OpenCodeUsageExtraction {
     const tokens = typeof part["tokens"] === "object" && part["tokens"] !== null ? part["tokens"] as Record<string, unknown> : {};
     const cache = typeof tokens["cache"] === "object" && tokens["cache"] !== null ? tokens["cache"] as Record<string, unknown> : {};
     const number = (value: unknown): number => typeof value === "number" && Number.isFinite(value) ? value : 0;
-    const observe = (container: Record<string, unknown>, key: string, label: string): boolean => {
+    const observe = (container: Record<string, unknown>, key: string, label: string, counter: keyof typeof validCount): void => {
       const value = container[key];
-      if (typeof value !== "number") return false;
+      if (typeof value !== "number") return;
       if (!Number.isFinite(value)) {
         issues.push(`non-finite ${label} measurement in step_finish ${stepFinishCount} left missing`);
-        return false;
+        return;
       }
-      return true;
+      validCount[counter]++;
     };
-    if (observe(tokens, "input", "inputTokens")) present.input = true;
-    if (observe(tokens, "output", "visibleOutputTokens")) present.output = true;
-    if (observe(tokens, "reasoning", "reasoningTokens")) present.reasoning = true;
-    if (observe(cache, "read", "cacheReadTokens")) present.cacheRead = true;
-    if (observe(cache, "write", "cacheWriteTokens")) present.cacheWrite = true;
-    if (observe(part, "cost", "opencodeCost")) present.cost = true;
+    observe(tokens, "input", "inputTokens", "input");
+    observe(tokens, "output", "visibleOutputTokens", "output");
+    observe(tokens, "reasoning", "reasoningTokens", "reasoning");
+    observe(cache, "read", "cacheReadTokens", "cacheRead");
+    observe(cache, "write", "cacheWriteTokens", "cacheWrite");
+    observe(part, "cost", "opencodeCost", "cost");
     totals.input += number(tokens["input"]);
     totals.output += number(tokens["output"]);
     totals.reasoning += number(tokens["reasoning"]);
@@ -67,11 +67,11 @@ export function extractOpenCodeUsage(stdout: string): OpenCodeUsageExtraction {
     totals.cost += number(part["cost"]);
   }
   const usage: TelemetryUsageMeasurement[] = [];
-  add(usage, "inputTokens", "input", "token", totals.input, present.input);
-  add(usage, "visibleOutputTokens", "visible-output", "token", totals.output, present.output);
-  add(usage, "reasoningTokens", "reasoning", "token", totals.reasoning, present.reasoning);
-  add(usage, "cacheReadTokens", "cache-read", "token", totals.cacheRead, present.cacheRead);
-  add(usage, "cacheWriteTokens", "cache-write", "token", totals.cacheWrite, present.cacheWrite);
-  add(usage, "opencodeCost", "cost", "provider-cost-unit", totals.cost, present.cost);
+  add(usage, "inputTokens", "input", "token", totals.input, validCount.input > 0 && validCount.input === stepFinishCount);
+  add(usage, "visibleOutputTokens", "visible-output", "token", totals.output, validCount.output > 0 && validCount.output === stepFinishCount);
+  add(usage, "reasoningTokens", "reasoning", "token", totals.reasoning, validCount.reasoning > 0 && validCount.reasoning === stepFinishCount);
+  add(usage, "cacheReadTokens", "cache-read", "token", totals.cacheRead, validCount.cacheRead > 0 && validCount.cacheRead === stepFinishCount);
+  add(usage, "cacheWriteTokens", "cache-write", "token", totals.cacheWrite, validCount.cacheWrite > 0 && validCount.cacheWrite === stepFinishCount);
+  add(usage, "opencodeCost", "cost", "provider-cost-unit", totals.cost, validCount.cost > 0 && validCount.cost === stepFinishCount);
   return { externalSessionId, stepFinishCount, usage, issues };
 }

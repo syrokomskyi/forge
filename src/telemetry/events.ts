@@ -115,6 +115,10 @@ export const telemetryEventSchema = z.object({
   payload: z.record(z.string(), z.unknown()).optional(),
 }).strict().superRefine((event, context) => {
   if (event.redaction !== "metadata-only" || event.payload === undefined) return;
+  const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds"]);
+  for (const key of Object.keys(event.payload)) {
+    if (!allowedPayloadKeys.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message: "metadata-only payload key is outside the pilot allow-list" });
+  }
   const forbiddenKey = /(?:^|_)(?:prompt|content|text|diff|stdout|stderr|code|secret|token)(?:$|_)/i;
   const check = (value: unknown, path: Array<string | number>, depth: number): void => {
     if (depth > 4) context.addIssue({ code: z.ZodIssueCode.custom, path, message: "metadata-only payload exceeds depth budget" });
