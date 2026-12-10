@@ -634,3 +634,65 @@ test("genuinely standalone workspaces stay unenforced (no false positives)", asy
   await writeFile(path.join(tempDir, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: plain\n", "utf8");
   expect(controlPlaneEnforcementActive(tempDir)).toBe(false);
 });
+
+test("one walk capturing multiple declarations fails closed when only some ids are vouched (round-1 F3)", async () => {
+  // nested walk: cwd inside ghost inside alpha — both declarations captured,
+  // alpha vouched, ghost not — the unvouched one poisons the proof.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const alpha = path.join(tempDir, "products", "alpha");
+  const ghost = path.join(alpha, "nested", "ghost");
+  await mkdir(ghost, { recursive: true });
+  const { stringify } = await import("yaml");
+  const decl = (pid: string) => stringify({
+    business: {
+      schema: "forge/managed-product@1",
+      role: "managed-product",
+      mode: "session",
+      id: pid,
+      profile: "forge-shell",
+      businessRoot: tempDir,
+      generatedAt: "2026-12-09T00:00:00Z",
+    },
+  });
+  await writeFile(path.join(alpha, "forge.yaml"), decl("alpha"), "utf8");
+  await writeFile(path.join(ghost, "forge.yaml"), decl("ghost"), "utf8");
+  const deep = path.join(ghost, "deep");
+  await mkdir(deep, { recursive: true });
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(deep).uncertain).toBe(true);
+});
+
+test("a roster aliased into symlinked product territory never vouches (round-1 F1)", async () => {
+  // products/alpha is a symlink to shared/alpha inside the root; the manifest
+  // names shared/alpha/roster.yaml — physically root-contained, lexically
+  // outside products/, yet product-controlled. It must not vouch.
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const shared = path.join(tempDir, "shared", "alpha");
+  await mkdir(shared, { recursive: true });
+  const { symlink, rm: rmf } = await import("node:fs/promises");
+  await rmf(path.join(tempDir, "products", "alpha"), { recursive: true, force: true }).catch(() => {});
+  await symlink(path.relative(path.join(tempDir, "products"), shared), path.join(tempDir, "products", "alpha"));
+  await writeFile(
+    path.join(shared, "roster.yaml"),
+    "schema: forge/business-roster@1\nproducts:\n  - id: alpha\n    path: products/alpha\n    profile: forge-shell\n    status: active\n",
+    "utf8",
+  );
+  const { stringify, parse } = await import("yaml");
+  const cp = parse(await readFile(path.join(tempDir, "forge.yaml"), "utf8")) as Record<string, unknown>;
+  (cp["business"] as Record<string, unknown>)["roster"] = "shared/alpha/roster.yaml";
+  await writeFile(path.join(tempDir, "forge.yaml"), stringify(cp), "utf8");
+  const { stringify: str2 } = await import("yaml");
+  await writeFile(path.join(shared, "forge.yaml"), str2({
+    business: {
+      schema: "forge/managed-product@1",
+      role: "managed-product",
+      mode: "session",
+      id: "alpha",
+      profile: "forge-shell",
+      businessRoot: tempDir,
+      generatedAt: "2026-12-09T00:00:00Z",
+    },
+  }), "utf8");
+  const { businessDiscoverySync } = await import("../business/runtime.ts");
+  expect(businessDiscoverySync(shared).uncertain).toBe(true);
+});

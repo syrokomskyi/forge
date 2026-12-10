@@ -7,7 +7,7 @@
 </MODULE_CONTRACT>
 */
 
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
@@ -158,10 +158,42 @@ export function businessDiscoverySync(start: string): BusinessDiscovery {
               // inside the proven root and outside products/.
               const rosterPhysical = realpathSync(rosterPath);
               const rootPhysical = physicalPath(dir);
-              const productsPhysical = path.join(rootPhysical, "products");
-              const insideRoot = rosterPhysical === rootPhysical || rosterPhysical.startsWith(rootPhysical + path.sep);
-              const insideProducts = rosterPhysical === productsPhysical || rosterPhysical.startsWith(productsPhysical + path.sep);
-              if (!insideRoot || insideProducts) {
+              // Round-1 F1 — strict physical equality: the roster must sit
+              // exactly at its declared location with no symlink components
+              // anywhere in the chain, otherwise an alias elsewhere in the
+              // root can masquerade as the authority copy.
+              const rosterExpected = path.join(rootPhysical, (typeof rosterRel === "string" ? rosterRel : "system/products.yaml").split("/").join(path.sep));
+              const aliasFree = rosterPhysical === rosterExpected;
+              // Product territory is physical, not lexical: a products/<id>
+              // entry may itself resolve elsewhere inside the root, so the
+              // exclusion must cover every entry's physical resolution —
+              // product-controlled ground never vouches for membership.
+              let insideProducts = false;
+              try {
+                const productsDir = path.join(rootPhysical, "products");
+                for (const entry of readdirSync(productsDir)) {
+                  let entryPhysical: string | null = null;
+                  try {
+                    entryPhysical = realpathSync(path.join(productsDir, entry));
+                  } catch {
+                    entryPhysical = null;
+                  }
+                  if (
+                    entryPhysical !== null &&
+                    (rosterPhysical === entryPhysical || rosterPhysical.startsWith(entryPhysical + path.sep))
+                  ) {
+                    insideProducts = true;
+                    break;
+                  }
+                }
+                if (!insideProducts && (rosterPhysical === productsDir || rosterPhysical.startsWith(productsDir + path.sep))) {
+                  insideProducts = true;
+                }
+              } catch {
+                // products/ unreadable — the lexical containment check still applies.
+                if (rosterPhysical.startsWith(path.join(rootPhysical, "products") + path.sep)) insideProducts = true;
+              }
+              if (!aliasFree || insideProducts) {
                 vouchedIds = null;
               } else {
                 const rosterParsed = businessRosterSchema.safeParse(
