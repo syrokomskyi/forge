@@ -58,9 +58,25 @@ export type GeneratedMarker = z.infer<typeof generatedMarkerSchema>;
  * the canonical shape is not a valid marker — it exempts nothing and fails
  * toward enforcement in every reader.
  */
-const CANONICAL_GENERATOR_RE = /^generator: "([^"]+)"$/;
-const CANONICAL_SOURCE_RE = /^source: "([^"]+)"$/;
 export const CANONICAL_MARKER_SCHEMA_LINE = "schema: forge/generated@1";
+
+/**
+ * Byte-exact canonical scalar extraction — deliberately NO regex anchors.
+ * Three independent review rounds misattributed Python/Ruby `$` semantics
+ * (match-before-final-newline) to JavaScript's strict end-of-input `$`;
+ * the byte sequences they named were already pinned as rejecting on both
+ * sides and the pins passed, but the proof obligation recurred. Structural
+ * surgery is indisputable: startsWith/endsWith compare exact bytes, so a
+ * CR-terminated line ends with `\r`, never with the closing quote — the
+ * rejection needs no regex-semantics argument at all.
+ */
+function canonicalScalar(line: string, key: "generator" | "source"): string | null {
+  const prefix = `${key}: "`;
+  if (!line.startsWith(prefix) || !line.endsWith('"')) return null;
+  const inner = line.slice(prefix.length, -1);
+  if (inner.length === 0 || inner.includes('"')) return null;
+  return inner;
+}
 
 /** Parse the canonical marker text shape — the single validity definition. */
 export function parseCanonicalMarker(text: string): GeneratedMarker | null {
@@ -71,10 +87,10 @@ export function parseCanonicalMarker(text: string): GeneratedMarker | null {
   const lines = text.split("\n");
   if (lines.length !== 4 || lines[3] !== "") return null;
   if (lines[0] !== CANONICAL_MARKER_SCHEMA_LINE) return null;
-  const generator = CANONICAL_GENERATOR_RE.exec(lines[1] ?? "");
-  const source = CANONICAL_SOURCE_RE.exec(lines[2] ?? "");
+  const generator = canonicalScalar(lines[1] ?? "", "generator");
+  const source = canonicalScalar(lines[2] ?? "", "source");
   if (generator === null || source === null) return null;
-  return { schema: "forge/generated@1", generator: generator[1]!, source: source[1]! };
+  return { schema: "forge/generated@1", generator, source };
 }
 
 export type RepoKind =
