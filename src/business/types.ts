@@ -11,6 +11,7 @@
   <item>Operation journals are schema-versioned because adoption/extraction can be interrupted between filesystem phases.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0047: export-zone manifest literal and export-line registry contracts</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 </MODULE_CONTRACT>
@@ -106,6 +107,7 @@ export const businessManifestSchema = z
     forgeVersion: z.string().min(1),
     productsDir: z.literal("products"),
     roster: businessRosterPathSchema,
+    exportsDir: z.literal("exports").optional(),
     documents: businessDocumentsSchema.optional(),
     validation: businessValidationSchema.optional(),
     decisionsDir: rootContainedPathSchema.optional(),
@@ -162,6 +164,32 @@ export const businessRosterSchema = z
   })
   .strict();
 export type BusinessRoster = z.infer<typeof businessRosterSchema>;
+
+/** RFC-0047: one export-line registry entry. Lifecycle state is deliberately
+ * absent — live/frozen is derived from source-side claimants on every read. */
+export const businessExportLineSchema = z
+  .object({
+    id: z.string().min(1),
+    packageName: z.string().min(1),
+    remote: z.string().min(1),
+  })
+  .strict();
+export type BusinessExportLine = z.infer<typeof businessExportLineSchema>;
+
+export const businessExportLinesSchema = z
+  .object({
+    schema: z.literal("forge/business-export-lines@1"),
+    lines: z.array(businessExportLineSchema),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    for (const [index, line] of value.lines.entries()) {
+      if (value.lines.findIndex((other) => other.id === line.id) !== index) {
+        ctx.addIssue({ code: "custom", message: `duplicate export-line id ${line.id}`, path: ["lines", index, "id"] });
+      }
+    }
+  });
+export type BusinessExportLines = z.infer<typeof businessExportLinesSchema>;
 
 export const businessOperationPhaseSchema = z.enum([
   "planned",
