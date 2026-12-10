@@ -113,7 +113,25 @@ export const telemetryEventSchema = z.object({
   artifacts: z.array(telemetryArtifactRefSchema),
   redaction: z.enum(TELEMETRY_REDACTION_CLASSES),
   payload: z.record(z.string(), z.unknown()).optional(),
-}).strict();
+}).strict().superRefine((event, context) => {
+  if (event.redaction !== "metadata-only" || event.payload === undefined) return;
+  const forbiddenKey = /(?:^|_)(?:prompt|content|text|diff|stdout|stderr|code|secret|token)(?:$|_)/i;
+  const check = (value: unknown, path: Array<string | number>, depth: number): void => {
+    if (depth > 4) context.addIssue({ code: z.ZodIssueCode.custom, path, message: "metadata-only payload exceeds depth budget" });
+    if (typeof value === "string" && value.length > 1024) context.addIssue({ code: z.ZodIssueCode.custom, path, message: "metadata-only string exceeds 1024 characters" });
+    if (Array.isArray(value)) value.forEach((entry, index) => check(entry, [...path, index], depth + 1));
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, entry] of Object.entries(value)) {
+        if (forbiddenKey.test(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: [...path, key], message: "metadata-only payload rejects content-bearing field name" });
+        check(entry, [...path, key], depth + 1);
+      }
+    }
+  };
+  for (const [key, value] of Object.entries(event.payload)) {
+    if (forbiddenKey.test(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message: "metadata-only payload rejects content-bearing field name" });
+    check(value, ["payload", key], 0);
+  }
+});
 
 export type TelemetryUsageMeasurement = z.infer<typeof telemetryUsageMeasurementSchema>;
 export type TelemetryArtifactRef = z.infer<typeof telemetryArtifactRefSchema>;

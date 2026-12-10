@@ -195,6 +195,26 @@ Body headings deliberately do not use the legacy format.
     expect(fileContent).toContain("verdict: needs-revision");
   });
 
+
+  it("recognizes batch review reports through rfcIds frontmatter", async () => {
+    const rfcId = "RFC-7779";
+    const reviewDir = join(tmpDir, "docs", "reviews", "code", "packages-forge");
+    await mkdir(reviewDir, { recursive: true });
+    await writeFile(join(reviewDir, "review-2026-12-10-23-24-packages-forge.md"), `---
+reviewId: REVIEW-BATCH
+rfcIds:
+  - RFC-0000
+  - ${rfcId}
+verdict: approved
+observations: []
+---
+`);
+    const metricsPath = await generateRfcMetrics(tmpDir, rfcId, noopLogger);
+    const fileContent = await readFile(join(tmpDir, metricsPath), "utf-8");
+    expect(fileContent).toContain("findingsCount: 0");
+    expect(fileContent).toContain("verdict: approved");
+  });
+
   it("handles RFC with no commits gracefully", async () => {
     const rfcId = "RFC-7777";
     const metricsPath = await generateRfcMetrics(tmpDir, rfcId, noopLogger);

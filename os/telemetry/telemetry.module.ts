@@ -8,6 +8,7 @@
 
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { z } from "zod";
 
 import type { ForgeModule } from "../../src/forge-module.ts";
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../src/types.ts";
@@ -53,6 +54,30 @@ function usageTotals(events: readonly TelemetryEvent[]): Array<Record<string, un
   return [...totals.values()].sort((a, b) => String(a["name"]).localeCompare(String(b["name"])));
 }
 
+
+const telemetryExportSchema = z.object({
+  schema: z.literal("forge/telemetry-export@1"),
+  generatedAt: z.string().datetime(),
+  product: z.string().min(1),
+  redaction: z.literal("metadata-only"),
+  window: z.object({ firstEventAt: z.string().nullable(), lastEventAt: z.string().nullable() }).strict(),
+  coverage: z.object({
+    events: z.number().int().nonnegative(),
+    malformedLines: z.number().int().nonnegative(),
+    validationIssues: z.number().int().nonnegative(),
+    truncatedTail: z.boolean(),
+    missing: z.boolean(),
+    storeErrors: z.number().int().nonnegative(),
+  }).strict(),
+  totals: z.object({ byKind: z.record(z.string(), z.number()), byPhase: z.record(z.string(), z.number()), byOutcome: z.record(z.string(), z.number()) }).strict(),
+  usage: z.array(z.object({ name: z.string(), value: z.number(), semantic: z.string(), unit: z.string(), source: z.string(), fidelity: z.string() }).strict()),
+  source: z.object({
+    store: z.literal("<git-common-dir>/forge/telemetry/events"),
+    rawExported: z.literal(false),
+    files: z.array(z.object({ file: z.string(), sha256: z.string().regex(/^[0-9a-f]{64}$/), lines: z.number().int().nonnegative() }).strict()),
+  }).strict(),
+}).strict();
+
 async function loadStore(context: ForgeRuntimeContext) {
   const io = context.io ?? ambientIo;
   const common = await resolveTelemetryGitCommonDir(io, context.workspaceRoot);
@@ -67,7 +92,7 @@ export async function runTelemetryValidate(input: ForgeCommandInput, context: Fo
   const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
   const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
   const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
-  const malformed = read.malformedLines + read.issues.length;
+  const malformed = read.malformedLines + read.issues.length + read.errors.length;
   const ok = malformed === 0 && terminalWithoutStart === 0;
   return {
     data: {
@@ -79,6 +104,7 @@ export async function runTelemetryValidate(input: ForgeCommandInput, context: Fo
       truncatedTail: read.truncatedTail,
       terminalWithoutStart,
       diagnostics: [
+        ...read.errors.map((message) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message })),
         ...read.issues.map((issue) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message: `${issue.file}:${issue.line} ${issue.path}: ${issue.message}` })),
         ...(read.truncatedTail ? [{ ruleId: "TELEMETRY-VALIDATE-02", severity: "warning", message: "crash-truncated final JSONL record ignored" }] : []),
         ...(terminalWithoutStart > 0 ? [{ ruleId: "TELEMETRY-VALIDATE-03", severity: "error", message: `${terminalWithoutStart} terminal lifecycle event(s) have no correlated started event` }] : []),
@@ -96,7 +122,7 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
   const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
   const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
   const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
-  if (read.malformedLines > 0 || read.issues.length > 0 || terminalWithoutStart > 0) {
+  if (read.malformedLines > 0 || read.issues.length > 0 || read.errors.length > 0 || terminalWithoutStart > 0) {
     return { data: { status: "fail", error: "raw telemetry failed strict validation; export refused" }, exitCode: 1, summary: "telemetry.export: refused" };
   }
   const events = [...read.events].sort((a, b) => a.at.localeCompare(b.at));
@@ -115,13 +141,16 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
       validationIssues: read.issues.length,
       truncatedTail: read.truncatedTail,
       missing: events.length === 0,
+      storeErrors: read.errors.length,
     },
     totals: { byKind: countBy(events, "kind"), byPhase: countBy(events, "phase"), byOutcome: countBy(events, "outcome") },
     usage: usageTotals(events),
-    source: { store: "<git-common-dir>/forge/telemetry/events", rawExported: false },
+    source: { store: "<git-common-dir>/forge/telemetry/events", rawExported: false, files: read.sourceFiles },
   };
+  const validated = telemetryExportSchema.safeParse(bundle);
+  if (!validated.success) return { data: { status: "fail", error: `export schema validation failed: ${validated.error.issues[0]?.message ?? "invalid bundle"}` }, exitCode: 1, summary: "telemetry.export: schema invalid" };
   await io.mkdir(path.dirname(outPath));
-  await io.writeFile(outPath, stringifyYaml(bundle));
+  await io.writeFile(outPath, stringifyYaml(validated.data));
   return {
     data: { command: "telemetry.export", status: "ok", out: outPath, events: events.length, usageMeasurements: bundle.usage.length, rawExported: false },
     exitCode: 0,

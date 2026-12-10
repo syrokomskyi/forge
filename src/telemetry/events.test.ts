@@ -26,6 +26,12 @@ describe("forge/telemetry-event@1", () => {
   test("accepts a metadata-only typed event", () => {
     expect(telemetryEventSchema.safeParse(event()).success).toBe(true);
   });
+
+  test("rejects content-bearing payload fields under metadata-only redaction", () => {
+    expect(telemetryEventSchema.safeParse(event({ payload: { prompt: "secret prompt" } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ payload: { dispatchId: "abc", model: "m" } })).success).toBe(true);
+  });
+
   test("rejects unknown top-level fields and bad vocabulary", () => {
     expect(telemetryEventSchema.safeParse(event({ extra: true })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ outcome: "zero" })).success).toBe(false);

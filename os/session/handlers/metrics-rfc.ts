@@ -175,7 +175,7 @@ async function findReviewReport(workspaceRoot: string, rfcId: string): Promise<s
     try {
       const content = await io.readFile(join(reviewDir, file));
       const fm = frontmatter(content);
-      if (fm?.["rfcId"] === rfcId) return content;
+      if (fm?.["rfcId"] === rfcId || (Array.isArray(fm?.["rfcIds"]) && (fm["rfcIds"] as unknown[]).includes(rfcId))) return content;
       if (file.toLowerCase().includes(rfcLower)) candidates.push(content);
     } catch {
       continue;

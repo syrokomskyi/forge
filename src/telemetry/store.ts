@@ -6,7 +6,7 @@
 <CHANGE_SUMMARY><item>RFC-0050: best-effort telemetry-health self-accounting for dropped writes</item><item>RFC-0051: common-git-dir telemetry append-only JSONL store</item></CHANGE_SUMMARY>
 */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { WorkspaceIO } from "../types.ts";
@@ -24,6 +24,8 @@ export interface TelemetryReadResult {
   malformedLines: number;
   truncatedTail: boolean;
   issues: Array<TelemetryValidationIssue & { file: string; line: number }>;
+  errors: string[];
+  sourceFiles: Array<{ file: string; sha256: string; lines: number }>;
 }
 
 export async function resolveTelemetryGitCommonDir(io: WorkspaceIO, cwd: string): Promise<string | undefined> {
@@ -107,16 +109,24 @@ export async function appendTelemetryEvents(
 
 /** Tolerant reader for offline projections: valid records are returned, malformed complete lines are counted, and only an unterminated invalid final line is dropped as a crash tail. */
 export async function readTelemetryEvents(io: WorkspaceIO, commonGitDir: string): Promise<TelemetryReadResult> {
-  const result: TelemetryReadResult = { events: [], malformedLines: 0, truncatedTail: false, issues: [] };
+  const result: TelemetryReadResult = { events: [], malformedLines: 0, truncatedTail: false, issues: [], errors: [], sourceFiles: [] };
   const dir = telemetryEventsDir(commonGitDir);
   let names: string[] = [];
   try {
     names = (await io.readdir(dir)).map((entry) => entry.name).filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort();
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") result.errors.push(`telemetry events dir unreadable: ${error instanceof Error ? error.message : String(error)}`);
     return result;
   }
   for (const name of names) {
-    const text = await io.readFile(path.join(dir, name));
+    let text: string;
+    try {
+      text = await io.readFile(path.join(dir, name));
+    } catch (error) {
+      result.errors.push(`${name}: unreadable telemetry event file: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    result.sourceFiles.push({ file: name, sha256: createHash("sha256").update(text).digest("hex"), lines: text.split("\n").filter((line) => line !== "").length });
     const newlineTerminated = text.endsWith("\n");
     const lines = text.split("\n");
     if (lines.at(-1) === "") lines.pop();
