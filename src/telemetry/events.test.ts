@@ -58,6 +58,8 @@ describe("extractOpenCodeUsage", () => {
       usage: [{ name: "inputTokens", value: 3, semantic: "input", unit: "usd", source: "opencode-stdout", fidelity: "client-reported" }],
     });
     expect(incoherent.event).toBeUndefined();
+    const negative = validateTelemetryEvent({ ...event(), usage: [{ name: "inputTokens", value: -1, semantic: "input", unit: "token", source: "opencode-stdout", fidelity: "client-reported" }] });
+    expect(negative.event).toBeUndefined();
     const impossibleFidelity = validateTelemetryEvent({
       ...event(),
       usage: [{ name: "inputTokens", value: 3, semantic: "input", unit: "token", source: "opencode-stdout", fidelity: "provider-reported" }],

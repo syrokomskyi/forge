@@ -73,10 +73,36 @@ export async function appendTelemetryEvents(
   }
   const common = await resolveTelemetryGitCommonDir(io, cwd);
   if (common === undefined) return { written: 0, warning: "telemetry skipped: git common dir could not be resolved" };
+  const validEvents: TelemetryEvent[] = [];
+  let invalidCount = 0;
+  for (const event of events) {
+    if (validateTelemetryEvent(event).event !== undefined) validEvents.push(event);
+    else invalidCount++;
+  }
+  if (invalidCount > 0) {
+    const healthId = randomUUID();
+    validEvents.push({
+      schema: "forge/telemetry-event@1",
+      eventId: healthId,
+      kind: "telemetry-health",
+      phase: "completed",
+      at: new Date().toISOString(),
+      product: events[0]?.product ?? "unknown",
+      traceId: healthId,
+      invocationId: healthId,
+      actor: { type: "forge", name: "forge-telemetry-store" },
+      outcome: "failure",
+      usage: [{ name: "invalidTelemetryEvents", value: invalidCount, semantic: "count", unit: "count", source: "forge-runtime", fidelity: "derived" }],
+      artifacts: [],
+      redaction: "metadata-only",
+      payload: { reasonClass: "schema-invalid" },
+    });
+  }
+  if (validEvents.length === 0) return { written: 0, warning: `telemetry dropped ${invalidCount} schema-invalid event(s)` };
   let written = 0;
   try {
-    written = await appendRawEvents(io, common, events);
-    return { written };
+    written = await appendRawEvents(io, common, validEvents);
+    return { written, ...(invalidCount > 0 ? { warning: `telemetry dropped ${invalidCount} schema-invalid event(s); self-accounted` } : {}) };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const dropped = events.length - written;

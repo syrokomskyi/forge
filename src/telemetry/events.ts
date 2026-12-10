@@ -78,6 +78,18 @@ export const telemetryUsageMeasurementSchema = z.object({
   if (measurement.semantic === "count" && !["count", "ratio"].includes(measurement.unit)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["unit"], message: "count semantics require count or ratio unit" });
   }
+  if (["token", "byte", "count"].includes(measurement.unit) && (!Number.isInteger(measurement.value) || measurement.value < 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["value"], message: "token, byte, and count measurements must be nonnegative integers" });
+  }
+  if (measurement.unit === "ms" && measurement.value < 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["value"], message: "duration measurements must be nonnegative" });
+  }
+  if (measurement.unit === "ratio" && (measurement.value < 0 || measurement.value > 1)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["value"], message: "ratio measurements must be within [0,1]" });
+  }
+  if (["usd", "provider-cost-unit"].includes(measurement.unit) && measurement.value < 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["value"], message: "cost measurements must be nonnegative" });
+  }
   if (measurement.source === "opencode-stdout" && measurement.fidelity === "provider-reported") {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["fidelity"], message: "opencode-stdout measurements are client-reported, not provider-reported" });
   }
@@ -127,7 +139,7 @@ export const telemetryEventSchema = z.object({
   if (payload["model"] !== undefined && !safeId(payload["model"],/^[a-z0-9][a-z0-9._/-]{0,100}$/i)) issue("model","model must be a bounded identifier");
   if (payload["externalSessionId"] !== undefined && !safeId(payload["externalSessionId"],/^ses_[A-Za-z0-9_]{8,80}$/)) issue("externalSessionId","externalSessionId must be a bounded OpenCode session identifier");
   if (payload["exitCode"] !== undefined && (!Number.isInteger(payload["exitCode"]) || (payload["exitCode"] as number) < -1 || (payload["exitCode"] as number) > 255)) issue("exitCode","exitCode must be an integer process code");
-  if (payload["reasonClass"] !== undefined && !["append-failure","write-timeout"].includes(String(payload["reasonClass"]))) issue("reasonClass","reasonClass outside closed vocabulary");
+  if (payload["reasonClass"] !== undefined && !["append-failure","write-timeout","schema-invalid"].includes(String(payload["reasonClass"]))) issue("reasonClass","reasonClass outside closed vocabulary");
   if (payload["errorType"] !== undefined && !safeId(payload["errorType"],/^[A-Za-z0-9_.$-]{1,80}$/)) issue("errorType","errorType must be a bounded symbolic identifier");
   if (payload["writeOutcome"] !== undefined && payload["writeOutcome"] !== "timeout-uncertain") issue("writeOutcome","writeOutcome outside closed vocabulary");
   if (payload["originalInvocationIds"] !== undefined && (!Array.isArray(payload["originalInvocationIds"]) || payload["originalInvocationIds"].length > 100 || payload["originalInvocationIds"].some((value) => typeof value !== "string" || value.length > 100))) issue("originalInvocationIds","originalInvocationIds must be a bounded identifier array");

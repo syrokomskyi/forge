@@ -94,6 +94,21 @@ describe("telemetry.validate/export", () => {
   });
 
 
+
+  test("central writer drops schema-invalid events without persisting unsafe payloads", async () => {
+    const root = fixture();
+    const unsafe = event("started", "unsafe");
+    (unsafe.payload as Record<string, unknown>) = { model: "unsafe model with spaces and secrets" };
+    const result = await appendTelemetryEvents(ambientIo, root, [unsafe]);
+    expect(result.warning).toContain("schema-invalid");
+    const valid = await runTelemetryValidate({ argv: [], flags: {} }, context(root));
+    expect(valid.exitCode).toBe(0);
+    const exported = await runTelemetryExport({ argv: [], flags: {} }, context(root));
+    expect(exported.exitCode).toBe(0);
+    const out = (exported.data as { out: string }).out;
+    expect(readFileSync(out, "utf8")).toContain("invalidTelemetryEvents");
+  });
+
   test("newline-terminated invalid final JSON is malformed rather than a crash tail", async () => {
     const root = fixture();
     const dir = telemetryEventsDir(path.join(root, ".git"));
