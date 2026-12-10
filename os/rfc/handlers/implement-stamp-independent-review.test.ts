@@ -352,6 +352,36 @@ diffRange: base..HEAD
 
 
 
+
+  it("rejects OpenCode backend evidence contradicted by isolated-inline isolation", async () => {
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
+        id: "REVIEW-CONTRADICTION",
+        isolation: "isolated-inline",
+        fallback: "policy-forbids-dispatch",
+        blockLevel: "warning",
+        semantics: "none",
+        model: "opencode-go/gpt-6-luna",
+        backend: "opencode",
+      }),
+    });
+    expect(res.errors[0]!.message).toContain("inconsistent with non-subagent isolation");
+  });
+
+  it("fails closed when reviewer.backend is present but not a string", async () => {
+    const text = report({
+      id: "REVIEW-BAD-BACKEND",
+      isolation: "subagent",
+      blockLevel: "pass",
+      semantics: "none",
+      model: "platform-native-model",
+    }).replace("  model: platform-native-model", "  model: platform-native-model\n  backend: 42");
+    const res = await gate({
+      "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": text,
+    });
+    expect(res.errors[0]!.message).toContain("malformed");
+  });
+
   it("passes a platform-native subagent report without backend or receipt", async () => {
     const res = await gate({
       "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({

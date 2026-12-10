@@ -139,7 +139,11 @@ export async function collectCommittedReviews(
         (requireNonEmpty && value.length === 0) ||
         value.some((entry) => typeof entry !== "string" || entry.trim() === "");
     };
+    const reviewerRecord = fm["reviewer"] !== null && typeof fm["reviewer"] === "object" && !Array.isArray(fm["reviewer"])
+      ? fm["reviewer"] as Record<string, unknown>
+      : null;
     return (
+      (reviewerRecord !== null && "backend" in reviewerRecord && typeof reviewerRecord["backend"] !== "string") ||
       ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || !/^RFC-\d{4}$/.test(fm["rfcId"]))) ||
       ("rfcIds" in fm && (!Array.isArray(fm["rfcIds"]) || (fm["rfcIds"] as unknown[]).length === 0 || (fm["rfcIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^RFC-\d{4}$/.test(entry)))) ||
       stringArrayFieldMalformed("filesReviewed") ||
@@ -826,6 +830,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     (!Array.isArray(review.contractImpactSurfaces) || review.contractImpactSurfaces.length === 0 || review.contractImpactSurfaces.some((f) => typeof f !== "string" || f.trim() === ""))
   ) failures.push("contractImpactSurfaces missing for reviewed semantics");
   if (review.reviewerBackend !== undefined && review.reviewerBackend !== "opencode" && review.reviewerBackend !== "platform-native") failures.push("reviewer.backend outside closed vocabulary");
+  if (review.isolation !== "subagent" && (review.reviewerBackend !== undefined || (typeof review.reviewerModel === "string" && review.reviewerModel.startsWith("opencode-go/")))) failures.push("external dispatch backend/model is inconsistent with non-subagent isolation");
   if (typeof review.candidateSha !== "string" || !/^[0-9a-f]{40}$/.test(review.candidateSha)) {
     failures.push("candidateSha missing or not a full commit id");
   }
