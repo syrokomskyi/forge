@@ -28,9 +28,9 @@ export interface TelemetryReadResult {
   sourceFiles: Array<{ file: string; sha256: string; lines: number }>;
 }
 
-export async function resolveTelemetryGitCommonDir(io: WorkspaceIO, cwd: string): Promise<string | undefined> {
+export async function resolveTelemetryGitCommonDir(io: WorkspaceIO, cwd: string, timeoutMs = 1_000): Promise<string | undefined> {
   try {
-    const result = await io.exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs: 1_000 });
+    const result = await io.exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeoutMs });
     if (result.exitCode !== 0) return undefined;
     const resolved = result.stdout.trim();
     return resolved === "" ? undefined : path.resolve(resolved);
@@ -64,15 +64,18 @@ export async function appendTelemetryEvents(
   io: WorkspaceIO,
   cwd: string,
   events: readonly TelemetryEvent[],
-  options: { selfAccountOnFailure?: boolean } = {},
+  options: { selfAccountOnFailure?: boolean; commonGitDir?: string } = {},
 ): Promise<TelemetryWriteResult> {
   if (events.length === 0) return { written: 0 };
-  try {
-    await io.stat(cwd);
-  } catch {
-    return { written: 0, warning: `telemetry skipped: workspace root ${cwd} no longer exists` };
+  let common = options.commonGitDir;
+  if (common === undefined) {
+    try {
+      await io.stat(cwd);
+    } catch {
+      return { written: 0, warning: `telemetry skipped: workspace root ${cwd} no longer exists` };
+    }
+    common = await resolveTelemetryGitCommonDir(io, cwd);
   }
-  const common = await resolveTelemetryGitCommonDir(io, cwd);
   if (common === undefined) return { written: 0, warning: "telemetry skipped: git common dir could not be resolved" };
   const validEvents: TelemetryEvent[] = [];
   let invalidCount = 0;

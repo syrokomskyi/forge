@@ -13,7 +13,7 @@ import { parse as parseYaml } from "yaml";
 import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
 import { consumeTelemetryCaptureBudget } from "./correlation.ts";
-import { appendTelemetryEvents, type TelemetryWriteResult } from "./store.ts";
+import { appendTelemetryEvents, resolveTelemetryGitCommonDir, type TelemetryWriteResult } from "./store.ts";
 
 export const TELEMETRY_WRITE_BUDGET_MS = 100;
 export const TELEMETRY_PRODUCT_CONFIG_MAX_BYTES = 64 * 1024;
@@ -53,6 +53,13 @@ async function readTelemetryProductNameUncounted(io: WorkspaceIO, cwd: string, b
   }
 }
 
+/** Resolve the telemetry git target once within the shared capture budget. Callers may reuse it after self-teardown removed the workspace. */
+export async function resolveTelemetryTargetWithinBudget(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string | undefined> {
+  return await consumeTelemetryCaptureBudget(budgetMs, async (budget) =>
+    resolveTelemetryGitCommonDir(io, cwd, Math.max(1, Math.floor(budget * 0.8))),
+  ) ?? undefined;
+}
+
 /** Resolve the product identifier fail-open, consuming the shared command capture budget when one exists. */
 export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string> {
   return await consumeTelemetryCaptureBudget(budgetMs, (budget) => readTelemetryProductNameUncounted(io, cwd, budget)) ?? "unknown";
@@ -83,14 +90,14 @@ function writeHealthEvent(events: readonly TelemetryEvent[], reasonClass: "appen
 }
 
 
-async function appendHealthWithinBudget(io: WorkspaceIO, cwd: string, health: TelemetryEvent, budgetMs: number): Promise<void> {
+async function appendHealthWithinBudget(io: WorkspaceIO, cwd: string, health: TelemetryEvent, budgetMs: number, options: { commonGitDir?: string } = {}): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, budgetMs);
     timer.unref?.();
   });
   await Promise.race([
-    appendTelemetryEvents(io, cwd, [health], { selfAccountOnFailure: false }).then(() => undefined).catch(() => undefined),
+    appendTelemetryEvents(io, cwd, [health], { selfAccountOnFailure: false, ...(options.commonGitDir === undefined ? {} : { commonGitDir: options.commonGitDir }) }).then(() => undefined).catch(() => undefined),
     timeout,
   ]);
   if (timer !== undefined) clearTimeout(timer);
@@ -107,6 +114,7 @@ async function appendTelemetryWithinBudgetUncounted(
   cwd: string,
   events: readonly TelemetryEvent[],
   budgetMs = TELEMETRY_WRITE_BUDGET_MS,
+  options: { commonGitDir?: string } = {},
 ): Promise<TelemetryWriteResult> {
   if (events.length === 0) return { written: 0 };
   let timer: NodeJS.Timeout | undefined;
@@ -117,15 +125,15 @@ async function appendTelemetryWithinBudgetUncounted(
     timer = setTimeout(() => resolve({ written: 0, warning: `telemetry write exceeded ${writeBudgetMs}ms write budget within ${budgetMs}ms total budget` }), writeBudgetMs);
     timer.unref?.();
   });
-  const write = appendTelemetryEvents(io, cwd, events, { selfAccountOnFailure: false }).catch((error: unknown) => ({ written: 0, warning: `telemetry append failed: ${error instanceof Error ? error.message : String(error)}` }));
+  const write = appendTelemetryEvents(io, cwd, events, { selfAccountOnFailure: false, ...(options.commonGitDir === undefined ? {} : { commonGitDir: options.commonGitDir }) }).catch((error: unknown) => ({ written: 0, warning: `telemetry append failed: ${error instanceof Error ? error.message : String(error)}` }));
   const result = await Promise.race([write, timeout]);
   if (timer !== undefined) clearTimeout(timer);
   if (result.warning?.includes("exceeded")) {
-    if (remainingBudget() > 0) await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "write-timeout", "unknown"), remainingBudget());
+    if (remainingBudget() > 0) await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "write-timeout", "unknown"), remainingBudget(), options);
     return { written: 0, warning: `${result.warning}; outcome uncertain; one-shot telemetry-health accounting attempted` };
   }
   if (result.warning?.startsWith("telemetry append failed:")) {
-    if (remainingBudget() > 0) await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "append-failure", "failure"), remainingBudget());
+    if (remainingBudget() > 0) await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "append-failure", "failure"), remainingBudget(), options);
     return { ...result, warning: `${result.warning}; caller-owned telemetry-health accounting attempted` };
   }
   return result;
@@ -137,7 +145,8 @@ export async function appendTelemetryWithinBudget(
   cwd: string,
   events: readonly TelemetryEvent[],
   budgetMs = TELEMETRY_WRITE_BUDGET_MS,
+  options: { commonGitDir?: string } = {},
 ): Promise<TelemetryWriteResult> {
-  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget))
+  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget, options))
     ?? { written: 0, warning: "telemetry capture overhead budget exhausted; event write skipped" };
 }

@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -131,6 +131,35 @@ describe("captureCommandLifecycle", () => {
     );
     expect(result).toEqual({ exitCode: 0 });
     expect(warnings.some((warning) => warning.includes("capture overhead budget exhausted"))).toBe(true);
+  });
+
+
+  test("writes terminal telemetry after a command deletes its own linked worktree", async () => {
+    const base = mkdtempSync(path.join(tmpdir(), "telemetry-self-teardown-"));
+    dirs.push(base);
+    const primary = path.join(base, "primary");
+    const linked = path.join(base, "linked");
+    mkdirSync(primary);
+    execFileSync("git", ["init", "-q"], { cwd: primary });
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "init"], { cwd: primary });
+    execFileSync("git", ["worktree", "add", "-q", "-b", "wt", linked], { cwd: primary });
+    writeFileSync(path.join(linked, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: forge\n");
+    const result = await captureCommandLifecycle({
+      io: ambientIo,
+      cwd: linked,
+      commandName: "self.teardown",
+      argvCount: 0,
+      execute: async () => {
+        rmSync(linked, { recursive: true, force: true });
+        return { exitCode: 0 };
+      },
+    });
+    expect(result).toEqual({ exitCode: 0 });
+    const read = await readTelemetryEvents(ambientIo, path.join(primary, ".git"));
+    const events = read.events.filter((event) => event.kind === "command" && event.payload?.["commandName"] === "self.teardown");
+    expect(events.map((event) => event.phase)).toEqual(["started", "finished"]);
+    expect(events[1]?.outcome).toBe("success");
+    expect(read.malformedLines).toBe(0);
   });
 
   test("emits failed terminal telemetry when command execution throws", async () => {

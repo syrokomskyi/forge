@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 
 import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
-import { appendTelemetryWithinBudget, readTelemetryProductName } from "./producer.ts";
+import { appendTelemetryWithinBudget, readTelemetryProductName, resolveTelemetryTargetWithinBudget } from "./producer.ts";
 import { currentTelemetryCaptureOverheadMs, currentTelemetryCorrelationState, runWithTelemetryCorrelation } from "./correlation.ts";
 
 export const FORGE_TELEMETRY_INVOCATION_ID_ENV = "FORGE_TELEMETRY_INVOCATION_ID";
@@ -93,6 +93,8 @@ export async function captureCommandLifecycle<T>(input: {
   const traceId = parentCorrelation?.traceId ?? process.env[FORGE_TELEMETRY_TRACE_ID_ENV] ?? invocationId;
   const captureBudget = parentCorrelation?.captureBudget ?? { consumedMs: 0, budgetMs: TELEMETRY_COMMAND_CAPTURE_BUDGET_MS };
   return runWithTelemetryCorrelation({ invocationId, traceId, captureBudget }, async () => {
+    const telemetryTarget = await resolveTelemetryTargetWithinBudget(input.io, input.cwd);
+    const telemetryOptions = telemetryTarget === undefined ? {} : { commonGitDir: telemetryTarget };
     const product = await readTelemetryProductName(input.io, input.cwd);
     const startedAt = new Date();
     const base = {
@@ -106,7 +108,7 @@ export async function captureCommandLifecycle<T>(input: {
       ...(input.outputFormat === undefined ? {} : { outputFormat: input.outputFormat }),
     };
     const writeLifecycle = async (event: TelemetryEvent): Promise<void> => {
-      const result = await appendTelemetryWithinBudget(input.io, input.cwd, [event]);
+      const result = await appendTelemetryWithinBudget(input.io, input.cwd, [event], undefined, telemetryOptions);
       if (result.warning !== undefined) input.warn?.(`[telemetry] ${result.warning}`);
     };
     await writeLifecycle(commandEvent({ ...base, phase: "started", at: startedAt }));
