@@ -266,6 +266,14 @@ function makeScopedPort(
         return out;
       };
       const before = await ancestorStats();
+      /* OBS-B-64 round-13: verify the final component is a regular non-symlink
+         file BEFORE open — a pre-planted FIFO blocks forever in open instead
+         of refusing fail-closed. The post-open re-verification below stays as
+         the TOCTOU defense. */
+      const preOpen = await lstat(abs);
+      if (preOpen.isSymbolicLink() || !preOpen.isFile()) {
+        throw new Error(`nofollow read refused: ${p} is not a regular file — pre-open check`);
+      }
       const fh = await open(abs, "r");
       try {
         const after = await ancestorStats();
