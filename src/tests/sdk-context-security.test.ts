@@ -157,3 +157,29 @@ describe("process spawn allowlist platform normalization (OBS-C-22)", () => {
     expect(posix.stderr ?? "").not.toContain("not in manifest allowlist");
   });
 });
+
+describe("primaryState/workspace/cacheClone port surface parity (OBS-C-25)", () => {
+  it("all three ports expose the same hardened method surface", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sdk-parity-"));
+    const manifest = {
+      id: "test-plugin",
+      capabilities: { filesystem: "readwrite", primaryState: "readwrite" },
+    } as unknown as PluginManifest;
+    const ctx = createPluginContext(manifest, {
+      workspaceRoot: root,
+      gitExec: async () => { throw new Error("no git"); },
+      envGet: () => undefined,
+      spawn: async () => { throw new Error("no spawn"); },
+    } as never);
+    /* the hardened surface must be present as functions on every port —
+       an absent readdirBounded on primaryState was OBS-C-25 */
+    for (const method of ["readdirBounded", "lstat", "readFileBytesNoFollow", "writeFileBytesExclusive"] as const) {
+      expect(typeof (ctx.workspace as unknown as Record<string, unknown>)[method], `workspace.${method}`).toBe("function");
+      expect(typeof (ctx.primaryState as unknown as Record<string, unknown>)[method], `primaryState.${method}`).toBe("function");
+      expect(typeof (ctx.cacheClone as unknown as Record<string, unknown>)[method], `cacheClone.${method}`).toBe("function");
+    }
+    /* and the primaryState delegate must fail closed — never silently pass
+       through — when no git state resolves in this fixture workspace */
+    await expect(ctx.primaryState.readdirBounded!("x", 1)).rejects.toThrow();
+  });
+});

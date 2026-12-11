@@ -466,6 +466,16 @@ function makeDeferredSpacePort(
       if (!s) throw new Error(`${capability} unreadable: no git state resolvable from workspace`);
       return s.readdir(p);
     },
+    /* OBS-C-25 final-round-5: types.ts states primaryState shares the workspace
+       port method surface exactly — readdirBounded must delegate identically,
+       resolving the underlying space per call and failing closed when no space
+       resolves, never silently absent. */
+    async readdirBounded(p: string, maxEntries: number) {
+      const s = await space();
+      if (!s) throw new Error(`${capability} unreadable: no git state resolvable from workspace`);
+      if (typeof s.readdirBounded !== "function") throw new Error(`${capability} unreadable: underlying space lacks bounded enumeration`);
+      return s.readdirBounded(p, maxEntries);
+    },
     async mkdir(p: string) {
       const s = await space();
       if (!s) unreachable();
