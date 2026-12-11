@@ -121,6 +121,88 @@ describe("rotateTelemetryEvidence", () => {
     expect(tombstones.tombstones.some((tombstone) => tombstone.action === "active-session-protected" && tombstone.source.eventId === active.eventId)).toBe(true);
   });
 
+  test("completes a pre-rewrite crash deletion in recovery and preserves the reconstructed manifest and batch linkage", async () => {
+    const common = fixture();
+    const oldTool = event("tool", "2026-11-20T00:00:00.000Z", "88888888-8888-4888-8888-888888888888");
+    const filePath = path.join(telemetryEventsDir(common), "2026-11-20.jsonl");
+    await ambientIo.writeFile(filePath, `${JSON.stringify(oldTool)}\n`);
+    const now = new Date("2026-12-11T00:00:00.000Z");
+    const crashingIo: WorkspaceIO = {
+      ...ambientIo,
+      writeFile: async (target, content) => {
+        if (target === filePath) throw new Error("injected rotation crash");
+        await ambientIo.writeFile(target, content);
+      },
+    };
+    await expect(rotateTelemetryEvidence(crashingIo, common, { now })).rejects.toThrow("injected rotation crash");
+    // crash before rewrite: tombstone batch exists, source line still present, no manifest
+    expect(readFileSync(filePath, "utf8")).toContain(oldTool.eventId);
+    const rerun = await rotateTelemetryEvidence(ambientIo, common, { now });
+    expect(rerun.errors).toEqual([]);
+    // recovery completed the authorized deletion and certified it in a manifest
+    expect(readFileSync(filePath, "utf8")).toBe("");
+    const validation = await validateTelemetryRetentionManifests(ambientIo, common);
+    expect(validation.errors).toEqual([]);
+    const tombstones = await readTelemetryTombstones(ambientIo, common);
+    const rotationId = tombstones.tombstones.find((tombstone) => tombstone.action === "retention-expired")?.rotationId;
+    expect(rotationId).toBeDefined();
+    const recovered = validation.manifests.find((manifest) => manifest.rotationId === rotationId);
+    expect(recovered?.resumed).toBe(true);
+    expect(recovered?.counts.tombstones).toBe(1);
+    expect(recovered?.tombstoneFile).toBe(`${rotationId}.jsonl`);
+    // a further same-day rotation must not overwrite or invalidate the recovered manifest
+    const again = await rotateTelemetryEvidence(ambientIo, common, { now });
+    expect(again.errors).toEqual([]);
+    const after = await validateTelemetryRetentionManifests(ambientIo, common);
+    expect(after.errors).toEqual([]);
+    const stillThere = after.manifests.find((manifest) => manifest.rotationId === rotationId);
+    expect(stillThere?.counts.tombstones).toBe(1);
+    expect(stillThere?.tombstoneFile).toBe(`${rotationId}.jsonl`);
+  });
+
+  test("rejects nonpositive retention windows before any deletion", async () => {
+    const common = fixture();
+    const oldTool = event("tool", "2026-11-20T00:00:00.000Z", "99999999-9999-4999-8999-999999999999");
+    const filePath = path.join(telemetryEventsDir(common), "2026-11-20.jsonl");
+    await ambientIo.writeFile(filePath, `${JSON.stringify(oldTool)}\n`);
+    const now = new Date("2026-12-11T00:00:00.000Z");
+    await expect(rotateTelemetryEvidence(ambientIo, common, { now, highFrequencyDays: 0 })).rejects.toThrow("positive integers");
+    await expect(rotateTelemetryEvidence(ambientIo, common, { now, lifecycleDays: -3 })).rejects.toThrow("positive integers");
+    expect(readFileSync(filePath, "utf8")).toContain(oldTool.eventId);
+    const tombstones = await readTelemetryTombstones(ambientIo, common);
+    expect(tombstones.tombstones).toHaveLength(0);
+  });
+
+  test("recovery deletes only exact line digests, sparing a distinct record sharing an eventId", async () => {
+    const common = fixture();
+    const sharedId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const oldTool = event("tool", "2026-11-20T00:00:00.000Z", sharedId);
+    const sibling = { ...oldTool, at: "2026-12-10T00:00:00.000Z", outcome: "failure" as const };
+    const filePath = path.join(telemetryEventsDir(common), "2026-11-20.jsonl");
+    await ambientIo.writeFile(filePath, `${JSON.stringify(oldTool)}\n${JSON.stringify(sibling)}\n`);
+    const now = new Date("2026-12-11T00:00:00.000Z");
+    // crash after the tombstone batch but before the rewrite leaves both lines present
+    let crashed = false;
+    const crashingIo: WorkspaceIO = {
+      ...ambientIo,
+      writeFile: async (target, content) => {
+        if (target === filePath && !crashed) {
+          crashed = true;
+          throw new Error("injected rotation crash");
+        }
+        await ambientIo.writeFile(target, content);
+      },
+    };
+    await expect(rotateTelemetryEvidence(crashingIo, common, { now })).rejects.toThrow("injected rotation crash");
+    const rerun = await rotateTelemetryEvidence(ambientIo, common, { now });
+    expect(rerun.errors).toEqual([]);
+    // exactly one physical line carried the tombstoned digest; the distinct sibling survives
+    const retained = readFileSync(filePath, "utf8");
+    expect(retained).toContain(sharedId);
+    expect(retained).toContain('"failure"');
+    expect(retained).not.toContain('"success"');
+  });
+
   test("resumes a crash-interrupted rotation and reconstructs protection-only file rows", async () => {
     const common = fixture();
     // Simulated crash: the rotation rewrote sources and wrote its tombstone

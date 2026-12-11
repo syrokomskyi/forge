@@ -251,36 +251,56 @@ export async function resumeIncompleteTelemetryRotations(io: WorkspaceIO, common
       const expired = expiredByFile.get(file) ?? 0;
       const partition = file.startsWith("migrated/") ? "migrated" as const : "raw" as const;
       const fileName = file.replace(/^migrated\//, "");
-      // Crash-window honesty: when the interruption happened after the
-      // tombstone batch but before the source rewrite, expired lines are still
-      // physically present. They are already accounted as expired and must not
-      // inflate retained — otherwise the reconstructed manifest fabricates
-      // retention that a completed rotation never performed.
-      const expiredEventIds = new Set(
-        rotationTombstones
-          .filter((tombstone) => tombstone.action === "retention-expired" && tombstone.source.file === file && tombstone.source.eventId !== undefined)
-          .map((tombstone) => tombstone.source.eventId),
-      );
+      // Exact source identities: tombstoned lines match by line digest with
+      // multiplicity, never by eventId alone — a distinct record sharing an
+      // eventId must survive recovery.
+      const pendingDigests = new Map<string, number>();
+      for (const tombstone of rotationTombstones) {
+        if (tombstone.action === "retention-expired" && tombstone.source.file === file) {
+          pendingDigests.set(tombstone.source.sha256, (pendingDigests.get(tombstone.source.sha256) ?? 0) + 1);
+        }
+      }
       let validLines = 0;
       let invalidLines = 0;
-      let expiredStillPresent = 0;
-      try {
-        const text = await io.readFile(path.join(partition === "migrated" ? telemetryMigratedEventsDir(commonGitDir) : telemetryEventsDir(commonGitDir), fileName));
-        for (const line of text.split("\n").filter((line) => line !== "")) {
-          try {
-            const parsedJson = JSON.parse(line) as Record<string, unknown>;
-            if (typeof parsedJson["eventId"] === "string" && expiredEventIds.has(parsedJson["eventId"] as string)) {
-              expiredStillPresent += 1;
+      let completedExpired = 0;
+      const sourcePath = path.join(partition === "migrated" ? telemetryMigratedEventsDir(commonGitDir) : telemetryEventsDir(commonGitDir), fileName);
+      if (!(await io.exists(sourcePath))) {
+        // absent source: the tombstoned lines are gone by definition — deletion
+        // is complete and counts degrade to what the tombstones prove
+      } else {
+        try {
+          const text = await io.readFile(sourcePath);
+          const remaining: string[] = [];
+          for (const line of text.split("\n").filter((line) => line !== "")) {
+            const digest = sha256(line);
+            const pending = pendingDigests.get(digest) ?? 0;
+            if (pending > 0) {
+              pendingDigests.set(digest, pending - 1);
+              completedExpired += 1;
               continue;
             }
-            const parsed = telemetryEventSchema.safeParse(parsedJson);
-            if (parsed.success) validLines += 1; else invalidLines += 1;
-          } catch {
-            invalidLines += 1;
+            remaining.push(line);
+            try {
+              const parsed = telemetryEventSchema.safeParse(JSON.parse(line));
+              if (parsed.success) validLines += 1; else invalidLines += 1;
+            } catch {
+              invalidLines += 1;
+            }
           }
+          // Complete the crash-interrupted deletion the tombstones already
+          // authorize before certifying it in the reconstructed manifest —
+          // otherwise the next rotation reproduces the deterministic rotationId
+          // over the unrewritten sources and overwrites this manifest with an
+          // empty-batch one, destroying the batch linkage.
+          if (completedExpired > 0) {
+            await io.writeFile(sourcePath, remaining.join("\n") + (remaining.length === 0 ? "" : "\n"));
+          }
+        } catch (error) {
+          if (completedExpired > 0 || [...pendingDigests.values()].some((count) => count > 0)) {
+            throw new Error(`crash recovery cannot complete the authorized deletion for ${file}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+          // unreadable source with nothing pending deletion: counts degrade to what tombstones prove
         }
-      } catch {
-        // unreadable source: counts degrade to what tombstones prove
       }
       const protectedCount = protectedByFile.get(file) ?? 0;
       files.push({
@@ -290,7 +310,6 @@ export async function resumeIncompleteTelemetryRotations(io: WorkspaceIO, common
         retained: Math.max(0, validLines - protectedCount),
         protected: protectedCount,
         invalidRetained: invalidLines,
-        ...(expiredStillPresent > 0 ? { expiredPendingRewrite: expiredStillPresent } : {}),
       });
     }
     const counts = files.reduce((acc, row) => ({
@@ -347,6 +366,13 @@ export async function rotateTelemetryEvidence(
   const dryRun = options.dryRun === true;
   const highFrequencyDays = options.highFrequencyDays ?? TELEMETRY_HIGH_FREQUENCY_RETENTION_DAYS;
   const lifecycleDays = options.lifecycleDays ?? TELEMETRY_LIFECYCLE_RETENTION_DAYS;
+  // Retention windows are validated before anything is scanned, tombstoned, or
+  // rewritten: a nonpositive window would expire every line in the store, so
+  // it must never reach the destructive path and fail only in post-hoc schema
+  // checks.
+  if (!Number.isInteger(highFrequencyDays) || highFrequencyDays <= 0 || !Number.isInteger(lifecycleDays) || lifecycleDays <= 0) {
+    throw new Error(`retention windows must be positive integers (highFrequencyDays=${highFrequencyDays}, lifecycleDays=${lifecycleDays})`);
+  }
   const activeSessionIds = options.activeSessionIds ?? new Set<string>();
   const errors: string[] = [];
   if (!dryRun) {

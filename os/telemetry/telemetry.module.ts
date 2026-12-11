@@ -397,6 +397,20 @@ export async function runTelemetryRotate(input: ForgeCommandInput, context: Forg
     if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined;
     return Number.parseInt(value, 10);
   };
+  // Destructive-input validation happens before any rotation work: nonpositive
+  // windows would expire the entire store, so they are refused here rather
+  // than reaching tombstone or rewrite paths.
+  for (const name of ["high-frequency-days", "lifecycle-days"] as const) {
+    const parsed = numberFlag(name);
+    if (input.flags[name] !== undefined && (parsed === undefined || parsed <= 0)) {
+      const message = `telemetry.rotate: --${name} must be a positive integer`;
+      return {
+        data: { command: "telemetry.rotate", status: "fail", error: message, diagnostics: [{ ruleId: "TELEMETRY-ROTATE-02", severity: "error", message }] },
+        exitCode: 1,
+        summary: "telemetry.rotate: invalid retention window",
+      };
+    }
+  }
   const dryRun = context.dryRun === true || input.flags["dry-run"] === true;
   const rotationInput = {
     dryRun,
