@@ -97,8 +97,14 @@ function makeScopedPort(
   capability: string,
 ) {
   const scopedTo = (p: string): string => {
+    /* OBS-B-29: string-prefix containment is a traversal hole — with root
+       /tmp/work, "../work-escape/secret" resolves to /tmp/work-escape/secret
+       which carries /tmp/work as a STRING prefix while living outside it.
+       Containment is a path-boundary property: the resolved path must BE the
+       root or descend from it through a separator boundary. */
+    const rootResolved = pathResolve(root);
     const resolved = pathResolve(root, p);
-    if (!resolved.startsWith(pathResolve(root))) {
+    if (resolved !== rootResolved && !resolved.startsWith(rootResolved.endsWith("/") ? rootResolved : rootResolved + "/")) {
       onDeny(capability, `path escape outside ${capability} root: ${p}`);
     }
     return resolved;
@@ -189,7 +195,8 @@ function makeScopedPort(
          race inherent to pure-userland path resolution — openat2(RESOLVE_NO_SYMLINKS)
          would close it but Node exposes no dirfd-relative open. Documented residual,
          narrowest feasible. */
-      const segs = p.split("/").filter((x) => x.length > 0 && x !== ".");
+      const scopedRel = abs.slice(pathResolve(root).length).replace(/^\/+/, "");
+      const segs = scopedRel.split("/").filter((x) => x.length > 0 && x !== ".");
       const ancestorStats = async () => {
         const out: Array<{ dev: number; ino: number }> = [];
         let cur = pathResolve(root);
