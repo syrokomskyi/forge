@@ -83,6 +83,27 @@ async function sha(repo: string, ref: string): Promise<string> {
 }
 
 describe("flow.integrate", () => {
+  it("preserves unknown ignored evidence before teardown and allows declared caches", async () => {
+    const repo = await governedRepo();
+    await writeFile(join(repo, ".gitignore"), ".mission/\nnode_modules/\n");
+    await gitExec(repo, ["add", ".gitignore"]); await gitExec(repo, ["commit", "-m", "ignore fixture data"]);
+    const session = await openSession(repo, "ignored-evidence");
+    await commitIn(session.worktree!, "content.txt", "candidate");
+    await mkdir(join(session.worktree!, ".mission"));
+    await writeFile(join(session.worktree!, ".mission", "evidence.yaml"), "preserve me");
+    await mkdir(join(session.worktree!, "node_modules"));
+    await writeFile(join(session.worktree!, "node_modules", "cache"), "discardable");
+    const first = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(first.integrated).toBe(true);
+    expect(first.cleanedUp).toBe(false);
+    expect(first.diagnostics[0]?.message).toContain(".mission/");
+    expect(await readFile(join(session.worktree!, ".mission", "evidence.yaml"), "utf8")).toBe("preserve me");
+    await rm(join(session.worktree!, ".mission"), { recursive: true });
+    const retry = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(retry.cleanedUp).toBe(true);
+    expect(retry.diagnostics).toEqual([]);
+  }, 30000);
+
   it("reports a post-merge teardown failure and retries cleanup", async () => {
     const repo = await governedRepo();
     await mkdir(join(repo, "hooks"));
@@ -125,6 +146,10 @@ describe("flow.integrate", () => {
     const session = await openSession(repo, "preview");
     await commitIn(session.worktree!, "preview.txt", "candidate");
     const before = await sha(repo, "develop");
+    const candidate = await sha(session.worktree!, "HEAD");
+    const common = await commonGitDir(ambientIo, repo);
+    const registry = await readFile(join(common, "forge", "registry.yaml"), "utf8");
+    const worktrees = (await gitExec(repo, ["worktree", "list", "--porcelain"])).stdout;
     const result = await runFlowIntegrate(
       { argv: [], flags: { branch: session.branch!, "dry-run": true } },
       makeBusinessContext(repo),
@@ -134,8 +159,17 @@ describe("flow.integrate", () => {
     expect(result.summary).toContain("preview: would integrate");
     expect(result.nextSteps?.[0]?.action).toContain("without --dry-run");
     expect(await sha(repo, "develop")).toBe(before);
-    expect(await sha(repo, session.branch!)).toBe(await sha(session.worktree!, "HEAD"));
-  });
+    expect(await sha(repo, session.branch!)).toBe(candidate);
+    expect(await readFile(join(common, "forge", "registry.yaml"), "utf8")).toBe(registry);
+    expect((await gitExec(repo, ["worktree", "list", "--porcelain"])).stdout).toBe(worktrees);
+    const applied = await runFlowIntegrate({ argv: [], flags: { branch: session.branch! } }, makeBusinessContext(repo));
+    expect(applied.exitCode, JSON.stringify(applied.data?.diagnostics)).toBe(0);
+    expect(applied.data?.integrated).toBe(true);
+    expect(applied.data?.cleanedUp).toBe(true);
+    expect(applied.summary).toContain("integrated");
+    expect(await sha(repo, "develop")).toBe(candidate);
+    expect(await ambientIo.exists(session.worktree!)).toBe(false);
+  }, 30000);
 
   it("fast-forwards develop with no merge commit (AC-3)", async () => {
     const repo = await governedRepo();

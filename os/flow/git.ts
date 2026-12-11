@@ -1213,6 +1213,27 @@ export async function statusTracked(worktree: string, io: WorkspaceIO): Promise<
  * never a blocker); a vanished worktree reports `vanished: true` instead of
  * propagating exit-128.
  */
+/** Ignored data is durable unless it is in an explicitly disposable cache directory. */
+export async function protectedIgnoredPaths(worktree: string, includeUntracked = false): Promise<string[]> {
+  const result = throwOnFailure(
+    await gitEvidence(worktree, ["status", "--porcelain", "-z", "-uall", "--ignored=matching"]),
+    "git status ignored paths",
+  );
+  return result.stdout.split("\0")
+    .filter((entry) => entry.startsWith("!! ") || (includeUntracked && entry.startsWith("?? ")))
+    .map((entry) => entry.slice(3))
+    .filter((name) => !name.split("/").some((part) => part === "node_modules" || part === ".turbo"));
+}
+
+/** Refuse removal when ignored evidence has no declared disposable classification. */
+export async function removeWorktreePreservingIgnored(repo: string, io: WorkspaceIO, worktree: string, force: boolean, protectUntracked = force): Promise<ExecResult> {
+  const protectedPaths = await protectedIgnoredPaths(worktree, protectUntracked);
+  if (protectedPaths.length > 0) {
+    return { exitCode: 1, stdout: "", stderr: `untracked or ignored data requires preservation in ${worktree}: ${protectedPaths.slice(0, 10).join(", ")}` };
+  }
+  return git(repo, io, ["worktree", "remove", ...(force ? ["--force"] : []), worktree]);
+}
+
 export async function statusDirty(worktree: string, io: WorkspaceIO): Promise<DirtyStatus> {
   if (!(await io.exists(worktree))) {
     return { entries: [], toleratedState: [], vanished: true };

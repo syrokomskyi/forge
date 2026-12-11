@@ -52,6 +52,7 @@ import {
   listLocalBranches,
   listRemoteBranches,
   requireGit,
+  removeWorktreePreservingIgnored,
   statusTracked,
   topLevel,
 } from "../git.ts";
@@ -311,7 +312,8 @@ async function executeHold(
   try {
     // A stale temp worktree from a crashed hold is reclaimed first.
     if (await io.exists(holdWorktree)) {
-      await git(repoRoot, io, ["worktree", "remove", "--force", holdWorktree]);
+      const removal = await removeWorktreePreservingIgnored(repoRoot, io, holdWorktree, true);
+      if (removal.exitCode !== 0) throw new Error(`temporary hold worktree cleanup refused: ${removal.stderr}`);
     }
     const add = await git(repoRoot, io, ["worktree", "add", "--detach", holdWorktree, item.base]);
     if (add.exitCode !== 0) {
@@ -381,6 +383,11 @@ async function executeHold(
       offset += replayed.commits;
     }
 
+    // Remove the temporary checkout before changing develop or recording a hold.
+    const removal = await removeWorktreePreservingIgnored(repoRoot, io, holdWorktree, true);
+    worktreeAdded = false; // Either removed, or intentionally retained for inspection.
+    if (removal.exitCode !== 0) return refuse("FLOW-HOLD-07", `temporary hold worktree cleanup refused before hold: ${removal.stderr}`, "preserve the listed data and resolve the temporary checkout before retrying");
+
     const branch = await git(repoRoot, io, ["branch", heldName, item.tip]);
     if (branch.exitCode !== 0) {
       return refuse("FLOW-HOLD-07", `git branch ${heldName} failed: ${branch.stderr.trim()}`);
@@ -440,7 +447,8 @@ async function executeHold(
     };
   } finally {
     if (worktreeAdded) {
-      await git(repoRoot, io, ["worktree", "remove", "--force", holdWorktree]);
+      const removal = await removeWorktreePreservingIgnored(repoRoot, io, holdWorktree, true);
+      if (removal.exitCode !== 0) throw new Error(`temporary hold worktree cleanup refused: ${removal.stderr}`);
     }
   }
 }

@@ -26,7 +26,7 @@ resume path (AC-5: subject-named tags missing → tail re-runs).</purpose>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -540,7 +540,7 @@ describe("flow.cut — primary-side heal fold-or-revert (RFC-1597 AC-3)", () => 
     expect(status.stdout.trim()).toBe("");
   }, 60_000);
 
-  it("reverts generated collateral a primary-side hook writes, on every exit path", async () => {
+  it("preserves generated collateral a primary-side hook writes, on every exit path", async () => {
     const repo = await adoptedRepo({
       seedFiles: { "docs/ecosystem.generated.yaml": "generated: 1\n" },
     });
@@ -560,7 +560,7 @@ describe("flow.cut — primary-side heal fold-or-revert (RFC-1597 AC-3)", () => 
     expect(data.released).toBe(true);
     expect(data.preflight?.manifestDrift).toContainEqual({
       path: "docs/ecosystem.generated.yaml",
-      action: "revert",
+      action: "preserved",
     });
     const status = await gitExec(repo, [
       "status",
@@ -568,7 +568,8 @@ describe("flow.cut — primary-side heal fold-or-revert (RFC-1597 AC-3)", () => 
       "--",
       "docs/ecosystem.generated.yaml",
     ]);
-    expect(status.stdout.trim()).toBe("");
+    expect(status.stdout.trim()).not.toBe("");
+    expect(await readFile(join(repo, "docs/ecosystem.generated.yaml"), "utf8")).toContain("generated: 2");
     const restored = await gitExec(repo, ["show", "HEAD:docs/ecosystem.generated.yaml"]);
     expect(restored.stdout).toContain("generated: 1");
   }, 60_000);

@@ -60,6 +60,8 @@ import {
   gitCommit,
   isAncestor,
   requireGit,
+  removeWorktreePreservingIgnored,
+  protectedIgnoredPaths,
   statusDirty,
   statusTracked,
   topLevel,
@@ -357,6 +359,18 @@ async function cleanupIntegrated(
   let teardownRan: FlowScriptResult | null = null;
   let toleratedPaths: string[] = [];
   if (worktree !== null && (await io.exists(worktree))) {
+    const protectedPaths = await protectedIgnoredPaths(worktree);
+    if (protectedPaths.length > 0) {
+      return {
+        cleanedUp: false,
+        gate: null,
+        diagnostics: [{
+          ruleId: "FLOW-INT-04", severity: "error",
+          message: `worktree ${worktree} contains ignored data requiring preservation: ${protectedPaths.slice(0, 10).join(", ")}`,
+          fixHint: "preserve or explicitly remove the listed data, then retry cleanup; develop already moved",
+        }],
+      };
+    }
     // RFC-1509 Q-16: preserve BEFORE the teardown hook — a `git clean -fdx`
     // teardown would destroy .forge/task/ with the rest of the worktree.
     if (entry.owner.kind === "task") {
@@ -409,7 +423,7 @@ async function cleanupIntegrated(
         await rm(join(worktree, rel), { force: true, recursive: true });
       }
     }
-    const remove = await git(primary, io, ["worktree", "remove", worktree]);
+    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false);
     if (remove.exitCode !== 0) {
       return {
         cleanedUp: false,
@@ -918,10 +932,11 @@ async function integrateFlowBranchAttempt(
         const sha = await git(worktree, io, ["rev-parse", side.ref]);
         if (sha.exitCode !== 0) continue;
         const sideDir = join(worktree, `.flow-side-${side.name}-${guard}`);
-        // A crashed earlier integrate can leave the dir behind — clear it
-        // so the checkout attempt does not defer on stale residue.
-        await io.rm(sideDir, { recursive: true }).catch(() => undefined);
-        await git(worktree, io, ["worktree", "prune"]);
+        // A prior attempt may have left evidence here. Never remove an
+        // existing side checkout without an explicit preservation decision.
+        if (await io.exists(sideDir)) {
+          throw new Error(`temporary worktree already exists and requires inspection: ${sideDir}`);
+        }
         const add = await git(worktree, io, [
           "worktree",
           "add",
@@ -970,7 +985,8 @@ async function integrateFlowBranchAttempt(
             break;
           }
         } finally {
-          await git(worktree, io, ["worktree", "remove", "--force", sideDir]);
+          const removal = await removeWorktreePreservingIgnored(worktree, io, sideDir, true);
+          if (removal.exitCode !== 0) throw new Error(`temporary worktree cleanup refused: ${removal.stderr}`);
         }
       }
       if (!resolved && lastGenError === null) {

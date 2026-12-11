@@ -16,7 +16,7 @@ released with no mutation.</purpose>
 <KEY_DECISIONS>
   <item>The integration lock spans open→main-move so no second integration can interleave between the gate and the main fast-forward.</item>
   <item>Post-discovery prerequisites collect into blockers[] — one evaluator serves --dry-run and real cut; resume keys on covering tags.</item>
-  <item>The internal integrate regen runs with primary as workspace root; revertCutPrimaryHeal restores generated docs to HEAD afterwards.</item>
+  <item>The internal integrate regen runs with primary as workspace root; collectCutPrimaryDrift reports generated docs without overwriting concurrent edits.</item>
   <item>Version writes are verified textual replacements (VersionWriteError → FLOW-CUT-11); the release branch is removed on that failure per AUDIT-RFC-1490-C3.</item>
   <item>Resume keys on the develop tip's `chore(release):` subject — the persisted release-tag declaration.</item>
   <item>`git add -u` folds hook edits; untracked leftovers remove as FLOW-CUT-14 — pre-tag verification extracts lines at commit.</item>
@@ -64,6 +64,7 @@ import {
   gitCommit,
   isAncestor,
   requireGit,
+  removeWorktreePreservingIgnored,
   statusTracked,
   topLevel,
   worktreeList,
@@ -129,7 +130,7 @@ export interface FlowCutPreflight {
     waitedMs?: number;
   } | null;
   /** Primary-side generated-manifest collateral the cut produced and its resolution. */
-  manifestDrift: Array<{ path: string; action: "commit-fold" | "revert" | "none" }>;
+  manifestDrift: Array<{ path: string; action: "commit-fold" | "revert" | "none" | "preserved" }>;
   /** Every post-discovery refusal reason collected in one report. */
   blockers: CutBlocker[];
 }
@@ -142,6 +143,10 @@ export interface FlowCutData {
   releaseBranch: string | null;
   /** SHA of the integrated `chore(release):` commit (main tip after the cut). */
   releaseCommit: string | null;
+  /** Develop integration completed even if later cleanup or release failed. */
+  developIntegrated?: boolean;
+  developBefore?: string | null;
+  developAfter?: string | null;
   mainBefore: string | null;
   mainAfter: string | null;
   /** Commits main gained (W1-3 — first cut includes the adoption commit). */
@@ -197,6 +202,7 @@ function refuse(
     backmerge: null,
     steps: [],
     preflight: partial?.preflight ?? null,
+    ...partial,
     diagnostics: [{ ruleId, severity: "error", message, fixHint, data: diagData }],
   };
 }
@@ -746,7 +752,7 @@ function completedReleaseData(outcome: {
  * The cut was verified-clean at plan time, so any generated-path delta is
  * cut-produced: restore it to HEAD and report the reverts.
  */
-async function revertCutPrimaryHeal(
+async function collectCutPrimaryDrift(
   primary: string,
   io: WorkspaceIO,
 ): Promise<FlowCutPreflight["manifestDrift"]> {
@@ -756,13 +762,9 @@ async function revertCutPrimaryHeal(
     const status = await git(primary, io, ["status", "--porcelain", "--", rel]);
     const line = status.stdout.split("\n").find((l) => l.trim().length > 0);
     if (line === undefined) continue;
-    if (line.slice(0, 2) === "??") {
-      await io.rm(join(primary, rel));
-    } else {
-      await git(primary, io, ["reset", "-q", "HEAD", "--", rel]);
-      await git(primary, io, ["checkout-index", "-f", "--", rel]);
-    }
-    rows.push({ path: rel, action: "revert" });
+    // Drift could have been authored by a concurrent writer. Preserve it;
+    // a status snapshot cannot prove exclusive ownership of these bytes.
+    rows.push({ path: rel, action: "preserved" });
   }
   return rows;
 }
@@ -928,7 +930,8 @@ export async function runOrdinaryCut(
             }
           } catch (error) {
             if (error instanceof VersionWriteError) {
-              await git(repoRoot, io, ["worktree", "remove", "--force", wt]);
+              const removal = await removeWorktreePreservingIgnored(repoRoot, io, wt, true);
+              if (removal.exitCode !== 0) return refuse("FLOW-CUT-01", `release worktree cleanup refused: ${removal.stderr}`, "preserve the listed data, then retry cleanup", { releaseBranch, preflight: plan.preflight });
               await git(repoRoot, io, ["branch", "-D", releaseBranch]);
               return refuse(
                 "FLOW-CUT-11",
@@ -955,7 +958,8 @@ export async function runOrdinaryCut(
             },
           });
           if (prep.status === "failed") {
-            await git(repoRoot, io, ["worktree", "remove", "--force", wt]);
+            const removal = await removeWorktreePreservingIgnored(repoRoot, io, wt, true);
+            if (removal.exitCode !== 0) return refuse("FLOW-CUT-01", `release worktree cleanup refused: ${removal.stderr}`, "preserve the listed data, then retry cleanup", { releaseBranch, preflight: plan.preflight });
             await git(repoRoot, io, ["branch", "-D", releaseBranch]);
             return refuse(
               "FLOW-CUT-12",
@@ -981,17 +985,7 @@ export async function runOrdinaryCut(
             .split("\0")
             .filter((f) => f.length > 0);
           if (untrackedFiles.length > 0) {
-            warnings.push({
-              ruleId: "FLOW-CUT-14",
-              severity: "warning",
-              message: `release-prepare left untracked file(s) excluded from the release commit and removed from the release worktree: ${untrackedFiles.join(", ")}`,
-            });
-            // The cut continues — the same unignored-untracked set comes out of
-            // the worktree so the integrate gate sees a clean tree. Removed via
-            // io.rm: `git clean -f` is blocked in agent sessions.
-            for (const file of untrackedFiles) {
-              await io.rm(join(wt, file));
-            }
+            return refuse("FLOW-CUT-18", `release worktree ${wt} contains untracked data requiring preservation: ${untrackedFiles.slice(0, 10).join(", ")}`, "preserve or explicitly remove these files in the release worktree before retrying", { releaseBranch, preflight: plan.preflight });
           }
           const body = cutLines
             .map((c) => `${c.tag} ${c.level} ${c.previousTag ?? "null"}`)
@@ -1023,7 +1017,8 @@ export async function runOrdinaryCut(
               dependencyOverrides,
             });
             if (!verify.ok) {
-              await git(repoRoot, io, ["worktree", "remove", "--force", wt]);
+              const removal = await removeWorktreePreservingIgnored(repoRoot, io, wt, true);
+              if (removal.exitCode !== 0) return refuse("FLOW-CUT-01", `release worktree cleanup refused: ${removal.stderr}`, "preserve the listed data, then retry cleanup", { releaseBranch, preflight: plan.preflight });
               await git(repoRoot, io, ["branch", "-D", releaseBranch]);
               return refuse(
                 "FLOW-CUT-13",
@@ -1048,9 +1043,9 @@ export async function runOrdinaryCut(
             const d = integrated.diagnostics[0];
             return refuse(
               d?.ruleId ?? "FLOW-INT-05",
-              d?.message ?? "integration failed",
+              `${integrated.integrated ? `develop already integrated ${integrated.developAfter ?? "the release candidate"}; cleanup incomplete: ` : ""}${d?.message ?? "integration failed"}`,
               d?.fixHint ?? "inspect the gate output",
-              { releaseBranch, gate: integrated.gate, preflight: plan.preflight },
+              { releaseBranch, gate: integrated.gate, preflight: plan.preflight, developIntegrated: integrated.integrated, developBefore: integrated.developBefore, developAfter: integrated.developAfter, releaseCommit: integrated.integrated ? integrated.developAfter : null },
             );
           }
 
@@ -1073,7 +1068,7 @@ export async function runOrdinaryCut(
             diagnostics: [...warnings, ...tail.diagnostics],
           };
         } finally {
-          plan.preflight.manifestDrift.push(...(await revertCutPrimaryHeal(plan.primary, io)));
+          plan.preflight.manifestDrift.push(...(await collectCutPrimaryDrift(plan.primary, io)));
         }
       },
       io,
@@ -1384,8 +1379,13 @@ function finishCutResult(
   outputFormat: string,
   logger: ForgeRuntimeContext["logger"],
 ): ForgeCommandResult<FlowCutData> {
+  const preserved = data.preflight?.manifestDrift.filter((d) => d.action === "preserved") ?? [];
+  if (preserved.length > 0) {
+    data.diagnostics.push({ ruleId: "FLOW-CUT-17", severity: "warning", message: `primary generated-file changes were preserved for inspection: ${preserved.map((d) => d.path).join(", ")}`, fixHint: "inspect the preserved changes and the release result before deciding what to do" });
+  }
   const refused = data.diagnostics.find((d) => d.severity === "error");
   if (outputFormat === "pretty") {
+    for (const warning of data.diagnostics.filter((d) => d.severity === "warning")) logger.warn(`${warning.ruleId}: ${warning.message}`);
     if (refused) {
       logger.error(`flow.cut refused: ${refused.ruleId} ${refused.message}`);
     } else if (data.released) {

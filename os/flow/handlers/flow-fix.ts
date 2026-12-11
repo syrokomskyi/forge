@@ -43,6 +43,8 @@ import {
   gitCommit,
   isAncestor,
   requireGit,
+  protectedIgnoredPaths,
+  removeWorktreePreservingIgnored,
   statusDirty,
   topLevel,
   worktreeList,
@@ -403,27 +405,18 @@ export async function runFixCut(
         // stay (it carries the fix) but the cut has to be rerun-safe, which
         // uncommitted version writes or a failed release commit break.
         const preReleaseTip = fixTip;
-        const rollbackToTip = async (): Promise<void> => {
+        const rollbackToTip = async (): Promise<string | null> => {
+          const protectedPaths = await protectedIgnoredPaths(fixWt, true);
+          if (protectedPaths.length > 0) {
+            return `fix release rollback refused to preserve data in ${fixWt}: ${protectedPaths.slice(0, 10).join(", ")}; inspect the checkout and its branch before retrying`;
+          }
           // Destructive shorthands are blocked by the session guard (reset
           // --hard, restore, checkout --) — move the ref directly, then
           // reset index+worktree to the (new) HEAD tree via plumbing.
           await git(fixWt, io, ["update-ref", `refs/heads/${entry.name}`, preReleaseTip]);
           await git(fixWt, io, ["read-tree", "--reset", "-u", "HEAD"]);
-          const leftovers = (
-            await git(fixWt, io, [
-              "-c",
-              "core.quotepath=false",
-              "ls-files",
-              "-z",
-              "--others",
-              "--exclude-standard",
-            ])
-          ).stdout
-            .split("\0")
-            .filter((f) => f.length > 0);
-          for (const file of leftovers) {
-            await io.rm(join(fixWt, file));
-          }
+          // Untracked and ignored data stay in the checkout for inspection.
+          return null;
         };
 
         // Verified version writes on the fix branch.
@@ -457,7 +450,8 @@ export async function runFixCut(
           },
         });
         if (prep.status === "failed") {
-          await rollbackToTip();
+          const rollbackFailure = await rollbackToTip();
+          if (rollbackFailure) return cutRefuse("FLOW-CUT-12", `release preparation failed and ${rollbackFailure}`, "preserve the listed data and inspect the fix checkout before retrying");
           return cutRefuse(
             "FLOW-CUT-12",
             `hooks/release-prepare.sh failed (exit ${prep.exitCode}): ${prep.stderrTail}`,
@@ -481,17 +475,7 @@ export async function runFixCut(
           .split("\0")
           .filter((f) => f.length > 0);
         if (untrackedFiles.length > 0) {
-          warnings.push({
-            ruleId: "FLOW-CUT-14",
-            severity: "warning",
-            message: `release-prepare left untracked file(s) excluded from the release commit and removed from the release worktree: ${untrackedFiles.join(", ")}`,
-          });
-          // The cut continues — the same unignored-untracked set comes out of
-          // the worktree so the gate sees a clean tree. Removed via io.rm:
-          // `git clean -f` is blocked in agent sessions.
-          for (const file of untrackedFiles) {
-            await io.rm(join(fixWt, file));
-          }
+          return cutRefuse("FLOW-CUT-18", `release-prepare left untracked data requiring preservation: ${untrackedFiles.slice(0, 10).join(", ")}`, "preserve the listed files, then inspect and restore staged version changes in the fix worktree before retrying; no rollback was performed");
         }
         const body = cutLines.map((c) => `${c.tag} patch ${c.previousTag ?? "null"}`).join("\n");
         const commit = await gitCommit(fixWt, io, ["commit", "-m", `${subject}\n\n${body}`], "cut");
@@ -511,7 +495,8 @@ export async function runFixCut(
           if (c.line.id === repoLine.id) continue;
           const verify = await verifyLineAtRef(primary, io, { line: c.line, ref: fixTip });
           if (!verify.ok) {
-            await rollbackToTip();
+            const rollbackFailure = await rollbackToTip();
+            if (rollbackFailure) return cutRefuse("FLOW-CUT-13", `extract verification failed and ${rollbackFailure}`, "preserve the listed data and inspect the fix checkout before retrying");
             return cutRefuse(
               "FLOW-CUT-13",
               `pre-tag extract verification failed for line ${c.line.id}: ${verify.detail}`,
@@ -583,6 +568,9 @@ export async function runFixCut(
           }
         }
 
+        const beforeRelease = await protectedIgnoredPaths(fixWt, true);
+        if (beforeRelease.length > 0) return cutRefuse("FLOW-CUT-01", `fix worktree has untracked or ignored data requiring preservation: ${beforeRelease.slice(0, 10).join(", ")}`, "preserve the listed data before publishing the local release");
+
         // Atomic main update.
         const upd = await git(repoRoot, io, ["update-ref", "refs/heads/main", fixTip, mainNow]);
         if (upd.exitCode !== 0) {
@@ -620,12 +608,28 @@ export async function runFixCut(
         // Teardown: worktree, branch (contained in main), registry, journal.
         // The cut may run from inside fixWt — after the remove every git
         // call goes through the primary, never repoRoot.
-        await runFlowScript(io, "worktree-teardown", {
-          primary,
-          cwd: fixWt,
-          env: { FLOW_PRIMARY: primary, FLOW_BRANCH: entry.name },
-        });
-        await git(primary, io, ["worktree", "remove", "--force", fixWt]);
+        const mainGains = Number((await git(primary, io, ["rev-list", "--count", `${mainNow}..${fixTip}`])).stdout.trim() || 0);
+        const releasedPartial: Partial<FlowCutData> = {
+          released: true, releaseCommit: fixTip, mainBefore: mainNow, mainAfter: fixTip,
+          mainGains: Number.isFinite(mainGains) ? mainGains : 0,
+          tags: tagList, versions: Object.fromEntries(cutLines.map((c) => [c.line.id, c.nextVersion])),
+          lines: toFlowCutLines(tagList, cutLines, lines, repoLine), fingerprints, gate,
+          releaseBranch: entry.name,
+        };
+        try {
+          const protectedPaths = await protectedIgnoredPaths(fixWt, true);
+          if (protectedPaths.length > 0) return cutRefuse("FLOW-CUT-01", `release already updated main and tags; fix worktree has data requiring preservation: ${protectedPaths.slice(0, 10).join(", ")}`, "preserve the listed data before cleanup", releasedPartial);
+          const teardown = await runFlowScript(io, "worktree-teardown", {
+            primary,
+            cwd: fixWt,
+            env: { FLOW_PRIMARY: primary, FLOW_BRANCH: entry.name },
+          });
+          if (teardown.status === "failed") return cutRefuse("FLOW-CUT-01", `release already updated main and tags; teardown failed: ${teardown.stderrTail}`, "inspect and preserve the fix worktree before retrying cleanup", releasedPartial);
+          const removal = await removeWorktreePreservingIgnored(primary, io, fixWt, true);
+          if (removal.exitCode !== 0) return cutRefuse("FLOW-CUT-01", `release already updated main and tags; fix worktree cleanup refused: ${removal.stderr}`, "preserve the listed data and inspect main, tags and the worktree before deciding cleanup", releasedPartial);
+        } catch (error) {
+          return cutRefuse("FLOW-CUT-01", `release already updated main and tags; cleanup could not be verified: ${error instanceof Error ? error.message : String(error)}`, "inspect and preserve the fix worktree before deciding cleanup", releasedPartial);
+        }
         const dropped = await git(primary, io, ["branch", "-D", entry.name]);
         const teardownWarnings: Diagnostic[] =
           dropped.exitCode === 0
@@ -655,11 +659,6 @@ export async function runFixCut(
           // bookkeeping failure is non-fatal — the release already landed
         }
 
-        const mainGains = Number(
-          (
-            await git(primary, io, ["rev-list", "--count", `${mainNow}..${fixTip}`])
-          ).stdout.trim() || 0,
-        );
         return {
           ...base,
           released: true,

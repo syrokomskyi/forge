@@ -430,7 +430,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           "holder) — release branch " +
           "through flow.open (owner release), verified version-file writes, " +
           "release-prepare hook (RFC-1502: FLOW-CUT-12 refusal, FLOW-CUT-14 " +
-          "untracked warning), chore(release) commit, pre-tag extract " +
+          "untracked data refusal), chore(release) commit, pre-tag extract " +
           "verification per named package line (FLOW-CUT-13), " +
           "gate + fast-forward into develop, " +
           "release-fingerprints hook, main compare-and-swap, release tags " +
@@ -455,6 +455,8 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "FLOW-CUT-13", severity: "error" },
           { id: "FLOW-CUT-14", severity: "warning" },
           { id: "FLOW-CUT-16", severity: "error" },
+          { id: "FLOW-CUT-17", severity: "warning" },
+          { id: "FLOW-CUT-18", severity: "error" },
           { id: "FLOW-INT-02", severity: "error" },
           { id: "FLOW-INT-05", severity: "error" },
           { id: "FLOW-INT-06", severity: "error" },

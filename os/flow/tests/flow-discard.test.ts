@@ -26,7 +26,7 @@ and integrate exposes teardown as its own field.</item>
 </CHANGE_SUMMARY>
 */
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -77,6 +77,26 @@ async function openSession(repo: string, slug: string) {
 }
 
 describe("flow.discard", () => {
+  it("refuses ignored durable data even with dirty acknowledgement", async () => {
+    const repo = await governedRepo();
+    await writeFile(join(repo, ".gitignore"), ".mission/\nnode_modules/\n");
+    await gitExec(repo, ["add", ".gitignore"]); await gitExec(repo, ["commit", "-m", "ignore fixture data"]);
+    const session = await openSession(repo, "ignored-evidence");
+    await mkdir(join(repo, "hooks"), { recursive: true });
+    const hook = join(repo, "hooks", "worktree-teardown.sh");
+    await writeFile(hook, "#!/bin/sh\necho ran > teardown-ran\ngit clean -fdx\n");
+    await chmod(hook, 0o755);
+    await mkdir(join(session.worktree!, ".mission"));
+    await writeFile(join(session.worktree!, ".mission", "evidence.yaml"), "preserve me");
+    for (const dryRun of [true, false]) {
+      const result = await discardFlowBranch(repo, ambientIo, { branch: session.branch!, reason: "test", dirty: true, dryRun, now: NOW });
+      expect(result.discarded).toBe(false);
+      expect(result.diagnostics[0]?.message).toContain(".mission/");
+      expect(await readFile(join(session.worktree!, ".mission", "evidence.yaml"), "utf8")).toBe("preserve me");
+      expect(await ambientIo.exists(join(session.worktree!, "teardown-ran"))).toBe(false);
+    }
+  }, 30000);
+
   it("removes worktree, branch and registry entry on a clean branch (AC-6)", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "drop-me");

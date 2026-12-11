@@ -69,7 +69,7 @@ async function writeHook(repo: string, name: string, body: string): Promise<void
  * modify, pending work on develop. packageLine adds packages/lib
  * (extract.config.yaml + package.json v2.0.0, baseline tag lib@2.0.0).
  */
-async function adoptedRepo(opts?: { packageLine?: boolean; libForgeSpec?: string; coreLine?: boolean }): Promise<{
+async function adoptedRepo(opts?: { packageLine?: boolean; libForgeSpec?: string; coreLine?: boolean; ignoreMission?: boolean }): Promise<{
   repo: string;
   extractLog: string;
 }> {
@@ -113,6 +113,11 @@ async function adoptedRepo(opts?: { packageLine?: boolean; libForgeSpec?: string
       "# Changelog\n\n## [10.16.2]\n\n- pending core work\n\n## [10.16.1]\n\n- baseline\n",
     );
   }
+  if (opts?.ignoreMission) {
+    const ignore = join(repo, ".gitignore");
+    await writeFile(ignore, `${await readFile(ignore, "utf8")}\n.mission/\n`);
+    await gitExec(repo, ["add", "-f", ".gitignore"]);
+  }
   await gitExec(repo, ["add", "-A"]);
   await gitExec(repo, ["commit", "-m", "config"]);
   await gitExec(repo, ["switch", "-c", "develop"]);
@@ -142,6 +147,39 @@ async function adoptedRepo(opts?: { packageLine?: boolean; libForgeSpec?: string
 }
 
 describe("flow.cut — release-prepare hook and pre-tag verify (RFC-1502)", () => {
+  it("reports completed develop integration when ignored data blocks cleanup", async () => {
+    const { repo } = await adoptedRepo({ ignoreMission: true });
+    const before = await sha(repo, "develop");
+    await writeHook(repo, "release-prepare", "#!/bin/sh\nmkdir -p .mission\necho evidence > .mission/state\n");
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: false });
+    expect(data.released).toBe(false);
+    expect(data.developIntegrated).toBe(true);
+    expect(data.developBefore).toBe(before);
+    expect(data.developAfter).toBe(await sha(repo, "develop"));
+    expect(data.releaseCommit).toBe(data.developAfter);
+    expect(data.releaseBranch).toBeTruthy();
+    expect(data.diagnostics[0]?.message).toContain("develop already integrated");
+    const list = (await gitExec(repo, ["worktree", "list", "--porcelain"])).stdout;
+    const worktree = list.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice(9)).find((p) => p !== repo);
+    expect(worktree).toBeDefined();
+    if (worktree) { dirs.push(worktree); expect(await readFile(join(worktree, ".mission", "state"), "utf8")).toContain("evidence"); }
+  }, 30000);
+
+  it("preserves ignored evidence when release preparation fails", async () => {
+    const { repo } = await adoptedRepo({ ignoreMission: true });
+    await writeHook(repo, "release-prepare", "#!/bin/sh\nmkdir -p .mission\necho evidence > .mission/state\nexit 2\n");
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: false });
+    expect(data.released).toBe(false);
+    expect(data.diagnostics[0]?.message).toContain(".mission/");
+    const list = (await gitExec(repo, ["worktree", "list", "--porcelain"])).stdout;
+    const worktree = list.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice(9)).find((p) => p !== repo);
+    expect(worktree).toBeDefined();
+    if (worktree) {
+      dirs.push(worktree);
+      expect(await readFile(join(worktree, ".mission", "state"), "utf8")).toContain("evidence");
+    }
+  }, 30000);
+
   it("AC-1: a tracked change from release-prepare lands in the release commit", async () => {
     const { repo } = await adoptedRepo();
     await writeHook(repo, "release-prepare", "#!/bin/sh\nset -eu\necho prepared >> tracked.txt\n");
@@ -169,24 +207,22 @@ describe("flow.cut — release-prepare hook and pre-tag verify (RFC-1502)", () =
     expect(branches).toBe("");
   }, 30_000);
 
-  it("AC-10: an untracked file the hook leaves stays out of the commit (FLOW-CUT-14)", async () => {
+  it("retains untracked release-prepare output rather than deleting it", async () => {
     const { repo } = await adoptedRepo();
-    await writeHook(
-      repo,
-      "release-prepare",
-      "#!/bin/sh\nset -eu\necho prepared >> tracked.txt\necho stray > stray-new.txt\n",
-    );
-
+    await writeHook(repo, "release-prepare", "#!/bin/sh\necho stray > stray-new.txt\n");
     const data = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: false });
-
-    expect(data.released).toBe(true);
-    const warn = data.diagnostics.find((d) => d.ruleId === "FLOW-CUT-14");
-    expect(warn?.severity).toBe("warning");
-    expect(warn?.message).toContain("stray-new.txt");
-    const listed = await gitExec(repo, ["ls-tree", "-r", "--name-only", "main"]);
-    expect(listed.stdout).not.toContain("stray-new.txt");
-    expect(listed.stdout).toContain("tracked.txt");
-  }, 30_000);
+    expect(data.released).toBe(false);
+    expect(data.diagnostics[0]?.ruleId).toBe("FLOW-CUT-18");
+    expect(data.releaseBranch).toBeTruthy();
+    expect(data.diagnostics[0]?.message).toContain("stray-new.txt");
+    const list = (await gitExec(repo, ["worktree", "list", "--porcelain"])).stdout;
+    const worktree = list.split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice(9)).find((p) => p !== repo);
+    expect(worktree).toBeDefined();
+    if (worktree) {
+      dirs.push(worktree);
+      expect(await readFile(join(worktree, "stray-new.txt"), "utf8")).toContain("stray");
+    }
+  }, 30000);
 
   it("AC-3+AC-4: a failing extract-verify refuses FLOW-CUT-13 — no tag, develop untouched", async () => {
     const { repo } = await adoptedRepo({ packageLine: true });
@@ -331,6 +367,61 @@ describe("flow.cut — release-prepare hook and pre-tag verify (RFC-1502)", () =
     const shown = await gitExec(repo, ["show", "main:tracked.txt"]);
     expect(shown.stdout).toContain("fix-prepared");
   }, 60_000);
+
+  it("reports a completed fix release if cleanup evidence becomes unreadable", async () => {
+    const { repo } = await adoptedRepo();
+    const initial = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: false });
+    expect(initial.released).toBe(true);
+    const fix = await fixFlow(repo, ambientIo, { slug: "unreadable-cleanup", brief: "t", dryRun: false });
+    const wt = fix.worktree!;
+    dirs.push(wt);
+    await commitIn(wt, "hotfix.txt", "fix");
+    await writeHook(repo, "worktree-teardown", "#!/bin/sh\necho prohibited > \"$FLOW_PRIMARY/.git/info/exclude\"\n");
+    const common = await commonGitDir(ambientIo, repo);
+    const entry = (await readRegistry(ambientIo, common)).branches.find((b) => b.name === fix.branch);
+    const result = await runFixCut(repo, ambientIo, { entry: entry!, linesGiven: false, dryRun: false });
+    expect(result.released).toBe(true);
+    expect(result.mainAfter).toBe(await sha(repo, "main"));
+    expect(result.diagnostics[0]?.message).toContain("cleanup could not be verified");
+    expect(await readFile(join(common, "info", "exclude"), "utf8")).toContain("prohibited");
+  }, 60000);
+
+  it("reports a completed fix release when teardown leaves ignored evidence", async () => {
+    const { repo } = await adoptedRepo({ ignoreMission: true });
+    const initial = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: false });
+    expect(initial.released).toBe(true);
+    const fix = await fixFlow(repo, ambientIo, { slug: "partial-cleanup", brief: "t", dryRun: false });
+    const wt = fix.worktree!;
+    dirs.push(wt);
+    await commitIn(wt, "hotfix.txt", "fix");
+    await writeHook(repo, "worktree-teardown", "#!/bin/sh\nmkdir -p .mission\necho evidence > .mission/state\n");
+    const common = await commonGitDir(ambientIo, repo);
+    const entry = (await readRegistry(ambientIo, common)).branches.find((b) => b.name === fix.branch);
+    const result = await runFixCut(repo, ambientIo, { entry: entry!, linesGiven: false, dryRun: false });
+    expect(result.released).toBe(true);
+    expect(result.mainAfter).toBe(await sha(repo, "main"));
+    expect(result.tags.length).toBeGreaterThan(0);
+    expect(result.mainGains).toBeGreaterThan(0);
+    expect(result.diagnostics[0]?.message).toContain("release already updated main and tags");
+    expect(await readFile(join(wt, ".mission", "state"), "utf8")).toContain("evidence");
+  }, 60000);
+
+  it("fix rollback retains untracked evidence left by a failed hook", async () => {
+    const { repo } = await adoptedRepo();
+    const release = await runOrdinaryCut(repo, ambientIo, { lines: [], dryRun: false });
+    expect(release.released).toBe(true);
+    const fix = await fixFlow(repo, ambientIo, { slug: "evidence-rollback", brief: "t", dryRun: false });
+    const wt = fix.worktree!;
+    dirs.push(wt);
+    await commitIn(wt, "hotfix.txt", "fix");
+    await writeHook(repo, "release-prepare", "#!/bin/sh\nmkdir -p .mission\necho evidence > .mission/state\nexit 2\n");
+    const common = await commonGitDir(ambientIo, repo);
+    const entry = (await readRegistry(ambientIo, common)).branches.find((b) => b.name === fix.branch);
+    const result = await runFixCut(repo, ambientIo, { entry: entry!, linesGiven: false, dryRun: false });
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-CUT-12");
+    expect(result.diagnostics[0]?.message).toContain("rollback refused to preserve data");
+    expect(await readFile(join(wt, ".mission", "state"), "utf8")).toContain("evidence");
+  }, 60000);
 
   it("fix-mode FLOW-CUT-12 rolls the fix branch back — the cut re-runs cleanly", async () => {
     const { repo } = await adoptedRepo();

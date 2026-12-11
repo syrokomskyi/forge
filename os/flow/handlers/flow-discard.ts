@@ -39,6 +39,8 @@ import {
   currentBranch,
   git,
   requireGit,
+  removeWorktreePreservingIgnored,
+  protectedIgnoredPaths,
   statusDirty,
   worktreeList,
 } from "../git.ts";
@@ -150,6 +152,17 @@ export async function discardFlowBranch(
   const worktree = worktrees.find((w) => w.branch === branch)?.path ?? entry.worktree;
 
   const worktreePresent = worktree !== null && (await io.exists(worktree));
+  if (worktreePresent) {
+    const protectedPaths = await protectedIgnoredPaths(worktree);
+    if (protectedPaths.length > 0) {
+      return refuse(
+        "FLOW-DIS-02",
+        `worktree ${worktree} contains ignored data requiring preservation: ${protectedPaths.slice(0, 10).join(", ")}`,
+        "preserve or explicitly remove the listed data, then retry; the worktree and registry remain intact",
+        { branch },
+      );
+    }
+  }
   if (opts.dryRun) {
     const dirty = worktreePresent ? (await statusDirty(worktree, io)).entries : [];
     return {
@@ -232,10 +245,7 @@ export async function discardFlowBranch(
         }
       }
     }
-    const rmArgs = ["worktree", "remove"];
-    if (opts.dirty) rmArgs.push("--force");
-    rmArgs.push(worktree);
-    const remove = await git(primary, io, rmArgs);
+    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false);
     if (remove.exitCode !== 0) {
       return refuse(
         "FLOW-DIS-02",
