@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.2.1] — 2026-12-11
+
+### Changed
+
+- Code review records only evidence-backed violations: a preference between compliant choices is omitted instead of becoming a finding or note, while `pass` still requires zero open entries. `fo-review` carries the actionability filter, `fo-fix` must process every recorded open finding and may not remove, demote, or waive one by calling it cosmetic, and the implementation and batch pipelines route on open structured findings rather than prose. The `forge/review-findings@1` schema and verdict arithmetic are unchanged.
+
 ## [11.2.0] — 2026-12-11
 
 ### Added
