@@ -12,6 +12,7 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { ambientIo } from "../utils/io.ts";
+import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
 import { readTelemetryTombstones } from "./migration.ts";
 import { rotateTelemetryEvidence } from "./retention.ts";
@@ -70,6 +71,36 @@ describe("rotateTelemetryEvidence", () => {
     expect(expired?.source.eventId).toBe(oldTool.eventId);
     expect(expired?.provenance.command).toBe("telemetry.rotate");
     expect(rotated.manifestPath).toBeDefined();
+  });
+
+
+  test("writes exact tombstones before deletion and reruns without duplicate tombstones after a crash", async () => {
+    const common = fixture();
+    const oldTool = event("tool", "2026-11-20T00:00:00.000Z", "55555555-5555-4555-8555-555555555555");
+    const filePath = path.join(telemetryEventsDir(common), "2026-11-20.jsonl");
+    await ambientIo.writeFile(filePath, `${JSON.stringify(oldTool)}
+`);
+    const now = new Date("2026-12-11T00:00:00.000Z");
+    const crashingIo: WorkspaceIO = {
+      ...ambientIo,
+      writeFile: async (target, content) => {
+        if (target === filePath) throw new Error("injected rotation crash");
+        await ambientIo.writeFile(target, content);
+      },
+    };
+    await expect(rotateTelemetryEvidence(crashingIo, common, { now })).rejects.toThrow("injected rotation crash");
+    expect(readFileSync(filePath, "utf8")).toContain(oldTool.eventId);
+    const afterCrash = await readTelemetryTombstones(ambientIo, common);
+    expect(afterCrash.tombstones.filter((tombstone) => tombstone.action === "retention-expired")).toHaveLength(1);
+    expect(afterCrash.tombstones[0]?.rotationId).toMatch(/^rotation-2026-12-11-[0-9a-f]{12}$/);
+    expect(afterCrash.tombstones[0]?.provenance.nonDestructive).toBe(false);
+
+    const rerun = await rotateTelemetryEvidence(ambientIo, common, { now });
+    expect(rerun.errors).toEqual([]);
+    expect(readFileSync(filePath, "utf8")).toBe("");
+    const afterRerun = await readTelemetryTombstones(ambientIo, common);
+    expect(afterRerun.tombstones.filter((tombstone) => tombstone.action === "retention-expired")).toHaveLength(1);
+    expect(afterRerun.schemaInvalidLines).toBe(0);
   });
 
   test("retains malformed evidence and protects active session lines with protection tombstones", async () => {

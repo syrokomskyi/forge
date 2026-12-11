@@ -41,10 +41,11 @@ export const telemetryTombstoneSchema = z.object({
     eventId: z.string().min(1).optional(),
   }).strict(),
   migrationId: z.string().min(1).optional(),
+  rotationId: z.string().min(1).optional(),
   replacementEventId: z.string().min(1).optional(),
   provenance: z.object({
     command: z.enum(["telemetry.migrate", "telemetry.rotate"]),
-    nonDestructive: z.literal(true),
+    nonDestructive: z.boolean(),
   }).strict(),
 }).strict();
 
