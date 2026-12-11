@@ -1,3 +1,4 @@
+import { parse as parseYaml } from "yaml";
 /*
 <MODULE_CONTRACT>
 <purpose>
@@ -131,13 +132,31 @@ export function scanPluginDependencyDirection(pluginDir: string): ScanViolation[
       continue;
     }
     // Forbidden: scopeless shared packages — none may exist (utility packages are the SDK anti-pattern).
+    // OBS-C-20 refinement: an EXACT-PINNED scopeless dependency explicitly declared
+    // in the plugin manifest's pinnedProviders (with governance provenance, e.g. an
+    // RFC reference) is an approved external provider, not a shared-utility package —
+    // the anti-pattern is unowned capability, never pinned evidence-bearing providers.
     if (!dep.startsWith("@")) {
-      violations.push({
-        ruleId: "PLUG-DEP-02",
-        message: `plugin depends on scopeless package "${dep}" — shared capability belongs in the SDK, never a utility package`,
-        severity: "blocking",
-        file: pkgPath,
-      });
+      const spec = (pkg.dependencies ?? {})[dep] ?? "";
+      const exactPinned = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(spec);
+      let declared = false;
+      try {
+        const manifestPath = join(pluginDir, "forge.plugin.yaml");
+        if (existsSync(manifestPath)) {
+          const manifest = parseYaml(readFileSync(manifestPath, "utf8")) as { pinnedProviders?: Array<{ name?: string }> } | null;
+          declared = Array.isArray(manifest?.pinnedProviders) && manifest.pinnedProviders.some((p) => p?.name === dep);
+        }
+      } catch {
+        declared = false;
+      }
+      if (!(exactPinned && declared)) {
+        violations.push({
+          ruleId: "PLUG-DEP-02",
+          message: `plugin depends on scopeless package "${dep}" — shared capability belongs in the SDK, never a utility package (exact-pinned external providers require a pinnedProviders manifest declaration)`,
+          severity: "blocking",
+          file: pkgPath,
+        });
+      }
     }
   }
   return violations;

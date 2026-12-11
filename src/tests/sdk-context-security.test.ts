@@ -37,7 +37,7 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     await expect(ctx.workspace.readFile("../work-escape/secret")).rejects.toThrow();
     await expect(ctx.workspace.readFileBytes("../work-escape/secret")).rejects.toThrow();
     if (typeof ctx.workspace.readFileBytesNoFollow === "function") {
-      await expect(ctx.workspace.readFileBytesNoFollow("../work-escape/secret")).rejects.toThrow();
+      await expect(ctx.workspace.readFileBytesNoFollow!("../work-escape/secret")).rejects.toThrow();
     }
   });
 
@@ -55,11 +55,11 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
        raw-input split bug validated ancestors of a nonexistent relative path
        instead. */
     await expect(
-      ctx.workspace.readFileBytesNoFollow(join(root, "planted", "secret.txt")),
+      ctx.workspace.readFileBytesNoFollow!(join(root, "planted", "secret.txt")),
     ).rejects.toThrow();
     if (typeof ctx.workspace.writeFileBytesExclusive === "function") {
       await expect(
-        ctx.workspace.writeFileBytesExclusive(join(root, "planted", "escape.bin"), new Uint8Array([1])),
+        ctx.workspace.writeFileBytesExclusive!(join(root, "planted", "escape.bin"), new Uint8Array([1])),
       ).rejects.toThrow();
     }
   });
@@ -74,8 +74,8 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     symlinkSync(outside, join(root, "a", "b"));
     const ctx = mkCtx(root);
     /* even if the caller mixes separators, the symlinked ancestor is caught */
-    await expect(ctx.workspace.readFileBytesNoFollow("a/b/secret.txt")).rejects.toThrow();
-    await expect(ctx.workspace.readFileBytesNoFollow("a\\b\\secret.txt")).rejects.toThrow();
+    await expect(ctx.workspace.readFileBytesNoFollow!("a/b/secret.txt")).rejects.toThrow();
+    await expect(ctx.workspace.readFileBytesNoFollow!("a\\b\\secret.txt")).rejects.toThrow();
   });
 
   it("writeFileBytesExclusive refuses pre-existing and symlinked destinations (OBS-B-27)", async () => {
@@ -87,12 +87,12 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     const ctx = mkCtx(root);
     if (typeof ctx.workspace.writeFileBytesExclusive !== "function") return;
     /* fresh destinations create fine */
-    await ctx.workspace.writeFileBytesExclusive("fresh/nested/new.bin", new Uint8Array([1, 2, 3]));
+    await ctx.workspace.writeFileBytesExclusive!("fresh/nested/new.bin", new Uint8Array([1, 2, 3]));
     expect(await ctx.workspace.readFileBytes("fresh/nested/new.bin")).toEqual(new Uint8Array([1, 2, 3]));
     /* pre-existing regular file refuses — no silent overwrite */
-    await expect(ctx.workspace.writeFileBytesExclusive("exists.bin", new Uint8Array([9]))).rejects.toThrow();
+    await expect(ctx.workspace.writeFileBytesExclusive!("exists.bin", new Uint8Array([9]))).rejects.toThrow();
     /* symlinked destination refuses — no write-through */
-    await expect(ctx.workspace.writeFileBytesExclusive("link.bin", new Uint8Array([9]))).rejects.toThrow();
+    await expect(ctx.workspace.writeFileBytesExclusive!("link.bin", new Uint8Array([9]))).rejects.toThrow();
     /* and the pre-existing content is untouched */
     expect(await ctx.workspace.readFile("exists.bin")).toBe("already here");
   });
@@ -106,7 +106,7 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     symlinkSync(join(base, "outside"), join(root, "src", "deep"), "dir");
     const ctx = mkCtx(root);
     if (typeof ctx.workspace.readFileBytesNoFollow === "function") {
-      await expect(ctx.workspace.readFileBytesNoFollow("src/deep/f.ts")).rejects.toThrow();
+      await expect(ctx.workspace.readFileBytesNoFollow!("src/deep/f.ts")).rejects.toThrow();
     }
   });
 });
