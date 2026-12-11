@@ -125,3 +125,35 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     }
   });
 });
+
+describe("process spawn allowlist platform normalization (OBS-C-22)", () => {
+  const manifest = {
+    id: "test-plugin",
+    capabilities: { processSpawn: ["node"] },
+  } as unknown as PluginManifest;
+
+  const mkCtx = (root: string) =>
+    createPluginContext(manifest, {
+      workspaceRoot: root,
+      gitExec: async () => { throw new Error("no git"); },
+      envGet: () => undefined,
+      spawn: async () => { throw new Error("no spawn"); },
+    } as never);
+
+  it("windows-style node.exe path passes a [node] grant; unlisted binaries are denied", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sdk-spawn-"));
+    const ctx = mkCtx(root);
+    /* a windows process.execPath shape — backslashes + node.exe basename —
+       must NOT hit the allowlist deny; execution itself may fail on this
+       host (no such binary), which surfaces as a non-zero exit result,
+       never as the allowlist error. */
+    const winPath = "C:\\Program Files\\nodejs\\node.exe";
+    const res = await ctx.process.spawn(winPath, ["--version"], { timeoutMs: 5000 });
+    expect(res.stderr ?? "").not.toContain("not in manifest allowlist");
+    /* positive control: an unlisted binary IS denied by the allowlist */
+    await expect(ctx.process.spawn("/usr/bin/curl", ["--version"], { timeoutMs: 5000 })).rejects.toThrow(/not in manifest allowlist/);
+    /* posix in-list basename still passes the allowlist */
+    const posix = await ctx.process.spawn("/usr/bin/node", ["--version"], { timeoutMs: 5000 });
+    expect(posix.stderr ?? "").not.toContain("not in manifest allowlist");
+  });
+});
