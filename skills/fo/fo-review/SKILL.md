@@ -429,7 +429,7 @@ Every verdict carries a `blockLevel` — the blocking semantics downstream pipel
 
 | `blockLevel` | `verdict` | Semantics |
 | --- | --- | --- |
-| `pass` | `approved` | Zero findings across all axes — no fracture signals |
+| `pass` | `approved` | Zero recorded findings across all axes — no fracture signals |
 | `warning` | `needs-revision` | Findings recorded as tracked observations; they must be answered, and unresolved warnings at T3 escalate to `soft-block` |
 | `soft-block` | `needs-revision` + `escalation: operator` | Directional deviation or process violation — suspends the item for operator arbitration (queue mode: item parked, arbitration question appended to the decision ledger as `open`/`stage: review`/`parked: true`, batch continues) |
 | `hard-block` | `rejected` | Fundamental flaw — fix, then **full** re-review (not a delta on the flagged point) before the item may proceed to stamping |

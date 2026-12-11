@@ -227,7 +227,7 @@ Invoke `fo-idea-implement` on the RFC. Pass the RFC id. Wait for it to complete.
 
 - Execute plan steps, run heavy checks, fix errors, check acceptance criteria, emit evidence, update docs, stamp implemented + commit.
 - Run `fo-review` on all session code changes.
-- Run `fo-fix` if the review has findings.
+- Run `fo-fix` if the report carries any open `kind: finding` (or any heading-recorded finding in a pre-contract report).
 
 Do not invoke `fo-review` or `fo-fix` separately — they are built into `fo-idea-implement`.
 
@@ -239,7 +239,7 @@ Do not invoke `fo-review` or `fo-fix` separately — they are built into `fo-ide
 
 1. Check for a review report in `docs/reviews/code/` dated today or with a `diffRange` covering this session's commits.
 2. If no review report exists, invoke `fo-review` with scope: all code changes made in this session (since the `fo-idea` invocation). Capture the diff via `git diff <merge-base-of-session>...HEAD`. Wait for it to complete.
-3. If the review has findings and no fix commit exists after the review report, invoke `fo-fix`. Wait for it to complete.
+3. If the report carries any open `kind: finding` (or any heading-recorded finding in a pre-contract report) and no fix commit exists after the review report, invoke `fo-fix`. Wait for it to complete.
 
 This fallback ensures review and fix are never skipped, even if `fo-idea-implement` failed to execute them internally.
 
@@ -253,7 +253,7 @@ Invoke `fo-idea-implement` on the ADR. Pass the ADR id. Wait for it to complete.
 
 - Transition to accepted, implement decision, run scoped build, ADR code-trace, update docs, stamp implemented + commit.
 - Run `fo-review` on all session code changes.
-- Run `fo-fix` if the review has findings.
+- Run `fo-fix` if the report carries any open `kind: finding` (or any heading-recorded finding in a pre-contract report).
 
 Do not invoke `fo-review` or `fo-fix` separately — they are built into `fo-idea-implement`.
 
@@ -261,7 +261,7 @@ Do not invoke `fo-review` or `fo-fix` separately — they are built into `fo-ide
 
 1. Check for a review report in `docs/reviews/code/` dated today or with a `diffRange` covering this session's commits.
 2. If no review report exists, invoke `fo-review` with scope: all code changes made in this session. Wait for it to complete.
-3. If the review has findings and no fix commit exists after the review report, invoke `fo-fix`. Wait for it to complete.
+3. If the report carries any open `kind: finding` (or any heading-recorded finding in a pre-contract report) and no fix commit exists after the review report, invoke `fo-fix`. Wait for it to complete.
 
 This fallback ensures review and fix are never skipped, even if `fo-idea-implement` failed to execute them internally.
 

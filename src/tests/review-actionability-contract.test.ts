@@ -57,17 +57,6 @@ const finding = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const note = (id: string, overrides: Record<string, unknown> = {}) => ({
-  id,
-  kind: "note",
-  axis: "F",
-  severity: "observation",
-  status: "resolved",
-  claim: "The rename is a compliant preference and is not recorded as a finding.",
-  resolution: "Omitted by the actionability filter.",
-  ...overrides,
-});
-
 /** The consumer contract: only open `kind: finding` entries are work items. */
 const fixWorklist = (review: CommittedReview): string[] =>
   (review.observations ?? [])
@@ -108,6 +97,12 @@ describe("consumer discipline — recorded findings stay actionable", () => {
     expect(fixSkill).not.toContain("including cosmetic ones");
   });
 
+  it("fo-fix derives the worklist from the same predicate the scenarios model", () => {
+    expect(fixSkill).toContain("`kind: finding` with `status: open`");
+    expect(fixSkill).toContain("entries with `kind: note` carry no fix obligation");
+    expect(fixSkill).toContain("axis-section prose is non-operative elaboration");
+  });
+
   it("the implementation pipeline routes on open findings, not cosmetic observations", () => {
     expect(implementSkill).toContain("any open finding");
     expect(implementSkill).not.toContain("cosmetic observation");
@@ -135,15 +130,18 @@ describe("scenario 2 — a wrong CLI flag alone is a finding", () => {
 });
 
 describe("scenario 3 — a mixed diff fixes only the broken behaviour", () => {
-  it("keeps the flag finding and leaves the omitted rename out of the worklist", () => {
+  it("keeps the flag finding and leaves the omitted rename out of every entry", () => {
     const review = report({
       blockLevel: "warning",
       verdict: "needs-revision",
-      observations: [finding("OBS-FLAG"), note("OBS-SCOPE")],
+      observations: [finding("OBS-FLAG")],
     });
     expect(persistedReviewContractFailures(review)).toEqual([]);
+    expect(review.observations).toHaveLength(1);
     expect(fixWorklist(review)).toEqual(["OBS-FLAG"]);
-    expect(fixWorklist(review).some((id) => id.includes("RENAME"))).toBe(false);
+    const serialized = JSON.stringify(review.observations).toLowerCase();
+    expect(serialized).not.toContain("rename");
+    expect(serialized).not.toContain("preference");
   });
 
   it("an open note still counts as open for verdict arithmetic but is not a work item", () => {
