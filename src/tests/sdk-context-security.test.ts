@@ -78,6 +78,21 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     await expect(ctx.workspace.readFileBytesNoFollow!("a\\b\\secret.txt")).rejects.toThrow();
   });
 
+  it("readdirBounded refuses non-finite or non-integer caps before opening (OBS-B-44)", async () => {
+    const base = mkdtempSync(join(tmpdir(), "sdk-bounded-"));
+    const root = join(base, "ws");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "f.txt"), "x");
+    const ctx = mkCtx(root);
+    for (const bad of [NaN, Infinity, -Infinity, -1, 1.5]) {
+      await expect(ctx.workspace.readdirBounded!("", bad)).rejects.toThrow();
+    }
+    /* valid caps still enumerate honestly */
+    const ok = await ctx.workspace.readdirBounded!("", 10);
+    expect(ok.entries.some((e) => e.name === "f.txt")).toBe(true);
+    expect(ok.truncated).toBe(false);
+  });
+
   it("writeFileBytesExclusive refuses pre-existing and symlinked destinations (OBS-B-27)", async () => {
     const base = mkdtempSync(join(tmpdir(), "sdk-excl-"));
     const root = join(base, "ws");

@@ -319,6 +319,12 @@ function makeScopedPort(
     async readdirBounded(p: string, maxEntries: number) {
       if (grant() === "none")
         onDeny(capability, `readdirBounded requires a ${capability} grant (plugin holds ${capability}:none)`);
+      /* OBS-B-44: the cap must be a non-negative finite integer BEFORE opening
+         — NaN/Infinity comparisons never succeed, so an invalid cap would
+         silently consume the entire directory while reporting truncated:false. */
+      if (!Number.isFinite(maxEntries) || !Number.isInteger(maxEntries) || maxEntries < 0) {
+        throw new Error(`readdirBounded refuses invalid cap ${maxEntries} — bounded enumeration requires a non-negative integer limit`);
+      }
       const dir = await opendir(scopedTo(p));
       const entries: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
       let truncated = false;
