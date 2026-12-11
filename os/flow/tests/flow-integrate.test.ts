@@ -83,6 +83,30 @@ async function sha(repo: string, ref: string): Promise<string> {
 }
 
 describe("flow.integrate", () => {
+  it("reports a post-merge teardown failure and retries cleanup", async () => {
+    const repo = await governedRepo();
+    await mkdir(join(repo, "hooks"));
+    const hook = join(repo, "hooks", "worktree-teardown.sh");
+    await writeFile(hook, "#!/bin/sh\necho simulated-teardown-error >&2\nexit 1\n", { mode: 0o755 });
+    await gitExec(repo, ["add", "hooks/worktree-teardown.sh"]);
+    await gitExec(repo, ["commit", "-m", "test teardown hook"]);
+    const session = await openSession(repo, "teardown-retry");
+    await commitIn(session.worktree!, "content.txt", "candidate");
+    const candidate = await sha(session.worktree!, "HEAD");
+    const first = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(first.integrated).toBe(true);
+    expect(first.cleanedUp).toBe(false);
+    expect(first.diagnostics[0]?.ruleId).toBe("FLOW-INT-04");
+    expect(first.diagnostics[0]?.message).toContain("simulated-teardown-error");
+    expect(await sha(repo, "develop")).toBe(candidate);
+    expect(await ambientIo.exists(session.worktree!)).toBe(true);
+    await writeFile(hook, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const retry = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(retry.diagnostics).toEqual([]);
+    expect(retry.cleanedUp).toBe(true);
+    expect(await ambientIo.exists(session.worktree!)).toBe(false);
+  }, 30000);
+
   it("handles a docs-only candidate already fast-forwarded into develop", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "already-merged-docs");
