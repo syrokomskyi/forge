@@ -143,8 +143,17 @@ export function scanPluginDependencyDirection(pluginDir: string): ScanViolation[
       try {
         const manifestPath = join(pluginDir, "forge.plugin.yaml");
         if (existsSync(manifestPath)) {
-          const manifest = parseYaml(readFileSync(manifestPath, "utf8")) as { pinnedProviders?: Array<{ name?: string }> } | null;
-          declared = Array.isArray(manifest?.pinnedProviders) && manifest.pinnedProviders.some((p) => p?.name === dep);
+          const manifest = parseYaml(readFileSync(manifestPath, "utf8")) as { pinnedProviders?: Array<{ name?: string; pin?: string; rfc?: string }> } | null;
+          /* OBS-C-20 round-22: a name-only declaration is not provenance — the
+             entry must carry an exact valid-semver pin EQUALING the dependency
+             spec AND non-empty RFC provenance, or it bypasses PLUG-DEP-02 for
+             any exact-version scopeless package. */
+          declared = Array.isArray(manifest?.pinnedProviders) && manifest.pinnedProviders.some(
+            (p) => p?.name === dep
+              && typeof p.pin === "string" && p.pin === spec
+              && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(p.pin)
+              && typeof p.rfc === "string" && p.rfc.trim().length > 0,
+          );
         }
       } catch {
         declared = false;
