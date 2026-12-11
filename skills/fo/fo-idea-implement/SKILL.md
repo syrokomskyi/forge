@@ -29,6 +29,7 @@ fo-idea-implement + fo-idea-plan: rule-file edits collect during plan steps and 
 
 flow.digest lists X-Correctness-Weakening trailers and verifier-trailer commits (correctnessTrail, part of digestId); rfc.verify.workspace --manifest exports the oracle-review surface with MANIFEST-REVIEW-BUNDLE.md hashes; operating model §7 product tiers and §8 'a self oracle never covers an anchor of a product correctness manifest'; fo-review oracle review mode producing forge/oracle-review@1; fo-idea-implement step 4.4c; correctness-gate reference page; forge AGENTS.md gate rules.</item>
   <item>RFC-1590: store append-only shared ledgers as one file per record</item>
+  <item>Context-pressure continuation contract — compaction is same-session maintenance; handoff only for true cross-session continuity</item>
   <history>COMMIT-02, RFC-1097, RFC-1224, RFC-1250, RFC-1310, RFC-1317, RFC-1322, RFC-1332, RFC-1333, RFC-1440</history>
 </CHANGE_SUMMARY>
 -->
@@ -127,6 +128,7 @@ Stage only the files touched by this step. Do not stage unrelated changes — an
 
 - **No legacy, no backward compatibility.** Delete old code paths; do not maintain dual paths behind flags. The ecosystem is forward-only.
 - **No pauses.** After implementation begins, make autonomous decisions aligned with the ecosystem: forward-only, minimal command surface, DNA-compliant, no shims.
+- **Context pressure is not a stop condition.** A nearly full context window, host compaction, or a large remaining document never justifies stopping, parking, or preparing a handoff. Follow `_shared/fo-pipeline-conventions.md` §Context pressure and compaction continuation: checkpoint, compact or allow automatic compaction, and continue in the same session. The safe unit is the next coherent validated commit, not the whole RFC.
 - **No pauses for recoverable tool errors.** If a tool call fails with a recoverable error — e.g. `write_to_file` content too long, JSON truncation, line count/character limit exceeded, or similar — do not stop and ask the user. Recover autonomously:
   - Split the content into smaller files or multiple `edit`/`multi_edit` calls.
   - Use `multi_edit` for several changes to one file instead of one giant block.

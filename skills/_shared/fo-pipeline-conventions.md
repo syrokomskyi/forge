@@ -178,7 +178,7 @@ After completing implementation work, the operator may run a three-step session-
 2. **`fo-session-retro`** — did the session produce insights worth routing to a durable home? (reflective triage)
 3. **`fo-handoff`** — what does the next agent need? (continuity document)
 
-Most sessions need only `fo-doc-audit`. `fo-session-retro` is valuable after debugging sessions, exploratory work, or when non-obvious behaviors were discovered. `fo-handoff` is needed when work is incomplete and another agent will continue.
+Most sessions need only `fo-doc-audit`. `fo-session-retro` is valuable after debugging sessions, exploratory work, or when non-obvious behaviors were discovered. `fo-handoff` is needed when work is incomplete and another agent will continue because the operator chose a fresh session or the current session truly cannot continue; context-window pressure alone never creates that need.
 
 ### Session-end trigger phrases (BLOCKED GATE — NON-NEGOTIABLE)
 
@@ -281,6 +281,19 @@ When the orchestrator skill implements a single RFC with >=5 plan steps, perform
 The step checkpoint doubles as a resume marker: when resuming an interrupted implementation, scan conversation output for the last step-checkpoint block, extract the completed step number, and resume from the next step.
 
 **Only applies to plans with >=5 steps.** Small plans (4 or fewer steps) do not need step checkpoints — the context is manageable without them.
+
+## Context pressure and compaction continuation
+
+Context-window pressure is never a stop, park, or handoff condition. Context-usage warnings, a nearly full window, automatic compaction, or a large remaining RFC/ADR do not justify stopping execution, preparing continuation for another agent, or asking the operator whether to proceed.
+
+When pressure is noticed:
+
+1. **Checkpoint first** — at a step/item boundary, emit the mandatory checkpoint. Mid-step, emit a short `checkpoint: context-pressure` YAML block with `rfc`, `phase`, `planStep`, `lastCommit`, `dirtyPaths`, `verified`, and `nextAction`. It is a continuation marker, not a step-completion marker.
+2. **Compact without operator interaction** — trigger compaction without asking when the host exposes a compaction mechanism to the agent; otherwise continue working and let automatic compaction happen. Compaction is runtime maintenance inside the same session.
+3. **Continue immediately** — after compaction, resume from the checkpoint, git log/status/diff, the current plan, and fresh reads of only the files needed next. Do not apologize, summarize for a handoff, or ask whether to continue.
+4. **Start large items late in the window** — the safety unit is the next coherent validated commit, not the whole RFC. A partial batch at a clean committed checkpoint is resumable; refusing to start does not make the tree safer.
+
+Only repeated runtime/tool failure that makes continuation impossible, or an explicit operator request, justifies cross-session handoff. In that case use `fo-handoff` and its structured state block; otherwise preparing a handoff because the window filled is a pipeline contract violation.
 
 ## Progress beacon
 

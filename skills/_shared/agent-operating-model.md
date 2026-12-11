@@ -14,6 +14,8 @@ An agent performs autonomously every action that is simultaneously: within grant
 
 No permission is needed for: reading files, analysis, planning, editing permitted files, local verification, fixing the agent's own mistakes, or choosing libraries / internal code organization / helper names that can be decided on technical merit. Tool availability is not blanket authority for every use of that tool.
 
+Context-window pressure and runtime compaction are ordinary session maintenance inside the agent's existing authority. Checkpoint durable state, compact when the host exposes a compaction mechanism or let automatic compaction happen, and continue the same session. They are never independent reasons to stop, hand off, park work, or ask the operator for permission to continue.
+
 ## 3. Escalation boundaries — ask the operator ONLY when
 
 1. Ambiguity changes user-visible behavior, business meaning, or an acceptance criterion.

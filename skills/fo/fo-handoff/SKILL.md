@@ -28,6 +28,7 @@ fo-idea-implement + fo-idea-plan: rule-file edits collect during plan steps and 
   <item>RFC-1608: structured checkpoints + session-db retention runbook (RFC-1608)
 
 fo-handoff's state: block gains branch/worktree/dirtyPaths/openGates — a resumed session relocates the work and re-polls in-flight gates instead of re-deriving. agent-operations carries the compact sessions.db prune runbook pointing at fo-doctor's authoritative procedure. .windsurfignore + .vscode excludes defensively cover *@*/ worktrees and systems-*/ sibling dirs. docs/ecosystem.generated.yaml rides along carrying RFC-1601's queue.decision provenance row (umbrella-generator absorption).</item>
+  <item>Context-pressure continuation contract — compaction is same-session maintenance; handoff only for true cross-session continuity</item>
 </CHANGE_SUMMARY>
 -->
 
@@ -108,6 +109,7 @@ Tell the operator the absolute path of the handoff document and suggest opening 
 
 ## Constraints
 
+- **Cross-session only.** Context-window pressure alone never justifies this skill; compaction plus in-session continuation is the default. When the operator explicitly invokes this skill, that invocation is the authority for a cross-session handoff.
 - **Save to `docs/handoffs/`** (or the directory resolved from `forge.yaml` `paths.handoffsDir`). Never save to `/tmp/` or other temporary directories.
 - **Commit the handoff document** after saving (via `fo-step-commit` or the project's commit command — `ecosystem.commit` where registered, `git commit` otherwise).
 - **Do not duplicate existing artifacts.** Reference them by path or URL.

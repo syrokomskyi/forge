@@ -33,6 +33,7 @@ gain collect riders (ADR code-trace, NC markers, audit-verdict guard).</item>
   <item>RFC-1250: re-review round 3 — transitive skip wording, cascade test hardening</item>
   <item>RFC-1350: queue-batch hardening — ledger baseline field, manifest packagesImpacted + QUEUE-09, COMMIT-GOV-02 manifest scope, test-first policy</item>
   <item>RFC-1350: review follow-ups — QUEUE-09 touched-set edge cases (empty window, quoted paths, rename source, malformed entries), strict baseline, manifest template/scope wording, generated artifacts resync</item>
+  <item>Context-pressure continuation contract — compaction is same-session maintenance; handoff only for true cross-session continuity</item>
   <history>RFC-1097, RFC-1140, RFC-1247, RFC-1250</history>
 </CHANGE_SUMMARY>
 -->
@@ -69,7 +70,7 @@ This skill is the operator's single front door. Before document-id detection, cl
 | «исправим», "fix all", persisted review findings | `fo-fix`; do not enter implement |
 | Session-end phrases («завершаем сессию», «протокол завершения») | `fo-session-retro` contract — never a pipeline |
 | Commit intent («закоммитим», "commit this", staged-step commit requests) | `fo-step-commit` |
-| Handoff intent ("create a handoff", "compact conversation", "prepare handoff") | `fo-handoff` |
+| Handoff intent ("create a handoff", "compact conversation for another agent", "prepare handoff for another agent") | `fo-handoff` |
 | Open-mission / Sternsystem work («работаем над миссией», `wg-*` names) | the named `wg-*` skill |
 | «нам надо закрыть открытые вопросы», exploratory ideas | `fo-explore` or `fo-idea` (existing step 0) |
 | Ambiguous | ask the operator — never default to implement on ambiguity |
@@ -198,7 +199,7 @@ Before starting the pipeline, perform a pre-pipeline checkpoint per `_shared/fo-
 
 For each document, run the full pipeline inline — under the four-phase queue model (§Queue mode), per-document steps run in collect/finalize phases. The pipeline differs for RFCs and ADRs.
 
-**Between batch items:** After completing one document's pipeline and before starting the next, perform a context checkpoint per `_shared/fo-pipeline-conventions.md` §Context checkpoint between batch items. Emit the checkpoint block, release completed-item context, and start the next item with a fresh read phase. This does not pause for operator input — the checkpoint is an agent-internal context management step, not a user interaction.
+**Between batch items:** After completing one document's pipeline and before starting the next, perform a context checkpoint per `_shared/fo-pipeline-conventions.md` §Context checkpoint between batch items. Emit the checkpoint block, release completed-item context, and start the next item with a fresh read phase. This does not pause for operator input — the checkpoint is an agent-internal context management step, not a user interaction. Context-window pressure never justifies stopping the batch or preparing a handoff; follow `_shared/fo-pipeline-conventions.md` §Context pressure and compaction continuation and continue in the same session.
 
 **Batch plan preview:** When processing >=2 documents, emit a batch plan preview per `_shared/fo-pipeline-conventions.md` §Batch plan preview before starting the first document.
 
