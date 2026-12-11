@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.1.1] — 2026-12-11
+
+### Fixed
+
+- Telemetry export validation now enforces the closed event/usage vocabularies for aggregate keys and measurement dimensions, and reconciles outcome totals with event coverage.
+- Cross-product telemetry reporting rejects stored export bundles whose declared product differs from the ingestion product, preventing misattributed evidence from being reported as fleet truth.
+- Flow lock release is best-effort after the critical section: heartbeat or release-marker failures degrade to stale-break recovery instead of masking already committed mutations or skipping terminal lifecycle obligations.
+
 ## [11.1.0] — 2026-12-11
 
 ### Added
