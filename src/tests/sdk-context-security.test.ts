@@ -41,6 +41,43 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     }
   });
 
+  it("absolute in-root paths validate the correct ancestors (OBS-B-34)", async () => {
+    const base = mkdtempSync(join(tmpdir(), "sdk-abs-"));
+    const root = join(base, "ws");
+    const outside = join(base, "outside");
+    mkdirSync(join(root, "real"), { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "secret.txt"), "outside bytes");
+    /* plant: root/planted is a symlink to the outside directory */
+    symlinkSync(outside, join(root, "planted"));
+    const ctx = mkCtx(root);
+    /* absolute in-root input through a symlinked ancestor must refuse — the
+       raw-input split bug validated ancestors of a nonexistent relative path
+       instead. */
+    await expect(
+      ctx.workspace.readFileBytesNoFollow(join(root, "planted", "secret.txt")),
+    ).rejects.toThrow();
+    if (typeof ctx.workspace.writeFileBytesExclusive === "function") {
+      await expect(
+        ctx.workspace.writeFileBytesExclusive(join(root, "planted", "escape.bin"), new Uint8Array([1])),
+      ).rejects.toThrow();
+    }
+  });
+
+  it("separator-mixed relative paths validate every ancestor (OBS-B-31 win32 shape)", async () => {
+    const base = mkdtempSync(join(tmpdir(), "sdk-mixsep-"));
+    const root = join(base, "ws");
+    const outside = join(base, "outside");
+    mkdirSync(join(root, "a"), { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "secret.txt"), "outside bytes");
+    symlinkSync(outside, join(root, "a", "b"));
+    const ctx = mkCtx(root);
+    /* even if the caller mixes separators, the symlinked ancestor is caught */
+    await expect(ctx.workspace.readFileBytesNoFollow("a/b/secret.txt")).rejects.toThrow();
+    await expect(ctx.workspace.readFileBytesNoFollow("a\\b\\secret.txt")).rejects.toThrow();
+  });
+
   it("writeFileBytesExclusive refuses pre-existing and symlinked destinations (OBS-B-27)", async () => {
     const base = mkdtempSync(join(tmpdir(), "sdk-excl-"));
     const root = join(base, "ws");

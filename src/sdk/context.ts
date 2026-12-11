@@ -113,6 +113,17 @@ function makeScopedPort(
     }
     return resolved;
   };
+  /* OBS-B-31/B-34 round-20: ancestor components must derive from the RESOLVED
+     absolute path against the RESOLVED root — never by splitting the caller's
+     raw input (absolute in-root inputs would validate the wrong ancestors),
+     and the split must accept both separators: on win32 pathResolve yields
+     backslashes, so a '/'-only split validates ZERO ancestors and the chain
+     check degenerates into the final-component-only hole it exists to close. */
+  const ancestorSegmentsOf = (abs: string): string[] => {
+    const rootResolved = pathResolve(root);
+    const rel = abs.slice(rootResolved.length).replace(/^[\\/]+/, "");
+    return rel.split(/[\\/]/).filter((x) => x.length > 0 && x !== ".");
+  };
   return {
     async readFile(p: string) {
       if (grant() === "none")
@@ -196,10 +207,10 @@ function makeScopedPort(
          inside the create itself is documented (pure userland has no
          dirfd-pinned resolution). Parents are materialized as real
          directories first — writeFile's mkdir behavior mirrored. */
-      const segsW = p.split("/").filter((x) => x.length > 0 && x !== ".");
+      const segsW = ancestorSegmentsOf(abs);
       let cur = pathResolve(root);
       for (const seg of segsW.slice(0, -1)) {
-        cur = `${cur}/${seg}`;
+        cur = `${cur}${sep}${seg}`;
         try {
           const st = await lstat(cur);
           if (st.isSymbolicLink() || !st.isDirectory()) {
@@ -240,13 +251,12 @@ function makeScopedPort(
          race inherent to pure-userland path resolution — openat2(RESOLVE_NO_SYMLINKS)
          would close it but Node exposes no dirfd-relative open. Documented residual,
          narrowest feasible. */
-      const scopedRel = abs.slice(pathResolve(root).length).replace(/^\/+/, "");
-      const segs = scopedRel.split("/").filter((x) => x.length > 0 && x !== ".");
+      const segs = ancestorSegmentsOf(abs);
       const ancestorStats = async () => {
         const out: Array<{ dev: number; ino: number }> = [];
         let cur = pathResolve(root);
         for (const seg of segs.slice(0, -1)) {
-          cur = `${cur}/${seg}`;
+          cur = `${cur}${sep}${seg}`;
           const st = await lstat(cur);
           if (st.isSymbolicLink() || !st.isDirectory()) {
             throw new Error(`nofollow read refused: ancestor ${seg} of ${p} is not a stable directory`);
