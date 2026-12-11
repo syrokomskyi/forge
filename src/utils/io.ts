@@ -107,8 +107,13 @@ export const ambientIo: WorkspaceIO = {
     const handle = await fsOpen(path, "r");
     try {
       const buffer = Buffer.alloc(maxBytes);
-      const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
-      return new Uint8Array(buffer.subarray(0, bytesRead));
+      let offset = 0;
+      while (offset < maxBytes) {
+        const { bytesRead } = await handle.read(buffer, offset, maxBytes - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      return new Uint8Array(buffer.subarray(0, offset));
     } finally {
       await handle.close();
     }

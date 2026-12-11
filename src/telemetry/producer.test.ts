@@ -7,9 +7,13 @@
 */
 
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 
 import type { WorkspaceIO } from "../types.ts";
+import { ambientIo } from "../utils/io.ts";
 import type { TelemetryEvent } from "./events.ts";
 import { appendTelemetryWithinBudget, readTelemetryProductName } from "./producer.ts";
 
@@ -70,6 +74,24 @@ describe("appendTelemetryWithinBudget", () => {
 
   test("missing bounded-prefix capability fails closed to unknown", async () => {
     const io = { readFile: async () => "project:\n  name: forge\n" } as unknown as WorkspaceIO;
+    expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
+  });
+
+  test("ambient bounded-prefix reader fills short reads but never exceeds the cap", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "telemetry-prefix-read-"));
+    try {
+      const file = path.join(dir, "forge.yaml");
+      writeFileSync(file, new Uint8Array(70 * 1024).fill(97));
+      const bytes = await ambientIo.readFileBytesPrefix?.(file, 64 * 1024 + 1);
+      expect(bytes?.byteLength).toBe(64 * 1024 + 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("malformed utf8 product config fails closed to unknown", async () => {
+    const observed = { prefixReads: 0 } as { prefixReads: number; maxBytes?: number };
+    const io = prefixIo(new Uint8Array([0xff, 0xfe, 0xfd]), observed);
     expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
   });
 

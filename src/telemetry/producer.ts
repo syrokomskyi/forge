@@ -43,7 +43,7 @@ async function readTelemetryProductNameUncounted(io: WorkspaceIO, cwd: string, b
     const configPath = path.join(cwd, "forge.yaml");
     const bytes = await withTimeout(io.readFileBytesPrefix(configPath, TELEMETRY_PRODUCT_CONFIG_MAX_BYTES + 1));
     if (bytes.byteLength > TELEMETRY_PRODUCT_CONFIG_MAX_BYTES) return "unknown";
-    const text = Buffer.from(bytes).toString("utf8");
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const parsed = parseYaml(text) as Record<string, unknown>;
     const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
     const name = typeof project?.["name"] === "string" ? project["name"] as string : "unknown";
