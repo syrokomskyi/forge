@@ -733,6 +733,7 @@ async function main(): Promise<void> {
       argvCount: rest.length,
       dryRun,
       outputFormat,
+      warn: (message) => logger.warn(message),
       execute: async () => (await command.execute(input, context)) as ForgeCommandResult | void,
     })) as ForgeCommandResult | void;
     if (result && outputFormat === "json") {

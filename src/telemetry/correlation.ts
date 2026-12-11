@@ -43,11 +43,17 @@ export async function consumeTelemetryCaptureBudget<T>(
   if (shared === undefined) return operation(fallbackBudgetMs);
   const remaining = shared.budgetMs - shared.consumedMs;
   if (remaining <= 0) return undefined;
+  // Reserve the maximum budgeted time before starting. Concurrent consumers can
+  // therefore divide the remaining budget instead of each observing the same
+  // unspent remainder. Completed operations release the unused reservation.
+  const reservedMs = Math.min(fallbackBudgetMs, remaining);
+  shared.consumedMs += reservedMs;
   const started = Date.now();
   try {
-    return await operation(Math.min(fallbackBudgetMs, remaining));
+    return await operation(reservedMs);
   } finally {
-    shared.consumedMs += Date.now() - started;
+    const elapsedMs = Date.now() - started;
+    shared.consumedMs -= Math.max(0, reservedMs - elapsedMs);
   }
 }
 

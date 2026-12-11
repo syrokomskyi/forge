@@ -15,6 +15,7 @@ import { afterEach, describe, expect, test } from "vitest";
 
 import { ambientIo } from "../utils/io.ts";
 import { captureCommandLifecycle, FORGE_TELEMETRY_INVOCATION_ID_ENV, FORGE_TELEMETRY_TRACE_ID_ENV } from "./capture.ts";
+import { runWithTelemetryCorrelation } from "./correlation.ts";
 import { readTelemetryEvents } from "./store.ts";
 
 const dirs: string[] = [];
@@ -112,6 +113,24 @@ describe("captureCommandLifecycle", () => {
     const inner = events.find((event) => event.payload?.["commandName"] === "inner.command" && event.phase === "started");
     expect(inner?.parentInvocationId).toBe(outer?.invocationId);
     expect(inner?.traceId).toBe(outer?.traceId);
+  });
+
+
+  test("budget-exhausted lifecycle writes surface warnings without failing the command", async () => {
+    const root = fixture();
+    const warnings: string[] = [];
+    const result = await runWithTelemetryCorrelation({ invocationId: "parent", traceId: "trace", captureBudget: { consumedMs: 250, budgetMs: 250 } }, async () =>
+      captureCommandLifecycle({
+        io: ambientIo,
+        cwd: root,
+        commandName: "budgeted.command",
+        argvCount: 0,
+        warn: (message) => warnings.push(message),
+        execute: async () => ({ exitCode: 0 }),
+      }),
+    );
+    expect(result).toEqual({ exitCode: 0 });
+    expect(warnings.some((warning) => warning.includes("capture overhead budget exhausted"))).toBe(true);
   });
 
   test("emits failed terminal telemetry when command execution throws", async () => {

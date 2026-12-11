@@ -55,6 +55,7 @@ export function createRegistryInvoke(
         commandName: command.name,
         argvCount: 0,
         outputFormat: context().outputFormat,
+        warn: (message) => context().logger?.warn?.(message),
         execute: async () => {
           const commandPromise = Promise.resolve(
             command.execute(

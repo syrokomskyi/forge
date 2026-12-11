@@ -85,6 +85,7 @@ export async function captureCommandLifecycle<T>(input: {
   dryRun?: boolean;
   outputFormat?: string;
   execute: () => Promise<T>;
+  warn?: (message: string) => void;
 }): Promise<T> {
   const invocationId = randomUUID();
   const parentCorrelation = currentTelemetryCorrelationState();
@@ -104,7 +105,11 @@ export async function captureCommandLifecycle<T>(input: {
       ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
       ...(input.outputFormat === undefined ? {} : { outputFormat: input.outputFormat }),
     };
-    await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "started", at: startedAt })]);
+    const writeLifecycle = async (event: TelemetryEvent): Promise<void> => {
+      const result = await appendTelemetryWithinBudget(input.io, input.cwd, [event]);
+      if (result.warning !== undefined) input.warn?.(`[telemetry] ${result.warning}`);
+    };
+    await writeLifecycle(commandEvent({ ...base, phase: "started", at: startedAt }));
     const executionStartedAt = Date.now();
     try {
       const result = await input.execute();
@@ -112,10 +117,10 @@ export async function captureCommandLifecycle<T>(input: {
         ? (result as { exitCode: number }).exitCode
         : 0;
       const timedOut = typeof result === "object" && result !== null && (result as { timedOut?: unknown }).timedOut === true;
-      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0, timedOut })]);
+      await writeLifecycle(commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0, timedOut }));
       return result;
     } catch (error) {
-      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0 })]);
+      await writeLifecycle(commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0 }));
       throw error;
     }
   });
