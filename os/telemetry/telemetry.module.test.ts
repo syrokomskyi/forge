@@ -120,6 +120,22 @@ describe("telemetry.validate/export", () => {
     expect((valid.data as { truncatedTail: boolean }).truncatedTail).toBe(false);
   });
 
+
+  test("validation separates malformed JSON lines from schema-invalid records", async () => {
+    const root = fixture();
+    const dir = telemetryEventsDir(path.join(root, ".git"));
+    mkdirSync(dir, { recursive: true });
+    const invalid = event("started");
+    invalid.artifacts = [{ role: "stdout", path: "/tmp/raw-path" }];
+    const file = path.join(dir, `${new Date().toISOString().slice(0, 10)}.jsonl`);
+    writeFileSync(file, `${JSON.stringify(invalid)}\nnot-json\n`, "utf8");
+    const valid = await runTelemetryValidate({ argv: [], flags: {} }, context(root));
+    expect(valid.exitCode).toBe(1);
+    expect((valid.data as { malformedLines: number }).malformedLines).toBe(1);
+    expect((valid.data as { schemaInvalidLines: number }).schemaInvalidLines).toBe(1);
+    expect(valid.summary).toContain("2 malformed");
+  });
+
   test("terminal lifecycle events without correlated starts fail validation and export", async () => {
     const root = fixture();
     await appendTelemetryEvents(ambientIo, root, [event("finished", "orphan")]);

@@ -59,6 +59,7 @@ const telemetryExportSchema = z.object({
   coverage: z.object({
     events: z.number().int().nonnegative(),
     malformedLines: z.number().int().nonnegative(),
+    schemaInvalidLines: z.number().int().nonnegative(),
     validationIssues: z.number().int().nonnegative(),
     truncatedTail: z.boolean(),
     missing: z.boolean(),
@@ -87,7 +88,7 @@ export async function runTelemetryValidate(input: ForgeCommandInput, context: Fo
   const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
   const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
   const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
-  const malformed = read.malformedLines + read.issues.length + read.errors.length;
+  const malformed = read.malformedLines + read.schemaInvalidLines + read.errors.length;
   const ok = malformed === 0 && terminalWithoutStart === 0;
   return {
     data: {
@@ -95,6 +96,7 @@ export async function runTelemetryValidate(input: ForgeCommandInput, context: Fo
       status: ok ? "ok" : "fail",
       events: read.events.length,
       malformedLines: read.malformedLines,
+      schemaInvalidLines: read.schemaInvalidLines,
       schemaIssues: read.issues,
       truncatedTail: read.truncatedTail,
       terminalWithoutStart,
@@ -117,7 +119,7 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
   const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
   const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
   const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
-  if (read.malformedLines > 0 || read.issues.length > 0 || read.errors.length > 0 || terminalWithoutStart > 0) {
+  if (read.malformedLines > 0 || read.schemaInvalidLines > 0 || read.issues.length > 0 || read.errors.length > 0 || terminalWithoutStart > 0) {
     return { data: { status: "fail", error: "raw telemetry failed strict validation; export refused" }, exitCode: 1, summary: "telemetry.export: refused" };
   }
   const events = [...read.events].sort((a, b) => a.at.localeCompare(b.at));
@@ -133,6 +135,7 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
     coverage: {
       events: events.length,
       malformedLines: read.malformedLines,
+      schemaInvalidLines: read.schemaInvalidLines,
       validationIssues: read.issues.length,
       truncatedTail: read.truncatedTail,
       missing: events.length === 0,

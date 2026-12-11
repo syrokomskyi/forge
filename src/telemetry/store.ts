@@ -22,6 +22,7 @@ export interface TelemetryWriteResult {
 export interface TelemetryReadResult {
   events: TelemetryEvent[];
   malformedLines: number;
+  schemaInvalidLines: number;
   truncatedTail: boolean;
   issues: Array<TelemetryValidationIssue & { file: string; line: number }>;
   errors: string[];
@@ -142,7 +143,7 @@ export async function appendTelemetryEvents(
 
 /** Tolerant reader for offline projections: valid records are returned, malformed complete lines are counted, and only an unterminated invalid final line is dropped as a crash tail. */
 export async function readTelemetryEvents(io: WorkspaceIO, commonGitDir: string): Promise<TelemetryReadResult> {
-  const result: TelemetryReadResult = { events: [], malformedLines: 0, truncatedTail: false, issues: [], errors: [], sourceFiles: [] };
+  const result: TelemetryReadResult = { events: [], malformedLines: 0, schemaInvalidLines: 0, truncatedTail: false, issues: [], errors: [], sourceFiles: [] };
   const dir = telemetryEventsDir(commonGitDir);
   let names: string[] = [];
   try {
@@ -176,7 +177,7 @@ export async function readTelemetryEvents(io: WorkspaceIO, commonGitDir: string)
       const validated = validateTelemetryEvent(parsed);
       if (validated.event) result.events.push(validated.event);
       else {
-        result.malformedLines++;
+        result.schemaInvalidLines++;
         for (const issue of validated.issues) result.issues.push({ ...issue, file: name, line: index + 1 });
       }
     }
