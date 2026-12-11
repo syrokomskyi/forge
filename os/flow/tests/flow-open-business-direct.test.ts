@@ -56,6 +56,8 @@ test("flow.open --product targets the managed product repository", async () => {
   const productRoot = path.join(businessRoot, "products", "alpha");
   await initGitRepo(productRoot);
   await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+  const branchesBefore = await gitFixture(productRoot, ["branch", "--list"]);
+  const worktreesBefore = await gitFixture(productRoot, ["worktree", "list", "--porcelain"]);
   const result = await runFlowOpen(
     { argv: [], flags: { kind: "session", slug: "central-session", product: "alpha", "dry-run": true } },
     makeBusinessContext(businessRoot),
@@ -66,6 +68,18 @@ test("flow.open --product targets the managed product repository", async () => {
   expect(result.data?.opened).toBe(false);
   expect(result.summary).toContain("preview: would open");
   expect(result.nextSteps?.[0]?.action).toContain("without --dry-run");
+  expect(await gitFixture(productRoot, ["branch", "--list"])).toBe(branchesBefore);
+  expect(await gitFixture(productRoot, ["worktree", "list", "--porcelain"])).toBe(worktreesBefore);
+  await expect(access(result.data!.worktree!)).rejects.toThrow();
+  const applied = await runFlowOpen(
+    { argv: [], flags: { kind: "session", slug: "central-session", product: "alpha" } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(applied.exitCode).toBe(0);
+  expect(applied.data?.opened).toBe(true);
+  expect(applied.data?.branch).toBe(result.data?.branch);
+  expect(applied.summary).toContain("opened");
+  await expect(access(applied.data!.worktree!)).resolves.toBeUndefined();
 });
 
 test("managed session without setup reports skipped and has no local Forge shim", async () => {
