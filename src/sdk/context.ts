@@ -547,8 +547,14 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
         const grant = caps.processSpawn;
         if (!grant) deny("processSpawn", `spawn refused: ${cmd} (plugin declares no processSpawn grant)`);
         if (Array.isArray(grant)) {
-          const base = cmd.split("/").pop() ?? cmd;
-          if (!(grant.includes(cmd) || grant.includes(base))) {
+          /* OBS-C-22 final-round-2: platform-honest basename — Windows paths
+             use backslashes and a node.exe basename, so splitting on '/' alone
+             rejects a legitimate grant before execution. Normalize both
+             separators and compare the .exe-stripped form too: a manifest
+             granting [node] covers the platform's node.exe. */
+          const base = cmd.split(/[\/]/).pop() ?? cmd;
+          const baseNoExe = base.replace(/\.exe$/i, "");
+          if (!(grant.includes(cmd) || grant.includes(base) || grant.includes(baseNoExe))) {
             deny("processSpawn", `binary not in manifest allowlist: ${cmd} (allowlist: ${grant.join(", ")})`);
           }
         }
