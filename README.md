@@ -380,6 +380,7 @@ pnpm exec forge doctor
 - [RFC and ADR workflows](docs/guides/rfc-adr.md)
 - [Verification & evidence scenarios](docs/guides/verification-and-evidence.md)
 - [Devin integration](docs/integrations/devin.md)
+- [High-tier RFC verification](docs/reference/high-tier-verification.md)
 - [CLI reference](docs/reference/cli.md)
 - [forge.yaml reference](docs/reference/forge-yaml.md)
 - [Profiles](docs/reference/profiles.md)
