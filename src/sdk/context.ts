@@ -179,13 +179,37 @@ function makeScopedPort(
           `readFileBytesNoFollow requires a ${capability} grant (plugin holds ${capability}:none)`,
         );
       const abs = scopedTo(p);
-      /* fd-pinning discipline: open first, then prove through fstat-vs-lstat
-         agreement that the path named this exact inode as a regular file at
-         check time. Reads flow from the pinned fd, so a post-check symlink
-         swap cannot redirect the bytes; a pre-open swap or a planted link
-         surfaces as inode mismatch or a symlink-shaped lstat and refuses. */
+      /* fd-pinning discipline with ancestor-chain validation (RFC-0059 OBS-B-25
+         round 17): the final-component check alone is insufficient — an ancestor
+         directory swapped to a symlink before open makes open AND lstat agree on
+         an outside inode. Every workspace-relative ancestor component is
+         lstat-validated symlink-free immediately BEFORE the open and re-validated
+         by dev+ino identity AFTER the fd is pinned. A swap outside the window is
+         caught as a symlink; inside it, as inode drift. Residual: a sub-microsecond
+         race inherent to pure-userland path resolution — openat2(RESOLVE_NO_SYMLINKS)
+         would close it but Node exposes no dirfd-relative open. Documented residual,
+         narrowest feasible. */
+      const segs = p.split("/").filter((x) => x.length > 0 && x !== ".");
+      const ancestorStats = async () => {
+        const out: Array<{ dev: number; ino: number }> = [];
+        let cur = pathResolve(root);
+        for (const seg of segs.slice(0, -1)) {
+          cur = `${cur}/${seg}`;
+          const st = await lstat(cur);
+          if (st.isSymbolicLink() || !st.isDirectory()) {
+            throw new Error(`nofollow read refused: ancestor ${seg} of ${p} is not a stable directory`);
+          }
+          out.push({ dev: st.dev, ino: st.ino });
+        }
+        return out;
+      };
+      const before = await ancestorStats();
       const fh = await open(abs, "r");
       try {
+        const after = await ancestorStats();
+        if (before.length !== after.length || before.some((b, i) => b.dev !== after[i]!.dev || b.ino !== after[i]!.ino)) {
+          throw new Error(`nofollow read refused: ancestor chain of ${p} drifted during open — concurrent swap suspected`);
+        }
         const fst = await fh.stat();
         const lst = await lstat(abs);
         if (!fst.isFile() || lst.isSymbolicLink() || !lst.isFile() || fst.dev !== lst.dev || fst.ino !== lst.ino) {
