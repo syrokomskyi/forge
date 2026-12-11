@@ -33,7 +33,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
-import { backfillFlowSessionStart, emitFlowSessionLifecycle } from "../../../src/telemetry/lifecycle.ts";
+import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import {
   branchExists,
   currentBranch,
@@ -275,6 +275,33 @@ export async function discardFlowBranch(
       ...r,
       branches: r.branches.filter((b) => b.name !== branch),
     }));
+    // The cancellation becomes fact at the registry drop. The terminal event
+    // is emitted before the fallible journal append: a journal failure must
+    // not strand a session whose registry entry is already gone without any
+    // recoverable lifecycle evidence.
+    try {
+      await backfillFlowSessionStart({
+        io,
+        cwd: primary,
+        commonGitDir: common,
+        branch,
+        branchKind: entry.kind,
+        openedAt: entry.openedAt,
+      });
+      await emitFlowSessionTerminalOnce({
+        io,
+        cwd: primary,
+        commonGitDir: common,
+        branch,
+        branchKind: entry.kind,
+        phase: "cancelled",
+        outcome: "cancelled",
+        commandName: "flow.discard",
+        at: now,
+        openedAt: entry.openedAt,
+      });
+    } catch {
+    }
     await appendJournal(io, common, {
       at: now.toISOString(),
       event: "discard",
@@ -293,29 +320,6 @@ export async function discardFlowBranch(
       });
     }
     throw error;
-  }
-  try {
-    await backfillFlowSessionStart({
-      io,
-      cwd: primary,
-      commonGitDir: common,
-      branch,
-      branchKind: entry.kind,
-      openedAt: entry.openedAt,
-    });
-    await emitFlowSessionLifecycle({
-      io,
-      cwd: primary,
-      commonGitDir: common,
-      branch,
-      branchKind: entry.kind,
-      phase: "cancelled",
-      outcome: "cancelled",
-      commandName: "flow.discard",
-      at: now,
-      openedAt: entry.openedAt,
-    });
-  } catch {
   }
 
   return {
