@@ -152,7 +152,7 @@ export async function runFrictionAdd(
 
   // ── new record: vocabulary gate BEFORE the id is reserved ────────────
   const category = flag(input, "category");
-  const signature = flag(input, "signature");
+  const signature = flag(input, "signature")?.toLowerCase();
   const friction = flag(input, "friction");
   const measure = flag(input, "measure");
   const measureKind = flag(input, "measure-kind");

@@ -100,6 +100,19 @@ describe("escalation write contract", () => {
   });
 });
 
+describe("signature normalization", () => {
+  test("normalizes rule tokens in previews and persisted records", async () => {
+    const flags = { ...VALID_FLAGS, signature: "FLOW-INT-14 FRICTION-08" };
+    const preview = await runFrictionAdd({ argv: [], flags }, { ...ctx(tmpDir), dryRun: true });
+    expect(preview.data?.candidate?.signature).toBe("flow-int-14 friction-08");
+    expect(await recordFiles(tmpDir)).toEqual([]);
+    const result = await runFrictionAdd({ argv: [], flags }, ctx(tmpDir));
+    expect(result.exitCode).toBe(0);
+    const record = YAML.parse(await fs.readFile(path.join(tmpDir, FRICTION_DIR, "F-0001.yaml"), "utf8"));
+    expect(record.signature).toBe("flow-int-14 friction-08");
+  });
+});
+
 describe("friction.add — write path", () => {
   test("valid input writes F-0001.yaml with the schema fields", async () => {
     const result = await runFrictionAdd(
