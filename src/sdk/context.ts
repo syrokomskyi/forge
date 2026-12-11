@@ -194,6 +194,12 @@ function makeScopedPort(
       const st = await stat(scopedTo(p));
       return { size: st.size, mtimeMs: st.mtimeMs, isDirectory: st.isDirectory() };
     },
+    async lstat(p: string) {
+      if (grant() === "none")
+        onDeny(capability, `lstat requires a ${capability} grant (plugin holds ${capability}:none)`);
+      const st = await lstat(scopedTo(p));
+      return { size: st.size, mtimeMs: st.mtimeMs, isDirectory: st.isDirectory(), isSymbolicLink: st.isSymbolicLink(), isFile: st.isFile() };
+    },
     async readdir(p: string) {
       if (grant() === "none")
         onDeny(capability, `readdir requires a ${capability} grant (plugin holds ${capability}:none)`);
@@ -292,6 +298,11 @@ function makeDeferredSpacePort(
       const s = await space();
       if (!s) throw new Error(`${capability} unreadable: no git state resolvable from workspace`);
       return s.stat(p);
+    },
+    async lstat(p: string) {
+      const s = await space();
+      if (!s) throw new Error("deferred space unresolvable");
+      return s.lstat(p);
     },
     async readdir(p: string) {
       const s = await space();

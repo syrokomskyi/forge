@@ -177,6 +177,10 @@ export interface WorkspaceIOPort {
   rename(from: string, to: string): Promise<void>;
   rm(path: string, opts?: { recursive?: boolean }): Promise<void>;
   stat(path: string): Promise<{ size: number; mtimeMs: number; isDirectory: boolean }>;
+  /* Non-following stat — the only way to observe a symlink AS a symlink.
+     Security-critical for validated temp-file reads: a symlink answer must
+     refuse the read, never resolve through it. */
+  lstat(path: string): Promise<{ size: number; mtimeMs: number; isDirectory: boolean; isSymbolicLink: boolean; isFile: boolean }>;
   /* Engine-parity directory read (10.6.0) — mechanical-port extractions consume
      typed entries, unlike list's bare names. Shape matches the engine's
      workspace-io DirEntry exactly so copied helpers need zero edits. */
