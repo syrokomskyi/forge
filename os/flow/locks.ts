@@ -457,7 +457,20 @@ export async function withFlowLock<T>(
     return await fn(lease);
   } finally {
     if (heartbeat !== null) clearInterval(heartbeat);
-    if (heartbeatInFlight !== null) await heartbeatInFlight;
+    // Release is best-effort by design and must never reject or mask the
+    // critical section's outcome: by the time release runs, the mutation is
+    // already decided, and callers such as updateRegistry would otherwise
+    // observe a committed mutation as a rejection and skip post-commit
+    // obligations (terminal lifecycle emission), losing evidence with no
+    // retry path. Release never unlinks the shared lock path — it publishes
+    // a token-scoped release marker and leaves residue collection to the next
+    // contender — so a failed release degrades to slower contention recovery
+    // through the stale-break takeover, never corruption.
+    try {
+      if (heartbeatInFlight !== null) await heartbeatInFlight;
+    } catch {
+      // A lost heartbeat write degrades to stale-break recovery.
+    }
     // Plain filesystems have no compare-and-delete. Release therefore never
     // unlinks the shared lock path: it first publishes a token-scoped release
     // marker after the critical section, then leaves residue collection to the
@@ -465,9 +478,18 @@ export async function withFlowLock<T>(
     // happens afterward, no later step in this release can remove successor
     // ownership evidence.
     if (heldPayload !== null) {
-      await markLockReleased(lockPath, heldPayload, new Date(now()).toISOString());
-      await rm(heartbeatPath(lockPath, heldPayload.token), { force: true });
-      await rm(`${heartbeatPath(lockPath, heldPayload.token)}.tmp`, { force: true });
+      try {
+        await markLockReleased(lockPath, heldPayload, new Date(now()).toISOString());
+      } catch {
+        // The release marker is a fast-handoff optimization; absence degrades
+        // to stale-break recovery.
+      }
+      try {
+        await rm(heartbeatPath(lockPath, heldPayload.token), { force: true });
+        await rm(`${heartbeatPath(lockPath, heldPayload.token)}.tmp`, { force: true });
+      } catch {
+        // Heartbeat residue is token-scoped and collected by successors.
+      }
     }
   }
 }
