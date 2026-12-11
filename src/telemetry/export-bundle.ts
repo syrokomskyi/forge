@@ -11,7 +11,11 @@ import { z } from "zod";
 export const TELEMETRY_EXPORT_SCHEMA = "forge/telemetry-export@1";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
-const countMapSchema = z.record(z.string(), z.number().int().nonnegative());
+// Count-map keys are metadata vocabularies, not free strings: an unbounded key
+// channel would let a bundle smuggle raw content or filesystem paths into the
+// control plane. Keys are bounded content-free identifiers by construction.
+const countMapKeySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/);
+const countMapSchema = z.record(countMapKeySchema, z.number().int().nonnegative());
 
 export const telemetryExportBundleSchema = z.object({
   schema: z.literal(TELEMETRY_EXPORT_SCHEMA),

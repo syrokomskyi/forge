@@ -61,6 +61,7 @@ export const telemetryRetentionManifestSchema = z.object({
     retained: z.number().int().nonnegative(),
     protected: z.number().int().nonnegative(),
     invalidRetained: z.number().int().nonnegative(),
+    expiredPendingRewrite: z.number().int().nonnegative().optional(),
   }).strict()),
   tombstoneFile: z.string().nullable(),
   tombstoneSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
@@ -173,7 +174,6 @@ export async function validateTelemetryRetentionManifests(io: WorkspaceIO, commo
   // Orphan detection: every destructive retention-expired rotation recorded in
   // the tombstone directory must have a valid manifest. A rotation interrupted
   // between source rewrite and manifest write is evidence debt, never silent.
-  const manifestedRotations = new Set(result.manifests.map((manifest) => manifest.rotationId));
   try {
     const tombstoneEntries = await io.readdir(telemetryTombstonesDir(commonGitDir));
     for (const entry of tombstoneEntries) {
@@ -185,11 +185,21 @@ export async function validateTelemetryRetentionManifests(io: WorkspaceIO, commo
         result.errors.push(`${entry.name}: tombstone file unreadable during orphan scan`);
         continue;
       }
+      const manifestByRotation = new Map(result.manifests.map((manifest) => [manifest.rotationId, manifest]));
       for (const line of text.split("\n").filter((line) => line !== "")) {
         try {
           const tombstone = telemetryTombstoneSchema.safeParse(JSON.parse(line));
-          if (tombstone.success && tombstone.data.action === "retention-expired" && tombstone.data.rotationId !== undefined && !manifestedRotations.has(tombstone.data.rotationId)) {
-            result.errors.push(`${entry.name}: destructive rotation ${tombstone.data.rotationId} has no valid retention manifest (interrupted or incomplete rotation)`);
+          if (!tombstone.success || tombstone.data.rotationId === undefined) continue;
+          const linked = manifestByRotation.get(tombstone.data.rotationId);
+          if (linked === undefined) {
+            if (tombstone.data.action === "retention-expired") result.errors.push(`${entry.name}: destructive rotation ${tombstone.data.rotationId} has no valid retention manifest (interrupted or incomplete rotation)`);
+            continue;
+          }
+          // Reverse linkage: a manifested rotation's tombstones must live in the
+          // exact batch file the manifest references — a tombstone borrowing the
+          // rotationId in any other file is evidence tampering, not linkage.
+          if (linked.tombstoneFile !== entry.name) {
+            result.errors.push(`${entry.name}: tombstone claims rotation ${tombstone.data.rotationId} outside its manifested batch file ${linked.tombstoneFile ?? "none"}`);
           }
         } catch {
           // malformed lines are reported by the manifest-linked scan above when referenced
@@ -241,13 +251,29 @@ export async function resumeIncompleteTelemetryRotations(io: WorkspaceIO, common
       const expired = expiredByFile.get(file) ?? 0;
       const partition = file.startsWith("migrated/") ? "migrated" as const : "raw" as const;
       const fileName = file.replace(/^migrated\//, "");
+      // Crash-window honesty: when the interruption happened after the
+      // tombstone batch but before the source rewrite, expired lines are still
+      // physically present. They are already accounted as expired and must not
+      // inflate retained — otherwise the reconstructed manifest fabricates
+      // retention that a completed rotation never performed.
+      const expiredEventIds = new Set(
+        rotationTombstones
+          .filter((tombstone) => tombstone.action === "retention-expired" && tombstone.source.file === file && tombstone.source.eventId !== undefined)
+          .map((tombstone) => tombstone.source.eventId),
+      );
       let validLines = 0;
       let invalidLines = 0;
+      let expiredStillPresent = 0;
       try {
         const text = await io.readFile(path.join(partition === "migrated" ? telemetryMigratedEventsDir(commonGitDir) : telemetryEventsDir(commonGitDir), fileName));
         for (const line of text.split("\n").filter((line) => line !== "")) {
           try {
-            const parsed = telemetryEventSchema.safeParse(JSON.parse(line));
+            const parsedJson = JSON.parse(line) as Record<string, unknown>;
+            if (typeof parsedJson["eventId"] === "string" && expiredEventIds.has(parsedJson["eventId"] as string)) {
+              expiredStillPresent += 1;
+              continue;
+            }
+            const parsed = telemetryEventSchema.safeParse(parsedJson);
             if (parsed.success) validLines += 1; else invalidLines += 1;
           } catch {
             invalidLines += 1;
@@ -264,6 +290,7 @@ export async function resumeIncompleteTelemetryRotations(io: WorkspaceIO, common
         retained: Math.max(0, validLines - protectedCount),
         protected: protectedCount,
         invalidRetained: invalidLines,
+        ...(expiredStillPresent > 0 ? { expiredPendingRewrite: expiredStillPresent } : {}),
       });
     }
     const counts = files.reduce((acc, row) => ({
