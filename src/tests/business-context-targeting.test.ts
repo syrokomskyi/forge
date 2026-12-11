@@ -150,6 +150,7 @@ test("context-targeted batch covers product-shaped validation, status, and revie
     "repo.extract.provenance.validate",
     "rfc.review.dispatch",
     "telemetry.export",
+    "telemetry.migrate",
     "telemetry.validate",
     "ts.barrel.validate",
     "ts.import.boundaries.validate",

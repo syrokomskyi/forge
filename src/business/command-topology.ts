@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0051: classify product-local telemetry migration as context-targeted</item>
   <item>RFC-0053: classify product-local telemetry validation/export as context-targeted surfaces</item>
   <item>RFC-0048: classify product-shaped mechanical review dispatch</item>
   <item>RFC-0045: dual-scope optional-context classification for forge.doctor</item>
@@ -165,6 +166,7 @@ const REQUIRE_PRODUCT_CONTEXT = [
   "repo.extract.provenance.validate",
   "rfc.review.dispatch",
   "telemetry.export",
+  "telemetry.migrate",
   "telemetry.validate",
   "ts.barrel.validate",
   "ts.import.boundaries.validate",

@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -17,8 +17,8 @@ import { parse as parseYaml } from "yaml";
 import type { ForgeRuntimeContext } from "../../src/types.ts";
 import { ambientIo } from "../../src/utils/io.ts";
 import type { TelemetryEvent } from "../../src/telemetry/events.ts";
-import { appendTelemetryEvents, telemetryEventsDir } from "../../src/telemetry/store.ts";
-import { runTelemetryExport, runTelemetryValidate } from "./telemetry.module.ts";
+import { appendTelemetryEvents, telemetryEventsDir, telemetryMigratedEventsDir, telemetryMigrationsDir, telemetryTombstonesDir } from "../../src/telemetry/store.ts";
+import { runTelemetryExport, runTelemetryMigrate, runTelemetryValidate } from "./telemetry.module.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -61,7 +61,7 @@ function event(phase: "started" | "finished" | "completed", invocationId = "disp
   };
 }
 
-describe("telemetry.validate/export", () => {
+describe("telemetry.validate/migrate/export", () => {
   test("validate accepts schema-valid events and export writes a curated metadata-only aggregate", async () => {
     const root = fixture();
     await appendTelemetryEvents(ambientIo, root, [event("started"), event("finished")]);
@@ -74,6 +74,7 @@ describe("telemetry.validate/export", () => {
     const bundle = parseYaml(readFileSync(out, "utf8")) as Record<string, unknown>;
     expect(bundle["schema"]).toBe("forge/telemetry-export@1");
     expect(bundle["rawEvents"]).toBeUndefined();
+    expect(bundle["events"]).toBeUndefined();
     expect((bundle["source"] as Record<string, unknown>)["rawExported"]).toBe(false);
     expect((bundle["coverage"] as Record<string, unknown>)["events"]).toBe(2);
     expect(JSON.stringify(bundle)).toContain("reasoningTokens");
@@ -133,7 +134,7 @@ describe("telemetry.validate/export", () => {
     expect(valid.exitCode).toBe(1);
     expect((valid.data as { malformedLines: number }).malformedLines).toBe(1);
     expect((valid.data as { schemaInvalidLines: number }).schemaInvalidLines).toBe(1);
-    expect(valid.summary).toContain("2 malformed");
+    expect(valid.summary).toContain("2 current defect(s)");
   });
 
   test("terminal lifecycle events without correlated starts fail validation and export", async () => {
@@ -159,5 +160,78 @@ describe("telemetry.validate/export", () => {
     const exported = await runTelemetryExport({ argv: [], flags: {} }, context(root));
     expect(exported.exitCode).toBe(1);
     expect((exported.data as { error: string }).error).toContain("refused");
+  });
+
+  test("legacy pre-hardening artifact paths migrate non-destructively into validated canonical evidence", async () => {
+    const root = fixture();
+    const common = path.join(root, ".git");
+    const rawDir = telemetryEventsDir(common);
+    mkdirSync(rawDir, { recursive: true });
+    const legacy = event("started", "legacy-dispatch");
+    const artifactSha256 = "a".repeat(64);
+    legacy.artifacts = [{ role: "stdout", path: "/tmp/telemetry-pilot-legacy.md", sha256: artifactSha256, bytes: 42 }];
+    const day = legacy.at.slice(0, 10);
+    const rawPath = path.join(rawDir, `${day}.jsonl`);
+    const rawLine = JSON.stringify(legacy);
+    writeFileSync(rawPath, `${rawLine}\n`, "utf8");
+
+    const initial = await runTelemetryValidate({ argv: [], flags: {} }, context(root));
+    expect(initial.exitCode).toBe(1);
+    expect((initial.data as { schemaInvalidLines: number }).schemaInvalidLines).toBe(1);
+
+    const dryRun = await runTelemetryMigrate({ argv: [], flags: { "dry-run": true } }, context(root));
+    expect(dryRun.exitCode).toBe(0);
+    expect((dryRun.data as { counts: { migrated: number } }).counts.migrated).toBe(1);
+    expect(existsSync(telemetryTombstonesDir(common))).toBe(false);
+
+    const applied = await runTelemetryMigrate({ argv: [], flags: {} }, context(root));
+    expect(applied.exitCode).toBe(0);
+    expect((applied.data as { counts: { migrated: number } }).counts.migrated).toBe(1);
+    expect(readFileSync(rawPath, "utf8")).toBe(`${rawLine}\n`);
+
+    const migratedDay = path.join(telemetryMigratedEventsDir(common), `${day}.jsonl`);
+    const migrated = JSON.parse(readFileSync(migratedDay, "utf8").trim()) as TelemetryEvent;
+    expect(migrated.eventId).toBe(legacy.eventId);
+    expect(migrated.artifacts[0]?.path).toBe(`external-artifact/${artifactSha256.slice(0, 16)}`);
+
+    const tombstoneFiles = readdirSync(telemetryTombstonesDir(common)).filter((name) => name.endsWith(".jsonl"));
+    expect(tombstoneFiles).toHaveLength(1);
+    const tombstone = JSON.parse(readFileSync(path.join(telemetryTombstonesDir(common), tombstoneFiles[0]!), "utf8").trim()) as Record<string, unknown>;
+    expect(tombstone["action"]).toBe("migrated");
+    expect((tombstone["source"] as Record<string, unknown>)["file"]).toBe(`${day}.jsonl`);
+    expect((tombstone["source"] as Record<string, unknown>)["line"]).toBe(1);
+
+    const manifestFiles = readdirSync(telemetryMigrationsDir(common)).filter((name) => name.endsWith(".yaml"));
+    expect(manifestFiles).toHaveLength(1);
+    const manifest = parseYaml(readFileSync(path.join(telemetryMigrationsDir(common), manifestFiles[0]!), "utf8")) as Record<string, unknown>;
+    expect(manifest["status"]).toBe("completed");
+    expect(manifest["nonDestructive"]).toBe(true);
+
+    const valid = await runTelemetryValidate({ argv: [], flags: {} }, context(root));
+    expect(valid.exitCode).toBe(0);
+    expect((valid.data as { legacy: { migrated: number; unmigrated: number } }).legacy).toMatchObject({ migrated: 1, unmigrated: 0 });
+
+    const exported = await runTelemetryExport({ argv: [], flags: {} }, context(root));
+    expect(exported.exitCode).toBe(0);
+    const out = (exported.data as { out: string }).out;
+    const bundleText = readFileSync(out, "utf8");
+    const bundle = parseYaml(bundleText) as Record<string, unknown>;
+    expect((bundle["coverage"] as Record<string, unknown>)["legacyMigrated"]).toBe(1);
+    expect((bundle["coverage"] as Record<string, unknown>)["events"]).toBe(1);
+    expect((bundle["provenance"] as Record<string, unknown>)["migrationIds"]).toHaveLength(1);
+    expect(bundleText).not.toContain("/tmp/telemetry-pilot-legacy.md");
+    expect(bundle["events"]).toBeUndefined();
+
+    const second = await runTelemetryMigrate({ argv: [], flags: {} }, context(root));
+    expect((second.data as { counts: { migrated: number; alreadyTombstoned: number } }).counts).toMatchObject({ migrated: 0, alreadyTombstoned: 1 });
+
+    const manifestPath = path.join(telemetryMigrationsDir(common), manifestFiles[0]!);
+    const interrupted = readFileSync(manifestPath, "utf8").replace("status: completed", "status: started").replace(/^completedAt:.*\n/m, "");
+    writeFileSync(manifestPath, interrupted, "utf8");
+    const recovered = await runTelemetryMigrate({ argv: [], flags: {} }, context(root));
+    expect(recovered.exitCode).toBe(0);
+    expect(parseYaml(readFileSync(manifestPath, "utf8")) as Record<string, unknown>).toMatchObject({ status: "completed" });
+    const tombstoneLines = readFileSync(path.join(telemetryTombstonesDir(common), tombstoneFiles[0]!), "utf8").trim().split("\n");
+    expect(tombstoneLines).toHaveLength(1);
   });
 });

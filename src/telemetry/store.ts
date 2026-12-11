@@ -1,9 +1,9 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0051 repo-local append-only telemetry JSONL storage rooted at the resolved git common directory, with fail-open writes and strict/tolerant reads through WorkspaceIO.</purpose>
+<purpose>RFC-0051 repo-local append-only telemetry JSONL storage rooted at the resolved git common directory, with fail-open writes and strict/tolerant line-level reads through WorkspaceIO.</purpose>
 <non-goals><item>No destructive retention, network export, or cross-machine ingestion.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0050: best-effort telemetry-health self-accounting for dropped writes</item><item>RFC-0051: common-git-dir telemetry append-only JSONL store</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0051: line-level telemetry evidence reads for non-destructive legacy migration</item><item>RFC-0050: best-effort telemetry-health self-accounting for dropped writes</item><item>RFC-0051: common-git-dir telemetry append-only JSONL store</item></CHANGE_SUMMARY>
 */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -13,14 +13,43 @@ import type { WorkspaceIO } from "../types.ts";
 import { validateTelemetryEvent, type TelemetryEvent, type TelemetryValidationIssue } from "./events.ts";
 
 export const TELEMETRY_RELATIVE_DIR = path.join("forge", "telemetry", "events");
+export const TELEMETRY_MIGRATED_RELATIVE_DIR = path.join("forge", "telemetry", "migrated", "events");
+export const TELEMETRY_TOMBSTONES_RELATIVE_DIR = path.join("forge", "telemetry", "tombstones");
+export const TELEMETRY_MIGRATIONS_RELATIVE_DIR = path.join("forge", "telemetry", "migrations");
+export const TELEMETRY_RETENTION_RELATIVE_DIR = path.join("forge", "telemetry", "retention");
+export const TELEMETRY_INGESTION_RELATIVE_DIR = path.join("forge", "telemetry", "ingestion");
 
 export interface TelemetryWriteResult {
   written: number;
   warning?: string;
 }
 
+export interface TelemetryEventRecord {
+  file: string;
+  line: number;
+  text: string;
+  sha256: string;
+  malformed: boolean;
+  truncatedTail: boolean;
+  parsed?: unknown;
+  event?: TelemetryEvent;
+  issues: TelemetryValidationIssue[];
+}
+
+export interface TelemetryRecordsReadResult {
+  records: TelemetryEventRecord[];
+  events: TelemetryEvent[];
+  malformedLines: number;
+  schemaInvalidLines: number;
+  truncatedTail: boolean;
+  issues: Array<TelemetryValidationIssue & { file: string; line: number }>;
+  errors: string[];
+  sourceFiles: Array<{ file: string; sha256: string; lines: number }>;
+}
+
 export interface TelemetryReadResult {
   events: TelemetryEvent[];
+  records: TelemetryEventRecord[];
   malformedLines: number;
   schemaInvalidLines: number;
   truncatedTail: boolean;
@@ -42,6 +71,26 @@ export async function resolveTelemetryGitCommonDir(io: WorkspaceIO, cwd: string,
 
 export function telemetryEventsDir(commonGitDir: string): string {
   return path.join(commonGitDir, TELEMETRY_RELATIVE_DIR);
+}
+
+export function telemetryMigratedEventsDir(commonGitDir: string): string {
+  return path.join(commonGitDir, TELEMETRY_MIGRATED_RELATIVE_DIR);
+}
+
+export function telemetryTombstonesDir(commonGitDir: string): string {
+  return path.join(commonGitDir, TELEMETRY_TOMBSTONES_RELATIVE_DIR);
+}
+
+export function telemetryMigrationsDir(commonGitDir: string): string {
+  return path.join(commonGitDir, TELEMETRY_MIGRATIONS_RELATIVE_DIR);
+}
+
+export function telemetryRetentionDir(commonGitDir: string): string {
+  return path.join(commonGitDir, TELEMETRY_RETENTION_RELATIVE_DIR);
+}
+
+export function telemetryIngestionDir(commonGitDir: string): string {
+  return path.join(commonGitDir, TELEMETRY_INGESTION_RELATIVE_DIR);
 }
 
 async function appendRawEvents(io: WorkspaceIO, commonGitDir: string, events: readonly TelemetryEvent[]): Promise<number> {
@@ -141,10 +190,9 @@ export async function appendTelemetryEvents(
   }
 }
 
-/** Tolerant reader for offline projections: valid records are returned, malformed complete lines are counted, and only an unterminated invalid final line is dropped as a crash tail. */
-export async function readTelemetryEvents(io: WorkspaceIO, commonGitDir: string): Promise<TelemetryReadResult> {
-  const result: TelemetryReadResult = { events: [], malformedLines: 0, schemaInvalidLines: 0, truncatedTail: false, issues: [], errors: [], sourceFiles: [] };
-  const dir = telemetryEventsDir(commonGitDir);
+/** Tolerant line-level reader shared by validation, migration, retention, and export. */
+export async function readTelemetryEventRecordsFromDir(io: WorkspaceIO, dir: string): Promise<TelemetryRecordsReadResult> {
+  const result: TelemetryRecordsReadResult = { records: [], events: [], malformedLines: 0, schemaInvalidLines: 0, truncatedTail: false, issues: [], errors: [], sourceFiles: [] };
   let names: string[] = [];
   try {
     names = (await io.readdir(dir)).map((entry) => entry.name).filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)).sort();
@@ -166,21 +214,51 @@ export async function readTelemetryEvents(io: WorkspaceIO, commonGitDir: string)
     if (lines.at(-1) === "") lines.pop();
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index]!;
+      const record: TelemetryEventRecord = {
+        file: name,
+        line: index + 1,
+        text: line,
+        sha256: createHash("sha256").update(line).digest("hex"),
+        malformed: false,
+        truncatedTail: false,
+        issues: [],
+      };
       let parsed: unknown;
       try {
         parsed = JSON.parse(line);
+        record.parsed = parsed;
       } catch {
-        if (index === lines.length - 1 && !newlineTerminated) result.truncatedTail = true;
-        else result.malformedLines++;
+        record.malformed = true;
+        if (index === lines.length - 1 && !newlineTerminated) {
+          record.truncatedTail = true;
+          result.truncatedTail = true;
+        } else {
+          result.malformedLines++;
+        }
+        result.records.push(record);
         continue;
       }
       const validated = validateTelemetryEvent(parsed);
-      if (validated.event) result.events.push(validated.event);
-      else {
+      if (validated.event) {
+        record.event = validated.event;
+        result.events.push(validated.event);
+      } else {
+        record.issues = validated.issues;
         result.schemaInvalidLines++;
         for (const issue of validated.issues) result.issues.push({ ...issue, file: name, line: index + 1 });
       }
+      result.records.push(record);
     }
   }
   return result;
+}
+
+/** Tolerant reader for offline projections: valid records are returned, malformed complete lines are counted, and only an unterminated invalid final line is dropped as a crash tail. */
+export async function readTelemetryEvents(io: WorkspaceIO, commonGitDir: string): Promise<TelemetryReadResult> {
+  return await readTelemetryEventRecordsFromDir(io, telemetryEventsDir(commonGitDir));
+}
+
+/** Test/migration helper for non-primary event partitions such as migrated/events. */
+export async function readTelemetryEventsFromDir(io: WorkspaceIO, dir: string): Promise<TelemetryReadResult> {
+  return await readTelemetryEventRecordsFromDir(io, dir);
 }

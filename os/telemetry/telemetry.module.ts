@@ -1,21 +1,22 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0051 telemetry validation and curated export commands over the repo-local event store.</purpose>
+<purpose>RFC-0051 telemetry validation, non-destructive legacy migration, and curated metadata-only export commands over repo-local evidence.</purpose>
 <non-goals><item>No raw-event export, network ingestion, or destructive retention.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0051: telemetry validate and curated export commands</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0051: legacy migration semantics and strict evidence validation</item><item>RFC-0051: telemetry validate and curated export commands</item></CHANGE_SUMMARY>
 */
 
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
-import { z } from "zod";
 
 import type { ForgeModule } from "../../src/forge-module.ts";
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../src/types.ts";
-import { ambientIo } from "../../src/utils/io.ts";
+import { telemetryExportBundleSchema, type TelemetryExportBundle } from "../../src/telemetry/export-bundle.ts";
 import type { TelemetryEvent } from "../../src/telemetry/events.ts";
+import { migrateLegacyTelemetryEvidence, readTelemetryEvidence, telemetrySourceKey, type TelemetryEvidenceReadResult } from "../../src/telemetry/migration.ts";
 import { readTelemetryProductName } from "../../src/telemetry/producer.ts";
-import { readTelemetryEvents, resolveTelemetryGitCommonDir } from "../../src/telemetry/store.ts";
+import { resolveTelemetryGitCommonDir } from "../../src/telemetry/store.ts";
+import { ambientIo } from "../../src/utils/io.ts";
 
 function flag(input: ForgeCommandInput, name: string): string | undefined {
   const value = input.flags[name];
@@ -35,98 +36,203 @@ function countBy(events: readonly TelemetryEvent[], key: "kind" | "phase" | "out
   return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function usageTotals(events: readonly TelemetryEvent[]): Array<Record<string, unknown>> {
-  const totals = new Map<string, Record<string, unknown>>();
+function countMeasurements(events: readonly TelemetryEvent[], key: "fidelity" | "source" | "semantic"): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const event of events) {
+    for (const usage of event.usage) {
+      const value = usage[key];
+      counts[value] = (counts[value] ?? 0) + 1;
+    }
+  }
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function usageTotals(events: readonly TelemetryEvent[]): TelemetryExportBundle["usage"] {
+  const totals = new Map<string, TelemetryExportBundle["usage"][number]>();
   for (const event of events) {
     for (const usage of event.usage) {
       const key = [usage.name, usage.semantic, usage.unit, usage.source, usage.fidelity].join("|");
       const existing = totals.get(key);
       totals.set(key, existing === undefined
         ? { name: usage.name, value: usage.value, semantic: usage.semantic, unit: usage.unit, source: usage.source, fidelity: usage.fidelity }
-        : { ...existing, value: (existing["value"] as number) + usage.value });
+        : { ...existing, value: existing.value + usage.value });
     }
   }
-  return [...totals.values()].sort((a, b) => String(a["name"]).localeCompare(String(b["name"])));
+  return [...totals.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function usageSum(events: readonly TelemetryEvent[], measurementName: string): number | null {
+  let seen = false;
+  let total = 0;
+  for (const event of events) {
+    for (const usage of event.usage) {
+      if (usage.name !== measurementName) continue;
+      seen = true;
+      total += usage.value;
+    }
+  }
+  return seen ? total : null;
+}
 
-const telemetryExportSchema = z.object({
-  schema: z.literal("forge/telemetry-export@1"),
-  generatedAt: z.string().datetime(),
-  product: z.string().min(1),
-  redaction: z.literal("metadata-only"),
-  window: z.object({ firstEventAt: z.string().nullable(), lastEventAt: z.string().nullable() }).strict(),
-  coverage: z.object({
-    events: z.number().int().nonnegative(),
-    malformedLines: z.number().int().nonnegative(),
-    schemaInvalidLines: z.number().int().nonnegative(),
-    validationIssues: z.number().int().nonnegative(),
-    truncatedTail: z.boolean(),
-    missing: z.boolean(),
-    storeErrors: z.number().int().nonnegative(),
-  }).strict(),
-  totals: z.object({ byKind: z.record(z.string(), z.number()), byPhase: z.record(z.string(), z.number()), byOutcome: z.record(z.string(), z.number()) }).strict(),
-  usage: z.array(z.object({ name: z.string(), value: z.number(), semantic: z.string(), unit: z.string(), source: z.string(), fidelity: z.string() }).strict()),
-  source: z.object({
-    store: z.literal("<git-common-dir>/forge/telemetry/events"),
-    rawExported: z.literal(false),
-    files: z.array(z.object({ file: z.string(), sha256: z.string().regex(/^[0-9a-f]{64}$/), lines: z.number().int().nonnegative() }).strict()),
-  }).strict(),
-}).strict();
+function terminalWithoutStart(events: readonly TelemetryEvent[]): number {
+  const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
+  const started = new Set(events.filter((event) => event.phase === "started").map(key));
+  return events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
+}
 
-async function loadStore(context: ForgeRuntimeContext) {
+async function loadEvidence(context: ForgeRuntimeContext) {
   const io = context.io ?? ambientIo;
   const common = await resolveTelemetryGitCommonDir(io, context.workspaceRoot);
   if (common === undefined) return { io, error: "git common dir could not be resolved" } as const;
-  return { io, common, read: await readTelemetryEvents(io, common) } as const;
+  return { io, common, evidence: await readTelemetryEvidence(io, common) } as const;
 }
 
-export async function runTelemetryValidate(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
-  const loaded = await loadStore(context);
+function duplicateValues(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) duplicates.add(value);
+    seen.add(value);
+  }
+  return [...duplicates].sort();
+}
+
+function analyzeEvidence(evidence: TelemetryEvidenceReadResult): {
+  errors: string[];
+  warnings: string[];
+  terminalWithoutStart: number;
+  legacyDebt: number;
+} {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  for (const message of [
+    ...evidence.raw.errors.map((message) => `raw events: ${message}`),
+    ...evidence.migrated.errors.map((message) => `migrated events: ${message}`),
+    ...evidence.tombstones.errors.map((message) => `tombstones: ${message}`),
+    ...evidence.migrations.errors.map((message) => `migration manifests: ${message}`),
+  ]) errors.push(message);
+
+  if (evidence.legacy.unmigrated > 0) errors.push(`${evidence.legacy.unmigrated} schema-invalid raw event line(s) have no migration/quarantine tombstone`);
+  if (evidence.legacy.malformed > 0) errors.push(`${evidence.legacy.malformed} malformed non-tail raw event line(s) have no explicit quarantine tombstone`);
+  if (evidence.migrated.malformedLines > 0) errors.push(`${evidence.migrated.malformedLines} malformed migrated canonical event line(s)`);
+  if (evidence.migrated.schemaInvalidLines > 0) errors.push(`${evidence.migrated.schemaInvalidLines} schema-invalid migrated canonical event line(s)`);
+  if (evidence.tombstones.malformedLines > 0) errors.push(`${evidence.tombstones.malformedLines} malformed tombstone line(s)`);
+  if (evidence.tombstones.schemaInvalidLines > 0) errors.push(`${evidence.tombstones.schemaInvalidLines} schema-invalid tombstone line(s)`);
+  if (evidence.migrations.malformedFiles > 0) errors.push(`${evidence.migrations.malformedFiles} malformed migration manifest(s)`);
+  if (evidence.migrations.schemaInvalidFiles > 0) errors.push(`${evidence.migrations.schemaInvalidFiles} schema-invalid migration manifest(s)`);
+
+  const startedMigrations = evidence.migrations.manifests.filter((manifest) => manifest.status === "started");
+  if (startedMigrations.length > 0) errors.push(`${startedMigrations.length} migration manifest(s) remain interrupted in started state: ${startedMigrations.map((manifest) => manifest.migrationId).join(", ")}`);
+  const completedMigrationIds = new Set(evidence.migrations.manifests.filter((manifest) => manifest.status === "completed").map((manifest) => manifest.migrationId));
+  const rawSourceKeys = new Set(evidence.raw.records.map((record) => telemetrySourceKey(record.file, record.line, record.sha256)));
+  const tombstoneKeys = evidence.tombstones.tombstones.map((tombstone) => telemetrySourceKey(tombstone.source.file, tombstone.source.line, tombstone.source.sha256));
+  for (const duplicate of duplicateValues(tombstoneKeys)) errors.push(`duplicate tombstone for exact source line digest ${duplicate}`);
+  for (const tombstone of evidence.tombstones.tombstones) {
+    if ((tombstone.action === "migrated" || tombstone.action === "quarantined") && !rawSourceKeys.has(telemetrySourceKey(tombstone.source.file, tombstone.source.line, tombstone.source.sha256))) {
+      errors.push(`${tombstone.tombstoneId}: tombstone does not match any exact raw file+line+digest source`);
+    }
+    if (tombstone.migrationId !== undefined && !completedMigrationIds.has(tombstone.migrationId)) {
+      errors.push(`${tombstone.tombstoneId}: migration ${tombstone.migrationId} has no completed provenance manifest`);
+    }
+    if (tombstone.action === "migrated" && tombstone.replacementEventId !== undefined && !evidence.migrated.events.some((event) => event.eventId === tombstone.replacementEventId)) {
+      errors.push(`${tombstone.tombstoneId}: replacement event ${tombstone.replacementEventId} is absent from migrated canonical evidence`);
+    }
+  }
+
+  const canonicalIds = [...evidence.raw.events, ...evidence.migrated.events].map((event) => event.eventId);
+  for (const duplicate of duplicateValues(canonicalIds)) errors.push(`duplicate canonical telemetry event id ${duplicate} across raw/migrated partitions`);
+
+  const orphanTerminal = terminalWithoutStart(evidence.events);
+  if (orphanTerminal > 0) errors.push(`${orphanTerminal} terminal lifecycle event(s) have no correlated started event`);
+  if (evidence.raw.truncatedTail || evidence.migrated.truncatedTail) warnings.push("crash-truncated final JSONL record ignored");
+  const legacyDebt = evidence.legacy.migrated + evidence.legacy.quarantined + evidence.legacy.tombstonedMalformed;
+  if (legacyDebt > 0) warnings.push(`${legacyDebt} legacy evidence line(s) are represented by explicit migration/quarantine tombstones`);
+  return { errors, warnings, terminalWithoutStart: orphanTerminal, legacyDebt };
+}
+
+export async function runTelemetryValidate(_input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
+  const loaded = await loadEvidence(context);
   if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.validate: unresolvable store" };
-  const { read } = loaded;
-  const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
-  const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
-  const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
-  const malformed = read.malformedLines + read.schemaInvalidLines + read.errors.length;
-  const ok = malformed === 0 && terminalWithoutStart === 0;
+  const { evidence } = loaded;
+  const analysis = analyzeEvidence(evidence);
+  const ok = analysis.errors.length === 0;
+  const recordByLocation = new Map(evidence.raw.records.map((record) => [`${record.file}:${record.line}`, record]));
+  const untombstonedRawIssues = evidence.raw.issues.filter((issue) => {
+    const record = recordByLocation.get(`${issue.file}:${issue.line}`);
+    return record !== undefined && !evidence.tombstoneBySource.has(telemetrySourceKey(record.file, record.line, record.sha256));
+  });
   return {
     data: {
       command: "telemetry.validate",
       status: ok ? "ok" : "fail",
-      events: read.events.length,
-      malformedLines: read.malformedLines,
-      schemaInvalidLines: read.schemaInvalidLines,
-      schemaIssues: read.issues,
-      truncatedTail: read.truncatedTail,
-      terminalWithoutStart,
+      events: evidence.events.length,
+      rawEvents: evidence.raw.events.length,
+      migratedEvents: evidence.migrated.events.length,
+      malformedLines: evidence.raw.malformedLines,
+      schemaInvalidLines: evidence.raw.schemaInvalidLines,
+      schemaIssues: untombstonedRawIssues,
+      truncatedTail: evidence.raw.truncatedTail || evidence.migrated.truncatedTail,
+      terminalWithoutStart: analysis.terminalWithoutStart,
+      legacy: evidence.legacy,
+      legacyDebt: analysis.legacyDebt,
+      migrations: evidence.migrations.manifests.map((manifest) => ({ migrationId: manifest.migrationId, status: manifest.status, entries: manifest.entries.length })),
       diagnostics: [
-        ...read.errors.map((message) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message })),
-        ...read.issues.map((issue) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message: `${issue.file}:${issue.line} ${issue.path}: ${issue.message}` })),
-        ...(read.truncatedTail ? [{ ruleId: "TELEMETRY-VALIDATE-02", severity: "warning", message: "crash-truncated final JSONL record ignored" }] : []),
-        ...(terminalWithoutStart > 0 ? [{ ruleId: "TELEMETRY-VALIDATE-03", severity: "error", message: `${terminalWithoutStart} terminal lifecycle event(s) have no correlated started event` }] : []),
+        ...analysis.errors.map((message) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message })),
+        ...untombstonedRawIssues.map((issue) => ({ ruleId: "TELEMETRY-VALIDATE-01", severity: "error", message: `${issue.file}:${issue.line} ${issue.path}: ${issue.message}` })),
+        ...analysis.warnings.map((message) => ({ ruleId: "TELEMETRY-VALIDATE-02", severity: "warning", message })),
+        ...(analysis.terminalWithoutStart > 0 ? [{ ruleId: "TELEMETRY-VALIDATE-03", severity: "error", message: `${analysis.terminalWithoutStart} terminal lifecycle event(s) have no correlated started event` }] : []),
       ],
     },
     exitCode: ok ? 0 : 1,
-    summary: `telemetry.validate: ${read.events.length} events, ${malformed} malformed`,
+    summary: `telemetry.validate: ${evidence.events.length} events, ${analysis.errors.length} current defect(s), ${analysis.legacyDebt} tombstoned legacy line(s)`,
+  };
+}
+
+export async function runTelemetryMigrate(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
+  const io = context.io ?? ambientIo;
+  const common = await resolveTelemetryGitCommonDir(io, context.workspaceRoot);
+  if (common === undefined) return { data: { status: "fail", error: "git common dir could not be resolved" }, exitCode: 1, summary: "telemetry.migrate: unresolvable store" };
+  const dryRun = context.dryRun === true || input.flags["dry-run"] === true;
+  const result = await migrateLegacyTelemetryEvidence(io, common, {
+    dryRun,
+    quarantineUnmigratable: input.flags["quarantine-unmigratable"] === true,
+  });
+  return {
+    data: {
+      command: "telemetry.migrate",
+      status: "ok",
+      dryRun,
+      migrationId: result.migrationId,
+      counts: result.counts,
+      plan: result.plan.map((entry) => ({
+        file: entry.record.file,
+        line: entry.record.line,
+        sha256: entry.record.sha256,
+        action: entry.action,
+        reasonClass: entry.reasonClass,
+        replacementEventId: entry.replacementEvent?.eventId ?? null,
+      })),
+      manifestPath: result.manifestPath ?? null,
+    },
+    exitCode: 0,
+    summary: `telemetry.migrate${dryRun ? " (dry-run)" : ""}: ${result.counts.migrated} migrated, ${result.counts.quarantined} quarantined, ${result.counts.unmigratable} unmigratable`,
+    filesModified: result.manifestPath === undefined || dryRun ? [] : [result.manifestPath],
   };
 }
 
 export async function runTelemetryExport(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
-  const loaded = await loadStore(context);
+  const loaded = await loadEvidence(context);
   if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.export: unresolvable store" };
-  const { io, common, read } = loaded;
-  const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
-  const started = new Set(read.events.filter((event) => event.phase === "started").map(key));
-  const terminalWithoutStart = read.events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
-  if (read.malformedLines > 0 || read.schemaInvalidLines > 0 || read.issues.length > 0 || read.errors.length > 0 || terminalWithoutStart > 0) {
-    return { data: { status: "fail", error: "raw telemetry failed strict validation; export refused" }, exitCode: 1, summary: "telemetry.export: refused" };
+  const { io, common, evidence } = loaded;
+  const analysis = analyzeEvidence(evidence);
+  if (analysis.errors.length > 0) {
+    return { data: { status: "fail", error: "telemetry evidence failed strict validation; export refused", diagnostics: analysis.errors }, exitCode: 1, summary: "telemetry.export: refused" };
   }
-  const events = [...read.events].sort((a, b) => a.at.localeCompare(b.at));
+  const events = [...evidence.events].sort((a, b) => a.at.localeCompare(b.at));
   const out = flag(input, "out") ?? path.join(common, "forge", "telemetry", "exports", "latest.yaml");
   const outPath = path.isAbsolute(out) ? out : path.resolve(context.workspaceRoot, out);
   const product = await productName(io, context.workspaceRoot);
-  const bundle = {
+  const bundle: TelemetryExportBundle = {
     schema: "forge/telemetry-export@1",
     generatedAt: new Date().toISOString(),
     product,
@@ -134,18 +240,51 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
     window: { firstEventAt: events[0]?.at ?? null, lastEventAt: events.at(-1)?.at ?? null },
     coverage: {
       events: events.length,
-      malformedLines: read.malformedLines,
-      schemaInvalidLines: read.schemaInvalidLines,
-      validationIssues: read.issues.length,
-      truncatedTail: read.truncatedTail,
       missing: events.length === 0,
-      storeErrors: read.errors.length,
+      malformedLines: evidence.raw.malformedLines + evidence.migrated.malformedLines,
+      schemaInvalidLines: evidence.raw.schemaInvalidLines + evidence.migrated.schemaInvalidLines,
+      validationIssues: evidence.raw.issues.length + evidence.migrated.issues.length,
+      truncatedTail: evidence.raw.truncatedTail || evidence.migrated.truncatedTail,
+      storeErrors: evidence.raw.errors.length + evidence.migrated.errors.length + evidence.tombstones.errors.length + evidence.migrations.errors.length,
+      terminalWithoutStart: analysis.terminalWithoutStart,
+      legacyMigrated: evidence.legacy.migrated,
+      legacyQuarantined: evidence.legacy.quarantined,
+      legacyUnmigrated: evidence.legacy.unmigrated,
+      legacyMalformed: evidence.legacy.malformed + evidence.legacy.tombstonedMalformed,
     },
-    totals: { byKind: countBy(events, "kind"), byPhase: countBy(events, "phase"), byOutcome: countBy(events, "outcome") },
+    totals: {
+      byKind: countBy(events, "kind"),
+      byPhase: countBy(events, "phase"),
+      byOutcome: countBy(events, "outcome"),
+      measurementFidelity: countMeasurements(events, "fidelity"),
+      measurementSource: countMeasurements(events, "source"),
+      measurementSemantic: countMeasurements(events, "semantic"),
+    },
     usage: usageTotals(events),
-    source: { store: "<git-common-dir>/forge/telemetry/events", rawExported: false, files: read.sourceFiles },
+    lossAccounting: {
+      telemetryHealthEvents: events.filter((event) => event.kind === "telemetry-health").length,
+      droppedTelemetryEvents: usageSum(events, "droppedTelemetryEvents"),
+      invalidTelemetryEvents: usageSum(events, "invalidTelemetryEvents"),
+    },
+    source: {
+      store: "<git-common-dir>/forge/telemetry/events",
+      rawExported: false,
+      files: [
+        ...evidence.raw.sourceFiles.map((file) => ({ partition: "raw" as const, ...file })),
+        ...evidence.migrated.sourceFiles.map((file) => ({ partition: "migrated" as const, ...file })),
+      ],
+      tombstones: evidence.tombstones.sourceFiles,
+      migrations: evidence.migrations.manifests.map((manifest) => ({ migrationId: manifest.migrationId, status: manifest.status })).sort((a, b) => a.migrationId.localeCompare(b.migrationId)),
+    },
+    provenance: {
+      exportCommand: "telemetry.export",
+      eventSchema: "forge/telemetry-event@1",
+      rawExported: false,
+      migrationIds: evidence.migrations.manifests.map((manifest) => manifest.migrationId).sort(),
+      tombstoneDigests: evidence.tombstones.sourceFiles.map((file) => file.sha256).sort(),
+    },
   };
-  const validated = telemetryExportSchema.safeParse(bundle);
+  const validated = telemetryExportBundleSchema.safeParse(bundle);
   if (!validated.success) return { data: { status: "fail", error: `export schema validation failed: ${validated.error.issues[0]?.message ?? "invalid bundle"}` }, exitCode: 1, summary: "telemetry.export: schema invalid" };
   await io.mkdir(path.dirname(outPath));
   await io.writeFile(outPath, stringifyYaml(validated.data));
@@ -166,7 +305,7 @@ export function createForgeTelemetryModule(): ForgeModule {
     commands: [
       {
         name: "telemetry.validate",
-        description: "Strictly validate repo-local forge/telemetry-event@1 JSONL evidence and report correlation/schema defects.",
+        description: "Strictly validate repo-local forge/telemetry-event@1 evidence, migration provenance, tombstones, and lifecycle correlation.",
         scope: "workspace",
         mutatesState: false,
         execOnReadOnly: true,
@@ -176,17 +315,35 @@ export function createForgeTelemetryModule(): ForgeModule {
           { id: "TELEMETRY-VALIDATE-02", severity: "warning" },
           { id: "TELEMETRY-VALIDATE-03", severity: "error" },
         ],
-        reads: [".git/forge/telemetry/events/**/*.jsonl"],
+        reads: [".git/forge/telemetry/**/*.jsonl", ".git/forge/telemetry/migrations/*.yaml"],
         execute: runTelemetryValidate,
       },
       {
+        name: "telemetry.migrate",
+        description: "Non-destructively classify legacy invalid raw telemetry, write canonical migrated copies, exact tombstones, and migration provenance.",
+        scope: "workspace",
+        mutatesState: true,
+        contract: "telemetry",
+        flags: {
+          "dry-run": { kind: "boolean", description: "Print the migration plan without writing migrated events, tombstones, or a manifest." },
+          "quarantine-unmigratable": { kind: "boolean", description: "Explicitly quarantine schema-invalid legacy lines that cannot be canonically migrated." },
+        },
+        rules: [
+          { id: "TELEMETRY-MIGRATE-01", severity: "error" },
+          { id: "TELEMETRY-MIGRATE-02", severity: "warning" },
+        ],
+        reads: [".git/forge/telemetry/**/*.jsonl", ".git/forge/telemetry/migrations/*.yaml"],
+        writes: [".git/forge/telemetry/migrated/**", ".git/forge/telemetry/tombstones/**", ".git/forge/telemetry/migrations/**"],
+        execute: runTelemetryMigrate,
+      },
+      {
         name: "telemetry.export",
-        description: "Write a curated metadata-only forge/telemetry-export@1 aggregate. Raw telemetry events are never exported.",
+        description: "Write a curated schema-validated metadata-only forge/telemetry-export@1 aggregate. Raw telemetry events are never exported.",
         scope: "workspace",
         mutatesState: true,
         contract: "telemetry",
         flags: { out: { kind: "string", description: "Export bundle output path; defaults to <git-common-dir>/forge/telemetry/exports/latest.yaml." } },
-        reads: [".git/forge/telemetry/events/**/*.jsonl"],
+        reads: [".git/forge/telemetry/**/*.jsonl", ".git/forge/telemetry/migrations/*.yaml"],
         writes: [".git/forge/telemetry/exports/**", "docs/telemetry/**"],
         execute: runTelemetryExport,
       },
