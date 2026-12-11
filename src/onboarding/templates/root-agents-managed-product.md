@@ -24,3 +24,5 @@ forge flow.open --product {{managedProductId}} --kind session --slug <slug>
 
 Product source may be edited inside sessions opened from the business control plane. Governance authority, validation orchestration, correctness decisions, integration, signing, push decisions, and runtime upgrades remain root-owned.
 
+
+Use one session for one coherent product workstream by default. Make multiple atomic commits in that session and integrate when the workstream is complete; open another session for a genuinely separate workstream. The business control plane itself uses direct mode.

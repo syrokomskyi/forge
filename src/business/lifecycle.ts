@@ -155,7 +155,7 @@ async function stripProductRuntime(productRoot: string): Promise<void> {
 }
 
 export function managedProductInstructions(id: string, businessRoot: string): string {
-  return `# Managed product: ${id}\n\nThis repository is a Forge managed product. It does not host the authoritative Forge runtime.\n\nStop and ask the operator to open the business folder. The business root is recorded as \`${businessRoot}\`; run Forge commands from that root with \`--product ${id}\`.\n\nDo not install \`@warpgogol/forge\` in this product, do not run a product-local Forge binary, and do not treat product-local hooks or shell strings as governance authority.\n`;
+  return `# Managed product: ${id}\n\nThis repository is a Forge managed product. It does not host the authoritative Forge runtime.\n\nStop and ask the operator to open the business folder. The business root is recorded as \`${businessRoot}\`; run Forge commands from that root with \`--product ${id}\`.\n\nUse one session for one coherent product workstream by default. Make multiple atomic commits in that session and integrate when the workstream is complete; open another session for a genuinely separate workstream. The business control plane itself uses direct mode.\n\nDo not install \`@warpgogol/forge\` in this product, do not run a product-local Forge binary, and do not treat product-local hooks or shell strings as governance authority.\n`;
 }
 
 export function standaloneProjectInstructions(): string {

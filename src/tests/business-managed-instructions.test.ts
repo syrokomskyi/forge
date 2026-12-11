@@ -33,6 +33,9 @@ test("managed instructions contain the fixed standalone-stop rule and product au
   const text = managedProductInstructions("alpha", "/tmp/business");
   expect(text).toContain("Stop and ask the operator to open the business folder");
   expect(text).toContain("--product alpha");
+  expect(text).toContain("one coherent product workstream");
+  expect(text).toContain("multiple atomic commits");
+  expect(text).toContain("business control plane itself uses direct mode");
   expect(text).toContain("Do not install `@warpgogol/forge`");
   expect(text).toContain("not treat product-local hooks or shell strings as governance authority");
 });
@@ -64,6 +67,8 @@ test("forge.agents.generate renders managed-product stop instructions instead of
   expect(instructions).toContain("This repository is managed product `alpha`");
   expect(instructions).toContain("Stop and ask the operator to open the business folder");
   expect(instructions).toContain("forge validate --product alpha");
+  expect(instructions).toContain("one coherent product workstream");
+  expect(instructions).toContain("business control plane itself uses direct mode");
   expect(instructions).not.toContain("## Skills");
   expect(instructions).not.toContain("Every session starts with");
 });
