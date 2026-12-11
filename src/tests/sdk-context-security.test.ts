@@ -183,3 +183,32 @@ describe("primaryState/workspace/cacheClone port surface parity (OBS-C-25)", () 
     await expect(ctx.primaryState.readdirBounded!("x", 1)).rejects.toThrow();
   });
 });
+
+/* OBS-B-64 round-14: a pre-planted FIFO at a nofollow-read path must refuse
+   fail-closed, never block forever in open — pre-open regular-file check. */
+describe("nofollow read refuses non-regular files (OBS-B-64)", () => {
+  const manifest = {
+    id: "test-plugin",
+    capabilities: { filesystem: "readwrite" },
+  } as unknown as PluginManifest;
+  const mkCtx = (root: string) =>
+    createPluginContext(manifest, {
+      workspaceRoot: root,
+      gitExec: async () => { throw new Error("no git"); },
+      envGet: () => undefined,
+      spawn: async () => { throw new Error("no spawn"); },
+    } as never);
+
+  it("a FIFO at the target path rejects instead of hanging in open", async () => {
+    if (process.platform === "win32") return;
+    const base = mkdtempSync(join(tmpdir(), "sdk-fifo-"));
+    const root = join(base, "work");
+    mkdirSync(root, { recursive: true });
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("mkfifo", [join(root, "planted.fifo")]);
+    const ctx = mkCtx(root);
+    /* without the pre-open check this call blocks forever — vitest's test
+       timeout would catch the regression; with the fix it rejects fast. */
+    await expect(ctx.workspace.readFileBytesNoFollow!("planted.fifo")).rejects.toThrow();
+  });
+});
