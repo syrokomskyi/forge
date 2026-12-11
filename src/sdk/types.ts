@@ -185,6 +185,11 @@ export interface WorkspaceIOPort {
      typed entries, unlike list's bare names. Shape matches the engine's
      workspace-io DirEntry exactly so copied helpers need zero edits. */
   readdir(path: string): Promise<{ name: string; isFile: boolean; isDirectory: boolean }[]>;
+  /** Optional bounded enumeration (RFC-0059 OBS-H-2): streaming opendir-based
+     listing that stops at maxEntries — a single gigantic directory never
+     materializes an unbounded array. Optional for backward compatibility:
+     hosts lacking it degrade to array readdir plus caller-side slicing. */
+  readdirBounded?(path: string, maxEntries: number): Promise<{ entries: { name: string; isFile: boolean; isDirectory: boolean }[]; truncated: boolean }>;
   /* Recursive — writeFile already creates parents; this verb exists for empty
      directories the engine materializes explicitly. */
   mkdir(path: string): Promise<void>;

@@ -13,7 +13,7 @@ spawn, no git mutation. This is auditability, not a sandbox.
 </CHANGE_SUMMARY>
 */
 
-import { access, lstat, mkdir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, opendir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, resolve as pathResolve } from "node:path";
 import { promisify } from "node:util";
@@ -205,6 +205,29 @@ function makeScopedPort(
         onDeny(capability, `readdir requires a ${capability} grant (plugin holds ${capability}:none)`);
       const entries = await readdir(scopedTo(p), { withFileTypes: true });
       return entries.map((e) => ({ name: e.name, isFile: e.isFile(), isDirectory: e.isDirectory() }));
+    },
+    async readdirBounded(p: string, maxEntries: number) {
+      if (grant() === "none")
+        onDeny(capability, `readdirBounded requires a ${capability} grant (plugin holds ${capability}:none)`);
+      const dir = await opendir(scopedTo(p));
+      const entries: { name: string; isFile: boolean; isDirectory: boolean }[] = [];
+      let truncated = false;
+      try {
+        for await (const e of dir) {
+          if (entries.length >= maxEntries) {
+            truncated = true;
+            break;
+          }
+          entries.push({ name: e.name, isFile: e.isFile(), isDirectory: e.isDirectory() });
+        }
+      } finally {
+        try {
+          await dir.close();
+        } catch {
+          /* already closed by iterator completion */
+        }
+      }
+      return { entries, truncated };
     },
     async mkdir(p: string) {
       if (grant() !== "readwrite")
