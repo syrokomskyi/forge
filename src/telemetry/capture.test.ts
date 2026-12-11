@@ -116,7 +116,7 @@ describe("captureCommandLifecycle", () => {
   });
 
 
-  test("budget-exhausted lifecycle writes surface warnings without failing the command", async () => {
+  test("budget-exhausted lifecycle writes are exempt but measured without failing the command", async () => {
     const root = fixture();
     const warnings: string[] = [];
     const result = await runWithTelemetryCorrelation({ invocationId: "parent", traceId: "trace", captureBudget: { consumedMs: 250, budgetMs: 250 } }, async () =>
@@ -130,7 +130,12 @@ describe("captureCommandLifecycle", () => {
       }),
     );
     expect(result).toEqual({ exitCode: 0 });
-    expect(warnings.some((warning) => warning.includes("capture overhead budget exhausted"))).toBe(true);
+    // RFC-0050: lifecycle events are always captured; the budget shapes only
+    // high-frequency telemetry. Exempt writes must not surface exhaustion warnings.
+    expect(warnings.some((warning) => warning.includes("capture overhead budget exhausted"))).toBe(false);
+    const events = await captured(root);
+    expect(events.some((event) => event.payload?.["commandName"] === "budgeted.command" && event.phase === "started")).toBe(true);
+    expect(events.some((event) => event.payload?.["commandName"] === "budgeted.command" && event.phase === "finished")).toBe(true);
   });
 
 

@@ -18,8 +18,10 @@ export interface TelemetryCaptureBudget {
 
 export function effectiveTelemetryCaptureBudgetMs(budget: TelemetryCaptureBudget, now = Date.now()): number {
   if (budget.startedAt === undefined || budget.adaptiveRatio === undefined) return budget.budgetMs;
-  const floor = budget.adaptiveFloorMs ?? 25;
-  const adaptive = Math.max(floor, Math.floor(Math.max(0, now - budget.startedAt) * budget.adaptiveRatio));
+  // No floor: the adaptive target is exactly the configured ratio of elapsed
+  // runtime. Lifecycle capture is never budget-gated (it is exempt below but
+  // still measured), so only high-frequency capture is shaped by this budget.
+  const adaptive = Math.floor(Math.max(0, now - budget.startedAt) * budget.adaptiveRatio);
   return Math.min(budget.budgetMs, adaptive);
 }
 
@@ -51,9 +53,21 @@ export function runWithTelemetryCorrelation<T>(state: TelemetryCorrelationState,
 export async function consumeTelemetryCaptureBudget<T>(
   fallbackBudgetMs: number,
   operation: (budgetMs: number) => Promise<T>,
+  options: { exempt?: boolean } = {},
 ): Promise<T | undefined> {
   const shared = currentTelemetryCorrelationState()?.captureBudget;
   if (shared === undefined) return operation(fallbackBudgetMs);
+  if (options.exempt === true) {
+    // Lifecycle telemetry is always captured per RFC-0050; the elapsed time is
+    // still measured into the shared budget so aggregate overhead accounting
+    // stays honest. Only high-frequency capture is ever dropped by the budget.
+    const started = Date.now();
+    try {
+      return await operation(fallbackBudgetMs);
+    } finally {
+      shared.consumedMs += Date.now() - started;
+    }
+  }
   const remaining = effectiveTelemetryCaptureBudgetMs(shared) - shared.consumedMs;
   if (remaining <= 0) return undefined;
   // Reserve the maximum budgeted time before starting. Concurrent consumers can

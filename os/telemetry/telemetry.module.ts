@@ -355,9 +355,17 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
     },
   };
   const validated = telemetryExportBundleSchema.safeParse(bundle);
-  if (!validated.success) return { data: { status: "fail", error: `export schema validation failed: ${validated.error.issues[0]?.message ?? "invalid bundle"}` }, exitCode: 1, summary: "telemetry.export: schema invalid" };
-  await io.mkdir(path.dirname(outPath));
-  await io.writeFile(outPath, stringifyYaml(validated.data));
+  if (!validated.success) {
+    await writeExportLifecycle({ io, cwd: context.workspaceRoot, commonGitDir: common, product, invocationId: exportInvocationId, phase: "failed", outcome: "failure", durationMs: Date.now() - exportStartedAt });
+    return { data: { status: "fail", error: `export schema validation failed: ${validated.error.issues[0]?.message ?? "invalid bundle"}` }, exitCode: 1, summary: "telemetry.export: schema invalid" };
+  }
+  try {
+    await io.mkdir(path.dirname(outPath));
+    await io.writeFile(outPath, stringifyYaml(validated.data));
+  } catch (error) {
+    await writeExportLifecycle({ io, cwd: context.workspaceRoot, commonGitDir: common, product, invocationId: exportInvocationId, phase: "failed", outcome: "failure", durationMs: Date.now() - exportStartedAt });
+    throw error;
+  }
   await writeExportLifecycle({ io, cwd: context.workspaceRoot, commonGitDir: common, product, invocationId: exportInvocationId, phase: "finished", outcome: "success", durationMs: Date.now() - exportStartedAt });
   return {
     data: { command: "telemetry.export", status: "ok", out: outPath, events: events.length, usageMeasurements: bundle.usage.length, rawExported: false },

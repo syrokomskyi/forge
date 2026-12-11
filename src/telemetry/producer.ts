@@ -63,7 +63,7 @@ export async function resolveTelemetryTargetWithinBudget(io: WorkspaceIO, cwd: s
 export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string> {
   const inherited = currentTelemetryCorrelationState()?.product;
   if (inherited !== undefined) return inherited;
-  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => readTelemetryProductNameUncounted(io, cwd, budget)) ?? "unknown";
+  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => readTelemetryProductNameUncounted(io, cwd, budget), { exempt: true }) ?? "unknown";
 }
 
 function writeHealthEvent(events: readonly TelemetryEvent[], reasonClass: "append-failure" | "write-timeout", outcome: "failure" | "unknown"): TelemetryEvent {
@@ -150,6 +150,11 @@ export async function appendTelemetryWithinBudget(
 ): Promise<TelemetryWriteResult> {
   const inheritedTarget = currentTelemetryCorrelationState()?.telemetryCommonGitDir;
   const effectiveOptions = inheritedTarget === undefined || options.commonGitDir !== undefined ? options : { ...options, commonGitDir: inheritedTarget };
-  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget, effectiveOptions))
+  // Lifecycle and self-accounting events are always captured (RFC-0050): the
+  // adaptive budget shapes only high-frequency tool/file/network/browser/model
+  // capture. Exempt writes are still measured into the shared overhead total.
+  const highFrequencyKinds = new Set(["model-request", "tool", "file", "network", "browser"]);
+  const exempt = events.every((event) => !highFrequencyKinds.has(event.kind));
+  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget, effectiveOptions), { exempt })
     ?? { written: 0, warning: "telemetry capture overhead budget exhausted; event write skipped" };
 }

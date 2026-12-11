@@ -14,7 +14,7 @@ import {
   FORGE_TELEMETRY_TRACE_ID_ENV,
   TELEMETRY_COMMAND_CAPTURE_BUDGET_MS,
 } from "./capture.ts";
-import { currentTelemetryCaptureOverheadMs, currentTelemetryCorrelationState, runWithTelemetryCorrelation } from "./correlation.ts";
+import { currentTelemetryCorrelationState, runWithTelemetryCorrelation } from "./correlation.ts";
 import type { TelemetryEvent } from "./events.ts";
 import { resolveTelemetryGitContextWithinBudget } from "./git-context.ts";
 import { appendTelemetryWithinBudget, readTelemetryProductName } from "./producer.ts";
@@ -116,7 +116,6 @@ export async function captureSkillLifecycle<T>(input: {
         at: new Date(),
         outcome: exitCode === 0 ? "success" : "failure",
         durationMs: Date.now() - started,
-        telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0,
       }));
       return result;
     } catch (error) {
@@ -126,7 +125,6 @@ export async function captureSkillLifecycle<T>(input: {
         at: new Date(),
         outcome: "failure",
         durationMs: Date.now() - started,
-        telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0,
       }));
       throw error;
     }

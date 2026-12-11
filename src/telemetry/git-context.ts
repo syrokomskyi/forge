@@ -54,5 +54,5 @@ export async function resolveTelemetryGitContextWithinBudget(
     } catch {
       return undefined;
     }
-  }) ?? undefined;
+  }, { exempt: true }) ?? undefined;
 }

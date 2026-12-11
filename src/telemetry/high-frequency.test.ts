@@ -58,10 +58,13 @@ describe("TelemetryHighFrequencyController", () => {
 });
 
 describe("adaptive telemetry capture budget", () => {
-  test("uses the floor early and reaches the one-percent envelope as elapsed runtime grows", () => {
+  test("has no floor and reaches the one-percent envelope as elapsed runtime grows", () => {
     const startedAt = 1_000_000;
     const budget: TelemetryCaptureBudget = { consumedMs: 0, budgetMs: 250, startedAt, adaptiveRatio: 0.01, adaptiveFloorMs: 50 };
-    expect(effectiveTelemetryCaptureBudgetMs(budget, startedAt)).toBe(50);
+    // REVIEW-CODE-2026-12-11-04 OBS-E-2: the adaptive budget is exactly the
+    // configured ratio of elapsed runtime — a floor would permit overhead above
+    // the 1% target for short commands. Lifecycle capture is exempt instead.
+    expect(effectiveTelemetryCaptureBudgetMs(budget, startedAt)).toBe(0);
     expect(effectiveTelemetryCaptureBudgetMs(budget, startedAt + 10_000)).toBe(100);
     expect(effectiveTelemetryCaptureBudgetMs(budget, startedAt + 100_000)).toBe(250);
   });

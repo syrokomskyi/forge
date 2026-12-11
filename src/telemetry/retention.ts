@@ -163,6 +163,35 @@ export async function validateTelemetryRetentionManifests(io: WorkspaceIO, commo
       }
     }
   }
+  // Orphan detection: every destructive retention-expired rotation recorded in
+  // the tombstone directory must have a valid manifest. A rotation interrupted
+  // between source rewrite and manifest write is evidence debt, never silent.
+  const manifestedRotations = new Set(result.manifests.map((manifest) => manifest.rotationId));
+  try {
+    const tombstoneEntries = await io.readdir(telemetryTombstonesDir(commonGitDir));
+    for (const entry of tombstoneEntries) {
+      if (!entry.name.endsWith(".jsonl")) continue;
+      let text = "";
+      try {
+        text = await io.readFile(path.join(telemetryTombstonesDir(commonGitDir), entry.name));
+      } catch {
+        result.errors.push(`${entry.name}: tombstone file unreadable during orphan scan`);
+        continue;
+      }
+      for (const line of text.split("\n").filter((line) => line !== "")) {
+        try {
+          const tombstone = telemetryTombstoneSchema.safeParse(JSON.parse(line));
+          if (tombstone.success && tombstone.data.action === "retention-expired" && tombstone.data.rotationId !== undefined && !manifestedRotations.has(tombstone.data.rotationId)) {
+            result.errors.push(`${entry.name}: destructive rotation ${tombstone.data.rotationId} has no valid retention manifest (interrupted or incomplete rotation)`);
+          }
+        } catch {
+          // malformed lines are reported by the manifest-linked scan above when referenced
+        }
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") result.errors.push(`tombstone directory unreadable during orphan scan: ${error instanceof Error ? error.message : String(error)}`);
+  }
   return result;
 }
 

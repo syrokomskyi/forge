@@ -6,6 +6,7 @@
 <CHANGE_SUMMARY><item>RFC-0053: cross-product telemetry quality-gate reporting</item></CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -21,6 +22,7 @@ const ingestionManifestSchema = z.object({
   ingestionId: z.string().min(1),
   ingestedAt: z.string().datetime(),
   product: z.string().min(1),
+  bundleSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 });
 
 export type TelemetryQualityGateStatus = "pass" | "warn" | "fail" | "unknown";
@@ -76,12 +78,15 @@ function usageValue(bundle: TelemetryExportBundle, name: string): number | null 
 /** Evaluate rollout gates without converting absent measurements into zero. */
 export function evaluateTelemetryQualityGates(bundle: TelemetryExportBundle): Record<string, TelemetryQualityGate> {
   const accountedLegacyDebt = bundle.coverage.schemaInvalidLines + bundle.coverage.validationIssues;
-  const validityPass = bundle.coverage.malformedLines === 0
+  const legacyUnmigrated = bundle.coverage.legacyUnmigrated;
+  const terminalWithoutStart = bundle.coverage.terminalWithoutStart;
+  const validityKnowable = legacyUnmigrated !== undefined && terminalWithoutStart !== undefined;
+  const validityPass = validityKnowable && bundle.coverage.malformedLines === 0
     && bundle.coverage.storeErrors === 0
-    && bundle.coverage.legacyUnmigrated === 0
-    && bundle.coverage.terminalWithoutStart === 0;
-  const dropped = bundle.lossAccounting.droppedTelemetryEvents;
-  const invalid = bundle.lossAccounting.invalidTelemetryEvents;
+    && legacyUnmigrated === 0
+    && terminalWithoutStart === 0;
+  const dropped = bundle.lossAccounting?.droppedTelemetryEvents ?? null;
+  const invalid = bundle.lossAccounting?.invalidTelemetryEvents ?? null;
   const duration = usageValue(bundle, "durationMs");
   const overhead = usageValue(bundle, "telemetryPreTerminalOverheadMs");
   const overheadRatio = duration !== null && duration > 0 && overhead !== null ? overhead / duration : null;
@@ -94,7 +99,7 @@ export function evaluateTelemetryQualityGates(bundle: TelemetryExportBundle): Re
   const familyRatio = presentFamilies.length / requiredFamilies.length;
   return {
     validity: gate(
-      validityPass ? (accountedLegacyDebt > 0 ? "warn" : "pass") : "fail",
+      !validityKnowable ? "unknown" : validityPass ? (accountedLegacyDebt > 0 ? "warn" : "pass") : "fail",
       accountedLegacyDebt,
       validityPass
         ? accountedLegacyDebt > 0 ? "strict export passed; legacy invalid lines are fully accounted" : "strict export passed"
@@ -116,9 +121,9 @@ export function evaluateTelemetryQualityGates(bundle: TelemetryExportBundle): Re
       missingCorrelationRate === null ? "correlation coverage is unavailable in this export" : "session-scoped events with trace/parent correlation defects / session-scoped events",
     ),
     orphans: gate(
-      bundle.coverage.terminalWithoutStart === 0 ? "pass" : "fail",
-      bundle.coverage.terminalWithoutStart,
-      "terminal lifecycle events without correlated started events",
+      terminalWithoutStart === undefined ? "unknown" : terminalWithoutStart === 0 ? "pass" : "fail",
+      terminalWithoutStart ?? null,
+      terminalWithoutStart === undefined ? "lifecycle-pair coverage measurement is absent from this export" : "terminal lifecycle events without correlated started events",
     ),
     exportRefusals: gate(
       correlation?.exportRefusals === undefined ? "unknown" : correlation.exportRefusals === 0 ? "pass" : "fail",
@@ -193,21 +198,29 @@ export async function buildTelemetryCrossProductReport(
     let names: string[] = [];
     try {
       names = (await io.readdir(dir)).map((entry) => entry.name).filter((name) => name.endsWith(".manifest.yaml")).sort();
-    } catch {
-      products.push(missingProduct(product));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        products.push(missingProduct(product));
+      } else {
+        const unavailable = missingProduct(product);
+        unavailable.status = "invalid";
+        unavailable.diagnostics = [`ingestion directory unreadable: ${error instanceof Error ? error.message : String(error)}`];
+        unavailable.gates["coverage"] = gate("unknown", null, "ingestion evidence is unavailable; coverage cannot be evaluated");
+        products.push(unavailable);
+      }
       continue;
     }
     if (names.length === 0) {
       products.push(missingProduct(product));
       continue;
     }
-    const manifests: Array<{ file: string; ingestionId: string; ingestedAt: string }> = [];
+    const manifests: Array<{ file: string; ingestionId: string; ingestedAt: string; bundleSha256?: string | undefined }> = [];
     const diagnostics: string[] = [];
     for (const name of names) {
       try {
         const parsed = ingestionManifestSchema.safeParse(parseYaml(await io.readFile(path.join(dir, name))));
         if (parsed.success && parsed.data.product === product) {
-          manifests.push({ file: name, ingestionId: parsed.data.ingestionId, ingestedAt: parsed.data.ingestedAt });
+          manifests.push({ file: name, ingestionId: parsed.data.ingestionId, ingestedAt: parsed.data.ingestedAt, bundleSha256: parsed.data.bundleSha256 });
         } else {
           diagnostics.push(`${name}: invalid or product-mismatched ingestion manifest`);
         }
@@ -224,7 +237,11 @@ export async function buildTelemetryCrossProductReport(
     }
     const bundlePath = path.join(dir, latest.file.replace(/\.manifest\.yaml$/, ".bundle.yaml"));
     try {
-      const parsedBundle = telemetryExportBundleSchema.safeParse(parseYaml(await io.readFile(bundlePath)));
+      const bundleText = await io.readFile(bundlePath);
+      if (latest.bundleSha256 !== undefined && createHash("sha256").update(bundleText).digest("hex") !== latest.bundleSha256) {
+        throw new Error("bundle digest does not match the ingestion manifest; stored evidence may have been replaced");
+      }
+      const parsedBundle = telemetryExportBundleSchema.safeParse(parseYaml(bundleText));
       if (!parsedBundle.success) throw new Error(`bundle schema invalid: ${parsedBundle.error.issues[0]?.message ?? "invalid"}`);
       const semanticIssues = telemetryExportBundleSemanticIssues(parsedBundle.data);
       if (semanticIssues.length > 0) throw new Error(`bundle semantics invalid: ${semanticIssues.join("; ")}`);
@@ -238,8 +255,8 @@ export async function buildTelemetryCrossProductReport(
         usageMeasurements: parsedBundle.data.usage.length,
         coverage: parsedBundle.data.coverage,
         window: parsedBundle.data.window,
-        measurementFidelity: parsedBundle.data.totals.measurementFidelity,
-        measurementSource: parsedBundle.data.totals.measurementSource,
+        measurementFidelity: parsedBundle.data.totals.measurementFidelity ?? null,
+        measurementSource: parsedBundle.data.totals.measurementSource ?? null,
         familyCoverage: parsedBundle.data.totals.byKind,
         gates,
         adoptionEligible: adoptionEligible(gates),

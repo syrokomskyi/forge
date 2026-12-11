@@ -30,27 +30,29 @@ export const telemetryExportBundleSchema = z.object({
     validationIssues: z.number().int().nonnegative(),
     truncatedTail: z.boolean(),
     storeErrors: z.number().int().nonnegative(),
-    terminalWithoutStart: z.number().int().nonnegative(),
-    legacyMigrated: z.number().int().nonnegative(),
-    legacyQuarantined: z.number().int().nonnegative(),
-    legacyUnmigrated: z.number().int().nonnegative(),
-    legacyMalformed: z.number().int().nonnegative(),
+    // Additive post-pilot coverage fields stay optional so previously valid
+    // forge/telemetry-export@1 bundles remain schema-valid (additive evolution).
+    terminalWithoutStart: z.number().int().nonnegative().optional(),
+    legacyMigrated: z.number().int().nonnegative().optional(),
+    legacyQuarantined: z.number().int().nonnegative().optional(),
+    legacyUnmigrated: z.number().int().nonnegative().optional(),
+    legacyMalformed: z.number().int().nonnegative().optional(),
   }).strict(),
   totals: z.object({
     byKind: countMapSchema,
     byPhase: countMapSchema,
     byOutcome: countMapSchema,
-    measurementFidelity: countMapSchema,
-    measurementSource: countMapSchema,
-    measurementSemantic: countMapSchema,
+    measurementFidelity: countMapSchema.optional(),
+    measurementSource: countMapSchema.optional(),
+    measurementSemantic: countMapSchema.optional(),
   }).strict(),
   usage: z.array(z.object({
-    name: z.string().min(1),
+    name: z.string().regex(/^[a-z][A-Za-z0-9]{0,80}$/),
     value: z.number().finite(),
-    semantic: z.string().min(1),
-    unit: z.string().min(1),
-    source: z.string().min(1),
-    fidelity: z.string().min(1),
+    semantic: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+    unit: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+    source: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/),
+    fidelity: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
   }).strict()),
   correlation: z.object({
     eventsWithSessionId: z.number().int().nonnegative(),
@@ -65,18 +67,18 @@ export const telemetryExportBundleSchema = z.object({
     telemetryHealthEvents: z.number().int().nonnegative(),
     droppedTelemetryEvents: z.number().int().nonnegative().nullable(),
     invalidTelemetryEvents: z.number().int().nonnegative().nullable(),
-  }).strict(),
+  }).strict().optional(),
   source: z.object({
     store: z.literal("<git-common-dir>/forge/telemetry/events"),
     rawExported: z.literal(false),
     files: z.array(z.object({
-      partition: z.enum(["raw", "migrated"]),
-      file: z.string(),
+      partition: z.enum(["raw", "migrated"]).optional(),
+      file: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/),
       sha256: sha256Schema,
       lines: z.number().int().nonnegative(),
     }).strict()),
-    tombstones: z.array(z.object({ file: z.string(), sha256: sha256Schema, lines: z.number().int().nonnegative() }).strict()),
-    migrations: z.array(z.object({ migrationId: z.string(), status: z.enum(["started", "completed"]) }).strict()),
+    tombstones: z.array(z.object({ file: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/), sha256: sha256Schema, lines: z.number().int().nonnegative() }).strict()).optional(),
+    migrations: z.array(z.object({ migrationId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}$/), status: z.enum(["started", "completed"]) }).strict()).optional(),
   }).strict(),
   provenance: z.object({
     exportCommand: z.literal("telemetry.export"),
@@ -84,7 +86,7 @@ export const telemetryExportBundleSchema = z.object({
     rawExported: z.literal(false),
     migrationIds: z.array(z.string()),
     tombstoneDigests: z.array(sha256Schema),
-  }).strict(),
+  }).strict().optional(),
 }).strict();
 
 
@@ -102,14 +104,17 @@ export function telemetryExportBundleSemanticIssues(bundle: TelemetryExportBundl
   if (byKindTotal !== bundle.coverage.events) issues.push(`coverage.events ${bundle.coverage.events} does not match totals.byKind sum ${byKindTotal}`);
   const byPhaseTotal = Object.values(bundle.totals.byPhase).reduce((sum, value) => sum + value, 0);
   if (byPhaseTotal !== bundle.coverage.events) issues.push(`coverage.events ${bundle.coverage.events} does not match totals.byPhase sum ${byPhaseTotal}`);
-  const startedMigrations = bundle.source.migrations.filter((migration) => migration.status !== "completed");
+  const migrations = bundle.source.migrations ?? [];
+  const startedMigrations = migrations.filter((migration) => migration.status !== "completed");
   if (startedMigrations.length > 0) issues.push(`export contains non-completed migration provenance: ${startedMigrations.map((migration) => migration.migrationId).join(", ")}`);
-  const sourceMigrationIds = bundle.source.migrations.map((migration) => migration.migrationId).sort();
-  const provenanceMigrationIds = [...bundle.provenance.migrationIds].sort();
-  if (JSON.stringify(sourceMigrationIds) !== JSON.stringify(provenanceMigrationIds)) issues.push("source migration ids do not match provenance migrationIds");
-  const sourceTombstoneDigests = bundle.source.tombstones.map((file) => file.sha256).sort();
-  const provenanceTombstoneDigests = [...bundle.provenance.tombstoneDigests].sort();
-  if (JSON.stringify(sourceTombstoneDigests) !== JSON.stringify(provenanceTombstoneDigests)) issues.push("source tombstone digests do not match provenance tombstoneDigests");
+  if (bundle.provenance !== undefined) {
+    const sourceMigrationIds = migrations.map((migration) => migration.migrationId).sort();
+    const provenanceMigrationIds = [...bundle.provenance.migrationIds].sort();
+    if (JSON.stringify(sourceMigrationIds) !== JSON.stringify(provenanceMigrationIds)) issues.push("source migration ids do not match provenance migrationIds");
+    const sourceTombstoneDigests = (bundle.source.tombstones ?? []).map((file) => file.sha256).sort();
+    const provenanceTombstoneDigests = [...bundle.provenance.tombstoneDigests].sort();
+    if (JSON.stringify(sourceTombstoneDigests) !== JSON.stringify(provenanceTombstoneDigests)) issues.push("source tombstone digests do not match provenance tombstoneDigests");
+  }
   const sourceLines = bundle.source.files.reduce((sum, file) => sum + file.lines, 0);
   if (sourceLines < bundle.coverage.events) issues.push(`source partition line count ${sourceLines} is below logical event count ${bundle.coverage.events}`);
   return issues;

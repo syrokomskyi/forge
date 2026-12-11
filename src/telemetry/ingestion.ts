@@ -38,7 +38,7 @@ export async function ingestTelemetryExportBundle(
   const parsed = telemetryExportBundleSchema.safeParse(parsedYaml);
   if (!parsed.success) throw new Error(`telemetry export bundle failed schema validation: ${parsed.error.issues[0]?.message ?? "invalid bundle"}`);
   if (parsed.data.product !== input.product) throw new Error(`telemetry export bundle product ${parsed.data.product} does not match requested product ${input.product}`);
-  if (parsed.data.provenance.rawExported) throw new Error("raw telemetry export ingestion is forbidden");
+  if ((parsed.data.provenance?.rawExported as boolean | undefined) === true) throw new Error("raw telemetry export ingestion is forbidden");
   const semanticIssues = telemetryExportBundleSemanticIssues(parsed.data);
   if (semanticIssues.length > 0) throw new Error(`telemetry export bundle failed semantic validation: ${semanticIssues.join("; ")}`);
   const digest = sha256(text);
@@ -54,17 +54,18 @@ export async function ingestTelemetryExportBundle(
       ingestionId,
       ingestedAt: (input.at ?? new Date()).toISOString(),
       product: input.product,
-      sourceBundlePath: input.bundlePath,
+      // The caller's filesystem path is deliberately omitted: only the content
+      // digest identifies the bundle, so no machine-local path leaves the repo.
       bundleSha256: digest,
       redaction: parsed.data.redaction,
       rawExported: false,
       coverage: parsed.data.coverage,
       window: parsed.data.window,
-      measurementFidelity: parsed.data.totals.measurementFidelity,
-      measurementSource: parsed.data.totals.measurementSource,
+      measurementFidelity: parsed.data.totals.measurementFidelity ?? {},
+      measurementSource: parsed.data.totals.measurementSource ?? {},
       sourceDigests: parsed.data.source.files.map((file) => file.sha256).sort(),
-      migrationIds: parsed.data.provenance.migrationIds,
-      tombstoneDigests: parsed.data.provenance.tombstoneDigests,
+      migrationIds: parsed.data.provenance?.migrationIds ?? [],
+      tombstoneDigests: parsed.data.provenance?.tombstoneDigests ?? [],
       counts: { events: parsed.data.coverage.events, usageMeasurements: parsed.data.usage.length },
     }));
   }

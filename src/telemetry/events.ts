@@ -126,7 +126,9 @@ export const telemetryEventSchema = z.object({
   redaction: z.enum(TELEMETRY_REDACTION_CLASSES),
   payload: z.record(z.string(), z.unknown()).optional(),
 }).strict().superRefine((event, context) => {
-  if (event.redaction !== "metadata-only") return;
+  // The metadata-only privacy floor is enforced for every declared redaction
+  // class: the class is a claim about the data, never permission to bypass
+  // content, path, or payload restrictions in the pilot store.
   const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}$/;
   const metadataIssue = (path: Array<string | number>, message: string) => context.addIssue({ code: z.ZodIssueCode.custom, path, message });
   if (!/^[a-z0-9][a-z0-9-]{0,80}$/.test(event.product)) metadataIssue(["product"], "product must be a bounded kebab-case identifier");

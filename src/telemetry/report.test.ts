@@ -97,7 +97,7 @@ describe("telemetry cross-product report", () => {
 describe("evaluateTelemetryQualityGates", () => {
   test("does not normalize absent loss or overhead measurements to zero", () => {
     const input = bundle();
-    input.lossAccounting.droppedTelemetryEvents = null;
+    input.lossAccounting!.droppedTelemetryEvents = null;
     input.usage = input.usage.filter((usage) => usage.name !== "telemetryPreTerminalOverheadMs");
     const gates = evaluateTelemetryQualityGates(input);
     expect(gates.writeFailures.status).toBe("unknown");

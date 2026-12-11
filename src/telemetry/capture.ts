@@ -144,16 +144,20 @@ export async function captureCommandLifecycle<T>(input: {
     };
     await writeLifecycle(commandEvent({ ...base, phase: "started", at: new Date() }));
     const executionStartedAt = Date.now();
+    // Attribute the shared capture overhead once, at the root command boundary;
+    // nested invocations share the same consumedMs counter and must not
+    // double-count it in exported measurements.
+    const rootOverheadMs = (): number | undefined => parentCorrelation === undefined ? currentTelemetryCaptureOverheadMs() ?? 0 : undefined;
     try {
       const result = await input.execute();
       const exitCode = typeof result === "object" && result !== null && "exitCode" in result && typeof (result as { exitCode?: unknown }).exitCode === "number"
         ? (result as { exitCode: number }).exitCode
         : 0;
       const timedOut = typeof result === "object" && result !== null && (result as { timedOut?: unknown }).timedOut === true;
-      await writeLifecycle(commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0, telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget), timedOut }));
+      await writeLifecycle(commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: rootOverheadMs(), telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget), timedOut }));
       return result;
     } catch (error) {
-      await writeLifecycle(commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0, telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget) }));
+      await writeLifecycle(commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: rootOverheadMs(), telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget) }));
       throw error;
     }
   });
