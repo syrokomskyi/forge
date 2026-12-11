@@ -34,14 +34,22 @@ function event(): TelemetryEvent {
 
 describe("appendTelemetryWithinBudget", () => {
   test("invalid display-style project names fall back to unknown instead of poisoning event schema", async () => {
-    const io = { readFile: async () => "project:\n  name: My Project\n" } as unknown as WorkspaceIO;
+    const io = { stat: async () => ({ isFile: true, isDirectory: false, mtimeMs: 0, size: 32 }), readFile: async () => "project:\n  name: My Project\n" } as unknown as WorkspaceIO;
     expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
   });
 
 
-  test("oversize product config falls back before YAML parsing", async () => {
-    const io = { readFile: async () => `project:\n  name: forge\n# ${"x".repeat(70 * 1024)}` } as unknown as WorkspaceIO;
+  test("oversize product config falls back before reading or YAML parsing", async () => {
+    let reads = 0;
+    const io = {
+      stat: async () => ({ isFile: true, isDirectory: false, mtimeMs: 0, size: 71 * 1024 }),
+      readFile: async () => {
+        reads++;
+        return "project:\n  name: forge\n";
+      },
+    } as unknown as WorkspaceIO;
     expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
+    expect(reads).toBe(0);
   });
 
   test("caller-owned append-failure accounting writes one health attempt without duplicate store self-accounting", async () => {

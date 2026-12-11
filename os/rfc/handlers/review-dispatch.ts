@@ -128,7 +128,7 @@ function externalAgentTelemetryEvent(input: {
       backend: "opencode",
       ...(input.model === DEFAULT_REVIEW_MODEL ? { model: input.model } : { modelSha256: sha256(input.model) }),
       ...(input.externalSessionId === undefined ? {} : { externalSessionId: input.externalSessionId }),
-      ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
+      ...(input.exitCode === undefined || input.exitCode === null ? {} : { exitCode: input.exitCode }),
     },
   };
 }

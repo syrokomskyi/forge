@@ -161,8 +161,9 @@ exit 0
     expect(receipt.outcome).toBe("spawn-failed");
   });
 
-  test("timeout writes timeout receipt and exits non-zero", async () => {
+  test("timeout writes timeout receipt and schema-valid terminal telemetry without null exitCode", async () => {
     const { root, input } = fixture("#!/bin/sh\nsleep 2\nexit 0\n");
+    execFileSync("git", ["init", "-q"], { cwd: root });
     const result = await runRfcReviewDispatch(
       { argv: [], flags: { ...input, "timeout-ms": "20" } },
       context(root),
@@ -170,6 +171,11 @@ exit 0
     expect(result.exitCode).toBe(1);
     const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
     expect(receipt.outcome).toBe("timeout");
+    const read = await readTelemetryEvents(ambientIo, path.join(root, ".git"));
+    const terminal = read.events.find((event) => event.kind === "external-agent" && event.phase === "failed");
+    expect(terminal?.outcome).toBe("timeout");
+    expect(terminal?.payload?.["exitCode"]).toBeUndefined();
+    expect(read.malformedLines).toBe(0);
   });
 
 
