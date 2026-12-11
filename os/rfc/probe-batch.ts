@@ -112,6 +112,7 @@ export interface BatchSpawnOutcome {
   timedOut: boolean;
   report?: VitestJsonReport;
   reportError?: string;
+  stderrTail?: string;
 }
 
 const VITEST_CONFIG_NAMES = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs"];
@@ -236,7 +237,7 @@ export async function spawnBatchedVitest(
     };
   }
   try {
-    return { ...exit, report: JSON.parse(raw) as VitestJsonReport };
+    return { ...exit, report: JSON.parse(raw) as VitestJsonReport, stderrTail: stderrTail.trim().slice(-400) || undefined };
   } catch (e) {
     return {
       ...exit,
@@ -382,7 +383,11 @@ export async function runBatchedTestSegment(
     }
     const computed = new Map<string, ProbeResult>();
     for (const [key, r] of byKey) {
-      computed.set(key, attributeProbeResult(r.probe, workspaceRoot, outcome.report));
+      const result = attributeProbeResult(r.probe, workspaceRoot, outcome.report);
+      if (result.verdict === "unverified" && result.detail?.includes("absent from Vitest JSON report") && outcome.exitCode !== 0) {
+        result.detail += ` — Vitest exited ${outcome.exitCode}${outcome.stderrTail ? `; stderr: ${outcome.stderrTail.slice(-400)}` : ""}`;
+      }
+      computed.set(key, result);
     }
     for (const r of runnable) {
       const base = computed.get(canonicalKey(r.probe))!;

@@ -315,3 +315,24 @@ describe("e2e — one instrumented Vitest run attributes two files", () => {
     180_000,
   );
 });
+
+
+test("missing report entry distinguishes runner failure and bounds stderr", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "probe-runner-failure-"));
+  try {
+    writeFileSync(join(dir, "missing.test.ts"), "// fixture");
+    const probes = [testProbe("missing.test.ts")];
+    const segment: ProbeSegment = { start: 0, members: [0], boundMs: 1000 };
+    const failed = await runBatchedTestSegment(probes, segment, dir, async () => ({
+      exitCode: 1, timedOut: false, report: { testResults: [] }, stderrTail: "x".repeat(500) + "runner crashed",
+    }));
+    expect(failed.get(0)?.detail).toContain("Vitest exited 1");
+    expect(failed.get(0)?.detail).toContain("runner crashed");
+    expect(failed.get(0)!.detail!.length).toBeLessThan(550);
+    const absent = await runBatchedTestSegment(probes, segment, dir, async () => ({
+      exitCode: 0, timedOut: false, report: { testResults: [] }, stderrTail: "warning",
+    }));
+    expect(absent.get(0)?.detail).toContain("absent from Vitest JSON report");
+    expect(absent.get(0)?.detail).not.toContain("Vitest exited");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
