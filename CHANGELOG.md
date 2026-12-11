@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.2.0] — 2026-12-11
+
+### Added
+
+- Completed RFC-0050 durable capture-budget health accounting: high-frequency telemetry skipped because the shared capture budget is exhausted is now counted at the skip point and flushed as telemetry-health metadata in the same append batch as the command terminal event. Nested flush boundaries reset accounted skips exactly once, so degraded capture remains auditable instead of appearing only as transient stderr warnings.
+
 ## [11.1.1] — 2026-12-11
 
 ### Fixed
