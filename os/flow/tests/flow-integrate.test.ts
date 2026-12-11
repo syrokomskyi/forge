@@ -83,6 +83,19 @@ async function sha(repo: string, ref: string): Promise<string> {
 }
 
 describe("flow.integrate", () => {
+  it("handles a docs-only candidate already fast-forwarded into develop", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "already-merged-docs");
+    await commitIn(session.worktree!, "notes.md", "docs only");
+    const merged = await gitExec(repo, ["merge", "--ff-only", session.branch!]);
+    expect(merged.exitCode).toBe(0);
+    const data = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!, dryRun: false, now: NOW,
+    });
+    expect(data.diagnostics, JSON.stringify(data.diagnostics)).toEqual([]);
+    expect(data.integrated).toBe(true);
+  });
+
   it("reports integration preview without claiming a merge or cleanup", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "preview");
