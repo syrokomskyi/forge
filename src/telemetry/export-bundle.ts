@@ -118,6 +118,11 @@ export function telemetryExportBundleSemanticIssues(bundle: TelemetryExportBundl
   if (byKindTotal !== bundle.coverage.events) issues.push(`coverage.events ${bundle.coverage.events} does not match totals.byKind sum ${byKindTotal}`);
   const byPhaseTotal = Object.values(bundle.totals.byPhase).reduce((sum, value) => sum + value, 0);
   if (byPhaseTotal !== bundle.coverage.events) issues.push(`coverage.events ${bundle.coverage.events} does not match totals.byPhase sum ${byPhaseTotal}`);
+  // Every covered event buckets into exactly one outcome value — its declared
+  // outcome or the "missing" sentinel — so the outcome totals must reconcile
+  // with coverage just like kind and phase totals.
+  const byOutcomeTotal = Object.values(bundle.totals.byOutcome).reduce((sum, value) => sum + value, 0);
+  if (byOutcomeTotal !== bundle.coverage.events) issues.push(`coverage.events ${bundle.coverage.events} does not match totals.byOutcome sum ${byOutcomeTotal}`);
   const migrations = bundle.source.migrations ?? [];
   const startedMigrations = migrations.filter((migration) => migration.status !== "completed");
   if (startedMigrations.length > 0) issues.push(`export contains non-completed migration provenance: ${startedMigrations.map((migration) => migration.migrationId).join(", ")}`);

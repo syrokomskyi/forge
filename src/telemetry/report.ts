@@ -258,6 +258,9 @@ export async function buildTelemetryCrossProductReport(
       }
       const parsedBundle = telemetryExportBundleSchema.safeParse(parseYaml(bundleText));
       if (!parsedBundle.success) throw new Error(`bundle schema invalid: ${parsedBundle.error.issues[0]?.message ?? "invalid"}`);
+      if (parsedBundle.data.product !== product) {
+        throw new Error(`bundle product ${parsedBundle.data.product} does not match the ingestion product ${product}; stored evidence may be misattributed`);
+      }
       const semanticIssues = telemetryExportBundleSemanticIssues(parsedBundle.data);
       if (semanticIssues.length > 0) throw new Error(`bundle semantics invalid: ${semanticIssues.join("; ")}`);
       const gates = evaluateTelemetryQualityGates(parsedBundle.data);
