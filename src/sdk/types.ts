@@ -196,6 +196,13 @@ export interface WorkspaceIOPort {
      cannot redirect the content. Hosts lacking it must be treated as unable to
      stage scan inputs safely; callers fail closed. */
   readFileBytesNoFollow?(path: string): Promise<Uint8Array>;
+  /** Optional exclusive no-follow binary write (RFC-0059 OBS-B-27): creates the
+     destination with O_CREAT|O_EXCL|O_NOFOLLOW semantics — the file must not
+     pre-exist and a symlinked final component refuses — after validating the
+     ancestor chain symlink-free. Ancestor swaps inside the write window remain
+     a documented userland residual; the primitive eliminates pre-planted
+     destinations and final-component redirection entirely. */
+  writeFileBytesExclusive?(path: string, content: Uint8Array): Promise<void>;
   /* Recursive — writeFile already creates parents; this verb exists for empty
      directories the engine materializes explicitly. */
   mkdir(path: string): Promise<void>;

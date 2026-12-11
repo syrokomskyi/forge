@@ -15,7 +15,7 @@ spawn, no git mutation. This is auditability, not a sandbox.
 
 import { access, lstat, mkdir, open, opendir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { dirname, resolve as pathResolve } from "node:path";
+import { dirname, resolve as pathResolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { CapabilityViolation, type PluginContext, type PluginManifest } from "./types.ts";
@@ -104,7 +104,11 @@ function makeScopedPort(
        root or descend from it through a separator boundary. */
     const rootResolved = pathResolve(root);
     const resolved = pathResolve(root, p);
-    if (resolved !== rootResolved && !resolved.startsWith(rootResolved.endsWith("/") ? rootResolved : rootResolved + "/")) {
+    /* sep-aware boundary: on win32 pathResolve yields backslashes, so a
+       hardcoded "/" boundary would deny everything (fail-closed but broken)
+       — the separator must be the platform's own. */
+    const bounded = rootResolved.endsWith(sep) ? rootResolved : rootResolved + sep;
+    if (resolved !== rootResolved && !resolved.startsWith(bounded)) {
       onDeny(capability, `path escape outside ${capability} root: ${p}`);
     }
     return resolved;
@@ -177,6 +181,47 @@ function makeScopedPort(
           `readFileBytes requires a ${capability} grant (plugin holds ${capability}:none)`,
         );
       return new Uint8Array(await readFile(scopedTo(p)));
+    },
+    async writeFileBytesExclusive(p: string, content: Uint8Array) {
+      if (grant() !== "readwrite")
+        onDeny(
+          capability,
+          `writeFileBytesExclusive requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
+        );
+      const abs = scopedTo(p);
+      /* O_CREAT|O_EXCL|O_NOFOLLOW on the final component: the destination
+         must not exist at all — a pre-planted symlink or file fails EEXIST —
+         and a symlinked final component fails ELOOP. Ancestors are validated
+         symlink-free immediately before creation; the residual swap window
+         inside the create itself is documented (pure userland has no
+         dirfd-pinned resolution). Parents are materialized as real
+         directories first — writeFile's mkdir behavior mirrored. */
+      const segsW = p.split("/").filter((x) => x.length > 0 && x !== ".");
+      let cur = pathResolve(root);
+      for (const seg of segsW.slice(0, -1)) {
+        cur = `${cur}/${seg}`;
+        try {
+          const st = await lstat(cur);
+          if (st.isSymbolicLink() || !st.isDirectory()) {
+            throw new Error(`exclusive write refused: ancestor ${seg} of ${p} is not a stable directory`);
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+            await mkdir(cur, { recursive: true });
+          } else {
+            throw err;
+          }
+        }
+      }
+      const { constants } = await import("node:fs");
+      const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
+        (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
+      const fh = await open(abs, flags as number);
+      try {
+        await fh.writeFile(content);
+      } finally {
+        await fh.close();
+      }
     },
     async readFileBytesNoFollow(p: string) {
       if (grant() === "none")
@@ -370,6 +415,15 @@ function makeDeferredSpacePort(
         throw new Error(`${capability} nofollow read unavailable: underlying space cannot bind bytes to validated paths — fail closed`);
       }
       return fn.call(s, p);
+    },
+    async writeFileBytesExclusive(p: string, content: Uint8Array) {
+      const s = await space();
+      if (!s) unreachable();
+      const fn = (s as { writeFileBytesExclusive?: (x: string, c: Uint8Array) => Promise<void> }).writeFileBytesExclusive;
+      if (typeof fn !== "function") {
+        throw new Error(`${capability} exclusive write unavailable: underlying space cannot pin exclusive creation — fail closed`);
+      }
+      return fn.call(s, p, content);
     },
     async rename(from: string, to: string) {
       const s = await space();

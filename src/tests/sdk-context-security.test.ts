@@ -41,6 +41,25 @@ describe("workspace port containment and nofollow reads (OBS-B-29, OBS-B-25)", (
     }
   });
 
+  it("writeFileBytesExclusive refuses pre-existing and symlinked destinations (OBS-B-27)", async () => {
+    const base = mkdtempSync(join(tmpdir(), "sdk-excl-"));
+    const root = join(base, "ws");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, "exists.bin"), "already here");
+    symlinkSync("exists.bin", join(root, "link.bin"));
+    const ctx = mkCtx(root);
+    if (typeof ctx.workspace.writeFileBytesExclusive !== "function") return;
+    /* fresh destinations create fine */
+    await ctx.workspace.writeFileBytesExclusive("fresh/nested/new.bin", new Uint8Array([1, 2, 3]));
+    expect(await ctx.workspace.readFileBytes("fresh/nested/new.bin")).toEqual(new Uint8Array([1, 2, 3]));
+    /* pre-existing regular file refuses — no silent overwrite */
+    await expect(ctx.workspace.writeFileBytesExclusive("exists.bin", new Uint8Array([9]))).rejects.toThrow();
+    /* symlinked destination refuses — no write-through */
+    await expect(ctx.workspace.writeFileBytesExclusive("link.bin", new Uint8Array([9]))).rejects.toThrow();
+    /* and the pre-existing content is untouched */
+    expect(await ctx.workspace.readFile("exists.bin")).toBe("already here");
+  });
+
   it("ancestor symlinked to an outside directory refuses the nofollow read", async () => {
     const base = mkdtempSync(join(tmpdir(), "sdk-nofollow-"));
     const root = join(base, "ws");
