@@ -136,6 +136,15 @@ export {
 
 // Telemetry shared producers (RFC-0050)
 export { captureSkillLifecycle } from "./telemetry/skill.ts";
+export {
+  DEFAULT_HIGH_FREQUENCY_CONTROLS,
+  TelemetryHighFrequencyController,
+  flushHighFrequencyTelemetryHealth,
+  type HighFrequencyDecision,
+  type TelemetryHighFrequencyControl,
+  type TelemetryHighFrequencyKind,
+  type TelemetryHighFrequencyMode,
+} from "./telemetry/high-frequency.ts";
 
 // Validators
 export { runSkillValidate } from "./validators/skill-validate.ts";

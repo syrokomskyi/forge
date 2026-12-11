@@ -15,6 +15,7 @@ import { appendTelemetryWithinBudget, readTelemetryProductName } from "./produce
 import {
   currentTelemetryCaptureOverheadMs,
   currentTelemetryCorrelationState,
+  effectiveTelemetryCaptureBudgetMs,
   runWithTelemetryCorrelation,
   type TelemetryCorrelationState,
 } from "./correlation.ts";
@@ -45,6 +46,7 @@ function commandEvent(input: {
   exitCode?: number;
   durationMs?: number;
   telemetryPreTerminalOverheadMs?: number;
+  telemetryCaptureBudgetMs?: number;
   timedOut?: boolean;
 }): TelemetryEvent {
   const durationMeasurement = (name: string, value: number): TelemetryEvent["usage"][number] => ({
@@ -58,6 +60,7 @@ function commandEvent(input: {
   const usage: TelemetryEvent["usage"] = input.durationMs === undefined ? [] : [
     durationMeasurement("durationMs", input.durationMs),
     ...(input.telemetryPreTerminalOverheadMs === undefined ? [] : [durationMeasurement("telemetryPreTerminalOverheadMs", input.telemetryPreTerminalOverheadMs)]),
+    ...(input.telemetryCaptureBudgetMs === undefined ? [] : [durationMeasurement("telemetryCaptureBudgetMs", input.telemetryCaptureBudgetMs)]),
   ];
   return {
     schema: "forge/telemetry-event@1",
@@ -101,7 +104,7 @@ export async function captureCommandLifecycle<T>(input: {
   const envSessionId = process.env[FORGE_TELEMETRY_SESSION_ID_ENV];
   const inheritedSessionId = parentCorrelation?.sessionId ?? envSessionId;
   const parentInvocationId = parentCorrelation?.invocationId ?? process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
-  const captureBudget = parentCorrelation?.captureBudget ?? { consumedMs: 0, budgetMs: TELEMETRY_COMMAND_CAPTURE_BUDGET_MS };
+  const captureBudget = parentCorrelation?.captureBudget ?? { consumedMs: 0, budgetMs: TELEMETRY_COMMAND_CAPTURE_BUDGET_MS, startedAt: Date.now(), adaptiveRatio: 0.01, adaptiveFloorMs: 50 };
   const state: TelemetryCorrelationState = {
     invocationId,
     traceId: parentCorrelation?.traceId ?? process.env[FORGE_TELEMETRY_TRACE_ID_ENV] ?? inheritedSessionId ?? invocationId,
@@ -147,10 +150,10 @@ export async function captureCommandLifecycle<T>(input: {
         ? (result as { exitCode: number }).exitCode
         : 0;
       const timedOut = typeof result === "object" && result !== null && (result as { timedOut?: unknown }).timedOut === true;
-      await writeLifecycle(commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0, timedOut }));
+      await writeLifecycle(commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0, telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget), timedOut }));
       return result;
     } catch (error) {
-      await writeLifecycle(commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0 }));
+      await writeLifecycle(commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: currentTelemetryCaptureOverheadMs() ?? 0, telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget) }));
       throw error;
     }
   });

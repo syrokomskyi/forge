@@ -142,7 +142,7 @@ export const telemetryEventSchema = z.object({
     if (!/^external-artifact\/[0-9a-f]{16}$/.test(artifact.path)) metadataIssue(["artifacts", artifactIndex, "path"], "artifact path must be an opaque content-free artifact reference");
     if (!/^[a-z][a-z0-9-]{0,40}$/.test(artifact.role)) metadataIssue(["artifacts", artifactIndex, "role"], "artifact role must be a bounded kebab-case identifier");
   }
-  const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds", "commandName", "argvCount", "dryRun", "outputFormat", "modelSha256"]);
+  const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds", "commandName", "argvCount", "dryRun", "outputFormat", "modelSha256", "eventKind", "controlMode"]);
   const payload = event.payload ?? {};
   for (const key of Object.keys(payload)) {
     if (!allowedPayloadKeys.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message: "metadata-only payload key is outside the pilot allow-list" });
@@ -155,10 +155,12 @@ export const telemetryEventSchema = z.object({
   if (payload["modelSha256"] !== undefined && !safeId(payload["modelSha256"],/^[0-9a-f]{64}$/)) issue("modelSha256","modelSha256 must be a sha256 digest");
   if (payload["externalSessionId"] !== undefined && !safeId(payload["externalSessionId"],/^ses_[A-Za-z0-9_]{8,80}$/)) issue("externalSessionId","externalSessionId must be a bounded OpenCode session identifier");
   if (payload["exitCode"] !== undefined && (!Number.isInteger(payload["exitCode"]) || (payload["exitCode"] as number) < -1 || (payload["exitCode"] as number) > 255)) issue("exitCode","exitCode must be an integer process code");
-  if (payload["reasonClass"] !== undefined && !["append-failure","write-timeout","schema-invalid"].includes(String(payload["reasonClass"]))) issue("reasonClass","reasonClass outside closed vocabulary");
+  if (payload["reasonClass"] !== undefined && !["append-failure","write-timeout","schema-invalid","capture-dropped","capture-sampled","capture-aggregated"].includes(String(payload["reasonClass"]))) issue("reasonClass","reasonClass outside closed vocabulary");
   if (payload["errorType"] !== undefined && !safeId(payload["errorType"],/^[A-Za-z0-9_.$-]{1,80}$/)) issue("errorType","errorType must be a bounded symbolic identifier");
   if (payload["writeOutcome"] !== undefined && payload["writeOutcome"] !== "timeout-uncertain") issue("writeOutcome","writeOutcome outside closed vocabulary");
   if (payload["commandName"] !== undefined && !safeId(payload["commandName"],/^[a-z0-9][a-z0-9.-]{0,100}$/)) issue("commandName","commandName must be a bounded command identifier");
+  if (payload["eventKind"] !== undefined && !TELEMETRY_EVENT_KINDS.includes(payload["eventKind"] as never)) issue("eventKind","eventKind outside the telemetry closed vocabulary");
+  if (payload["controlMode"] !== undefined && !["off","sample","aggregate","individual"].includes(String(payload["controlMode"]))) issue("controlMode","controlMode outside closed vocabulary");
   if (payload["argvCount"] !== undefined && (!Number.isInteger(payload["argvCount"]) || (payload["argvCount"] as number) < 0 || (payload["argvCount"] as number) > 1000)) issue("argvCount","argvCount must be a bounded nonnegative integer");
   if (payload["dryRun"] !== undefined && typeof payload["dryRun"] !== "boolean") issue("dryRun","dryRun must be boolean");
   if (payload["outputFormat"] !== undefined && !["pretty","json"].includes(String(payload["outputFormat"]))) issue("outputFormat","outputFormat outside closed vocabulary");

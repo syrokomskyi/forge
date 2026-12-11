@@ -11,6 +11,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export interface TelemetryCaptureBudget {
   consumedMs: number;
   budgetMs: number;
+  startedAt?: number;
+  adaptiveRatio?: number;
+  adaptiveFloorMs?: number;
+}
+
+export function effectiveTelemetryCaptureBudgetMs(budget: TelemetryCaptureBudget, now = Date.now()): number {
+  if (budget.startedAt === undefined || budget.adaptiveRatio === undefined) return budget.budgetMs;
+  const floor = budget.adaptiveFloorMs ?? 25;
+  const adaptive = Math.max(floor, Math.floor(Math.max(0, now - budget.startedAt) * budget.adaptiveRatio));
+  return Math.min(budget.budgetMs, adaptive);
 }
 
 export interface TelemetryCorrelationState {
@@ -44,7 +54,7 @@ export async function consumeTelemetryCaptureBudget<T>(
 ): Promise<T | undefined> {
   const shared = currentTelemetryCorrelationState()?.captureBudget;
   if (shared === undefined) return operation(fallbackBudgetMs);
-  const remaining = shared.budgetMs - shared.consumedMs;
+  const remaining = effectiveTelemetryCaptureBudgetMs(shared) - shared.consumedMs;
   if (remaining <= 0) return undefined;
   // Reserve the maximum budgeted time before starting. Concurrent consumers can
   // therefore divide the remaining budget instead of each observing the same
