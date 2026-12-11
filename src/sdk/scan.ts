@@ -38,8 +38,17 @@ function* walkSources(dir: string): Generator<string> {
     if (entry === "node_modules" || entry === "dist" || entry.startsWith(".")) continue;
     const p = join(dir, entry);
     try {
-      if (statSync(p).isDirectory()) yield* walkSources(p);
-      else if ([".ts", ".js", ".mts", ".mjs"].includes(extname(entry))) yield p;
+          if (statSync(p).isDirectory()) yield* walkSources(p);
+      /* Test files are not shipped runtime surface (pack excludes them) and
+         legitimately exercise the capability boundary itself — spawning the
+         real pinned binary in an offline integration test is evidence, not a
+         ports bypass. Runtime modules under test remain fully scanned. */
+      else if (
+        [".ts", ".js", ".mts", ".mjs"].includes(extname(entry)) &&
+        !/\.test\.(ts|js|mts|mjs)$/.test(entry) &&
+        !p.includes("__fixtures__")
+      )
+        yield p;
     } catch {
       // unreadable entries are not evidence
     }

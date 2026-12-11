@@ -204,7 +204,7 @@ export interface GitPort {
 }
 
 export interface ProcessPort {
-  spawn(cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number }): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  spawn(cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> }): Promise<{ stdout: string; stderr: string; exitCode: number }>;
 }
 
 export interface NetworkPort {

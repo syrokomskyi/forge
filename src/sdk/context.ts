@@ -390,6 +390,9 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
             cwd: opts?.cwd ?? host.workspaceRoot,
             timeout: timeoutMs,
             maxBuffer: 16 * 1024 * 1024,
+            /* RFC-0059 (OBS-B-2): an explicit env REPLACES inheritance — privacy-
+               hardened children receive only the constructed allowlist. */
+            ...(opts?.env ? { env: opts.env } : {}),
           });
           return { stdout, stderr, exitCode: 0 };
         } catch (err) {
