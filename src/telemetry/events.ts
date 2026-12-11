@@ -105,7 +105,7 @@ export const telemetryArtifactRefSchema = z.object({
 export const telemetryActorSchema = z.object({
   type: z.enum(TELEMETRY_ACTOR_TYPES),
   name: z.string().min(1),
-  version: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
+  version: z.string().regex(/^(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})$/).optional(),
 }).strict();
 
 export const telemetryEventSchema = z.object({

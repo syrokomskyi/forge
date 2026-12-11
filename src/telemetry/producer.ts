@@ -19,15 +19,29 @@ export const TELEMETRY_PRODUCT_CONFIG_MAX_BYTES = 64 * 1024;
 
 export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string> {
   try {
-    let timer: NodeJS.Timeout | undefined;
     if (budgetMs <= 0) return "unknown";
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("product name resolution timeout")), Math.min(100, budgetMs));
-      timer.unref?.();
-    });
-    const text = await Promise.race([io.readFile(path.join(cwd, "forge.yaml")), timeout]).finally(() => {
-      if (timer !== undefined) clearTimeout(timer);
-    });
+    const startedAt = Date.now();
+    const totalBudgetMs = Math.min(100, budgetMs);
+    const remainingBudget = () => Math.max(0, totalBudgetMs - (Date.now() - startedAt));
+    const withTimeout = async <T>(operation: Promise<T>): Promise<T> => {
+      const ms = remainingBudget();
+      if (ms <= 0) throw new Error("product name resolution timeout");
+      void operation.catch(() => undefined);
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("product name resolution timeout")), ms);
+        timer.unref?.();
+      });
+      try {
+        return await Promise.race([operation, timeout]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    };
+    const configPath = path.join(cwd, "forge.yaml");
+    const stat = await withTimeout(io.stat(configPath));
+    if (!stat.isFile || stat.size > TELEMETRY_PRODUCT_CONFIG_MAX_BYTES) return "unknown";
+    const text = await withTimeout(io.readFile(configPath));
     if (Buffer.byteLength(text, "utf8") > TELEMETRY_PRODUCT_CONFIG_MAX_BYTES) return "unknown";
     const parsed = parseYaml(text) as Record<string, unknown>;
     const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
@@ -77,7 +91,8 @@ async function appendHealthWithinBudget(io: WorkspaceIO, cwd: string, health: Te
 }
 
 /**
- * Bounded producer append. The caller owns append-failure/timeout accounting
+ * Latency-bounded producer append. The budget bounds how long the caller awaits telemetry I/O;
+ * already-started filesystem work cannot be force-cancelled and may settle later. The caller owns append-failure/timeout accounting
  * while the store suppresses its own failure self-accounting, preventing duplicate
  * telemetry-health records for one failure. Health accounting shares the same total append budget, is one-shot, and is best-effort.
  */
