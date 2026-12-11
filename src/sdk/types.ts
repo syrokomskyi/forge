@@ -190,6 +190,12 @@ export interface WorkspaceIOPort {
      materializes an unbounded array. Optional for backward compatibility:
      hosts lacking it degrade to array readdir plus caller-side slicing. */
   readdirBounded?(path: string, maxEntries: number): Promise<{ entries: { name: string; isFile: boolean; isDirectory: boolean }[]; truncated: boolean }>;
+  /** Optional symlink-proof binary read (RFC-0059 OBS-B-25): opens the file and
+     verifies through fd-pinning that the bytes returned are the bytes of the
+     regular file the path names — a symlink swap between validation and read
+     cannot redirect the content. Hosts lacking it must be treated as unable to
+     stage scan inputs safely; callers fail closed. */
+  readFileBytesNoFollow?(path: string): Promise<Uint8Array>;
   /* Recursive — writeFile already creates parents; this verb exists for empty
      directories the engine materializes explicitly. */
   mkdir(path: string): Promise<void>;

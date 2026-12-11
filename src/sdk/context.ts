@@ -13,7 +13,7 @@ spawn, no git mutation. This is auditability, not a sandbox.
 </CHANGE_SUMMARY>
 */
 
-import { access, lstat, mkdir, opendir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, open, opendir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, resolve as pathResolve } from "node:path";
 import { promisify } from "node:util";
@@ -172,6 +172,30 @@ function makeScopedPort(
         );
       return new Uint8Array(await readFile(scopedTo(p)));
     },
+    async readFileBytesNoFollow(p: string) {
+      if (grant() === "none")
+        onDeny(
+          capability,
+          `readFileBytesNoFollow requires a ${capability} grant (plugin holds ${capability}:none)`,
+        );
+      const abs = scopedTo(p);
+      /* fd-pinning discipline: open first, then prove through fstat-vs-lstat
+         agreement that the path named this exact inode as a regular file at
+         check time. Reads flow from the pinned fd, so a post-check symlink
+         swap cannot redirect the bytes; a pre-open swap or a planted link
+         surfaces as inode mismatch or a symlink-shaped lstat and refuses. */
+      const fh = await open(abs, "r");
+      try {
+        const fst = await fh.stat();
+        const lst = await lstat(abs);
+        if (!fst.isFile() || lst.isSymbolicLink() || !lst.isFile() || fst.dev !== lst.dev || fst.ino !== lst.ino) {
+          throw new Error(`nofollow read refused: ${p} is not a stable regular file`);
+        }
+        return new Uint8Array(await fh.readFile());
+      } finally {
+        await fh.close();
+      }
+    },
     async rename(from: string, to: string) {
       if (grant() !== "readwrite")
         onDeny(
@@ -306,6 +330,15 @@ function makeDeferredSpacePort(
       const s = await space();
       if (!s) throw new Error(`${capability} unreadable: no git state resolvable from workspace`);
       return s.readFileBytes(p);
+    },
+    async readFileBytesNoFollow(p: string) {
+      const s = await space();
+      if (!s) throw new Error(`${capability} unreadable: no git state resolvable from workspace`);
+      const fn = (s as { readFileBytesNoFollow?: (x: string) => Promise<Uint8Array> }).readFileBytesNoFollow;
+      if (typeof fn !== "function") {
+        throw new Error(`${capability} nofollow read unavailable: underlying space cannot bind bytes to validated paths — fail closed`);
+      }
+      return fn.call(s, p);
     },
     async rename(from: string, to: string) {
       const s = await space();
