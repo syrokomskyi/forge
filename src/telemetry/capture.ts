@@ -15,6 +15,7 @@ import { appendTelemetryWithinBudget, readTelemetryProductName } from "./produce
 
 export const FORGE_TELEMETRY_INVOCATION_ID_ENV = "FORGE_TELEMETRY_INVOCATION_ID";
 export const FORGE_TELEMETRY_TRACE_ID_ENV = "FORGE_TELEMETRY_TRACE_ID";
+export const TELEMETRY_COMMAND_CAPTURE_BUDGET_MS = 250;
 
 const correlationStorage = new AsyncLocalStorage<{ invocationId: string; traceId: string }>();
 
@@ -36,8 +37,21 @@ function commandEvent(input: {
   outputFormat?: string;
   exitCode?: number;
   durationMs?: number;
+  telemetryPreTerminalOverheadMs?: number;
   timedOut?: boolean;
 }): TelemetryEvent {
+  const durationMeasurement = (name: string, value: number): TelemetryEvent["usage"][number] => ({
+    name,
+    value,
+    semantic: "duration",
+    unit: "ms",
+    source: "forge-runtime",
+    fidelity: "derived",
+  });
+  const usage: TelemetryEvent["usage"] = input.durationMs === undefined ? [] : [
+    durationMeasurement("durationMs", input.durationMs),
+    ...(input.telemetryPreTerminalOverheadMs === undefined ? [] : [durationMeasurement("telemetryPreTerminalOverheadMs", input.telemetryPreTerminalOverheadMs)]),
+  ];
   return {
     schema: "forge/telemetry-event@1",
     eventId: randomUUID(),
@@ -50,7 +64,7 @@ function commandEvent(input: {
     ...(input.parentInvocationId === undefined ? {} : { parentInvocationId: input.parentInvocationId }),
     actor: { type: "forge", name: "forge-cli" },
     ...(input.phase === "started" ? {} : { outcome: input.timedOut === true ? "timeout" : input.exitCode === 0 ? "success" : "failure" }),
-    usage: input.durationMs === undefined ? [] : [{ name: "durationMs", value: input.durationMs, semantic: "duration", unit: "ms", source: "forge-runtime", fidelity: "derived" }],
+    usage,
     artifacts: [],
     redaction: "metadata-only",
     payload: {
@@ -78,7 +92,18 @@ export async function captureCommandLifecycle<T>(input: {
   const parentInvocationId = parentCorrelation?.invocationId ?? process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
   const traceId = parentCorrelation?.traceId ?? process.env[FORGE_TELEMETRY_TRACE_ID_ENV] ?? invocationId;
   return correlationStorage.run({ invocationId, traceId }, async () => {
-    const product = await readTelemetryProductName(input.io, input.cwd);
+    let telemetryOverheadMs = 0;
+    const captureBudgeted = async <T>(operation: (budgetMs: number) => Promise<T>): Promise<T | undefined> => {
+      const remaining = TELEMETRY_COMMAND_CAPTURE_BUDGET_MS - telemetryOverheadMs;
+      if (remaining <= 0) return undefined;
+      const started = Date.now();
+      try {
+        return await operation(remaining);
+      } finally {
+        telemetryOverheadMs += Date.now() - started;
+      }
+    };
+    const product = await captureBudgeted((budgetMs) => readTelemetryProductName(input.io, input.cwd, budgetMs)) ?? "unknown";
     const startedAt = new Date();
     const base = {
       invocationId,
@@ -90,17 +115,17 @@ export async function captureCommandLifecycle<T>(input: {
       ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
       ...(input.outputFormat === undefined ? {} : { outputFormat: input.outputFormat }),
     };
-    await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "started", at: startedAt })]);
+    await captureBudgeted((budgetMs) => appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "started", at: startedAt })], budgetMs));
     try {
       const result = await input.execute();
       const exitCode = typeof result === "object" && result !== null && "exitCode" in result && typeof (result as { exitCode?: unknown }).exitCode === "number"
         ? (result as { exitCode: number }).exitCode
         : 0;
       const timedOut = typeof result === "object" && result !== null && (result as { timedOut?: unknown }).timedOut === true;
-      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - startedAt.getTime(), timedOut })]);
+      await captureBudgeted((budgetMs) => appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - startedAt.getTime(), telemetryPreTerminalOverheadMs: telemetryOverheadMs, timedOut })], budgetMs));
       return result;
     } catch (error) {
-      await appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - startedAt.getTime() })]);
+      await captureBudgeted((budgetMs) => appendTelemetryWithinBudget(input.io, input.cwd, [commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - startedAt.getTime(), telemetryPreTerminalOverheadMs: telemetryOverheadMs })], budgetMs));
       throw error;
     }
   });

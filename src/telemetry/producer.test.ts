@@ -38,6 +38,12 @@ describe("appendTelemetryWithinBudget", () => {
     expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
   });
 
+
+  test("oversize product config falls back before YAML parsing", async () => {
+    const io = { readFile: async () => `project:\n  name: forge\n# ${"x".repeat(70 * 1024)}` } as unknown as WorkspaceIO;
+    expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
+  });
+
   test("caller-owned append-failure accounting writes one health attempt without duplicate store self-accounting", async () => {
     let appendCalls = 0;
     const io = {
@@ -53,4 +59,19 @@ describe("appendTelemetryWithinBudget", () => {
     expect(result.warning).toContain("caller-owned telemetry-health accounting attempted");
     expect(appendCalls).toBe(2);
   });
+  test("write and health accounting share one total budget", async () => {
+    const io = {
+      stat: async () => ({}),
+      exec: async () => ({ exitCode: 0, stdout: "/tmp/repo/.git\n", stderr: "" }),
+      mkdir: async () => undefined,
+      appendFile: async () => new Promise(() => undefined),
+    } as unknown as WorkspaceIO;
+    const started = Date.now();
+    const result = await appendTelemetryWithinBudget(io, "/tmp/repo", [event()], 100);
+    const elapsed = Date.now() - started;
+    expect(result.warning).toContain("outcome uncertain");
+    expect(elapsed).toBeGreaterThanOrEqual(75);
+    expect(elapsed).toBeLessThan(150);
+  });
+
 });

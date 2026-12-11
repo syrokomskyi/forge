@@ -39,11 +39,15 @@ describe("forge/telemetry-event@1", () => {
     expect(telemetryEventSchema.safeParse(event({ artifacts: [{ path: "../outside", role: "stdout" }] })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ artifacts: [{ path: "docs/file with spaces.txt", role: "stdout" }] })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ artifacts: [{ path: "external-artifact/0123456789abcdef", role: "prompt" }] })).success).toBe(true);
-    expect(telemetryEventSchema.safeParse(event({ actor: { type: "opencode", name: "opencode", version: "a prompt can hide here" } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ actor: { type: "external-agent", name: "opencode", version: "a prompt can hide here" } })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ payload: { model: "opencode-go/gpt-6-luna" } })).success).toBe(true);
     expect(telemetryEventSchema.safeParse(event({ payload: { model: "Model With Spaces" } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ payload: { model: "customer-acme/gpt-6-luna" } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ actor: { type: "external-agent", name: "opencode", version: "1.2.3+alice.smith" } })).success).toBe(false);
+    expect(telemetryEventSchema.safeParse(event({ artifacts: [{ path: "docs/reviews/dispatch/client-acme-plan.yaml", role: "receipt" }] })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ payload: { originalInvocationIds: ["not a bounded identifier with spaces"] } })).success).toBe(false);
     expect(telemetryEventSchema.safeParse(event({ payload: { commandName: "telemetry.validate", argvCount: 2, dryRun: false, outputFormat: "json" } })).success).toBe(true);
+    expect(telemetryEventSchema.safeParse(event({ payload: { modelSha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" } })).success).toBe(true);
   });
 
   test("rejects unknown top-level fields and bad vocabulary", () => {

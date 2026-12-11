@@ -14,18 +14,21 @@ import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
 import { appendTelemetryEvents, type TelemetryWriteResult } from "./store.ts";
 
-export const TELEMETRY_WRITE_BUDGET_MS = 1_000;
+export const TELEMETRY_WRITE_BUDGET_MS = 100;
+export const TELEMETRY_PRODUCT_CONFIG_MAX_BYTES = 64 * 1024;
 
-export async function readTelemetryProductName(io: WorkspaceIO, cwd: string): Promise<string> {
+export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string> {
   try {
     let timer: NodeJS.Timeout | undefined;
+    if (budgetMs <= 0) return "unknown";
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("product name resolution timeout")), 200);
+      timer = setTimeout(() => reject(new Error("product name resolution timeout")), Math.min(100, budgetMs));
       timer.unref?.();
     });
     const text = await Promise.race([io.readFile(path.join(cwd, "forge.yaml")), timeout]).finally(() => {
       if (timer !== undefined) clearTimeout(timer);
     });
+    if (Buffer.byteLength(text, "utf8") > TELEMETRY_PRODUCT_CONFIG_MAX_BYTES) return "unknown";
     const parsed = parseYaml(text) as Record<string, unknown>;
     const project = typeof parsed["project"] === "object" && parsed["project"] !== null ? parsed["project"] as Record<string, unknown> : undefined;
     const name = typeof project?.["name"] === "string" ? project["name"] as string : "unknown";
@@ -76,7 +79,7 @@ async function appendHealthWithinBudget(io: WorkspaceIO, cwd: string, health: Te
 /**
  * Bounded producer append. The caller owns append-failure/timeout accounting
  * while the store suppresses its own failure self-accounting, preventing duplicate
- * telemetry-health records for one failure. Health accounting is bounded, one-shot, and best-effort.
+ * telemetry-health records for one failure. Health accounting shares the same total append budget, is one-shot, and is best-effort.
  */
 export async function appendTelemetryWithinBudget(
   io: WorkspaceIO,
@@ -86,19 +89,22 @@ export async function appendTelemetryWithinBudget(
 ): Promise<TelemetryWriteResult> {
   if (events.length === 0) return { written: 0 };
   let timer: NodeJS.Timeout | undefined;
+  const startedAt = Date.now();
+  const writeBudgetMs = Math.max(1, Math.floor(budgetMs * 0.8));
+  const remainingBudget = () => Math.max(0, budgetMs - (Date.now() - startedAt));
   const timeout = new Promise<TelemetryWriteResult>((resolve) => {
-    timer = setTimeout(() => resolve({ written: 0, warning: `telemetry write exceeded ${budgetMs}ms budget` }), budgetMs);
+    timer = setTimeout(() => resolve({ written: 0, warning: `telemetry write exceeded ${writeBudgetMs}ms write budget within ${budgetMs}ms total budget` }), writeBudgetMs);
     timer.unref?.();
   });
   const write = appendTelemetryEvents(io, cwd, events, { selfAccountOnFailure: false });
   const result = await Promise.race([write, timeout]);
   if (timer !== undefined) clearTimeout(timer);
   if (result.warning?.includes("exceeded")) {
-    await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "write-timeout", "unknown"), budgetMs);
+    if (remainingBudget() > 0) await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "write-timeout", "unknown"), remainingBudget());
     return { written: 0, warning: `${result.warning}; outcome uncertain; one-shot telemetry-health accounting attempted` };
   }
   if (result.warning?.startsWith("telemetry append failed:")) {
-    await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "append-failure", "failure"), budgetMs);
+    if (remainingBudget() > 0) await appendHealthWithinBudget(io, cwd, writeHealthEvent(events, "append-failure", "failure"), remainingBudget());
     return { ...result, warning: `${result.warning}; caller-owned telemetry-health accounting attempted` };
   }
   return result;

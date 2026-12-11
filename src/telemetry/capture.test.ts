@@ -61,6 +61,7 @@ describe("captureCommandLifecycle", () => {
     expect(events[1]?.payload?.["commandName"]).toBe("example.command");
     expect(events[1]?.payload?.["argvCount"]).toBe(3);
     expect(events[1]?.usage.find((usage) => usage.name === "durationMs")?.semantic).toBe("duration");
+    expect(events[1]?.usage.find((usage) => usage.name === "telemetryPreTerminalOverheadMs")?.unit).toBe("ms");
     expect(JSON.stringify(events)).not.toContain("--secret");
   });
 

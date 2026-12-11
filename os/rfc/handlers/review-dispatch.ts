@@ -91,10 +91,7 @@ async function gitStatus(io: WorkspaceIO, cwd: string): Promise<string | null> {
 
 
 
-function artifactPath(cwd: string, inputPath: string, digest: string): string {
-  const absolute = path.isAbsolute(inputPath) ? inputPath : path.resolve(cwd, inputPath);
-  const relative = path.relative(cwd, absolute);
-  if (/^docs\/reviews\/dispatch\/[a-z0-9][a-z0-9.-]{0,120}\.yaml$/.test(relative)) return relative;
+function artifactPath(_cwd: string, _inputPath: string, digest: string): string {
   return `external-artifact/${digest.slice(0, 16)}`;
 }
 
@@ -129,7 +126,7 @@ function externalAgentTelemetryEvent(input: {
     payload: {
       dispatchId: input.dispatchId,
       backend: "opencode",
-      model: input.model,
+      ...(input.model === DEFAULT_REVIEW_MODEL ? { model: input.model } : { modelSha256: sha256(input.model) }),
       ...(input.externalSessionId === undefined ? {} : { externalSessionId: input.externalSessionId }),
       ...(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
     },
