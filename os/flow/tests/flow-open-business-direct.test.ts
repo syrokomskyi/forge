@@ -11,7 +11,7 @@
 */
 
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runFlowOpen } from "../handlers/flow-open.ts";
@@ -66,6 +66,20 @@ test("flow.open --product targets the managed product repository", async () => {
   expect(result.data?.opened).toBe(false);
   expect(result.summary).toContain("preview: would open");
   expect(result.nextSteps?.[0]?.action).toContain("without --dry-run");
+});
+
+test("managed session without setup reports skipped and has no local Forge shim", async () => {
+  const productRoot = path.join(businessRoot, "products", "alpha");
+  await initGitRepo(productRoot);
+  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
+  const result = await runFlowOpen(
+    { argv: [], flags: { kind: "session", slug: "setup-truth", product: "alpha" } },
+    makeBusinessContext(businessRoot),
+  );
+  expect(result.exitCode, JSON.stringify(result.data?.diagnostics)).toBe(0);
+  expect(result.data?.setup?.status).toBe("skipped");
+  expect(result.summary).toContain("setup skipped");
+  await expect(access(path.join(result.data!.worktree!, "node_modules", ".bin", "forge"))).rejects.toThrow();
 });
 
 test("flow.status refuses the direct business root without --product", async () => {
