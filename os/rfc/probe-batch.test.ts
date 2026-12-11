@@ -22,6 +22,7 @@ import {
   planProbeSegments,
   attributeProbeResult,
   runBatchedTestSegment,
+  spawnBatchedVitest,
   sharedVitestConfigForTestFiles,
   type ProbeSegment,
 } from "./probe-batch.ts";
@@ -328,7 +329,7 @@ test("missing report entry distinguishes runner failure and bounds stderr", asyn
     }));
     expect(failed.get(0)?.detail).toContain("Vitest exited 1");
     expect(failed.get(0)?.detail).toContain("runner crashed");
-    expect(failed.get(0)!.detail!.length).toBeLessThan(550);
+    expect(failed.get(0)!.detail!.length).toBeLessThan(1350);
     const absent = await runBatchedTestSegment(probes, segment, dir, async () => ({
       exitCode: 0, timedOut: false, report: { testResults: [] }, stderrTail: "warning",
     }));
@@ -336,3 +337,16 @@ test("missing report entry distinguishes runner failure and bounds stderr", asyn
     expect(absent.get(0)?.detail).not.toContain("Vitest exited");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+
+test("runner startup failure exposes the stderr tail when no report is produced", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "probe-real-runner-error-"));
+  try {
+    writeFileSync(join(dir, "vitest.config.mjs"), 'throw new Error("fixture-runner-startup-failure");');
+    writeFileSync(join(dir, "sample.test.ts"), "// fixture");
+    const result = await spawnBatchedVitest(dir, ["sample.test.ts"], 30000, join(dir, "report.json"));
+    expect(result.exitCode).not.toBe(0);
+    expect(result.report).toBeUndefined();
+    expect(result.reportError).toContain("fixture-runner-startup-failure");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 40000);

@@ -193,6 +193,7 @@ export async function spawnBatchedVitest(
   if (spawnShape.config !== null) args.push(`--config=${spawnShape.config}`);
 
   let stderrTail = "";
+  let stderrHead = "";
   const exit = await new Promise<{ exitCode: number | null; timedOut: boolean }>((resolve) => {
     const plan = resolveSpawnPlan(process.execPath, args);
     const child = spawn(plan.command, plan.args, {
@@ -201,7 +202,9 @@ export async function spawnBatchedVitest(
       windowsVerbatimArguments: plan.verbatim,
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderrTail = (stderrTail + chunk.toString()).slice(-2000);
+      const text = chunk.toString();
+      stderrHead = (stderrHead + text).slice(0, 800);
+      stderrTail = (stderrTail + text).slice(-2000);
     });
     let settled = false;
     const timer = setTimeout(() => {
@@ -225,7 +228,10 @@ export async function spawnBatchedVitest(
     });
   });
 
-  if (exit.timedOut) return { ...exit, reportError: stderrTail || undefined };
+  const stderrDiagnostic = stderrHead === stderrTail
+    ? stderrTail.trim()
+    : `${stderrHead.trim()}\n...\n${stderrTail.trim().slice(-400)}`;
+  if (exit.timedOut) return { ...exit, reportError: stderrDiagnostic || undefined };
 
   let raw: string;
   try {
@@ -233,11 +239,11 @@ export async function spawnBatchedVitest(
   } catch {
     return {
       ...exit,
-      reportError: `Vitest JSON report not produced at ${outputFile}${stderrTail ? ` — stderr: ${stderrTail.trim().slice(-400)}` : ""}`,
+      reportError: `Vitest JSON report not produced at ${outputFile}${stderrDiagnostic ? ` — stderr: ${stderrDiagnostic}` : ""}`,
     };
   }
   try {
-    return { ...exit, report: JSON.parse(raw) as VitestJsonReport, stderrTail: stderrTail.trim().slice(-400) || undefined };
+    return { ...exit, report: JSON.parse(raw) as VitestJsonReport, stderrTail: stderrDiagnostic || undefined };
   } catch (e) {
     return {
       ...exit,
@@ -385,7 +391,7 @@ export async function runBatchedTestSegment(
     for (const [key, r] of byKey) {
       const result = attributeProbeResult(r.probe, workspaceRoot, outcome.report);
       if (result.verdict === "unverified" && result.detail?.includes("absent from Vitest JSON report") && outcome.exitCode !== 0) {
-        result.detail += ` — Vitest exited ${outcome.exitCode}${outcome.stderrTail ? `; stderr: ${outcome.stderrTail.slice(-400)}` : ""}`;
+        result.detail += ` — Vitest exited ${outcome.exitCode}${outcome.stderrTail ? `; stderr: ${outcome.stderrTail.slice(0, 1250)}` : ""}`;
       }
       computed.set(key, result);
     }
