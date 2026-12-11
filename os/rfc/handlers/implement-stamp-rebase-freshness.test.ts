@@ -248,14 +248,14 @@ describe("RFC-IMP-17 real-git rebase freshness", () => {
     git(root, ["init", "-q", "-b", "develop"]);
     git(root, ["config", "user.email", "freshness@example.invalid"]);
     git(root, ["config", "user.name", "freshness-test"]);
-    const before = `---\nid: RFC-9002\ntitle: Generated proof\nstatus: accepted\nkind: command\ncreatedAt: 2026-12-01\nupdatedAt: 2026-12-01\nacceptance:\n  - probe: file-exists\n    path: src/index.ts\n    criterion: AC-1\n---\n\n# RFC\n\n## Acceptance criteria\n\n- [ ] AC-1: works\n`;
+    const before = `---\nid: RFC-9002\ntitle: Generated proof\nstatus: accepted\nimplementedAt: null\nkind: command\ncreatedAt: 2026-12-01\nupdatedAt: 2026-12-01\nacceptance:\n  - probe: file-exists\n    path: src/index.ts\n    criterion: AC-1\n---\n\n# RFC\n\n## Acceptance criteria\n\n- [ ] AC-1: works\n`;
     await write(root, "docs/rfcs/rfc-9002-generated-proof.md", before);
     await write(root, "src/index.ts", "export {};\n");
     const candidate = commitAll(root, "implement: RFC-9002 candidate");
     await writeReview(root, candidate);
     commitAll(root, "review: independent evidence");
     const after = before
-      .replace("status: accepted", "status: implemented\nimplementedAt: 2026-12-05")
+      .replace("status: accepted\nimplementedAt: null", "status: implemented\nimplementedAt: 2026-12-05")
       .replace("updatedAt: 2026-12-01", "updatedAt: 2026-12-05")
       .replace("- [ ] AC-1", "- [x] AC-1");
     await write(root, "docs/rfcs/rfc-9002-generated-proof.md", after);

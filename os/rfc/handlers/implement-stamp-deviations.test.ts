@@ -20,7 +20,7 @@ reports, null reviewsDir, and fenced-example immunity.
 */
 
 import { describe, expect, it } from "vitest";
-import { collectCommittedReviews, evaluateDeviationGate, parseDeviationsSection, persistedReviewContractFailures } from "./implement-stamp-deviations.ts";
+import { rfcCertificationMutationOnly, collectCommittedReviews, evaluateDeviationGate, parseDeviationsSection, persistedReviewContractFailures } from "./implement-stamp-deviations.ts";
 import type { CommittedReview } from "./implement-stamp-deviations.ts";
 import type { OriginGit } from "../verification-origin.ts";
 
@@ -459,5 +459,22 @@ describe("RFC-0046 — YAML frontmatter to gate path coverage", () => {
     const reviews = await collectCommittedReviews(git, "docs/reviews");
     const failures = persistedReviewContractFailures(reviews[0]!);
     expect(failures.some((f) => f.includes("severity outside closed vocabulary"))).toBe(true);
+  });
+});
+
+
+describe("certification metadata", () => {
+  const before = `---\nstatus: accepted\nupdatedAt: 2026-01-01\n---\n\n## Acceptance criteria\n\n- [ ] AC-1: works\n`;
+  const after = before.replace("status: accepted", "status: implemented\nimplementedAt: 2026-01-02").replace("updatedAt: 2026-01-01", "updatedAt: 2026-01-02").replace("[ ]", "[x]");
+  it("accepts absent, empty and YAML null previous stamps while rejecting strings and semantic edits", () => {
+    for (const value of ["", "implementedAt: \n", "implementedAt: null\n", "implementedAt: ~\n"]) {
+      expect(rfcCertificationMutationOnly(before.replace("updatedAt:", `${value}updatedAt:`), after)).toBe(true);
+    }
+    for (const value of ['"null"', "2026-01-01"]) {
+      expect(rfcCertificationMutationOnly(before.replace("updatedAt:", `implementedAt: ${value}\nupdatedAt:`), after)).toBe(false);
+    }
+    expect(rfcCertificationMutationOnly(before, after.replace("works", "changed"))).toBe(false);
+    expect(rfcCertificationMutationOnly(before.replace("[ ]", "[x]"), after.replace("[x]", "[ ]"))).toBe(false);
+    expect(rfcCertificationMutationOnly(before, after.replace("implementedAt: 2026-01-02", "implementedAt: null"))).toBe(false);
   });
 });

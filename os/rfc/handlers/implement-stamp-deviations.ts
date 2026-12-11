@@ -438,10 +438,13 @@ export function rfcCertificationMutationOnly(before: string, after: string): boo
   if (certificationProjection(before) !== certificationProjection(after)) return false;
   if (frontmatterScalar(before, "status") !== "accepted") return false;
   if (frontmatterScalar(after, "status") !== "implemented") return false;
-  const beforeImplementedAt = frontmatterScalar(before, "implementedAt");
-  if (beforeImplementedAt !== null && beforeImplementedAt !== "") return false;
-  if (!frontmatterScalar(after, "implementedAt")) return false;
-  if (!frontmatterScalar(after, "updatedAt")) return false;
+  const beforeMetadata = frontmatterOf(before);
+  const afterMetadata = frontmatterOf(after);
+  if (!beforeMetadata || !afterMetadata) return false;
+  const beforeImplementedAt = beforeMetadata["implementedAt"];
+  if (beforeImplementedAt != null && beforeImplementedAt !== "") return false;
+  if (typeof afterMetadata["implementedAt"] !== "string" || !afterMetadata["implementedAt"]) return false;
+  if (typeof afterMetadata["updatedAt"] !== "string" || !afterMetadata["updatedAt"]) return false;
   const beforeStates = acceptanceCheckboxStates(before);
   const afterStates = acceptanceCheckboxStates(after);
   if (beforeStates.length !== afterStates.length) return false;
