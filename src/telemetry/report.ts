@@ -151,6 +151,7 @@ export function evaluateTelemetryQualityGates(bundle: TelemetryExportBundle): Re
 }
 
 function adoptionEligible(gates: Record<string, TelemetryQualityGate>): boolean {
+  if (gates.evidenceIntegrity !== undefined && gates.evidenceIntegrity.status !== "pass") return false;
   return gates.validity?.status === "pass"
     && gates.writeFailures?.status === "pass"
     && gates.overhead?.status === "pass"
@@ -260,6 +261,14 @@ export async function buildTelemetryCrossProductReport(
       const semanticIssues = telemetryExportBundleSemanticIssues(parsedBundle.data);
       if (semanticIssues.length > 0) throw new Error(`bundle semantics invalid: ${semanticIssues.join("; ")}`);
       const gates = evaluateTelemetryQualityGates(parsedBundle.data);
+      // Invalid or unreadable sibling ingestion evidence is an integrity
+      // signal: analytics are still computed from the valid latest bundle, but
+      // adoption must never proceed on partially corrupt evidence.
+      gates["evidenceIntegrity"] = gate(
+        diagnostics.length === 0 ? "pass" : "fail",
+        diagnostics.length,
+        diagnostics.length === 0 ? "all ingestion manifests are valid" : "invalid or unreadable sibling ingestion manifests present",
+      );
       products.push({
         product,
         status: "ingested",

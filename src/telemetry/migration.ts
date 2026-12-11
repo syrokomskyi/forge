@@ -59,6 +59,17 @@ export const telemetryTombstoneSchema = z.object({
   if ((action === "migrated" || action === "quarantined") && (provenance.command !== "telemetry.migrate" || provenance.nonDestructive !== true)) {
     inconsistent("migration tombstones must record telemetry.migrate with nonDestructive true");
   }
+  // Linkage identifiers are mandatory per action family: without them a
+  // tombstone evades rotation orphan detection and migration manifest linkage.
+  if ((action === "retention-expired" || action === "active-session-protected") && tombstone.rotationId === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["rotationId"], message: "retention tombstones must carry rotationId" });
+  }
+  if ((action === "migrated" || action === "quarantined") && tombstone.migrationId === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["migrationId"], message: "migration tombstones must carry migrationId" });
+  }
+  if (action === "migrated" && tombstone.replacementEventId === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["replacementEventId"], message: "migrated tombstones must reference the replacement event" });
+  }
 });
 
 export type TelemetryTombstone = z.infer<typeof telemetryTombstoneSchema>;

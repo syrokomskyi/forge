@@ -15,8 +15,8 @@ import { ambientIo } from "../utils/io.ts";
 import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
 import { readTelemetryTombstones } from "./migration.ts";
-import { rotateTelemetryEvidence } from "./retention.ts";
-import { telemetryEventsDir } from "./store.ts";
+import { rotateTelemetryEvidence, validateTelemetryRetentionManifests } from "./retention.ts";
+import { telemetryEventsDir, telemetryTombstonesDir } from "./store.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -120,4 +120,43 @@ describe("rotateTelemetryEvidence", () => {
     const tombstones = await readTelemetryTombstones(ambientIo, common);
     expect(tombstones.tombstones.some((tombstone) => tombstone.action === "active-session-protected" && tombstone.source.eventId === active.eventId)).toBe(true);
   });
+
+  test("resumes a crash-interrupted rotation and reconstructs protection-only file rows", async () => {
+    const common = fixture();
+    // Simulated crash: the rotation rewrote sources and wrote its tombstone
+    // batch but died before writing the manifest. One tombstoned file carries
+    // only an active-session protection, the other a real expiry.
+    const rotationId = "rotation-2026-12-10-deadbeef0001";
+    const protectedEvent = event("command", "2026-11-01T00:00:00.000Z", "66666666-6666-4666-8666-666666666666", "session-active");
+    const tombstone = (action: string, file: string, line: number, eventId: string) => JSON.stringify({
+      schema: "forge/telemetry-tombstone@1",
+      tombstoneId: `tb-${eventId.slice(0, 16)}`,
+      at: "2026-12-10T00:00:00.000Z",
+      action,
+      reasonClass: action === "retention-expired" ? "retention-policy" : "active-session",
+      source: { file, line, sha256: "0".repeat(64), eventId },
+      rotationId,
+      provenance: action === "retention-expired" ? { command: "telemetry.rotate", nonDestructive: false } : { command: "telemetry.rotate", nonDestructive: true },
+    });
+    const batch = [
+      tombstone("retention-expired", "2026-11-01.jsonl", 1, "77777777-7777-4777-8777-777777777777"),
+      tombstone("active-session-protected", "2026-11-02.jsonl", 1, protectedEvent.eventId),
+    ].join("\n") + "\n";
+    await ambientIo.mkdir(telemetryTombstonesDir(common));
+    await ambientIo.writeFile(path.join(telemetryTombstonesDir(common), `${rotationId}.jsonl`), batch);
+    // post-rewrite source state: expiry removed, protected event retained
+    await ambientIo.writeFile(path.join(telemetryEventsDir(common), "2026-11-02.jsonl"), `${JSON.stringify(protectedEvent)}\n`);
+    const before = await validateTelemetryRetentionManifests(ambientIo, common);
+    expect(before.errors.some((message) => message.includes(rotationId))).toBe(true);
+    await rotateTelemetryEvidence(ambientIo, common, { now: new Date("2026-12-11T00:00:00.000Z"), activeSessionIds: new Set(["session-active"]) });
+    const after = await validateTelemetryRetentionManifests(ambientIo, common);
+    expect(after.errors).toEqual([]);
+    const manifest = after.manifests.find((entry) => entry.rotationId === rotationId);
+    expect(manifest).toBeDefined();
+    expect(manifest?.resumed).toBe(true);
+    const protectionOnly = manifest?.files.find((row) => row.file === "2026-11-02.jsonl");
+    expect(protectionOnly?.protected).toBe(1);
+    expect(protectionOnly?.expired).toBe(0);
+  });
+
 });

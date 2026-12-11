@@ -107,8 +107,12 @@ export async function validateTelemetryRetentionManifests(io: WorkspaceIO, commo
   try {
     names = (await io.readdir(dir)).map((entry) => entry.name).filter((name) => name.endsWith(".yaml")).sort();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") result.errors.push(`retention manifest directory unreadable: ${error instanceof Error ? error.message : String(error)}`);
-    return result;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      result.errors.push(`retention manifest directory unreadable: ${error instanceof Error ? error.message : String(error)}`);
+      return result;
+    }
+    // ENOENT means no completed rotation yet — fall through with empty names
+    // so the orphan scan below still detects crash-interrupted rotations.
   }
   for (const name of names) {
     const file = path.join(dir, name);
@@ -229,7 +233,12 @@ export async function resumeIncompleteTelemetryRotations(io: WorkspaceIO, common
       if (tombstone.action === "active-session-protected") protectedByFile.set(tombstone.source.file, (protectedByFile.get(tombstone.source.file) ?? 0) + 1);
     }
     const files: Array<{ partition: "raw" | "migrated"; file: string; expired: number; retained: number; protected: number; invalidRetained: number }> = [];
-    for (const [file, expired] of [...expiredByFile.entries()].sort()) {
+    // Every file represented by the rotation's tombstones — including files
+    // whose only tombstones are active-session protections — must appear in the
+    // reconstructed manifest, or the per-file rows never sum to the totals.
+    const representedFiles = new Set<string>([...expiredByFile.keys(), ...protectedByFile.keys()]);
+    for (const file of [...representedFiles].sort()) {
+      const expired = expiredByFile.get(file) ?? 0;
       const partition = file.startsWith("migrated/") ? "migrated" as const : "raw" as const;
       const fileName = file.replace(/^migrated\//, "");
       let validLines = 0;
