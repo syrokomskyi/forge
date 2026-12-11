@@ -27,12 +27,12 @@ function bundle(product = "forge"): TelemetryExportBundle {
     generatedAt: "2026-12-11T00:00:00.000Z",
     product,
     redaction: "metadata-only",
-    window: { firstEventAt: null, lastEventAt: null },
+    window: { firstEventAt: "2026-12-10T00:00:00.000Z", lastEventAt: "2026-12-10T00:01:00.000Z" },
     coverage: { events: 2, missing: false, malformedLines: 0, schemaInvalidLines: 0, validationIssues: 0, truncatedTail: false, storeErrors: 0, terminalWithoutStart: 0, legacyMigrated: 0, legacyQuarantined: 0, legacyUnmigrated: 0, legacyMalformed: 0 },
-    totals: { byKind: {}, byPhase: {}, byOutcome: {}, measurementFidelity: {}, measurementSource: {}, measurementSemantic: {} },
+    totals: { byKind: { command: 2 }, byPhase: { started: 1, finished: 1 }, byOutcome: { success: 1, missing: 1 }, measurementFidelity: {}, measurementSource: {}, measurementSemantic: {} },
     usage: [],
     lossAccounting: { telemetryHealthEvents: 0, droppedTelemetryEvents: null, invalidTelemetryEvents: null },
-    source: { store: "<git-common-dir>/forge/telemetry/events", rawExported: false, files: [], tombstones: [], migrations: [] },
+    source: { store: "<git-common-dir>/forge/telemetry/events", rawExported: false, files: [{ partition: "raw", file: "2026-12-10.jsonl", sha256: "0".repeat(64), lines: 2 }], tombstones: [], migrations: [] },
     provenance: { exportCommand: "telemetry.export", eventSchema: "forge/telemetry-event@1", rawExported: false, migrationIds: [], tombstoneDigests: [] },
   };
 }

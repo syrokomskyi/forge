@@ -77,6 +77,7 @@ test("require-product classifications are backed by a declared product flag", as
     "forge.build",
     "forge.dev",
     "forge.validate",
+    "telemetry.ingest",
   ]);
   for (const name of targeted) {
     expect(commands.get(name)?.flags?.["product"], name).toBeDefined();

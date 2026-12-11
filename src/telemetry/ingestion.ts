@@ -11,7 +11,7 @@ import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import type { WorkspaceIO } from "../types.ts";
-import { telemetryExportBundleSchema } from "./export-bundle.ts";
+import { telemetryExportBundleSchema, telemetryExportBundleSemanticIssues } from "./export-bundle.ts";
 import { telemetryIngestionDir } from "./store.ts";
 
 export interface TelemetryIngestionResult {
@@ -39,6 +39,8 @@ export async function ingestTelemetryExportBundle(
   if (!parsed.success) throw new Error(`telemetry export bundle failed schema validation: ${parsed.error.issues[0]?.message ?? "invalid bundle"}`);
   if (parsed.data.product !== input.product) throw new Error(`telemetry export bundle product ${parsed.data.product} does not match requested product ${input.product}`);
   if (parsed.data.provenance.rawExported) throw new Error("raw telemetry export ingestion is forbidden");
+  const semanticIssues = telemetryExportBundleSemanticIssues(parsed.data);
+  if (semanticIssues.length > 0) throw new Error(`telemetry export bundle failed semantic validation: ${semanticIssues.join("; ")}`);
   const digest = sha256(text);
   const ingestionId = `ingestion-${digest.slice(0, 16)}`;
   const dir = path.join(telemetryIngestionDir(input.controlCommonGitDir), input.product);
@@ -57,6 +59,12 @@ export async function ingestTelemetryExportBundle(
       redaction: parsed.data.redaction,
       rawExported: false,
       coverage: parsed.data.coverage,
+      window: parsed.data.window,
+      measurementFidelity: parsed.data.totals.measurementFidelity,
+      measurementSource: parsed.data.totals.measurementSource,
+      sourceDigests: parsed.data.source.files.map((file) => file.sha256).sort(),
+      migrationIds: parsed.data.provenance.migrationIds,
+      tombstoneDigests: parsed.data.provenance.tombstoneDigests,
       counts: { events: parsed.data.coverage.events, usageMeasurements: parsed.data.usage.length },
     }));
   }

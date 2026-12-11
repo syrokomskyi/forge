@@ -6,6 +6,7 @@
 <CHANGE_SUMMARY><item>RFC-0051: legacy migration semantics and strict evidence validation</item><item>RFC-0051: telemetry validate and curated export commands</item></CHANGE_SUMMARY>
 */
 
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 
@@ -14,14 +15,19 @@ import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from 
 import { telemetryExportBundleSchema, type TelemetryExportBundle } from "../../src/telemetry/export-bundle.ts";
 import type { TelemetryEvent } from "../../src/telemetry/events.ts";
 import { migrateLegacyTelemetryEvidence, readTelemetryEvidence, telemetrySourceKey, type TelemetryEvidenceReadResult } from "../../src/telemetry/migration.ts";
-import { rotateTelemetryEvidence } from "../../src/telemetry/retention.ts";
+import { rotateTelemetryEvidence, validateTelemetryRetentionManifests } from "../../src/telemetry/retention.ts";
 import { ingestTelemetryExportBundle } from "../../src/telemetry/ingestion.ts";
+import { buildTelemetryCrossProductReport } from "../../src/telemetry/report.ts";
 import { telemetrySessionIdForBranch } from "../../src/telemetry/git-context.ts";
-import { readTelemetryProductName } from "../../src/telemetry/producer.ts";
-import { resolveTelemetryGitCommonDir } from "../../src/telemetry/store.ts";
+import { appendTelemetryWithinBudget, readTelemetryProductName } from "../../src/telemetry/producer.ts";
+import { currentTelemetryCorrelation } from "../../src/telemetry/capture.ts";
+import { resolveTelemetryGitCommonDir, telemetryRetentionDir } from "../../src/telemetry/store.ts";
 import { ambientIo } from "../../src/utils/io.ts";
 import { readRegistry } from "../flow/registry.ts";
+import { withFlowLock } from "../flow/locks.ts";
 import { resolveProductTarget } from "../../src/business/targeting.ts";
+import { businessDiscoverySync } from "../../src/business/runtime.ts";
+import { loadBusinessRoster } from "../../src/business/manifest.ts";
 
 function flag(input: ForgeCommandInput, name: string): string | undefined {
   const value = input.flags[name];
@@ -83,6 +89,42 @@ function terminalWithoutStart(events: readonly TelemetryEvent[]): number {
   const key = (event: TelemetryEvent) => `${event.kind}|${event.traceId}|${event.invocationId}`;
   const started = new Set(events.filter((event) => event.phase === "started").map(key));
   return events.filter((event) => ["finished", "failed", "cancelled"].includes(event.phase) && !started.has(key(event))).length;
+}
+
+
+async function writeExportLifecycle(input: {
+  io: typeof ambientIo;
+  cwd: string;
+  commonGitDir: string;
+  product: string;
+  invocationId: string;
+  phase: "started" | "finished" | "failed";
+  outcome?: "success" | "failure";
+  durationMs?: number;
+}): Promise<void> {
+  const correlation = currentTelemetryCorrelation();
+  const usage = input.durationMs === undefined ? [] : [
+    { name: "durationMs", value: input.durationMs, semantic: "duration" as const, unit: "ms" as const, source: "forge-runtime" as const, fidelity: "derived" as const },
+    ...(input.phase === "failed" ? [{ name: "exportRefusals", value: 1, semantic: "count" as const, unit: "count" as const, source: "forge-runtime" as const, fidelity: "derived" as const }] : []),
+  ];
+  await appendTelemetryWithinBudget(input.io, input.cwd, [{
+    schema: "forge/telemetry-event@1",
+    eventId: randomUUID(),
+    kind: "export",
+    phase: input.phase,
+    at: new Date().toISOString(),
+    product: input.product,
+    traceId: correlation?.traceId ?? input.invocationId,
+    invocationId: input.invocationId,
+    ...(correlation?.invocationId === undefined ? {} : { parentInvocationId: correlation.invocationId }),
+    ...(correlation?.sessionId === undefined ? {} : { sessionId: correlation.sessionId }),
+    actor: { type: "forge", name: "telemetry-export" },
+    ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
+    usage,
+    artifacts: [],
+    redaction: "metadata-only",
+    payload: { commandName: "telemetry.export" },
+  }], undefined, { commonGitDir: input.commonGitDir });
 }
 
 async function loadEvidence(context: ForgeRuntimeContext) {
@@ -160,6 +202,9 @@ export async function runTelemetryValidate(_input: ForgeCommandInput, context: F
   if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.validate: unresolvable store" };
   const { evidence } = loaded;
   const analysis = analyzeEvidence(evidence);
+  const retention = await validateTelemetryRetentionManifests(loaded.io, loaded.common);
+  analysis.errors.push(...retention.errors.map((message) => `retention: ${message}`));
+  analysis.warnings.push(...retention.warnings.map((message) => `retention: ${message}`));
   const ok = analysis.errors.length === 0;
   const recordByLocation = new Map(evidence.raw.records.map((record) => [`${record.file}:${record.line}`, record]));
   const untombstonedRawIssues = evidence.raw.issues.filter((issue) => {
@@ -229,14 +274,20 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
   const loaded = await loadEvidence(context);
   if ("error" in loaded) return { data: { status: "fail", error: loaded.error }, exitCode: 1, summary: "telemetry.export: unresolvable store" };
   const { io, common, evidence } = loaded;
+  const exportInvocationId = randomUUID();
+  const exportStartedAt = Date.now();
+  const product = await productName(io, context.workspaceRoot);
+  await writeExportLifecycle({ io, cwd: context.workspaceRoot, commonGitDir: common, product, invocationId: exportInvocationId, phase: "started" });
   const analysis = analyzeEvidence(evidence);
+  const retention = await validateTelemetryRetentionManifests(io, common);
+  analysis.errors.push(...retention.errors.map((message) => `retention: ${message}`));
   if (analysis.errors.length > 0) {
+    await writeExportLifecycle({ io, cwd: context.workspaceRoot, commonGitDir: common, product, invocationId: exportInvocationId, phase: "failed", outcome: "failure", durationMs: Date.now() - exportStartedAt });
     return { data: { status: "fail", error: "telemetry evidence failed strict validation; export refused", diagnostics: analysis.errors }, exitCode: 1, summary: "telemetry.export: refused" };
   }
   const events = [...evidence.events].sort((a, b) => a.at.localeCompare(b.at));
   const out = flag(input, "out") ?? path.join(common, "forge", "telemetry", "exports", "latest.yaml");
   const outPath = path.isAbsolute(out) ? out : path.resolve(context.workspaceRoot, out);
-  const product = await productName(io, context.workspaceRoot);
   const bundle: TelemetryExportBundle = {
     schema: "forge/telemetry-export@1",
     generatedAt: new Date().toISOString(),
@@ -256,6 +307,20 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
       legacyQuarantined: evidence.legacy.quarantined,
       legacyUnmigrated: evidence.legacy.unmigrated,
       legacyMalformed: evidence.legacy.malformed + evidence.legacy.tombstonedMalformed,
+    },
+    correlation: {
+      eventsWithSessionId: events.filter((event) => event.sessionId !== undefined).length,
+      eventsWithParentInvocationId: events.filter((event) => event.parentInvocationId !== undefined).length,
+      commandEvents: events.filter((event) => event.kind === "command").length,
+      commandEventsWithSessionId: events.filter((event) => event.kind === "command" && event.sessionId !== undefined).length,
+      sessionScopedEvents: events.filter((event) => event.sessionId !== undefined).length,
+      sessionCorrelationDefects: events.filter((event) => {
+        if (event.sessionId === undefined) return false;
+        if (event.traceId !== event.sessionId) return true;
+        if (event.kind === "session" && event.phase === "started") return false;
+        return event.parentInvocationId === undefined;
+      }).length,
+      exportRefusals: events.filter((event) => event.kind === "export" && event.phase === "failed").length,
     },
     totals: {
       byKind: countBy(events, "kind"),
@@ -293,6 +358,7 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
   if (!validated.success) return { data: { status: "fail", error: `export schema validation failed: ${validated.error.issues[0]?.message ?? "invalid bundle"}` }, exitCode: 1, summary: "telemetry.export: schema invalid" };
   await io.mkdir(path.dirname(outPath));
   await io.writeFile(outPath, stringifyYaml(validated.data));
+  await writeExportLifecycle({ io, cwd: context.workspaceRoot, commonGitDir: common, product, invocationId: exportInvocationId, phase: "finished", outcome: "success", durationMs: Date.now() - exportStartedAt });
   return {
     data: { command: "telemetry.export", status: "ok", out: outPath, events: events.length, usageMeasurements: bundle.usage.length, rawExported: false },
     exitCode: 0,
@@ -310,8 +376,13 @@ export async function runTelemetryRotate(input: ForgeCommandInput, context: Forg
   try {
     const registry = await readRegistry(io, common);
     activeSessionIds = new Set(registry.branches.map((entry) => telemetrySessionIdForBranch(entry.name)).filter((id): id is string => id !== undefined));
-  } catch {
-    activeSessionIds = new Set();
+  } catch (error) {
+    const message = `active-session registry could not be read; rotation refuses rather than risking active telemetry: ${error instanceof Error ? error.message : String(error)}`;
+    return {
+      data: { command: "telemetry.rotate", status: "fail", error: message, diagnostics: [{ ruleId: "TELEMETRY-ROTATE-01", severity: "error", message }] },
+      exitCode: 1,
+      summary: "telemetry.rotate: active-session protection unavailable",
+    };
   }
   const numberFlag = (name: string): number | undefined => {
     const value = input.flags[name];
@@ -319,12 +390,34 @@ export async function runTelemetryRotate(input: ForgeCommandInput, context: Forg
     return Number.parseInt(value, 10);
   };
   const dryRun = context.dryRun === true || input.flags["dry-run"] === true;
-  const result = await rotateTelemetryEvidence(io, common, {
+  const rotationInput = {
     dryRun,
     activeSessionIds,
     ...(numberFlag("high-frequency-days") === undefined ? {} : { highFrequencyDays: numberFlag("high-frequency-days") }),
     ...(numberFlag("lifecycle-days") === undefined ? {} : { lifecycleDays: numberFlag("lifecycle-days") }),
-  });
+  };
+  let result;
+  try {
+    if (dryRun) {
+      result = await rotateTelemetryEvidence(io, common, rotationInput);
+    } else {
+      const retentionDir = telemetryRetentionDir(common);
+      await io.mkdir(retentionDir);
+      result = await withFlowLock(
+        path.join(retentionDir, "rotate.lock"),
+        { waitMs: 30_000, staleMs: 300_000, heartbeatMs: 5_000, extraContent: { command: "telemetry.rotate" } },
+        async () => await rotateTelemetryEvidence(io, common, rotationInput),
+        { readFile: async (file) => await io.readFile(file) },
+      );
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      data: { command: "telemetry.rotate", status: "fail", error: message, diagnostics: [{ ruleId: "TELEMETRY-ROTATE-01", severity: "error", message }] },
+      exitCode: 1,
+      summary: "telemetry.rotate: lock or filesystem failure",
+    };
+  }
   const ok = result.errors.length === 0;
   return {
     data: {
@@ -396,6 +489,42 @@ export async function runTelemetryIngest(input: ForgeCommandInput, context: Forg
   }
 }
 
+
+export async function runTelemetryReport(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
+  const io = context.io ?? ambientIo;
+  const discovery = businessDiscoverySync(context.workspaceRoot);
+  if (discovery.uncertain || discovery.root === null) {
+    const message = discovery.uncertain
+      ? "business discovery is uncertain; telemetry report refuses unproven control-plane topology"
+      : "telemetry.report requires a business control-plane root";
+    return { data: { command: "telemetry.report", status: "fail", error: message, diagnostics: [{ ruleId: "TELEMETRY-REPORT-01", severity: "error", message }] }, exitCode: 1, summary: "telemetry.report: topology refused" };
+  }
+  const common = await resolveTelemetryGitCommonDir(io, discovery.root);
+  if (common === undefined) return { data: { command: "telemetry.report", status: "fail", error: "control-plane git common dir could not be resolved" }, exitCode: 1, summary: "telemetry.report: unresolvable store" };
+  try {
+    const roster = await loadBusinessRoster(discovery.root, io);
+    const products = roster.products.filter((product) => product.status === "active").map((product) => product.id);
+    const report = await buildTelemetryCrossProductReport(io, { controlCommonGitDir: common, products });
+    const out = flag(input, "out");
+    const filesModified: string[] = [];
+    if (out !== undefined) {
+      const outPath = path.isAbsolute(out) ? out : path.resolve(discovery.root, out);
+      await io.mkdir(path.dirname(outPath));
+      await io.writeFile(outPath, stringifyYaml(report));
+      filesModified.push(outPath);
+    }
+    return {
+      data: { command: "telemetry.report", status: "ok", report, ...(out === undefined ? {} : { out: filesModified[0] }) },
+      exitCode: 0,
+      summary: `telemetry.report: ${report.totals.ingestedProducts}/${report.totals.activeProducts} products ingested, ${report.totals.missingProducts} missing, fleet eligible=${report.fleet.adoptionEligible}`,
+      filesModified,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { data: { command: "telemetry.report", status: "fail", error: message, diagnostics: [{ ruleId: "TELEMETRY-REPORT-01", severity: "error", message }] }, exitCode: 1, summary: "telemetry.report: failed" };
+  }
+}
+
 export function createForgeTelemetryModule(): ForgeModule {
   return {
     name: "telemetry",
@@ -438,6 +567,19 @@ export function createForgeTelemetryModule(): ForgeModule {
       },
 
 
+
+      {
+        name: "telemetry.report",
+        description: "Build a curated cross-product coverage, fidelity, export-window, and rollout quality-gate report from control-plane ingestion artifacts.",
+        scope: "workspace",
+        mutatesState: true,
+        contract: "telemetry",
+        flags: { out: { kind: "string", description: "Optional YAML report output path." } },
+        rules: [{ id: "TELEMETRY-REPORT-01", severity: "error" }],
+        reads: ["system/products.yaml", ".git/forge/telemetry/ingestion/**"],
+        writes: ["docs/telemetry/**", ".git/forge/telemetry/reports/**"],
+        execute: runTelemetryReport,
+      },
       {
         name: "telemetry.ingest",
         description: "Ingest a product's curated schema-validated metadata-only telemetry export into the business control-plane store, idempotently and without raw events.",

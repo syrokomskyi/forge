@@ -113,6 +113,7 @@ const ALLOW = [
   "system.task.move",
   "system.task.status",
   "system.versionset.record",
+  "telemetry.report",
   "trajectory.index",
   "trajectory.outcome.record",
   "trajectory.recall",
