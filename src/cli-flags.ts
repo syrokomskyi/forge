@@ -86,10 +86,8 @@ const CLI_SHORT_FLAG_ALIASES: Record<string, string> = {
 
 /**
  * RFC-1395 (port of the kernel's KERNEL_FLAG_ALIASES): long-flag aliases —
- * `--output` resolves to `--json` as a bare switch on both parse paths,
- * matching the kernel's argv.ts. Aliases apply to bare switches only; an
- * `--output=<value>` token keeps the raw flag name (unknown in strict mode,
- * literal value in the heuristic path).
+ * `--output` resolves to `--json` as a bare switch unless a strict command
+ * explicitly declares `output`. Inline values keep the raw flag name.
  */
 const CLI_FLAG_ALIASES: Record<string, string> = {
   output: "json",
@@ -292,10 +290,12 @@ function resolveStrict(
     const eqIndex = withoutPrefix.indexOf("=");
     const rawFlagName = eqIndex === -1 ? withoutPrefix : withoutPrefix.slice(0, eqIndex);
     const inlineValue = eqIndex === -1 ? undefined : withoutPrefix.slice(eqIndex + 1);
-    // Aliases apply to bare switches only — `--output=<value>` keeps the raw
-    // flag name and fails KERNEL-FLAG-01 as an unknown flag.
+    // A command's declared flag wins over a universal alias, including for
+    // the space-separated spelling. Undeclared bare aliases remain compatible.
     const flagName =
-      inlineValue === undefined ? (CLI_FLAG_ALIASES[rawFlagName] ?? rawFlagName) : rawFlagName;
+      inlineValue === undefined && !Object.hasOwn(command.flags ?? {}, rawFlagName)
+        ? (CLI_FLAG_ALIASES[rawFlagName] ?? rawFlagName)
+        : rawFlagName;
     if (!flagName) continue;
 
     const spec = schema[flagName];

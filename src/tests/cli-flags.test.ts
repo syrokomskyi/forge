@@ -387,6 +387,22 @@ describe("RFC-1395 --output → --json alias (kernel KERNEL_FLAG_ALIASES port)",
     expect(diagnostics[0]!.message).toContain('"--output"');
   });
 
+  test("explicit string output owns both argument spellings", () => {
+    const target = command({ output: { kind: "string", required: true, description: "Destination" } });
+    for (const argv of [["--output", "dir"], ["--output=dir"]]) {
+      const { flags, diagnostics } = resolveCliFlags(argv, target);
+      expect(errorRuleIds(diagnostics)).toEqual([]);
+      expect(flags["output"]).toBe("dir");
+      expect(flags["json"]).toBeUndefined();
+    }
+  });
+
+  test("explicit output requires a value", () => {
+    const target = command({ output: { kind: "string", required: true, description: "Destination" } });
+    const { diagnostics } = resolveCliFlags(["--output"], target);
+    expect(errorRuleIds(diagnostics)).toContain("KERNEL-FLAG-02");
+  });
+
   test("strict path: --json stays unchanged alongside the alias", () => {
     const { flags, diagnostics } = resolveCliFlags(["--json"], rfcValidate);
     expect(flags["json"]).toBe(true);
