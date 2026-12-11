@@ -69,6 +69,8 @@ export interface FlowBranchStatus {
   /** RFC-1515: a registered worktree path that is gone from disk — distinct
    * from a null worktree (held entries legitimately have none). */
   vanished: boolean;
+  /** Registered unheld session with neither its branch nor worktree remaining. */
+  missing: boolean;
   /** Tracked-modification count in the worktree; null when no worktree exists. */
   dirty: number | null;
   aheadOfDevelop: number | null;
@@ -243,6 +245,7 @@ export async function collectFlowStatus(
       worktree,
       worktreeExists,
       vanished: worktree !== null && !worktreeExists,
+      missing: entry !== undefined && entry.held === null && !branchRefExists && !worktreeExists,
       dirty,
       aheadOfDevelop: ahead,
       behindDevelop: behind,
@@ -324,7 +327,7 @@ export async function runFlowStatus(
       logger.info(
         b.held !== null
           ? `  ${b.name}: held (${b.held.riskCategory}): ${b.held.reason}`
-          : `  ${b.name}: ${b.registered ? "registered" : "unregistered"}, worktree ${b.worktreeExists ? "present" : b.vanished ? "vanished" : "absent"}, dirty ${b.dirty ?? "-"}, +${b.aheadOfDevelop ?? "-"}/-${b.behindDevelop ?? "-"}, stale ${b.stale}`,
+          : `  ${b.name}: ${b.registered ? "registered" : "unregistered"}, worktree ${b.worktreeExists ? "present" : b.vanished ? "vanished" : "absent"}${b.missing ? ", branch missing" : ""}, dirty ${b.dirty ?? "-"}, +${b.aheadOfDevelop ?? "-"}/-${b.behindDevelop ?? "-"}, stale ${b.stale}`,
       );
       if (b.orphaned && b.lastRefusal !== null) {
         logger.info(

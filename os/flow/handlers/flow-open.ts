@@ -134,6 +134,7 @@ export interface FlowOpenData {
     total: number;
     byKind: { session: number; task: number; fix: number };
     stale: number;
+    missing: number;
   } | null;
   diagnostics: Diagnostic[];
 }
@@ -385,7 +386,8 @@ export async function openFlowBranchCore(
       if (!(await io.exists(registryPath(common)))) return unreadable;
       const status = await collectFlowStatus(repoRoot, io, { now });
       if (status.registryError) throw status.registryError;
-      const siblings = status.data.branches.filter((b) => b.registered && b.name !== excludeName);
+      const registered = status.data.branches.filter((b) => b.registered && b.name !== excludeName);
+      const siblings = registered.filter((b) => !b.missing);
       return {
         pending: {
           total: siblings.length,
@@ -395,6 +397,7 @@ export async function openFlowBranchCore(
             fix: siblings.filter((b) => b.kind === "fix").length,
           },
           stale: siblings.filter((b) => b.stale).length,
+          missing: registered.filter((b) => b.missing).length,
         },
         diags: [],
       };
@@ -721,10 +724,10 @@ export async function runFlowOpen(
         if (d.severity === "error") logger.error(`  ${d.ruleId}: ${d.message}`);
         else logger.warn(`  ${d.ruleId}: ${d.message}`);
       }
-      if (data.pending !== null && data.pending.total > 0) {
+      if (data.pending !== null && (data.pending.total > 0 || data.pending.missing > 0)) {
         logger.info(
           `  pending: ${data.pending.total} registered branch(es) — ` +
-            `${data.pending.stale} stale (>72h); inspect with flow.status`,
+            `${data.pending.stale} stale (>72h), ${data.pending.missing} missing branch and worktree; inspect with flow.status`,
         );
       }
     }

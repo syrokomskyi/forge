@@ -72,6 +72,28 @@ async function developSha(repo: string): Promise<string> {
 }
 
 describe("flow.open pending surface (RFC-1533)", () => {
+  it("separates missing registrations while preserving registry and live siblings", async () => {
+    const repo = await governedRepo();
+    const common = await commonGitDir(ambientIo, repo);
+    const baseSha = await developSha(repo);
+    const missing = "auto/session-261102-70-missing";
+    const live = "auto/session-261102-71-live";
+    await gitExec(repo, ["branch", live, "develop"]);
+    await updateRegistry(ambientIo, common, (r) => ({ ...r, branches: [
+      ...r.branches,
+      registryEntry({ name: missing, baseSha, worktree: join(repo, "gone") }),
+      registryEntry({ name: live, baseSha, worktree: repo }),
+    ] }));
+    const journal = join(common, "forge", "journal.jsonl");
+    const evidence = "{\"event\":\"historical-evidence\"}\n";
+    await writeFile(journal, evidence);
+    const before = await ambientIo.readFile(join(common, "forge", "registry.yaml"));
+    const result = await openFlowBranch(repo, ambientIo, { kind: "session", slug: "preview", brief: null, owner: null, dryRun: true, now: NOW });
+    expect(result.pending).toMatchObject({ total: 1, missing: 1, stale: 0, byKind: { session: 1 } });
+    expect(await ambientIo.readFile(join(common, "forge", "registry.yaml"))).toBe(before);
+    expect(await ambientIo.readFile(journal)).toBe(evidence);
+  }, 20000);
+
   it("AC-1/AC-6: dirty primary warns FLOW-OPEN-01, names paths, still opens", async () => {
     const repo = await governedRepo();
     // A tracked mutation: seed.txt was committed by initRepo, now modified.
@@ -164,6 +186,7 @@ describe("flow.open pending surface (RFC-1533)", () => {
       total: 2,
       byKind: { session: 1, task: 1, fix: 0 },
       stale: 1,
+      missing: 0,
     });
   }, 20_000);
 
@@ -242,6 +265,7 @@ describe("flow.open pending surface (RFC-1533)", () => {
       total: 0,
       byKind: { session: 0, task: 0, fix: 0 },
       stale: 0,
+      missing: 0,
     });
   }, 15_000);
 
