@@ -48,7 +48,7 @@ function* walkSources(dir: string): Generator<string> {
       else if (
         [".ts", ".js", ".mts", ".mjs"].includes(extname(entry)) &&
         !/\.test\.(ts|js|mts|mjs)$/.test(entry) &&
-        !(p.includes("tests/__fixtures__") && !entry.endsWith(".ts"))
+        !p.includes("tests/__fixtures__")
       )
         yield p;
     } catch {
