@@ -1,0 +1,56 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0050 async-local telemetry correlation and shared capture-overhead accounting for nested command/producer boundaries.</purpose>
+<non-goals><item>No event schema, storage, or capture policy decisions.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0050: shared command-scoped telemetry capture budget context</item></CHANGE_SUMMARY>
+*/
+
+import { AsyncLocalStorage } from "node:async_hooks";
+
+export interface TelemetryCaptureBudget {
+  consumedMs: number;
+  budgetMs: number;
+}
+
+export interface TelemetryCorrelationState {
+  invocationId: string;
+  traceId: string;
+  captureBudget?: TelemetryCaptureBudget;
+}
+
+const correlationStorage = new AsyncLocalStorage<TelemetryCorrelationState>();
+
+export function currentTelemetryCorrelationState(): TelemetryCorrelationState | undefined {
+  return correlationStorage.getStore();
+}
+
+export function runWithTelemetryCorrelation<T>(state: TelemetryCorrelationState, execute: () => Promise<T>): Promise<T> {
+  return correlationStorage.run(state, execute);
+}
+
+/**
+ * Consume the command-scoped capture budget when present. Outside a command
+ * boundary the operation receives fallbackBudgetMs and no shared accounting is
+ * applied. Time is counted only while telemetry work is awaited, never while the
+ * observed command itself runs.
+ */
+export async function consumeTelemetryCaptureBudget<T>(
+  fallbackBudgetMs: number,
+  operation: (budgetMs: number) => Promise<T>,
+): Promise<T | undefined> {
+  const shared = currentTelemetryCorrelationState()?.captureBudget;
+  if (shared === undefined) return operation(fallbackBudgetMs);
+  const remaining = shared.budgetMs - shared.consumedMs;
+  if (remaining <= 0) return undefined;
+  const started = Date.now();
+  try {
+    return await operation(Math.min(fallbackBudgetMs, remaining));
+  } finally {
+    shared.consumedMs += Date.now() - started;
+  }
+}
+
+export function currentTelemetryCaptureOverheadMs(): number | undefined {
+  return currentTelemetryCorrelationState()?.captureBudget?.consumedMs;
+}

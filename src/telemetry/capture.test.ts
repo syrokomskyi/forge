@@ -50,7 +50,10 @@ describe("captureCommandLifecycle", () => {
       argvCount: 3,
       dryRun: false,
       outputFormat: "json",
-      execute: async () => ({ exitCode: 0, summary: "ok" }),
+      execute: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return { exitCode: 0, summary: "ok" };
+      },
     });
     expect(result).toEqual({ exitCode: 0, summary: "ok" });
     const events = await captured(root);
@@ -61,7 +64,9 @@ describe("captureCommandLifecycle", () => {
     expect(events[1]?.payload?.["commandName"]).toBe("example.command");
     expect(events[1]?.payload?.["argvCount"]).toBe(3);
     expect(events[1]?.usage.find((usage) => usage.name === "durationMs")?.semantic).toBe("duration");
-    expect(events[1]?.usage.find((usage) => usage.name === "telemetryPreTerminalOverheadMs")?.unit).toBe("ms");
+    const overhead = events[1]?.usage.find((usage) => usage.name === "telemetryPreTerminalOverheadMs");
+    expect(overhead?.unit).toBe("ms");
+    expect(overhead?.value).toBeLessThan(events[1]?.usage.find((usage) => usage.name === "durationMs")?.value ?? 0);
     expect(JSON.stringify(events)).not.toContain("--secret");
   });
 

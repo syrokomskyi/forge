@@ -12,12 +12,13 @@ import { parse as parseYaml } from "yaml";
 
 import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
+import { consumeTelemetryCaptureBudget } from "./correlation.ts";
 import { appendTelemetryEvents, type TelemetryWriteResult } from "./store.ts";
 
 export const TELEMETRY_WRITE_BUDGET_MS = 100;
 export const TELEMETRY_PRODUCT_CONFIG_MAX_BYTES = 64 * 1024;
 
-export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string> {
+async function readTelemetryProductNameUncounted(io: WorkspaceIO, cwd: string, budgetMs: number): Promise<string> {
   try {
     if (budgetMs <= 0) return "unknown";
     const startedAt = Date.now();
@@ -50,6 +51,11 @@ export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, bud
   } catch {
     return "unknown";
   }
+}
+
+/** Resolve the product identifier fail-open, consuming the shared command capture budget when one exists. */
+export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string> {
+  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => readTelemetryProductNameUncounted(io, cwd, budget)) ?? "unknown";
 }
 
 function writeHealthEvent(events: readonly TelemetryEvent[], reasonClass: "append-failure" | "write-timeout", outcome: "failure" | "unknown"): TelemetryEvent {
@@ -96,7 +102,7 @@ async function appendHealthWithinBudget(io: WorkspaceIO, cwd: string, health: Te
  * while the store suppresses its own failure self-accounting, preventing duplicate
  * telemetry-health records for one failure. Health accounting shares the same total append budget, is one-shot, and is best-effort.
  */
-export async function appendTelemetryWithinBudget(
+async function appendTelemetryWithinBudgetUncounted(
   io: WorkspaceIO,
   cwd: string,
   events: readonly TelemetryEvent[],
@@ -111,7 +117,7 @@ export async function appendTelemetryWithinBudget(
     timer = setTimeout(() => resolve({ written: 0, warning: `telemetry write exceeded ${writeBudgetMs}ms write budget within ${budgetMs}ms total budget` }), writeBudgetMs);
     timer.unref?.();
   });
-  const write = appendTelemetryEvents(io, cwd, events, { selfAccountOnFailure: false });
+  const write = appendTelemetryEvents(io, cwd, events, { selfAccountOnFailure: false }).catch((error: unknown) => ({ written: 0, warning: `telemetry append failed: ${error instanceof Error ? error.message : String(error)}` }));
   const result = await Promise.race([write, timeout]);
   if (timer !== undefined) clearTimeout(timer);
   if (result.warning?.includes("exceeded")) {
@@ -123,4 +129,15 @@ export async function appendTelemetryWithinBudget(
     return { ...result, warning: `${result.warning}; caller-owned telemetry-health accounting attempted` };
   }
   return result;
+}
+
+/** Append telemetry through the shared command capture budget when one exists. Budget exhaustion is fail-open and never throws into the observed operation. */
+export async function appendTelemetryWithinBudget(
+  io: WorkspaceIO,
+  cwd: string,
+  events: readonly TelemetryEvent[],
+  budgetMs = TELEMETRY_WRITE_BUDGET_MS,
+): Promise<TelemetryWriteResult> {
+  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget))
+    ?? { written: 0, warning: "telemetry capture overhead budget exhausted; event write skipped" };
 }
