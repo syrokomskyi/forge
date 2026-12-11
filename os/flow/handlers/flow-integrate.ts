@@ -40,7 +40,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
-import { backfillFlowSessionStart, emitFlowSessionFinishedOnce } from "../../../src/telemetry/lifecycle.ts";
+import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
 import { ADOPTION_COMMIT_SUBJECT } from "../guard-files.ts";
@@ -340,12 +340,13 @@ async function cleanupIntegrated(
       branchKind: entry.kind,
       openedAt: entry.openedAt,
     });
-    await emitFlowSessionFinishedOnce({
+    await emitFlowSessionTerminalOnce({
       io,
       cwd: primary,
       commonGitDir: common,
       branch: entry.name,
       branchKind: entry.kind,
+      phase: "finished",
       outcome: "success",
       commandName: journalEvent === "backmerge" ? "flow.backmerge" : "flow.integrate",
       at: new Date(nowIso),
