@@ -8,6 +8,16 @@
 
 import { z } from "zod";
 
+import {
+  TELEMETRY_EVENT_KINDS,
+  TELEMETRY_OUTCOMES,
+  TELEMETRY_PHASES,
+  TELEMETRY_USAGE_FIDELITIES,
+  TELEMETRY_USAGE_SEMANTICS,
+  TELEMETRY_USAGE_SOURCES,
+  TELEMETRY_USAGE_UNITS,
+} from "./events.ts";
+
 export const TELEMETRY_EXPORT_SCHEMA = "forge/telemetry-export@1";
 
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -118,6 +128,39 @@ export function telemetryExportBundleSemanticIssues(bundle: TelemetryExportBundl
     const sourceTombstoneDigests = (bundle.source.tombstones ?? []).map((file) => file.sha256).sort();
     const provenanceTombstoneDigests = [...bundle.provenance.tombstoneDigests].sort();
     if (JSON.stringify(sourceTombstoneDigests) !== JSON.stringify(provenanceTombstoneDigests)) issues.push("source tombstone digests do not match provenance tombstoneDigests");
+  }
+  // Count-map keys and usage dimensions are closed metadata vocabularies, not
+  // bounded free strings: a regex-valid key can still smuggle content or
+  // secrets into the control plane, so every aggregate key and usage dimension
+  // must resolve to the declared event/usage vocabularies.
+  const keySets: Array<[string, Record<string, number> | undefined, readonly string[]]> = [
+    ["totals.byKind", bundle.totals.byKind, TELEMETRY_EVENT_KINDS],
+    ["totals.byPhase", bundle.totals.byPhase, TELEMETRY_PHASES],
+    ["totals.byOutcome", bundle.totals.byOutcome, TELEMETRY_OUTCOMES],
+    ["totals.measurementFidelity", bundle.totals.measurementFidelity, TELEMETRY_USAGE_FIDELITIES],
+    ["totals.measurementSource", bundle.totals.measurementSource, TELEMETRY_USAGE_SOURCES],
+    ["totals.measurementSemantic", bundle.totals.measurementSemantic, TELEMETRY_USAGE_SEMANTICS],
+  ];
+  for (const [label, map, vocabulary] of keySets) {
+    if (map === undefined) continue;
+    // "missing" is the declared aggregation sentinel for absent dimension
+    // values — part of the closed vocabulary, never a zero-normalization.
+    const allowed = new Set([...vocabulary, "missing"]);
+    for (const key of Object.keys(map)) {
+      if (!allowed.has(key)) issues.push(`${label} key ${JSON.stringify(key)} is outside the closed vocabulary`);
+    }
+  }
+  const usageVocabularies: Array<[string, readonly string[]]> = [
+    ["semantic", TELEMETRY_USAGE_SEMANTICS],
+    ["unit", TELEMETRY_USAGE_UNITS],
+    ["source", TELEMETRY_USAGE_SOURCES],
+    ["fidelity", TELEMETRY_USAGE_FIDELITIES],
+  ];
+  for (const [index, measurement] of bundle.usage.entries()) {
+    for (const [dimension, vocabulary] of usageVocabularies) {
+      const value = measurement[dimension as keyof typeof measurement] as string;
+      if (!(vocabulary as readonly string[]).includes(value)) issues.push(`usage.${index}.${dimension} ${JSON.stringify(value)} is outside the closed vocabulary`);
+    }
   }
   const sourceLines = bundle.source.files.reduce((sum, file) => sum + file.lines, 0);
   if (sourceLines < bundle.coverage.events) issues.push(`source partition line count ${sourceLines} is below logical event count ${bundle.coverage.events}`);

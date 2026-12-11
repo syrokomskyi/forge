@@ -54,6 +54,33 @@ describe("ingestTelemetryExportBundle", () => {
     expect(manifest).toContain("rawExported: false");
   });
 
+  test("rejects count-map keys and usage dimensions outside closed vocabularies", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "telemetry-ingest-vocab-"));
+    dirs.push(root);
+    const source = path.join(root, "bundle.yaml");
+    const control = path.join(root, "control");
+    // Regex-valid but content-bearing keys must not reach the control plane:
+    // a bounded identifier-shaped string can still smuggle encoded content.
+    const smuggledKey = bundle();
+    smuggledKey.totals.byKind = { command: 1, "aGVsbG8td29ybGQtc2VjcmV0": 1 };
+    writeFileSync(source, stringifyYaml(smuggledKey));
+    await expect(ingestTelemetryExportBundle(ambientIo, { bundlePath: source, controlCommonGitDir: control, product: "forge" })).rejects.toThrow("outside the closed vocabulary");
+    const smuggledOutcome = bundle();
+    smuggledOutcome.totals.byOutcome = { success: 1, "operator-home-directory": 1 };
+    writeFileSync(source, stringifyYaml(smuggledOutcome));
+    await expect(ingestTelemetryExportBundle(ambientIo, { bundlePath: source, controlCommonGitDir: control, product: "forge" })).rejects.toThrow("outside the closed vocabulary");
+    const smuggledUsage = bundle();
+    smuggledUsage.usage = [{ name: "tokens", value: 1, semantic: "raw-prompt-content", unit: "token", source: "provider-reported", fidelity: "exact" }];
+    writeFileSync(source, stringifyYaml(smuggledUsage));
+    await expect(ingestTelemetryExportBundle(ambientIo, { bundlePath: source, controlCommonGitDir: control, product: "forge" })).rejects.toThrow("outside the closed vocabulary");
+    // Declared aggregation sentinel stays admissible: missing is never zero.
+    const honest = bundle();
+    honest.totals.byOutcome = { success: 1, missing: 1 };
+    writeFileSync(source, stringifyYaml(honest));
+    const accepted = await ingestTelemetryExportBundle(ambientIo, { bundlePath: source, controlCommonGitDir: control, product: "forge" });
+    expect(accepted.alreadyIngested).toBe(false);
+  });
+
   test("refuses product mismatch and malformed bundles", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "telemetry-ingest-refuse-"));
     dirs.push(root);
