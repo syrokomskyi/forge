@@ -14,9 +14,14 @@ import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from 
 import { telemetryExportBundleSchema, type TelemetryExportBundle } from "../../src/telemetry/export-bundle.ts";
 import type { TelemetryEvent } from "../../src/telemetry/events.ts";
 import { migrateLegacyTelemetryEvidence, readTelemetryEvidence, telemetrySourceKey, type TelemetryEvidenceReadResult } from "../../src/telemetry/migration.ts";
+import { rotateTelemetryEvidence } from "../../src/telemetry/retention.ts";
+import { ingestTelemetryExportBundle } from "../../src/telemetry/ingestion.ts";
+import { telemetrySessionIdForBranch } from "../../src/telemetry/git-context.ts";
 import { readTelemetryProductName } from "../../src/telemetry/producer.ts";
 import { resolveTelemetryGitCommonDir } from "../../src/telemetry/store.ts";
 import { ambientIo } from "../../src/utils/io.ts";
+import { readRegistry } from "../flow/registry.ts";
+import { resolveProductTarget } from "../../src/business/targeting.ts";
 
 function flag(input: ForgeCommandInput, name: string): string | undefined {
   const value = input.flags[name];
@@ -296,6 +301,101 @@ export async function runTelemetryExport(input: ForgeCommandInput, context: Forg
   };
 }
 
+
+export async function runTelemetryRotate(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
+  const io = context.io ?? ambientIo;
+  const common = await resolveTelemetryGitCommonDir(io, context.workspaceRoot);
+  if (common === undefined) return { data: { status: "fail", error: "git common dir could not be resolved" }, exitCode: 1, summary: "telemetry.rotate: unresolvable store" };
+  let activeSessionIds = new Set<string>();
+  try {
+    const registry = await readRegistry(io, common);
+    activeSessionIds = new Set(registry.branches.map((entry) => telemetrySessionIdForBranch(entry.name)).filter((id): id is string => id !== undefined));
+  } catch {
+    activeSessionIds = new Set();
+  }
+  const numberFlag = (name: string): number | undefined => {
+    const value = input.flags[name];
+    if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined;
+    return Number.parseInt(value, 10);
+  };
+  const dryRun = context.dryRun === true || input.flags["dry-run"] === true;
+  const result = await rotateTelemetryEvidence(io, common, {
+    dryRun,
+    activeSessionIds,
+    ...(numberFlag("high-frequency-days") === undefined ? {} : { highFrequencyDays: numberFlag("high-frequency-days") }),
+    ...(numberFlag("lifecycle-days") === undefined ? {} : { lifecycleDays: numberFlag("lifecycle-days") }),
+  });
+  const ok = result.errors.length === 0;
+  return {
+    data: {
+      command: "telemetry.rotate",
+      status: ok ? "ok" : "fail",
+      dryRun,
+      rotationId: result.rotationId,
+      counts: {
+        filesScanned: result.filesScanned,
+        linesScanned: result.linesScanned,
+        expired: result.expired,
+        retained: result.retained,
+        activeSessionProtected: result.activeSessionProtected,
+        invalidRetained: result.invalidRetained,
+        tombstones: result.tombstones,
+      },
+      manifestPath: result.manifestPath ?? null,
+      diagnostics: result.errors.map((message) => ({ ruleId: "TELEMETRY-ROTATE-01", severity: "error", message })),
+    },
+    exitCode: ok ? 0 : 1,
+    summary: `telemetry.rotate${dryRun ? " (dry-run)" : ""}: ${result.expired} expired, ${result.retained} retained, ${result.activeSessionProtected} active-protected`,
+    filesModified: result.manifestPath === undefined || dryRun ? [] : [result.manifestPath],
+  };
+}
+
+
+export async function runTelemetryIngest(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult> {
+  const io = context.io ?? ambientIo;
+  const target = await resolveProductTarget(context.workspaceRoot, input.flags["product"]);
+  if (target.diagnostics.length > 0 || target.productRoot === null || target.businessRoot === null) {
+    return { data: { command: "telemetry.ingest", status: "fail", diagnostics: target.diagnostics }, exitCode: 1, summary: "telemetry.ingest: targeting refused" };
+  }
+  const productCommon = await resolveTelemetryGitCommonDir(io, target.productRoot);
+  const controlCommon = await resolveTelemetryGitCommonDir(io, target.businessRoot);
+  if (productCommon === undefined || controlCommon === undefined) {
+    return { data: { command: "telemetry.ingest", status: "fail", error: "product or control-plane git common dir could not be resolved" }, exitCode: 1, summary: "telemetry.ingest: unresolvable store" };
+  }
+  const bundleInput = flag(input, "bundle") ?? path.join(productCommon, "forge", "telemetry", "exports", "latest.yaml");
+  const bundlePath = path.isAbsolute(bundleInput) ? bundleInput : path.resolve(target.productRoot, bundleInput);
+  try {
+    const result = await ingestTelemetryExportBundle(io, {
+      bundlePath,
+      controlCommonGitDir: controlCommon,
+      product: target.product!.id,
+    });
+    return {
+      data: {
+        command: "telemetry.ingest",
+        status: "ok",
+        product: result.product,
+        ingestionId: result.ingestionId,
+        events: result.events,
+        usageMeasurements: result.usageMeasurements,
+        alreadyIngested: result.alreadyIngested,
+        bundlePath: result.bundlePath,
+        manifestPath: result.manifestPath,
+      },
+      exitCode: 0,
+      summary: `telemetry.ingest: ${result.product} ${result.events} events${result.alreadyIngested ? " (already ingested)" : ""}`,
+      filesModified: result.alreadyIngested ? [] : [result.bundlePath, result.manifestPath],
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      data: { command: "telemetry.ingest", status: "fail", error: message, diagnostics: [{ ruleId: "TELEMETRY-INGEST-01", severity: "error", message }] },
+      exitCode: 1,
+      summary: "telemetry.ingest: refused",
+    };
+  }
+}
+
 export function createForgeTelemetryModule(): ForgeModule {
   return {
     name: "telemetry",
@@ -335,6 +435,39 @@ export function createForgeTelemetryModule(): ForgeModule {
         reads: [".git/forge/telemetry/**/*.jsonl", ".git/forge/telemetry/migrations/*.yaml"],
         writes: [".git/forge/telemetry/migrated/**", ".git/forge/telemetry/tombstones/**", ".git/forge/telemetry/migrations/**"],
         execute: runTelemetryMigrate,
+      },
+
+
+      {
+        name: "telemetry.ingest",
+        description: "Ingest a product's curated schema-validated metadata-only telemetry export into the business control-plane store, idempotently and without raw events.",
+        scope: "workspace",
+        mutatesState: true,
+        contract: "telemetry",
+        flags: {
+          product: { kind: "string", description: "Managed product id whose telemetry export is ingested." },
+          bundle: { kind: "string", description: "Export bundle path; defaults to the product's latest telemetry export." },
+        },
+        rules: [{ id: "TELEMETRY-INGEST-01", severity: "error" }],
+        reads: ["system/products.yaml", "products/*/.git/forge/telemetry/exports/**"],
+        writes: [".git/forge/telemetry/ingestion/**"],
+        execute: runTelemetryIngest,
+      },
+      {
+        name: "telemetry.rotate",
+        description: "Rotate expired telemetry evidence under deterministic retention tiers with exact deletion and active-session-protection tombstones.",
+        scope: "workspace",
+        mutatesState: true,
+        contract: "telemetry",
+        flags: {
+          "dry-run": { kind: "boolean", description: "Report the rotation plan without rewriting event partitions or writing tombstones/manifests." },
+          "high-frequency-days": { kind: "string", description: "Retention tier for model/tool/file/network/browser telemetry; default 7 days." },
+          "lifecycle-days": { kind: "string", description: "Retention tier for lifecycle, usage, export, and health telemetry; default 180 days." },
+        },
+        rules: [{ id: "TELEMETRY-ROTATE-01", severity: "error" }],
+        reads: [".git/forge/telemetry/**/*.jsonl", ".git/forge/registry.yaml"],
+        writes: [".git/forge/telemetry/events/**", ".git/forge/telemetry/migrated/**", ".git/forge/telemetry/tombstones/**", ".git/forge/telemetry/retention/**"],
+        execute: runTelemetryRotate,
       },
       {
         name: "telemetry.export",
