@@ -155,6 +155,15 @@ export async function appendTelemetryWithinBudget(
   // capture. Exempt writes are still measured into the shared overhead total.
   const highFrequencyKinds = new Set(["model-request", "tool", "file", "network", "browser"]);
   const exempt = events.every((event) => !highFrequencyKinds.has(event.kind));
-  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget, effectiveOptions), { exempt })
-    ?? { written: 0, warning: "telemetry capture overhead budget exhausted; event write skipped" };
+  const result = await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget, effectiveOptions), { exempt });
+  if (result === undefined) {
+    // The skip moment cannot afford its own health write — that is exactly why
+    // the budget is exhausted — so the dropped events are counted into the
+    // shared budget state and flushed as durable telemetry-health metadata at
+    // the command terminal boundary, where a write happens anyway (RFC-0050 AC-5).
+    const shared = currentTelemetryCorrelationState()?.captureBudget;
+    if (shared !== undefined) shared.skippedCaptureEvents = (shared.skippedCaptureEvents ?? 0) + events.length;
+    return { written: 0, warning: "telemetry capture overhead budget exhausted; event write skipped" };
+  }
+  return result;
 }

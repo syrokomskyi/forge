@@ -14,6 +14,13 @@ export interface TelemetryCaptureBudget {
   startedAt?: number;
   adaptiveRatio?: number;
   adaptiveFloorMs?: number;
+  /**
+   * High-frequency events whose writes were skipped because the shared budget
+   * was exhausted. Flushed into a telemetry-health event at the next command
+   * terminal boundary and reset, so every skip is accounted exactly once
+   * (RFC-0050 AC-5) even though the skip moment itself cannot afford a write.
+   */
+  skippedCaptureEvents?: number;
 }
 
 export function effectiveTelemetryCaptureBudgetMs(budget: TelemetryCaptureBudget, now = Date.now()): number {

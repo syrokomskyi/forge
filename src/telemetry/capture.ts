@@ -142,6 +142,37 @@ export async function captureCommandLifecycle<T>(input: {
       const result = await appendTelemetryWithinBudget(input.io, input.cwd, [event], undefined, { commonGitDir: telemetryTarget });
       if (result.warning !== undefined) input.warn?.(`[telemetry] ${result.warning}`);
     };
+    // Terminal writes flush the budget-skip accounting accumulated during the
+    // command: the skip moment itself cannot afford a health write, so the
+    // count is carried in the shared budget state and emitted here as durable
+    // telemetry-health metadata in the same append batch — flush-and-reset, so
+    // nested boundaries each report the skips observed since the last flush
+    // exactly once (RFC-0050 AC-5).
+    const writeTerminalLifecycle = async (event: TelemetryEvent): Promise<void> => {
+      const skipped = captureBudget.skippedCaptureEvents ?? 0;
+      captureBudget.skippedCaptureEvents = 0;
+      if (skipped === 0) return await writeLifecycle(event);
+      const healthId = randomUUID();
+      const health: TelemetryEvent = {
+        schema: "forge/telemetry-event@1",
+        eventId: healthId,
+        kind: "telemetry-health",
+        phase: "completed",
+        at: new Date().toISOString(),
+        product: event.product,
+        traceId: event.traceId,
+        invocationId: event.invocationId,
+        ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }),
+        actor: { type: "forge", name: "forge-telemetry-producer" },
+        outcome: "success",
+        usage: [{ name: "skippedTelemetryEvents", value: skipped, semantic: "count", unit: "count", source: "forge-runtime", fidelity: "derived" }],
+        artifacts: [],
+        redaction: "metadata-only",
+        payload: { reasonClass: "capture-dropped" },
+      };
+      const result = await appendTelemetryWithinBudget(input.io, input.cwd, [event, health], undefined, { commonGitDir: telemetryTarget });
+      if (result.warning !== undefined) input.warn?.(`[telemetry] ${result.warning}`);
+    };
     await writeLifecycle(commandEvent({ ...base, phase: "started", at: new Date() }));
     const executionStartedAt = Date.now();
     // Attribute the shared capture overhead once, at the root command boundary;
@@ -154,10 +185,10 @@ export async function captureCommandLifecycle<T>(input: {
         ? (result as { exitCode: number }).exitCode
         : 0;
       const timedOut = typeof result === "object" && result !== null && (result as { timedOut?: unknown }).timedOut === true;
-      await writeLifecycle(commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: rootOverheadMs(), telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget), timedOut }));
+      await writeTerminalLifecycle(commandEvent({ ...base, phase: exitCode === 0 ? "finished" : "failed", at: new Date(), exitCode, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: rootOverheadMs(), telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget), timedOut }));
       return result;
     } catch (error) {
-      await writeLifecycle(commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: rootOverheadMs(), telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget) }));
+      await writeTerminalLifecycle(commandEvent({ ...base, phase: "failed", at: new Date(), exitCode: 1, durationMs: Date.now() - executionStartedAt, telemetryPreTerminalOverheadMs: rootOverheadMs(), telemetryCaptureBudgetMs: effectiveTelemetryCaptureBudgetMs(captureBudget) }));
       throw error;
     }
   });
