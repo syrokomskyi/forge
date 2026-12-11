@@ -2471,16 +2471,19 @@ export async function runFlowIntegrate(
   });
 
   const refused = data.diagnostics.find((d) => d.severity === "error");
+  const preview = context.dryRun || input.flags["dry-run"] === true;
   if (outputFormat === "pretty") {
     if (refused) {
       logger.error(`flow.integrate refused: ${refused.message}`);
     } else {
-      logger.section("flow.integrate");
+      logger.section(preview ? "flow.integrate preview" : "flow.integrate");
       logger.info(`  branch:    ${data.branch}`);
       logger.info(`  integrated: ${data.integrated}${data.rebased ? " (rebased)" : ""}`);
-      logger.info(
-        `  develop:   ${data.developBefore?.slice(0, 9)} → ${data.developAfter?.slice(0, 9)}`,
-      );
+      if (!preview) {
+        logger.info(
+          `  develop:   ${data.developBefore?.slice(0, 9)} → ${data.developAfter?.slice(0, 9)}`,
+        );
+      }
       logger.info(`  cleanedUp: ${data.cleanedUp}`);
       if (data.gateMode !== undefined) {
         logger.info(
@@ -2512,12 +2515,18 @@ export async function runFlowIntegrate(
     exitCode: refused ? 1 : 0,
     summary: refused
       ? `[flow.integrate] refused: ${refused.ruleId} ${refused.message}`
-      : `[flow.integrate] ${data.branch} integrated (${data.developBefore?.slice(0, 9)} → ${data.developAfter?.slice(0, 9)}), cleanup ${data.cleanedUp ? "done" : "pending"}`,
+      : preview
+        ? `[flow.integrate] preview: would integrate ${data.branch}; integration and cleanup have not run`
+        : `[flow.integrate] ${data.branch} integrated (${data.developBefore?.slice(0, 9)} → ${data.developAfter?.slice(0, 9)}), cleanup ${data.cleanedUp ? "done" : "pending"}`,
     nextSteps: refused
       ? []
       : [
           {
-            action: "the session worktree is removed — continue in the primary checkout on develop",
+            action: preview
+              ? "rerun flow.integrate without --dry-run to integrate the session"
+              : data.cleanedUp
+                ? "the session worktree is removed — continue in the primary checkout on develop"
+                : "integration completed; inspect and resolve the pending worktree cleanup",
             kind: "required",
           },
         ],

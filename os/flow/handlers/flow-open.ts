@@ -707,11 +707,12 @@ export async function runFlowOpen(
   });
 
   const refused = data.diagnostics.find((d) => d.severity === "error");
+  const preview = context.dryRun || input.flags["dry-run"] === true;
   if (outputFormat === "pretty") {
     if (refused) {
       logger.error(`flow.open refused: ${refused.message}`);
     } else {
-      logger.section("flow.open");
+      logger.section(preview ? "flow.open preview" : "flow.open");
       logger.info(`  branch:   ${data.branch}`);
       logger.info(`  worktree: ${data.worktree}`);
       logger.info(`  base:     ${data.base} @ ${data.baseSha?.slice(0, 9)}`);
@@ -734,12 +735,16 @@ export async function runFlowOpen(
     exitCode: refused ? 1 : 0,
     summary: refused
       ? `[flow.open] refused: ${refused.ruleId} ${refused.message}`
-      : `[flow.open] opened ${data.branch} in ${data.worktree} (setup ${data.setup?.status ?? "skipped"})`,
+      : preview
+        ? `[flow.open] preview: would open ${data.branch} in ${data.worktree} from ${data.base} @ ${data.baseSha}`
+        : `[flow.open] opened ${data.branch} in ${data.worktree} (setup ${data.setup?.status ?? "skipped"})`,
     nextSteps: refused
       ? []
       : [
           {
-            action: `continue your work inside ${data.worktree} — run flow.integrate from there when done`,
+            action: preview
+              ? "rerun flow.open without --dry-run to create the session"
+              : `continue your work inside ${data.worktree} — run flow.integrate from there when done`,
             kind: "required",
           },
         ],

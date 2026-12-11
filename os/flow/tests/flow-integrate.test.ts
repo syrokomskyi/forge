@@ -26,8 +26,9 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { makeBusinessContext } from "../../../src/tests/helpers/business-test.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
-import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
+import { integrateFlowBranch, runFlowIntegrate } from "../handlers/flow-integrate.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { collectFlowStatus } from "../handlers/flow-status.ts";
 import { commonGitDir, INTEGRATE_LOCK_RELATIVE_PATH, readJournal } from "../registry.ts";
@@ -82,6 +83,23 @@ async function sha(repo: string, ref: string): Promise<string> {
 }
 
 describe("flow.integrate", () => {
+  it("reports integration preview without claiming a merge or cleanup", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "preview");
+    await commitIn(session.worktree!, "preview.txt", "candidate");
+    const before = await sha(repo, "develop");
+    const result = await runFlowIntegrate(
+      { argv: [], flags: { branch: session.branch!, "dry-run": true } },
+      makeBusinessContext(repo),
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.data?.integrated).toBe(false);
+    expect(result.summary).toContain("preview: would integrate");
+    expect(result.nextSteps?.[0]?.action).toContain("without --dry-run");
+    expect(await sha(repo, "develop")).toBe(before);
+    expect(await sha(repo, session.branch!)).toBe(await sha(session.worktree!, "HEAD"));
+  });
+
   it("fast-forwards develop with no merge commit (AC-3)", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "alpha");

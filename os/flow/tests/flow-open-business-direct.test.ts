@@ -63,6 +63,9 @@ test("flow.open --product targets the managed product repository", async () => {
   expect(result.exitCode, JSON.stringify(result.data?.diagnostics)).toBe(0);
   expect(result.data?.branch).toMatch(/^auto\/session-\d{6}-\d{2}-central-session$/);
   expect(result.data?.worktree).toContain("alpha@auto-session-");
+  expect(result.data?.opened).toBe(false);
+  expect(result.summary).toContain("preview: would open");
+  expect(result.nextSteps?.[0]?.action).toContain("without --dry-run");
 });
 
 test("flow.status refuses the direct business root without --product", async () => {
