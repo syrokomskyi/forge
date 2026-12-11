@@ -37,6 +37,7 @@ gain collect riders (ADR code-trace, NC markers, audit-verdict guard).</item>
 <item>RFC-1333: step 4 — acceptance verification mode in fo-review, step 4.4b in fo-idea-implement, RFC-IMP-12 docs</item>
 <item>RFC-1454: review deviations recorded in the RFC — IMP-15 gate, V-49 provenance, skill contract</item>
 <item>RFC-1460: recurring frictions escalate to mechanical measures — FRICTION-06/07/08, registry flips, session-retro escalation</item>
+<item>Actionable findings — reviewer omits evidence-free preferences, a recorded finding stays actionable, and pass remains the only zero-open verdict</item>
 <item>RFC-1580: digest trail, manifest review export, operating model and skills
 
 flow.digest lists X-Correctness-Weakening trailers and verifier-trailer commits (correctnessTrail, part of digestId); rfc.verify.workspace --manifest exports the oracle-review surface with MANIFEST-REVIEW-BUNDLE.md hashes; operating model §7 product tiers and §8 'a self oracle never covers an anchor of a product correctness manifest'; fo-review oracle review mode producing forge/oracle-review@1; fo-idea-implement step 4.4c; correctness-gate reference page; forge AGENTS.md gate rules.</item>
@@ -299,6 +300,25 @@ If no spec is available, state: "No spec available — spec compliance skipped."
 
 Every persisted review report carries machine-canonical structured observations. The structured entries are the sole operative source for downstream consumption; body prose is non-operative elaboration.
 
+### Actionability filter — what becomes a finding
+
+The review records defects and unmet obligations, never a preference between compliant choices. Before any entry enters `observations[]`, answer two questions:
+
+1. Which requirement, supported use case, documented convention, gate, or acceptance criterion does the change violate?
+2. What observable consequence follows, and where can another person check it?
+
+A specific failing example, a code path with a credible failure, or an exact requirement plus the conflicting line is sufficient evidence. A passing test suite alone does not settle either question.
+
+| Evidence | Action |
+| --- | --- |
+| The change breaks a supported case, a contract, a gate, or an acceptance criterion. | Record a `finding` with evidence, impact, and a verifiable remedy; use the existing severity and escalation rules. |
+| Two compliant choices differ only in taste, and the reviewer can name neither an affected case nor a violated rule. | Omit the comment — it becomes neither a `finding` nor a `note`. Renaming a clear private variable and rephrasing an accurate comment are examples. |
+| A material consequence is plausible but the evidence is incomplete. | Inspect the relevant caller or use a bounded fixture; if consequential uncertainty remains, record it and use the existing review or operator decision path. |
+
+Several individually small issues may constitute one finding when together they cause a demonstrable problem. Misleading units, a wrong command in a handoff, a missing accessible label, and formatting that fails a required check all have observable consequences and remain findings.
+
+The filter runs before the independent reviewer emits structured entries, and the dispatcher preserves the reviewer's entries. A preference that reaches `observations[]` as a `note` still violates the contract: notes record accepted residuals, scope boundaries, and trust-basis remarks, never taste.
+
 ### Schema
 
 The report declares `findingsSchema: forge/review-findings@1` at frontmatter top level, and every entry in `observations[]` is an object — never mixed with strings:
@@ -337,7 +357,7 @@ interface ReviewObservation {
 
 ### Producer discipline
 
-- In `independent` mode the dispatch prompt asks the reviewer for structured entries in this schema directly.
+- In `independent` mode the dispatch prompt asks the reviewer for structured entries in this schema directly, carrying the actionability filter: a candidate that cannot name a violated requirement and a checkable consequence is omitted rather than downgraded to a note.
 - The dispatcher validates every entry before persisting: required fields present, enums exact (`open | resolved | disputed | waived`, `critical | warning | observation`, `finding | note`), ids unique, `fix` present on findings and absent on notes. A malformed entry is an assembly failure — retry the round once, then park per review-blocking semantics; never write a malformed entry through.
 - Assembly is serialization, not prose authoring: frontmatter plus a thin body. Body prose per observation is optional elaboration derived from the entries, never the reverse.
 
@@ -414,8 +434,8 @@ Every verdict carries a `blockLevel` — the blocking semantics downstream pipel
 | `soft-block` | `needs-revision` + `escalation: operator` | Directional deviation or process violation — suspends the item for operator arbitration (queue mode: item parked, arbitration question appended to the decision ledger as `open`/`stage: review`/`parked: true`, batch continues) |
 | `hard-block` | `rejected` | Fundamental flaw — fix, then **full** re-review (not a delta on the flagged point) before the item may proceed to stamping |
 
-- **Approved (`pass`)** — zero findings across all eight axes. Any finding, no matter how minor or cosmetic, disqualifies Approved and forces Needs revision. The rationale: downstream agents treat Approved as a stop signal and stop reading the findings — so even a trivial finding left under Approved gets silently ignored. If there is anything to fix, the verdict must say so.
-- **Needs revision (`warning` | `soft-block`)** — one or more findings on any axis, regardless of severity. A one-line cosmetic rename is enough (`warning`). Escalate to `soft-block` when the deviation is directional or the review process itself was compromised (e.g. narrowed inputs). The agent must not downgrade to Approved based on severity — a finding is a finding.
+- **Approved (`pass`)** — zero recorded findings across all eight axes. A preference between compliant choices is not a recorded finding (§Actionability filter), so a diff whose only candidates were preferences may pass with `observations: []` after every axis was checked. Any recorded finding, regardless of severity, disqualifies Approved and forces Needs revision. The rationale: downstream agents treat Approved as a stop signal and stop reading the findings — so a real defect left under Approved gets silently ignored. If there is anything to fix, the verdict must say so.
+- **Needs revision (`warning` | `soft-block`)** — one or more recorded findings on any axis, regardless of severity: a one-character fix is still a fix. A taste preference is never enough because it is never recorded. Escalate to `soft-block` when the deviation is directional or the review process itself was compromised (e.g. narrowed inputs). The agent must not downgrade to Approved based on severity — a finding is a finding.
 - **Rejected (`hard-block`)** — fundamental flaw: the diff contradicts a DNA invariant, introduces a backward compatibility layer, or bypasses the storage policy.
 
 The `blockLevel` → pipeline semantics (full re-review on `hard-block`, queue parking on `soft-block`, warning escalation at T3) are declared in `_shared/fo-pipeline-conventions.md` §Review blocking semantics.
@@ -491,4 +511,5 @@ Do not modify any code or other file. Do not run `/fo-fix` — that is a separat
 - The review does **not** assess writing style, prose quality, or formatting — only semantic and architectural correctness.
 - The review does **not** approve or reject changes for merging — that is a human-only decision. The verdict is advisory.
 - The review must ground every finding in evidence: quote the code line, cite the DNA invariant, or reference the file path. No ungrounded assertions.
+- The review records only evidence-backed violations. A preference between compliant choices is omitted rather than reported as a finding or a note, and an open note still counts as open for verdict arithmetic.
 - **No pauses for recoverable tool errors.** If a tool call fails with a recoverable error — e.g. `write_to_file` content too long, JSON truncation, line count/character limit exceeded, or similar — do not stop and ask the user. Recover autonomously: split the content into smaller writes, use `edit`/`multi_edit`, decompose oversized files, and retry immediately. The operator's default answer to "Shall I proceed?" is always "yes".

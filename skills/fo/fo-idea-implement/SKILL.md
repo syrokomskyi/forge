@@ -343,7 +343,7 @@ After the documentation audit, invoke `fo-review` via the `skill` tool. It perfo
 2. Invoke `fo-review` with the diff range **in `independent` mode** (pipeline-invoked reviews default to clean-context dispatch; artifacts-only inputs). Wait for it to complete (persist + commit the review report in `docs/reviews/code/`).
 3. Read the review report. **Check `blockLevel` first, before the generic findings→fix routing:** a `blockLevel: hard-block` report requires the fix and then a **full** re-review before stamping — not a delta re-check of the flagged point (queue mode: park the item before stamping — fix + full re-review happen on resume); a `blockLevel: soft-block` report pauses the item for operator arbitration (interactive: structured question; queue mode: park + continue, per `_shared/fo-pipeline-conventions.md` §Review blocking semantics).
 4. If the verdict is `approved` (`blockLevel: pass`) **and** the report contains zero findings across all axes, proceed to step 4.12.
-5. If the review has **any** findings — even a single cosmetic observation on any axis — proceed to step 4.11 (fix). Do not interpret an `approved` verdict as "no findings" — read the axis sections and count every finding, including ones labelled "minor" or "cosmetic".
+5. If the review carries **any open finding** — for `forge/review-findings@1` reports, `kind: finding` with `status: open`; for pre-contract reports, any heading-recorded finding regardless of severity — proceed to step 4.11 (fix). Do not interpret an `approved` verdict as "no findings" for a pre-contract report; for a structured report a `pass` has zero open entries. An omitted preference has no entry and needs no fix.
 
 **This step is MANDATORY.** Do not skip it, even if the implementation seems clean. The review is the quality gate that catches DNA misalignment, forward-only violations, Compass drift, and agent clarity issues that implementation authors miss.
 
@@ -358,7 +358,7 @@ A T2 review that returns `pass`/`warning` is recorded and the step continues; `s
 
 #### 4.11. Fix review findings (fo-fix)
 
-If `fo-review` (step 4.10) reported **any** findings (even cosmetic ones on axes A/C/F/G), invoke `fo-fix` via the `skill` tool. It applies the review findings iteratively: fix → typecheck → commit → re-check.
+If `fo-review` (step 4.10) reported **any open finding** — structured `kind: finding` with `status: open`, or any heading-recorded finding in a pre-contract report, regardless of severity — invoke `fo-fix` via the `skill` tool. It applies the review findings iteratively: fix → typecheck → commit → re-check.
 
 1. Invoke `fo-fix` with the review report. Wait for it to complete.
 2. After `fo-fix` returns, re-run `fo-review` to confirm all findings are resolved.
@@ -557,13 +557,13 @@ After the documentation audit, invoke `fo-review` via the `skill` tool. It perfo
 2. Invoke `fo-review` with the diff range **in `independent` mode** (pipeline-invoked reviews default to clean-context dispatch; artifacts-only inputs). Wait for it to complete (persist + commit the review report).
 3. Read the review report. **Check `blockLevel` first, before the generic findings→fix routing:** `hard-block` → fix then **full** re-review (2-cycle cap, then escalate; queue mode: park before stamping, fix + re-review on resume); `soft-block` → pause for operator arbitration per `_shared/fo-pipeline-conventions.md` §Review blocking semantics.
 4. If the verdict is `approved` (`blockLevel: pass`) **and** the report contains zero findings across all axes, proceed to step 5.9.
-5. If the review has **any** findings — even a single cosmetic observation on any axis — proceed to step 5.8 (fix). Do not interpret an `approved` verdict as "no findings" — read the axis sections and count every finding.
+5. If the review carries **any open finding** — for `forge/review-findings@1` reports, `kind: finding` with `status: open`; for pre-contract reports, any heading-recorded finding regardless of severity — proceed to step 5.8 (fix). Do not interpret an `approved` verdict as "no findings" for a pre-contract report; for a structured report a `pass` has zero open entries.
 
 **This step is MANDATORY.** Do not skip it.
 
 #### 5.8. Fix review findings (fo-fix)
 
-If `fo-review` (step 5.7) reported **any** findings (even cosmetic ones), invoke `fo-fix` via the `skill` tool.
+If `fo-review` (step 5.7) reported **any open finding** (structured `kind: finding` with `status: open`, or any heading-recorded finding in a pre-contract report, regardless of severity), invoke `fo-fix` via the `skill` tool.
 
 1. Invoke `fo-fix` with the review report. Wait for it to complete.
 2. After `fo-fix` returns, re-run `fo-review` to confirm all findings are resolved.
@@ -685,5 +685,5 @@ When an RFC was planned in this session, prefer implementing it in this session 
 - **Do not weaken DNA invariants.** If implementation reveals an invariant conflict, escalate via `rfc.supersede.propose` instead of working around it.
 - **Compass scaffolding on new files.** Non-trivial new source files in `apps/` or `packages/` must carry `MODULE_CONTRACT` and `CHANGE_SUMMARY`. Check the project's invariants file for the canonical Compass markup rule.
 - **Compass terminology, not GRACE.** Use Compass in all new code, docs, and log messages.
-- **Review and fix are MANDATORY.** After implementation and doc-audit, always run `fo-review` (step 4.10 / 5.7) and `fo-fix` (step 4.11 / 5.8) if **any** findings exist in the review report — including cosmetic or minor findings. Do not stamp `implemented` without a review report in `docs/reviews/code/`. An `approved` verdict does NOT mean "skip fix" — read every axis section and count every finding. This is the quality gate that catches DNA misalignment, forward-only violations, and Compass drift.
+- **Review and fix are MANDATORY.** After implementation and doc-audit, always run `fo-review` (step 4.10 / 5.7) and `fo-fix` (step 4.11 / 5.8) if **any open finding** exists in the review report — structured `kind: finding` with `status: open`, or any heading-recorded finding in a pre-contract report, regardless of severity. Do not stamp `implemented` without a review report in `docs/reviews/code/`. A structured `pass` has zero open entries; a pre-contract `approved` verdict does NOT mean "skip fix" — read every axis section and count every finding. This is the quality gate that catches DNA misalignment, forward-only violations, and Compass drift.
 - **No `draft → accepted` transition for RFCs.** This skill requires RFC `status: accepted` and does not transition RFCs. Use `/fo-idea-plan` for that transition.
