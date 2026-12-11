@@ -104,6 +104,10 @@ const GOVERNANCE_DOC_ARTIFACT_PATTERN = /^docs\/(rfcs|adrs)\//;
 const MECHANICAL_TOKEN_PATTERN =
   /RFC-\d{4}|ADR-\d{4}|docs\/queues\/|`[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+`|(?:packages|apps|services|docs|tools|missions|systems|src|spec)\/[\w./-]+|[\w-]+(?:\/[\w.-]+)+\.[a-z0-9]{1,5}\b/;
 
+export function hasMechanicalObligation(measure: string): boolean {
+  return MECHANICAL_TOKEN_PATTERN.test(measure);
+}
+
 /**
  * Resolved measure class for FRICTION-06 — the strongest declared artifact
  * wins on mixed sets, so an entry is docs-only only when every artifact is
@@ -327,7 +331,7 @@ export async function runFrictionValidate(
         );
       }
     }
-    if (entry.status === "escalated" && !MECHANICAL_TOKEN_PATTERN.test(entry.measure)) {
+    if (entry.status === "escalated" && !hasMechanicalObligation(entry.measure)) {
       violations.push(
         violation(
           "FRICTION-08",

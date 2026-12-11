@@ -35,6 +35,7 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 
+import { hasMechanicalObligation } from "./friction-validate.ts";
 import { reserveNextGovernanceId } from "../../rfc/next-id.ts";
 import { topLevel } from "../../flow/git.ts";
 import {
@@ -195,6 +196,12 @@ export async function runFrictionAdd(
     return refuse(
       "FRICTION-03",
       `status "${status}" is outside the closed catalog (${FRICTION_STATUSES.join(", ")})`,
+    );
+  }
+  if (status === "escalated" && !hasMechanicalObligation(measure)) {
+    return refuse(
+      "FRICTION-08",
+      "Escalated friction measure names no mechanical obligation — an RFC/ADR id, a docs/queues item, a repo-relative path, or a backticked command token is required",
     );
   }
   // RFC-1639: --level marks records about the superfolder (folder) vs the

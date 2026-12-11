@@ -84,6 +84,22 @@ describe("friction.add — vocabulary gate (AC-3)", () => {
   });
 });
 
+describe("escalation write contract", () => {
+  test("rejects a prose-only escalation before writing in apply and preview", async () => {
+    for (const dryRun of [false, true]) {
+      const context = { ...ctx(tmpDir), dryRun };
+      const result = await runFrictionAdd({ argv: [], flags: { ...VALID_FLAGS, status: "escalated", measure: "please improve this" } }, context);
+      expect(result.exitCode).toBe(1);
+      expect(result.data?.errors[0]?.ruleId).toBe("FRICTION-08");
+      expect(await recordFiles(tmpDir)).toEqual([]);
+    }
+  });
+  test("accepts a named mechanical obligation", async () => {
+    const result = await runFrictionAdd({ argv: [], flags: { ...VALID_FLAGS, status: "escalated", measure: "Implement RFC-0040" } }, ctx(tmpDir));
+    expect(result.exitCode).toBe(0);
+  });
+});
+
 describe("friction.add — write path", () => {
   test("valid input writes F-0001.yaml with the schema fields", async () => {
     const result = await runFrictionAdd(
