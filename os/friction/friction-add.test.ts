@@ -206,3 +206,69 @@ describe("friction.add — owner routing (RFC-0028 AC-2)", () => {
     expect(await recordFiles(tmpDir)).toEqual([]);
   });
 });
+
+describe("friction.add preview preserves the registry and reservations", () => {
+  const create = { argv: [], flags: VALID_FLAGS };
+  const recur = { argv: [], flags: { "recurrence-of": "F-0001" } };
+
+  async function fixture() {
+    expect((await gitExec(tmpDir, ["init", "-b", "develop"])).exitCode).toBe(0);
+    const common = await gitExec(tmpDir, ["rev-parse", "--git-common-dir"]);
+    expect(common.exitCode).toBe(0);
+    const ledger = path.resolve(tmpDir, common.stdout.trim(), "forge/rfc-reservations.yaml");
+    const dir = path.join(tmpDir, FRICTION_DIR);
+    await fs.mkdir(dir, { recursive: true });
+    async function snapshot() {
+      const records: Record<string, string> = {};
+      for (const name of (await fs.readdir(dir)).sort()) {
+        records[name] = (await fs.readFile(path.join(dir, name))).toString("base64");
+      }
+      const reservations = await fs.readFile(ledger, "base64").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      return { records, reservations };
+    }
+    return { snapshot, ledger, preview: { ...ctx(tmpDir), dryRun: true } };
+  }
+
+  test("two previews then one creation", async () => {
+    const { snapshot, ledger, preview } = await fixture();
+    const before = await snapshot();
+    for (let i = 0; i < 2; i++) {
+      const result = await runFrictionAdd(create, preview);
+      expect(await snapshot()).toEqual(before);
+      expect(result.exitCode).toBe(0);
+      expect(result.data).toMatchObject({ id: null, file: null });
+      expect(result.summary).toContain(VALID_FLAGS.signature);
+    }
+    expect((await runFrictionAdd(create, ctx(tmpDir))).data?.id).toBe("F-0001");
+    expect(await fs.readdir(path.join(tmpDir, FRICTION_DIR))).toEqual(["F-0001.yaml"]);
+    const record = YAML.parse(await fs.readFile(path.join(tmpDir, FRICTION_DIR, "F-0001.yaml"), "utf8"));
+    expect(record).toMatchObject({ ...VALID_FLAGS, id: "F-0001", recurrences: 0 });
+    const reservations = YAML.parse(await fs.readFile(ledger, "utf8")).reservations;
+    expect(reservations).toEqual([expect.objectContaining({ kind: "friction", id: 1 })]);
+  });
+
+  test("recurrence preview then one increment", async () => {
+    const { snapshot, preview } = await fixture();
+    expect((await runFrictionAdd(create, ctx(tmpDir))).exitCode).toBe(0);
+    const before = await snapshot();
+    const result = await runFrictionAdd(recur, preview);
+    expect(await snapshot()).toEqual(before);
+    expect(result.data).toMatchObject({ recurrenceOf: "F-0001", recurrences: 1 });
+    expect((await runFrictionAdd(recur, ctx(tmpDir))).exitCode).toBe(0);
+    const record = YAML.parse(await fs.readFile(path.join(tmpDir, FRICTION_DIR, "F-0001.yaml"), "utf8"));
+    expect(record).toMatchObject({ id: "F-0001", recurrences: 1 });
+    expect((await snapshot()).reservations).toBe(before.reservations);
+  });
+
+  test("invalid category and missing recurrence target refuse without changes", async () => {
+    const { snapshot, preview } = await fixture();
+    const before = await snapshot();
+    for (const input of [recur, { argv: [], flags: { ...VALID_FLAGS, category: "invalid" } }]) {
+      expect((await runFrictionAdd(input, preview)).exitCode).toBe(1);
+      expect(await snapshot()).toEqual(before);
+    }
+  });
+});

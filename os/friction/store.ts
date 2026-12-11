@@ -299,6 +299,7 @@ export async function updateFriction(
   id: string,
   mutate: (record: FrictionEntry) => FrictionEntry,
   io: WorkspaceIO,
+  { dryRun = false } = {},
 ): Promise<string> {
   const file = join(FRICTION_DIR, `${id}.yaml`);
   const abs = join(root, file);
@@ -310,6 +311,6 @@ export async function updateFriction(
   }
   const raw = yamlParse(await io.readFile(abs)) as FrictionEntry;
   const next = mutate(raw);
-  await io.writeFile(abs, yamlStringify(next));
+  if (!dryRun) await io.writeFile(abs, yamlStringify(next));
   return file;
 }

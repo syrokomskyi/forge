@@ -128,13 +128,14 @@ describe("friction.migrate — legacy split (AC-5)", () => {
 
   test("--dry-run lists the files without writing or removing", async () => {
     await writeLegacyFile();
+    const original = await fs.readFile(path.join(tmpDir, LEGACY_FRICTION_FILE));
     const { input, context } = ctx({ "dry-run": true });
     const result = await runFrictionMigrate(input, context);
     expect(result.exitCode).toBe(0);
     expect(result.data?.files).toHaveLength(3);
     expect(result.data?.dryRun).toBe(true);
     expect(result.data?.legacyRemoved).toBe(false);
-    expect(await fileExists(LEGACY_FRICTION_FILE)).toBe(true);
+    expect(await fs.readFile(path.join(tmpDir, LEGACY_FRICTION_FILE))).toEqual(original);
     const s = await loadFrictionSources(tmpDir, ambientIo);
     expect(s.dir).toEqual([]);
     expect(s.legacy).toHaveLength(3);

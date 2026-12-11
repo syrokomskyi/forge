@@ -60,6 +60,8 @@ export interface FrictionAddResult {
   file: string | null;
   recurrenceOf: string | null;
   recurrences: number | null;
+  dryRun?: true;
+  candidate?: Omit<FrictionEntry, "id">;
   warnings: string[];
   errors: Diagnostic[];
 }
@@ -98,6 +100,7 @@ export async function runFrictionAdd(
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<FrictionAddResult>> {
   const { workspaceRoot, logger, outputFormat } = context;
+  const dryRun = context.dryRun || input.flags["dry-run"] === true;
   const today = new Date().toISOString().slice(0, 10)!;
 
   // ── --recurrence-of: counter path, no new id ─────────────────────────
@@ -114,6 +117,7 @@ export async function runFrictionAdd(
           return { ...record, recurrences, lastSeen: today };
         },
         fs,
+        { dryRun },
       );
     } catch (e) {
       if (e instanceof LegacyRecordMutationError) {
@@ -127,6 +131,7 @@ export async function runFrictionAdd(
     const data: FrictionAddResult = {
       command: "friction.add",
       status: "pass",
+      ...(dryRun ? { dryRun: true as const } : {}),
       id: recurrenceOf,
       file,
       recurrenceOf,
@@ -135,11 +140,11 @@ export async function runFrictionAdd(
       errors: [],
     };
     if (outputFormat === "pretty") {
-      logger.info(`  ${recurrenceOf}: recurrences → ${recurrences} (${file})`);
+      logger.info(`  ${dryRun ? "Would update " : ""}${recurrenceOf}: recurrences → ${recurrences} (${file})`);
     }
     return {
       data,
-      summary: `friction.add: ${recurrenceOf} recurrence ${recurrences}`,
+      summary: `friction.add: ${dryRun ? "would update " : ""}${recurrenceOf} recurrence ${recurrences}`,
       exitCode: 0,
     };
   }
@@ -206,6 +211,37 @@ export async function runFrictionAdd(
   const sources = await loadFrictionSources(workspaceRoot, fs);
   const worktreeMax = frictionSourceMax(sources);
   const session = flag(input, "session") ?? (await defaultSession(workspaceRoot, fs));
+  const candidate = {
+    created: today,
+    session,
+    category: category as FrictionEntry["category"],
+    friction,
+    signature,
+    measure,
+    ...(measureKind !== undefined ? { measureKind: measureKind as FrictionMeasureKind } : {}),
+    ...(owner !== undefined ? { owner } : {}),
+    ...(level === "folder" ? { level: "folder" as const } : {}),
+    artifacts,
+    status: status as FrictionStatus,
+    recurrences: 0,
+    lastSeen: today,
+  };
+  if (dryRun) {
+    const parsed = frictionEntrySchema.omit({ id: true }).safeParse(candidate);
+    if (!parsed.success) {
+      return refuse("FRICTION-01", parsed.error.message);
+    }
+    const summary = `friction.add: would create ${category} record for "${signature}"`;
+    if (outputFormat === "pretty") logger.info(summary);
+    return {
+      data: {
+        command: "friction.add", status: "pass", dryRun: true, candidate,
+        id: null, file: null, recurrenceOf: null, recurrences: 0, warnings: [], errors: [],
+      },
+      summary,
+      exitCode: 0,
+    };
+  }
   const allocation = await reserveNextGovernanceId(
     fs,
     workspaceRoot,
@@ -221,22 +257,7 @@ export async function runFrictionAdd(
   }
   const id = `F-${String(allocation.id).padStart(4, "0")}`;
 
-  const record: FrictionEntry = {
-    id,
-    created: today,
-    session,
-    category: category as FrictionEntry["category"],
-    friction,
-    signature,
-    measure,
-    ...(measureKind !== undefined ? { measureKind: measureKind as FrictionMeasureKind } : {}),
-    ...(owner !== undefined ? { owner } : {}),
-    ...(level === "folder" ? { level: "folder" as const } : {}),
-    artifacts,
-    status: status as FrictionStatus,
-    recurrences: 0,
-    lastSeen: today,
-  };
+  const record: FrictionEntry = { id, ...candidate };
   const parsed = frictionEntrySchema.safeParse(record);
   if (!parsed.success) {
     // Should be unreachable — the vocabulary gate ran before reservation.
