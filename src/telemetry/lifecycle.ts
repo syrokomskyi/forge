@@ -63,6 +63,37 @@ export async function emitFlowSessionLifecycle(input: {
   return await appendTelemetryWithinBudget(input.io, input.cwd, [event], undefined, { commonGitDir: input.commonGitDir });
 }
 
+/** Emit the finished boundary at most once per session — cleanup retries after mid-cleanup failures must converge to exactly-once lifecycle evidence. */
+export async function emitFlowSessionFinishedOnce(input: {
+  io: WorkspaceIO;
+  cwd: string;
+  commonGitDir: string;
+  branch: string;
+  branchKind: "session" | "task" | "fix";
+  outcome?: "success" | "failure" | "cancelled";
+  commandName: "flow.open" | "flow.integrate" | "flow.backmerge" | "flow.discard";
+  at?: Date;
+  openedAt?: string;
+}): Promise<TelemetryWriteResult> {
+  if (input.branchKind !== "session") return { written: 0 };
+  const sessionId = telemetrySessionIdForBranch(input.branch);
+  if (sessionId === undefined) return { written: 0 };
+  const existing = await readTelemetryEvents(input.io, input.commonGitDir);
+  if (existing.events.some((event) => event.kind === "session" && event.invocationId === sessionId && event.phase === "finished")) return { written: 0 };
+  return await emitFlowSessionLifecycle({
+    io: input.io,
+    cwd: input.cwd,
+    commonGitDir: input.commonGitDir,
+    branch: input.branch,
+    branchKind: input.branchKind,
+    phase: "finished",
+    ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
+    commandName: input.commandName,
+    ...(input.at === undefined ? {} : { at: input.at }),
+    ...(input.openedAt === undefined ? {} : { openedAt: input.openedAt }),
+  });
+}
+
 /** Emit the missing started boundary for a session opened before lifecycle capture existed, using the flow registry as explicit backfill evidence. */
 export async function backfillFlowSessionStart(input: {
   io: WorkspaceIO;

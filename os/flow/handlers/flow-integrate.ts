@@ -40,7 +40,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
-import { backfillFlowSessionStart, emitFlowSessionLifecycle } from "../../../src/telemetry/lifecycle.ts";
+import { backfillFlowSessionStart, emitFlowSessionFinishedOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
 import { ADOPTION_COMMIT_SUBJECT } from "../guard-files.ts";
@@ -327,6 +327,32 @@ async function cleanupIntegrated(
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
 ): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null }> {
   const branchExistsNow = await branchExists(primary, io, entry.name);
+  // Session lifecycle evidence is emitted before every fallible teardown step:
+  // integration is already a fact when cleanup runs, and an early FLOW-INT-04
+  // return must never lose the finished boundary — exactly-once is guaranteed
+  // by the idempotent emitters across cleanup retries.
+  try {
+    await backfillFlowSessionStart({
+      io,
+      cwd: primary,
+      commonGitDir: common,
+      branch: entry.name,
+      branchKind: entry.kind,
+      openedAt: entry.openedAt,
+    });
+    await emitFlowSessionFinishedOnce({
+      io,
+      cwd: primary,
+      commonGitDir: common,
+      branch: entry.name,
+      branchKind: entry.kind,
+      outcome: "success",
+      commandName: journalEvent === "backmerge" ? "flow.backmerge" : "flow.integrate",
+      at: new Date(nowIso),
+      openedAt: entry.openedAt,
+    });
+  } catch {
+  }
   let teardownRan: FlowScriptResult | null = null;
   let toleratedPaths: string[] = [];
   if (worktree !== null && (await io.exists(worktree))) {
@@ -477,29 +503,6 @@ async function cleanupIntegrated(
       };
     }
     throw error;
-  }
-  try {
-    await backfillFlowSessionStart({
-      io,
-      cwd: primary,
-      commonGitDir: common,
-      branch: entry.name,
-      branchKind: entry.kind,
-      openedAt: entry.openedAt,
-    });
-    await emitFlowSessionLifecycle({
-      io,
-      cwd: primary,
-      commonGitDir: common,
-      branch: entry.name,
-      branchKind: entry.kind,
-      phase: "finished",
-      outcome: "success",
-      commandName: journalEvent === "backmerge" ? "flow.backmerge" : "flow.integrate",
-      at: new Date(nowIso),
-      openedAt: entry.openedAt,
-    });
-  } catch {
   }
   return { cleanedUp: true, gate: teardownRan, diagnostics: [] };
 }

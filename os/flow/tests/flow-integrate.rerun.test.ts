@@ -23,6 +23,7 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { commonGitDir, readRegistry } from "../registry.ts";
+import { readTelemetryEvents } from "../../../src/telemetry/store.ts";
 import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
@@ -73,6 +74,15 @@ describe("flow.integrate — rerun (AC-9)", () => {
     expect(first.diagnostics[0]?.ruleId).toBe("FLOW-INT-04");
     const developAfterFirst = (await gitExec(repo, ["rev-parse", "develop"])).stdout.trim();
 
+    // Regression (F-post-1): session lifecycle emission precedes the fallible
+    // teardown steps, so even a cleanup refusal leaves complete evidence.
+    const commonEarly = await commonGitDir(ambientIo, repo);
+    const afterFirst = await readTelemetryEvents(ambientIo, commonEarly);
+    const startedFirst = afterFirst.events.filter((event) => event.kind === "session" && event.phase === "started");
+    const finishedFirst = afterFirst.events.filter((event) => event.kind === "session" && event.phase === "finished");
+    expect(startedFirst.length).toBe(1);
+    expect(finishedFirst.length).toBe(1);
+
     const second = await integrateFlowBranch(repo, ambientIo, {
       branch: session.branch!,
       dryRun: false,
@@ -83,6 +93,12 @@ describe("flow.integrate — rerun (AC-9)", () => {
     expect(second.cleanedUp).toBe(true);
     const developAfterSecond = (await gitExec(repo, ["rev-parse", "develop"])).stdout.trim();
     expect(developAfterSecond).toBe(developAfterFirst);
+
+    // Exactly-once across the retried cleanup: the rerun must not duplicate
+    // the finished boundary.
+    const afterSecond = await readTelemetryEvents(ambientIo, commonEarly);
+    expect(afterSecond.events.filter((event) => event.kind === "session" && event.phase === "finished").length).toBe(1);
+    expect(afterSecond.events.filter((event) => event.kind === "session" && event.phase === "started").length).toBe(1);
 
     expect((await gitExec(repo, ["rev-parse", "--verify", `refs/heads/${session.branch}`])).exitCode).not.toBe(0);
     const common = await commonGitDir(ambientIo, repo);
