@@ -103,6 +103,16 @@ export const ambientIo: WorkspaceIO = {
   async readFileBytes(path) {
     return fsReadFile(path);
   },
+  async readFileBytesPrefix(path, maxBytes) {
+    const handle = await fsOpen(path, "r");
+    try {
+      const buffer = Buffer.alloc(maxBytes);
+      const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+      return new Uint8Array(buffer.subarray(0, bytesRead));
+    } finally {
+      await handle.close();
+    }
+  },
   async exists(path) {
     try {
       await fsStat(path);

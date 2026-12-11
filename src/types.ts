@@ -60,6 +60,8 @@ export interface FileStat {
 export interface WorkspaceIO {
   readFile(path: string): Promise<string>;
   readFileBytes(path: string): Promise<Uint8Array>;
+  /** Optional bounded binary prefix read. Implementations must not read beyond maxBytes; used where an unbounded read would create a memory/size race. */
+  readFileBytesPrefix?(path: string, maxBytes: number): Promise<Uint8Array>;
   exists(path: string): Promise<boolean>;
   glob(pattern: string, opts?: { cwd?: string }): Promise<string[]>;
   /** List a directory's immediate entries. Read-only; throws if the path is not a directory. */

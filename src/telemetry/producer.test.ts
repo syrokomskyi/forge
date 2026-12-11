@@ -33,23 +33,44 @@ function event(): TelemetryEvent {
 }
 
 describe("appendTelemetryWithinBudget", () => {
-  test("invalid display-style project names fall back to unknown instead of poisoning event schema", async () => {
-    const io = { stat: async () => ({ isFile: true, isDirectory: false, mtimeMs: 0, size: 32 }), readFile: async () => "project:\n  name: My Project\n" } as unknown as WorkspaceIO;
-    expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
-  });
-
-
-  test("oversize product config falls back before reading or YAML parsing", async () => {
-    let reads = 0;
-    const io = {
-      stat: async () => ({ isFile: true, isDirectory: false, mtimeMs: 0, size: 71 * 1024 }),
-      readFile: async () => {
-        reads++;
-        return "project:\n  name: forge\n";
+  const encoder = new TextEncoder();
+  function prefixIo(content: string | Uint8Array, observed: { maxBytes?: number; prefixReads: number }): WorkspaceIO {
+    const bytes = typeof content === "string" ? encoder.encode(content) : content;
+    return {
+      readFileBytesPrefix: async (_path: string, maxBytes: number) => {
+        observed.prefixReads++;
+        observed.maxBytes = maxBytes;
+        return bytes.slice(0, maxBytes);
       },
     } as unknown as WorkspaceIO;
+  }
+
+  test("invalid display-style project names fall back to unknown instead of poisoning event schema", async () => {
+    const observed = { prefixReads: 0 } as { prefixReads: number; maxBytes?: number };
+    const io = prefixIo("project:\n  name: My Project\n", observed);
     expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
-    expect(reads).toBe(0);
+    expect(observed.prefixReads).toBe(1);
+  });
+
+  test("valid product names are read through the bounded-prefix capability", async () => {
+    const observed = { prefixReads: 0 } as { prefixReads: number; maxBytes?: number };
+    const io = prefixIo("project:\n  name: forge\n", observed);
+    expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("forge");
+    expect(observed.maxBytes).toBe(64 * 1024 + 1);
+  });
+
+  test("oversize product config is rejected from the bounded prefix without an unbounded read", async () => {
+    const observed = { prefixReads: 0 } as { prefixReads: number; maxBytes?: number };
+    const oversized = new Uint8Array(70 * 1024).fill(97);
+    const io = prefixIo(oversized, observed);
+    expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
+    expect(observed.prefixReads).toBe(1);
+    expect(observed.maxBytes).toBe(64 * 1024 + 1);
+  });
+
+  test("missing bounded-prefix capability fails closed to unknown", async () => {
+    const io = { readFile: async () => "project:\n  name: forge\n" } as unknown as WorkspaceIO;
+    expect(await readTelemetryProductName(io, "/tmp/repo")).toBe("unknown");
   });
 
   test("caller-owned append-failure accounting writes one health attempt without duplicate store self-accounting", async () => {
