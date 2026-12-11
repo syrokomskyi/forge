@@ -142,7 +142,7 @@ export const telemetryEventSchema = z.object({
     if (!/^external-artifact\/[0-9a-f]{16}$/.test(artifact.path)) metadataIssue(["artifacts", artifactIndex, "path"], "artifact path must be an opaque content-free artifact reference");
     if (!/^[a-z][a-z0-9-]{0,40}$/.test(artifact.role)) metadataIssue(["artifacts", artifactIndex, "role"], "artifact role must be a bounded kebab-case identifier");
   }
-  const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds", "commandName", "argvCount", "dryRun", "outputFormat", "modelSha256", "eventKind", "controlMode"]);
+  const allowedPayloadKeys = new Set(["dispatchId", "backend", "model", "externalSessionId", "exitCode", "reasonClass", "errorType", "writeOutcome", "originalInvocationIds", "commandName", "argvCount", "dryRun", "outputFormat", "modelSha256", "eventKind", "controlMode", "backfillSource"]);
   const payload = event.payload ?? {};
   for (const key of Object.keys(payload)) {
     if (!allowedPayloadKeys.has(key)) context.addIssue({ code: z.ZodIssueCode.custom, path: ["payload", key], message: "metadata-only payload key is outside the pilot allow-list" });
@@ -161,6 +161,7 @@ export const telemetryEventSchema = z.object({
   if (payload["commandName"] !== undefined && !safeId(payload["commandName"],/^[a-z0-9][a-z0-9.-]{0,100}$/)) issue("commandName","commandName must be a bounded command identifier");
   if (payload["eventKind"] !== undefined && !TELEMETRY_EVENT_KINDS.includes(payload["eventKind"] as never)) issue("eventKind","eventKind outside the telemetry closed vocabulary");
   if (payload["controlMode"] !== undefined && !["off","sample","aggregate","individual"].includes(String(payload["controlMode"]))) issue("controlMode","controlMode outside closed vocabulary");
+  if (payload["backfillSource"] !== undefined && payload["backfillSource"] !== "flow-registry") issue("backfillSource","backfillSource outside closed vocabulary");
   if (payload["argvCount"] !== undefined && (!Number.isInteger(payload["argvCount"]) || (payload["argvCount"] as number) < 0 || (payload["argvCount"] as number) > 1000)) issue("argvCount","argvCount must be a bounded nonnegative integer");
   if (payload["dryRun"] !== undefined && typeof payload["dryRun"] !== "boolean") issue("dryRun","dryRun must be boolean");
   if (payload["outputFormat"] !== undefined && !["pretty","json"].includes(String(payload["outputFormat"]))) issue("outputFormat","outputFormat outside closed vocabulary");

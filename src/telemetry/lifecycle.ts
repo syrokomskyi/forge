@@ -13,6 +13,7 @@ import { currentTelemetryCorrelation, FORGE_TELEMETRY_INVOCATION_ID_ENV } from "
 import type { TelemetryEvent } from "./events.ts";
 import { telemetrySessionIdForBranch } from "./git-context.ts";
 import { appendTelemetryWithinBudget, readTelemetryProductName } from "./producer.ts";
+import { readTelemetryEvents } from "./store.ts";
 import type { TelemetryWriteResult } from "./store.ts";
 
 function durationMeasurement(value: number): TelemetryEvent["usage"][number] {
@@ -31,6 +32,7 @@ export async function emitFlowSessionLifecycle(input: {
   commandName: "flow.open" | "flow.integrate" | "flow.backmerge" | "flow.discard";
   at?: Date;
   openedAt?: string;
+  backfillSource?: "flow-registry";
 }): Promise<TelemetryWriteResult> {
   if (input.branchKind !== "session") return { written: 0 };
   const sessionId = telemetrySessionIdForBranch(input.branch);
@@ -49,14 +51,41 @@ export async function emitFlowSessionLifecycle(input: {
     product,
     traceId: sessionId,
     invocationId: sessionId,
-    ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
+    ...(input.backfillSource !== undefined || parentInvocationId === undefined ? {} : { parentInvocationId }),
     sessionId,
     actor: { type: "forge", name: "forge-flow" },
     ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
     usage: durationMs === undefined || input.phase === "started" ? [] : [durationMeasurement(durationMs)],
     artifacts: [],
     redaction: "metadata-only",
-    payload: { commandName: input.commandName },
+    payload: { commandName: input.commandName, ...(input.backfillSource === undefined ? {} : { backfillSource: input.backfillSource }) },
   };
   return await appendTelemetryWithinBudget(input.io, input.cwd, [event], undefined, { commonGitDir: input.commonGitDir });
+}
+
+/** Emit the missing started boundary for a session opened before lifecycle capture existed, using the flow registry as explicit backfill evidence. */
+export async function backfillFlowSessionStart(input: {
+  io: WorkspaceIO;
+  cwd: string;
+  commonGitDir: string;
+  branch: string;
+  branchKind: "session" | "task" | "fix";
+  openedAt: string;
+}): Promise<TelemetryWriteResult> {
+  if (input.branchKind !== "session") return { written: 0 };
+  const sessionId = telemetrySessionIdForBranch(input.branch);
+  if (sessionId === undefined) return { written: 0 };
+  const existing = await readTelemetryEvents(input.io, input.commonGitDir);
+  if (existing.events.some((event) => event.kind === "session" && event.invocationId === sessionId && event.phase === "started")) return { written: 0 };
+  return await emitFlowSessionLifecycle({
+    io: input.io,
+    cwd: input.cwd,
+    commonGitDir: input.commonGitDir,
+    branch: input.branch,
+    branchKind: input.branchKind,
+    phase: "started",
+    commandName: "flow.open",
+    at: new Date(input.openedAt),
+    backfillSource: "flow-registry",
+  });
 }
