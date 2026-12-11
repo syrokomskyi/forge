@@ -39,14 +39,16 @@ function* walkSources(dir: string): Generator<string> {
     const p = join(dir, entry);
     try {
           if (statSync(p).isDirectory()) yield* walkSources(p);
-      /* Test files are not shipped runtime surface (pack excludes them) and
-         legitimately exercise the capability boundary itself — spawning the
-         real pinned binary in an offline integration test is evidence, not a
-         ports bypass. Runtime modules under test remain fully scanned. */
+      /* Test files and fixtures under tests/ are not shipped runtime surface
+         (pack excludes them) and legitimately exercise the capability boundary
+         itself — spawning the real pinned binary in an offline integration
+         test is evidence, not a ports bypass. The fixture exemption is scoped
+         to tests/__fixtures__ exactly: a runtime module anywhere else named
+         fixtures-like stays fully scanned (OBS-C-6). */
       else if (
         [".ts", ".js", ".mts", ".mjs"].includes(extname(entry)) &&
         !/\.test\.(ts|js|mts|mjs)$/.test(entry) &&
-        !p.includes("__fixtures__")
+        !p.includes("tests/__fixtures__")
       )
         yield p;
     } catch {
