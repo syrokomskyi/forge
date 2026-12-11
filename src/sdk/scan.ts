@@ -43,12 +43,12 @@ function* walkSources(dir: string): Generator<string> {
          (pack excludes them) and legitimately exercise the capability boundary
          itself — spawning the real pinned binary in an offline integration
          test is evidence, not a ports bypass. The fixture exemption is scoped
-         to tests/__fixtures__ exactly: a runtime module anywhere else named
-         fixtures-like stays fully scanned (OBS-C-6). */
+         to the exact path segments tests/__fixtures__ — a substring lookalike
+         such as notests/__fixtures__ stays fully scanned (OBS-C-6/B-16). */
       else if (
         [".ts", ".js", ".mts", ".mjs"].includes(extname(entry)) &&
         !/\.test\.(ts|js|mts|mjs)$/.test(entry) &&
-        !p.includes("tests/__fixtures__")
+        !p.split(/[\\/]/).some((seg, i, arr) => seg === "tests" && arr[i + 1] === "__fixtures__")
       )
         yield p;
     } catch {
