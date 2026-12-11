@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.1.0] — 2026-12-11
+
+### Added
+
+- Business export-zone publication topology (RFC-0047): `flow.push` resolves declared business export destinations, validates export-line state, and exports publication mirrors only into the control plane's governed exports zone; `business.validate` now reports export topology, and the forge-typescript publication identity is explicit.
+- Mechanized independent review dispatch truth (RFC-0048): review dispatches carry durable receipt/evidence identity, backend/model evidence is classified consistently, timeout and UTF-8 capture artifacts are defined, and stamped implementation evidence verifies freshness and compatibility edges fail-closed.
+- Canonical event-sourced telemetry architecture and bounded capture (RFC-0049/RFC-0050): schema-validated `forge/telemetry-event@1` evidence, automatic command/session/skill lifecycle capture, correlated lifecycle identifiers, adaptive high-frequency bounds, shared budget reservation, write-loss and uncertainty accounting, honest backfill provenance, and terminal lifecycle emission before fallible teardown.
+- Telemetry evidence operations (RFC-0051): `telemetry.validate`, `telemetry.migrate`, `telemetry.rotate`, `telemetry.export`, and `telemetry.ingest` strictly validate current and recovered legacy evidence, rotate expired records under deterministic retention, and exchange curated metadata-only export bundles.
+- Cross-product telemetry reporting (RFC-0053): `telemetry.report` builds fleet coverage, fidelity, export-window, rollout, and adoption-eligibility evidence across managed products.
+
+### Fixed
+
+- npm-installed `forge doctor` now resolves packaged fixture/profile assets correctly.
+- Telemetry capture now enforces schema and redaction boundaries at writers, preserves timeout and terminal evidence, rejects malformed UTF-8 and bounded-prefix reads, separates schema-invalid accounting, validates rotation manifests and tombstone links, and completes recovery/window accounting accurately.
+- Session lifecycle telemetry is emitted exactly once per terminal phase, including discard cancellation before fallible journal writes.
+- Document-package implementation and batch pipelines no longer stop or prepare a handoff merely because the context window is nearly full: context-pressure checkpoints plus host compaction are treated as same-session maintenance, while `fo-handoff` remains cross-session-only.
+
 ## [11.0.12] — 2026-12-10
 
 ### Added
