@@ -40,6 +40,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
+import { emitFlowSessionLifecycle } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
 import { ADOPTION_COMMIT_SUBJECT } from "../guard-files.ts";
@@ -476,6 +477,21 @@ async function cleanupIntegrated(
       };
     }
     throw error;
+  }
+  try {
+    await emitFlowSessionLifecycle({
+      io,
+      cwd: primary,
+      commonGitDir: common,
+      branch: entry.name,
+      branchKind: entry.kind,
+      phase: "finished",
+      outcome: "success",
+      commandName: journalEvent === "backmerge" ? "flow.backmerge" : "flow.integrate",
+      at: new Date(nowIso),
+      openedAt: entry.openedAt,
+    });
+  } catch {
   }
   return { cleanedUp: true, gate: teardownRan, diagnostics: [] };
 }

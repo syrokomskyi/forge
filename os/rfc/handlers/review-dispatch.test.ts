@@ -111,8 +111,12 @@ exit 0
     const events = read.events.filter((event) => event.kind === "external-agent");
     expect(events.map((event) => event.phase).sort()).toEqual(["finished", "started"]);
     const terminal = events.find((event) => event.phase === "finished");
-    expect(terminal?.traceId).toBe(terminal?.invocationId);
-    expect(terminal?.parentInvocationId).toBe("123e4567-e89b-42d3-a456-426614174000");
+    const skillEvents = read.events.filter((event) => event.kind === "skill" && event.actor.name === "fo-review");
+    expect(skillEvents.map((event) => event.phase).sort()).toEqual(["finished", "started"]);
+    const skillStarted = skillEvents.find((event) => event.phase === "started");
+    expect(skillStarted?.parentInvocationId).toBe("123e4567-e89b-42d3-a456-426614174000");
+    expect(terminal?.parentInvocationId).toBe(skillStarted?.invocationId);
+    expect(terminal?.traceId).toBe(skillStarted?.traceId);
     expect(terminal?.payload?.["externalSessionId"]).toBe("ses_test123456789");
     expect(terminal?.usage.find((usage) => usage.name === "reasoningTokens")?.value).toBe(5);
     expect(terminal?.usage.find((usage) => usage.name === "cacheReadTokens")?.fidelity).toBe("client-reported");

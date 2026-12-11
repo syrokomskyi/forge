@@ -72,6 +72,7 @@ import { collectFlowStatus } from "./flow-status.ts";
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { businessDiscoverySync } from "../../../src/business/runtime.ts";
 import { resolveProductTarget } from "../../../src/business/targeting.ts";
+import { emitFlowSessionLifecycle } from "../../../src/telemetry/lifecycle.ts";
 
 const OPEN_MAX_ATTEMPTS = 3;
 
@@ -515,6 +516,19 @@ export async function openFlowBranchCore(
       }
       throw error;
     }
+    try {
+      await emitFlowSessionLifecycle({
+        io,
+        cwd: primary,
+        commonGitDir: common,
+        branch: name,
+        branchKind: opts.kind,
+        phase: "started",
+        commandName: "flow.open",
+        at: now,
+      });
+    } catch {
+      }
 
     // RFC-1599: the documented sweep — every enumerated dirt path moves into
     // the new worktree's index and the primary restores to HEAD. Runs after

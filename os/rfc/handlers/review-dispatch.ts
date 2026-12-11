@@ -22,6 +22,7 @@ import type { TelemetryEvent } from "../../../src/telemetry/events.ts";
 import { extractOpenCodeUsage } from "../../../src/telemetry/opencode.ts";
 import { currentTelemetryCorrelation, FORGE_TELEMETRY_INVOCATION_ID_ENV } from "../../../src/telemetry/capture.ts";
 import { appendTelemetryWithinBudget, readTelemetryProductName } from "../../../src/telemetry/producer.ts";
+import { captureSkillLifecycle } from "../../../src/telemetry/skill.ts";
 
 export const REVIEW_DISPATCH_SCHEMA = "forge/review-dispatch@1";
 export const DEFAULT_REVIEW_MODEL = "opencode-go/gpt-6-luna";
@@ -107,6 +108,7 @@ function externalAgentTelemetryEvent(input: {
   externalSessionId?: string;
   exitCode?: number | null;
   parentInvocationId?: string;
+  traceId?: string;
 }): TelemetryEvent {
   return {
     schema: "forge/telemetry-event@1",
@@ -115,7 +117,7 @@ function externalAgentTelemetryEvent(input: {
     phase: input.phase,
     at: input.at.toISOString(),
     product: input.product,
-    traceId: input.dispatchId,
+    traceId: input.traceId ?? input.dispatchId,
     invocationId: input.dispatchId,
     actor: { type: "external-agent", name: "opencode" },
     ...(input.parentInvocationId === undefined ? {} : { parentInvocationId: input.parentInvocationId }),
@@ -144,7 +146,7 @@ async function writeReceipt(
   return { receiptSha256: sha256(text) };
 }
 
-export async function runRfcReviewDispatch(
+async function runRfcReviewDispatchUncaptured(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult> {
@@ -175,7 +177,9 @@ export async function runRfcReviewDispatch(
   const dispatchId = randomUUID();
   const startedAt = new Date();
   const product = await readTelemetryProductName(io, cwd);
-  const parentInvocationId = currentTelemetryCorrelation()?.invocationId ?? process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
+  const parentCorrelation = currentTelemetryCorrelation();
+  const parentInvocationId = parentCorrelation?.invocationId ?? process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
+  const parentTraceId = parentCorrelation?.traceId;
   const telemetryWarnings: string[] = [];
   const startedTelemetry = await appendTelemetryWithinBudget(io, cwd, [externalAgentTelemetryEvent({
     dispatchId,
@@ -184,6 +188,7 @@ export async function runRfcReviewDispatch(
     at: startedAt,
     model,
     ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
+    ...(parentTraceId === undefined ? {} : { traceId: parentTraceId }),
     artifacts: [{ path: artifactPath(cwd, promptInput, promptSha256), role: "prompt", sha256: promptSha256, bytes: Buffer.byteLength(prompt) }],
   })]);
   if (startedTelemetry.warning !== undefined) telemetryWarnings.push(startedTelemetry.warning);
@@ -277,6 +282,7 @@ export async function runRfcReviewDispatch(
     at: finishedAt,
     model,
     ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
+    ...(parentTraceId === undefined ? {} : { traceId: parentTraceId }),
     outcome: telemetryOutcome,
     usage: extraction.usage,
     externalSessionId: extraction.externalSessionId,
@@ -307,4 +313,19 @@ export async function runRfcReviewDispatch(
     exitCode: commandExit,
     summary: `rfc.review.dispatch: ${outcome}`,
   };
+}
+
+/** Mechanical dispatch is the Forge-owned invocation boundary of the fo-review skill. */
+export async function runRfcReviewDispatch(
+  input: ForgeCommandInput,
+  context: ForgeRuntimeContext,
+): Promise<ForgeCommandResult> {
+  const io = context.io ?? ambientIo;
+  return await captureSkillLifecycle({
+    io,
+    cwd: context.workspaceRoot,
+    skillName: "fo-review",
+    execute: async () => await runRfcReviewDispatchUncaptured(input, context),
+    warn: (message) => context.logger?.warn?.(message),
+  });
 }

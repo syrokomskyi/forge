@@ -134,6 +134,9 @@ export {
   type ParsedKnowledgeFile,
 } from "./knowledge/index.ts";
 
+// Telemetry shared producers (RFC-0050)
+export { captureSkillLifecycle } from "./telemetry/skill.ts";
+
 // Validators
 export { runSkillValidate } from "./validators/skill-validate.ts";
 export { runPortValidate } from "./validators/port-validate.ts";

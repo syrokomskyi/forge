@@ -16,6 +16,9 @@ export interface TelemetryCaptureBudget {
 export interface TelemetryCorrelationState {
   invocationId: string;
   traceId: string;
+  sessionId?: string;
+  telemetryCommonGitDir?: string;
+  product?: string;
   captureBudget?: TelemetryCaptureBudget;
 }
 

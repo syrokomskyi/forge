@@ -12,8 +12,9 @@ import { parse as parseYaml } from "yaml";
 
 import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
-import { consumeTelemetryCaptureBudget } from "./correlation.ts";
-import { appendTelemetryEvents, resolveTelemetryGitCommonDir, type TelemetryWriteResult } from "./store.ts";
+import { consumeTelemetryCaptureBudget, currentTelemetryCorrelationState } from "./correlation.ts";
+import { resolveTelemetryGitContextWithinBudget } from "./git-context.ts";
+import { appendTelemetryEvents, type TelemetryWriteResult } from "./store.ts";
 
 export const TELEMETRY_WRITE_BUDGET_MS = 100;
 export const TELEMETRY_PRODUCT_CONFIG_MAX_BYTES = 64 * 1024;
@@ -55,13 +56,13 @@ async function readTelemetryProductNameUncounted(io: WorkspaceIO, cwd: string, b
 
 /** Resolve the telemetry git target once within the shared capture budget. Callers may reuse it after self-teardown removed the workspace. */
 export async function resolveTelemetryTargetWithinBudget(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string | undefined> {
-  return await consumeTelemetryCaptureBudget(budgetMs, async (budget) =>
-    resolveTelemetryGitCommonDir(io, cwd, Math.max(1, Math.floor(budget * 0.8))),
-  ) ?? undefined;
+  return (await resolveTelemetryGitContextWithinBudget(io, cwd, budgetMs))?.commonGitDir;
 }
 
 /** Resolve the product identifier fail-open, consuming the shared command capture budget when one exists. */
 export async function readTelemetryProductName(io: WorkspaceIO, cwd: string, budgetMs = 100): Promise<string> {
+  const inherited = currentTelemetryCorrelationState()?.product;
+  if (inherited !== undefined) return inherited;
   return await consumeTelemetryCaptureBudget(budgetMs, (budget) => readTelemetryProductNameUncounted(io, cwd, budget)) ?? "unknown";
 }
 
@@ -147,6 +148,8 @@ export async function appendTelemetryWithinBudget(
   budgetMs = TELEMETRY_WRITE_BUDGET_MS,
   options: { commonGitDir?: string } = {},
 ): Promise<TelemetryWriteResult> {
-  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget, options))
+  const inheritedTarget = currentTelemetryCorrelationState()?.telemetryCommonGitDir;
+  const effectiveOptions = inheritedTarget === undefined || options.commonGitDir !== undefined ? options : { ...options, commonGitDir: inheritedTarget };
+  return await consumeTelemetryCaptureBudget(budgetMs, (budget) => appendTelemetryWithinBudgetUncounted(io, cwd, events, budget, effectiveOptions))
     ?? { written: 0, warning: "telemetry capture overhead budget exhausted; event write skipped" };
 }

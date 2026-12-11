@@ -3,30 +3,38 @@
 <purpose>RFC-0050 automatic command lifecycle telemetry capture for CLI and in-process invocation boundaries.</purpose>
 <non-goals><item>No raw argv, prompts, secrets, network data, or high-frequency tool/file capture.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0050: automatic command lifecycle capture helper</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0050: session-correlated command lifecycle capture</item><item>RFC-0050: automatic command lifecycle capture helper</item></CHANGE_SUMMARY>
 */
 
 import { randomUUID } from "node:crypto";
 
 import type { WorkspaceIO } from "../types.ts";
 import type { TelemetryEvent } from "./events.ts";
-import { appendTelemetryWithinBudget, readTelemetryProductName, resolveTelemetryTargetWithinBudget } from "./producer.ts";
-import { currentTelemetryCaptureOverheadMs, currentTelemetryCorrelationState, runWithTelemetryCorrelation } from "./correlation.ts";
+import { resolveTelemetryGitContextWithinBudget } from "./git-context.ts";
+import { appendTelemetryWithinBudget, readTelemetryProductName } from "./producer.ts";
+import {
+  currentTelemetryCaptureOverheadMs,
+  currentTelemetryCorrelationState,
+  runWithTelemetryCorrelation,
+  type TelemetryCorrelationState,
+} from "./correlation.ts";
 
 export const FORGE_TELEMETRY_INVOCATION_ID_ENV = "FORGE_TELEMETRY_INVOCATION_ID";
 export const FORGE_TELEMETRY_TRACE_ID_ENV = "FORGE_TELEMETRY_TRACE_ID";
+export const FORGE_TELEMETRY_SESSION_ID_ENV = "FORGE_TELEMETRY_SESSION_ID";
 export const TELEMETRY_COMMAND_CAPTURE_BUDGET_MS = 250;
 
 /** Current in-process command correlation, safe for concurrent nested invocations. */
-export function currentTelemetryCorrelation(): { invocationId: string; traceId: string } | undefined {
+export function currentTelemetryCorrelation(): { invocationId: string; traceId: string; sessionId?: string } | undefined {
   const state = currentTelemetryCorrelationState();
-  return state === undefined ? undefined : { invocationId: state.invocationId, traceId: state.traceId };
+  return state === undefined ? undefined : { invocationId: state.invocationId, traceId: state.traceId, ...(state.sessionId === undefined ? {} : { sessionId: state.sessionId }) };
 }
 
 function commandEvent(input: {
   invocationId: string;
   traceId: string;
   parentInvocationId?: string;
+  sessionId?: string;
   product: string;
   phase: "started" | "finished" | "failed";
   at: Date;
@@ -61,6 +69,7 @@ function commandEvent(input: {
     traceId: input.traceId,
     invocationId: input.invocationId,
     ...(input.parentInvocationId === undefined ? {} : { parentInvocationId: input.parentInvocationId }),
+    ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     actor: { type: "forge", name: "forge-cli" },
     ...(input.phase === "started" ? {} : { outcome: input.timedOut === true ? "timeout" : input.exitCode === 0 ? "success" : "failure" }),
     usage,
@@ -89,18 +98,37 @@ export async function captureCommandLifecycle<T>(input: {
 }): Promise<T> {
   const invocationId = randomUUID();
   const parentCorrelation = currentTelemetryCorrelationState();
+  const envSessionId = process.env[FORGE_TELEMETRY_SESSION_ID_ENV];
+  const inheritedSessionId = parentCorrelation?.sessionId ?? envSessionId;
   const parentInvocationId = parentCorrelation?.invocationId ?? process.env[FORGE_TELEMETRY_INVOCATION_ID_ENV];
-  const traceId = parentCorrelation?.traceId ?? process.env[FORGE_TELEMETRY_TRACE_ID_ENV] ?? invocationId;
   const captureBudget = parentCorrelation?.captureBudget ?? { consumedMs: 0, budgetMs: TELEMETRY_COMMAND_CAPTURE_BUDGET_MS };
-  return runWithTelemetryCorrelation({ invocationId, traceId, captureBudget }, async () => {
-    const telemetryTarget = await resolveTelemetryTargetWithinBudget(input.io, input.cwd);
-    const telemetryOptions = telemetryTarget === undefined ? {} : { commonGitDir: telemetryTarget };
-    const product = await readTelemetryProductName(input.io, input.cwd);
-    const startedAt = new Date();
+  const state: TelemetryCorrelationState = {
+    invocationId,
+    traceId: parentCorrelation?.traceId ?? process.env[FORGE_TELEMETRY_TRACE_ID_ENV] ?? inheritedSessionId ?? invocationId,
+    ...(inheritedSessionId === undefined ? {} : { sessionId: inheritedSessionId }),
+    ...(parentCorrelation?.telemetryCommonGitDir === undefined ? {} : { telemetryCommonGitDir: parentCorrelation.telemetryCommonGitDir }),
+    ...(parentCorrelation?.product === undefined ? {} : { product: parentCorrelation.product }),
+    captureBudget,
+  };
+  return runWithTelemetryCorrelation(state, async () => {
+    if (state.telemetryCommonGitDir === undefined) {
+      const gitContext = await resolveTelemetryGitContextWithinBudget(input.io, input.cwd);
+      if (gitContext?.commonGitDir !== undefined) state.telemetryCommonGitDir = gitContext.commonGitDir;
+      if (state.sessionId === undefined && gitContext?.sessionId !== undefined) state.sessionId = gitContext.sessionId;
+      if (parentCorrelation === undefined && process.env[FORGE_TELEMETRY_TRACE_ID_ENV] === undefined && state.traceId === invocationId && state.sessionId !== undefined) {
+        state.traceId = state.sessionId;
+      }
+    }
+    const telemetryTarget = state.telemetryCommonGitDir;
+    const captureBudgetExhausted = captureBudget.consumedMs >= captureBudget.budgetMs;
+    if (telemetryTarget === undefined && !captureBudgetExhausted) return await input.execute();
+    const product = state.product ?? await readTelemetryProductName(input.io, input.cwd);
+    state.product = product;
     const base = {
       invocationId,
-      traceId,
-      ...(parentInvocationId === undefined ? {} : { parentInvocationId }),
+      traceId: state.traceId,
+      ...(parentInvocationId === undefined ? (state.sessionId === undefined ? {} : { parentInvocationId: state.sessionId }) : { parentInvocationId }),
+      ...(state.sessionId === undefined ? {} : { sessionId: state.sessionId }),
       product,
       commandName: input.commandName,
       argvCount: input.argvCount,
@@ -108,10 +136,10 @@ export async function captureCommandLifecycle<T>(input: {
       ...(input.outputFormat === undefined ? {} : { outputFormat: input.outputFormat }),
     };
     const writeLifecycle = async (event: TelemetryEvent): Promise<void> => {
-      const result = await appendTelemetryWithinBudget(input.io, input.cwd, [event], undefined, telemetryOptions);
+      const result = await appendTelemetryWithinBudget(input.io, input.cwd, [event], undefined, { commonGitDir: telemetryTarget });
       if (result.warning !== undefined) input.warn?.(`[telemetry] ${result.warning}`);
     };
-    await writeLifecycle(commandEvent({ ...base, phase: "started", at: startedAt }));
+    await writeLifecycle(commandEvent({ ...base, phase: "started", at: new Date() }));
     const executionStartedAt = Date.now();
     try {
       const result = await input.execute();

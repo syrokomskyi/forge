@@ -42,6 +42,7 @@ import {
   type FlowJournalEvent,
 } from "../registry.ts";
 import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
+import { readTelemetryEvents } from "../../../src/telemetry/store.ts";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
 
@@ -98,6 +99,10 @@ describe("flow.discard", () => {
     const common = await commonGitDir(ambientIo, repo);
     const registry = await readRegistry(ambientIo, common);
     expect(registry.branches.some((b) => b.name === session.branch)).toBe(false);
+    const telemetry = await readTelemetryEvents(ambientIo, common);
+    const sessions = telemetry.events.filter((event) => event.kind === "session" && event.sessionId === session.branch!.replaceAll("/", ":"));
+    expect(sessions.map((event) => event.phase)).toEqual(["started", "cancelled"]);
+    expect(sessions[1]?.outcome).toBe("cancelled");
   }, 20_000);
 
   it("refuses FLOW-DIS-03 on a dirty worktree without --dirty", async () => {

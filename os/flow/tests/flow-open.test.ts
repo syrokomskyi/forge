@@ -68,6 +68,7 @@ import { formatFlowBranch } from "../branch-name.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { commonGitDir, readRegistry } from "../registry.ts";
 import { gitExec, initRepo, remoteAddGitDaemon, rmrfSettled } from "./helpers.ts";
+import { readTelemetryEvents } from "../../../src/telemetry/store.ts";
 
 const NOW = new Date("2026-11-02T12:00:00Z");
 
@@ -130,6 +131,9 @@ describe("flow.open", () => {
     expect(entry?.baseSha).toBe(developSha);
     expect(entry?.owner).toEqual({ kind: "session", id: "unspecified" });
     expect(entry?.held).toBeNull();
+    const telemetry = await readTelemetryEvents(ambientIo, common);
+    const sessions = telemetry.events.filter((event) => event.kind === "session" && event.sessionId === name.replaceAll("/", ":"));
+    expect(sessions.map((event) => event.phase)).toEqual(["started"]);
   }, 15_000);
 
   it("assigns NN 02 when -01 exists locally (AC-2)", async () => {

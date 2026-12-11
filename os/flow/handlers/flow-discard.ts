@@ -33,6 +33,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
+import { emitFlowSessionLifecycle } from "../../../src/telemetry/lifecycle.ts";
 import {
   branchExists,
   currentBranch,
@@ -292,6 +293,21 @@ export async function discardFlowBranch(
       });
     }
     throw error;
+  }
+  try {
+    await emitFlowSessionLifecycle({
+      io,
+      cwd: primary,
+      commonGitDir: common,
+      branch,
+      branchKind: entry.kind,
+      phase: "cancelled",
+      outcome: "cancelled",
+      commandName: "flow.discard",
+      at: now,
+      openedAt: entry.openedAt,
+    });
+  } catch {
   }
 
   return {
