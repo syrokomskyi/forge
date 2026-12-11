@@ -47,7 +47,19 @@ export const telemetryTombstoneSchema = z.object({
     command: z.enum(["telemetry.migrate", "telemetry.rotate"]),
     nonDestructive: z.boolean(),
   }).strict(),
-}).strict();
+}).strict().superRefine((tombstone, context) => {
+  const { action, provenance } = tombstone;
+  const inconsistent = (message: string) => context.addIssue({ code: z.ZodIssueCode.custom, path: ["provenance"], message });
+  if (action === "retention-expired" && (provenance.command !== "telemetry.rotate" || provenance.nonDestructive !== false)) {
+    inconsistent("retention-expired tombstones must record telemetry.rotate with nonDestructive false");
+  }
+  if (action === "active-session-protected" && (provenance.command !== "telemetry.rotate" || provenance.nonDestructive !== true)) {
+    inconsistent("active-session-protected tombstones must record telemetry.rotate with nonDestructive true");
+  }
+  if ((action === "migrated" || action === "quarantined") && (provenance.command !== "telemetry.migrate" || provenance.nonDestructive !== true)) {
+    inconsistent("migration tombstones must record telemetry.migrate with nonDestructive true");
+  }
+});
 
 export type TelemetryTombstone = z.infer<typeof telemetryTombstoneSchema>;
 

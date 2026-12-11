@@ -6,6 +6,7 @@
 <CHANGE_SUMMARY><item>RFC-0053: cover missing coverage, quality gates, and curated report shape</item></CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -85,8 +86,11 @@ describe("telemetry cross-product report", () => {
     const control = path.join(root, "control-git");
     const dir = path.join(control, "forge", "telemetry", "ingestion", "alpha");
     await ambientIo.mkdir(dir);
-    await ambientIo.writeFile(path.join(dir, "ingestion-x.manifest.yaml"), stringifyYaml({ schema: "forge/telemetry-ingestion@1", ingestionId: "ingestion-x", ingestedAt: "2026-12-11T00:00:00Z", product: "alpha" }));
-    await ambientIo.writeFile(path.join(dir, "ingestion-x.bundle.yaml"), "not: a-bundle\n");
+    const bundleText = "not: a-bundle\n";
+    const bundleSha256 = createHash("sha256").update(bundleText).digest("hex");
+    const ingestionId = `ingestion-${bundleSha256.slice(0, 16)}`;
+    await ambientIo.writeFile(path.join(dir, `${ingestionId}.manifest.yaml`), stringifyYaml({ schema: "forge/telemetry-ingestion@1", ingestionId, ingestedAt: "2026-12-11T00:00:00Z", product: "alpha", bundleSha256 }));
+    await ambientIo.writeFile(path.join(dir, `${ingestionId}.bundle.yaml`), bundleText);
     const report = await buildTelemetryCrossProductReport(ambientIo, { controlCommonGitDir: control, products: ["alpha"] });
     expect(report.products[0]?.status).toBe("invalid");
     expect(report.products[0]?.events).toBeNull();

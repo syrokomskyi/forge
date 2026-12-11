@@ -17,6 +17,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 
 import type { WorkspaceIO } from "../types.ts";
+import { telemetryEventSchema } from "./events.ts";
 import { readTelemetryTombstones, telemetrySourceKey, telemetryTombstoneSchema, type TelemetryTombstone } from "./migration.ts";
 import {
   readTelemetryEventRecordsFromDir,
@@ -42,9 +43,11 @@ export const telemetryRetentionManifestSchema = z.object({
     lifecycleDays: z.number().int().positive(),
     curatedAggregates: z.literal("long-lived"),
   }).strict(),
+  // Resumed crash-recovery manifests omit scan totals rather than fabricate them.
+  resumed: z.literal(true).optional(),
   counts: z.object({
-    filesScanned: z.number().int().nonnegative(),
-    linesScanned: z.number().int().nonnegative(),
+    filesScanned: z.number().int().nonnegative().optional(),
+    linesScanned: z.number().int().nonnegative().optional(),
     expired: z.number().int().nonnegative(),
     retained: z.number().int().nonnegative(),
     activeSessionProtected: z.number().int().nonnegative(),
@@ -202,6 +205,97 @@ export async function validateTelemetryRetentionManifests(io: WorkspaceIO, commo
  * atomic through WorkspaceIO; source lines are deleted only after their exact
  * tombstone batch is durably and idempotently present.
  */
+/**
+ * Reconstruct retention manifests for rotations interrupted between source
+ * rewrite and manifest write. Counts are recovered honestly: expired/protected
+ * from the rotation's own tombstones, retained/invalidRetained from the current
+ * post-rewrite source lines minus the still-present protected events.
+ */
+export async function resumeIncompleteTelemetryRotations(io: WorkspaceIO, commonGitDir: string): Promise<string[]> {
+  const validation = await validateTelemetryRetentionManifests(io, commonGitDir);
+  const orphaned = new Set<string>();
+  for (const error of validation.errors) {
+    const match = /destructive rotation (\S+) has no valid retention manifest/.exec(error);
+    if (match?.[1] !== undefined) orphaned.add(match[1]);
+  }
+  const resumed: string[] = [];
+  const existingTombstones = await readTelemetryTombstones(io, commonGitDir);
+  for (const rotationId of [...orphaned].sort()) {
+    const rotationTombstones = existingTombstones.tombstones.filter((tombstone) => tombstone.rotationId === rotationId);
+    const expiredByFile = new Map<string, number>();
+    const protectedByFile = new Map<string, number>();
+    for (const tombstone of rotationTombstones) {
+      if (tombstone.action === "retention-expired") expiredByFile.set(tombstone.source.file, (expiredByFile.get(tombstone.source.file) ?? 0) + 1);
+      if (tombstone.action === "active-session-protected") protectedByFile.set(tombstone.source.file, (protectedByFile.get(tombstone.source.file) ?? 0) + 1);
+    }
+    const files: Array<{ partition: "raw" | "migrated"; file: string; expired: number; retained: number; protected: number; invalidRetained: number }> = [];
+    for (const [file, expired] of [...expiredByFile.entries()].sort()) {
+      const partition = file.startsWith("migrated/") ? "migrated" as const : "raw" as const;
+      const fileName = file.replace(/^migrated\//, "");
+      let validLines = 0;
+      let invalidLines = 0;
+      try {
+        const text = await io.readFile(path.join(partition === "migrated" ? telemetryMigratedEventsDir(commonGitDir) : telemetryEventsDir(commonGitDir), fileName));
+        for (const line of text.split("\n").filter((line) => line !== "")) {
+          try {
+            const parsed = telemetryEventSchema.safeParse(JSON.parse(line));
+            if (parsed.success) validLines += 1; else invalidLines += 1;
+          } catch {
+            invalidLines += 1;
+          }
+        }
+      } catch {
+        // unreadable source: counts degrade to what tombstones prove
+      }
+      const protectedCount = protectedByFile.get(file) ?? 0;
+      files.push({
+        partition,
+        file: fileName,
+        expired,
+        retained: Math.max(0, validLines - protectedCount),
+        protected: protectedCount,
+        invalidRetained: invalidLines,
+      });
+    }
+    const counts = files.reduce((acc, row) => ({
+      expired: acc.expired + row.expired,
+      retained: acc.retained + row.retained,
+      activeSessionProtected: acc.activeSessionProtected + row.protected,
+      invalidRetained: acc.invalidRetained + row.invalidRetained,
+      tombstones: acc.tombstones,
+    }), { expired: 0, retained: 0, activeSessionProtected: 0, invalidRetained: 0, tombstones: rotationTombstones.length });
+    const tombstoneFile = `${rotationId}.jsonl`;
+    let tombstoneSha256: string | null = null;
+    try {
+      tombstoneSha256 = sha256(await io.readFile(path.join(telemetryTombstonesDir(commonGitDir), tombstoneFile)));
+    } catch {
+      tombstoneSha256 = null;
+    }
+    const manifest = {
+      schema: TELEMETRY_RETENTION_SCHEMA,
+      rotationId,
+      createdAt: new Date().toISOString(),
+      dryRun: false as const,
+      resumed: true as const,
+      policy: { highFrequencyDays: TELEMETRY_HIGH_FREQUENCY_RETENTION_DAYS, lifecycleDays: TELEMETRY_LIFECYCLE_RETENTION_DAYS, curatedAggregates: "long-lived" as const },
+      counts: {
+        expired: counts.expired,
+        retained: counts.retained,
+        activeSessionProtected: counts.activeSessionProtected,
+        invalidRetained: counts.invalidRetained,
+        tombstones: counts.tombstones,
+      },
+      files,
+      tombstoneFile,
+      tombstoneSha256,
+    };
+    await io.mkdir(telemetryRetentionDir(commonGitDir));
+    await io.writeFile(path.join(telemetryRetentionDir(commonGitDir), `${rotationId}.yaml`), stringifyYaml(manifest));
+    resumed.push(rotationId);
+  }
+  return resumed;
+}
+
 export async function rotateTelemetryEvidence(
   io: WorkspaceIO,
   commonGitDir: string,
@@ -219,6 +313,12 @@ export async function rotateTelemetryEvidence(
   const lifecycleDays = options.lifecycleDays ?? TELEMETRY_LIFECYCLE_RETENTION_DAYS;
   const activeSessionIds = options.activeSessionIds ?? new Set<string>();
   const errors: string[] = [];
+  if (!dryRun) {
+    // Resume crash-interrupted rotations before planning anew: orphaned
+    // destructive tombstones must gain their reconstructed manifests first,
+    // so validation never carries permanent unrecoverable evidence debt.
+    await resumeIncompleteTelemetryRotations(io, commonGitDir);
+  }
   const existingTombstones = await readTelemetryTombstones(io, commonGitDir);
   errors.push(...existingTombstones.errors.map((message) => `tombstones: ${message}`));
   const protectedKeys = new Set(existingTombstones.tombstones.filter((tombstone) => tombstone.action === "active-session-protected").map((tombstone) => telemetrySourceKey(tombstone.source.file, tombstone.source.line, tombstone.source.sha256)));

@@ -22,7 +22,7 @@ const ingestionManifestSchema = z.object({
   ingestionId: z.string().min(1),
   ingestedAt: z.string().datetime(),
   product: z.string().min(1),
-  bundleSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  bundleSha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
 export type TelemetryQualityGateStatus = "pass" | "warn" | "fail" | "unknown";
@@ -214,7 +214,7 @@ export async function buildTelemetryCrossProductReport(
       products.push(missingProduct(product));
       continue;
     }
-    const manifests: Array<{ file: string; ingestionId: string; ingestedAt: string; bundleSha256?: string | undefined }> = [];
+    const manifests: Array<{ file: string; ingestionId: string; ingestedAt: string; bundleSha256: string }> = [];
     const diagnostics: string[] = [];
     for (const name of names) {
       try {
@@ -230,16 +230,30 @@ export async function buildTelemetryCrossProductReport(
     }
     const latest = manifests.sort((a, b) => b.ingestedAt.localeCompare(a.ingestedAt))[0];
     if (latest === undefined) {
-      const missing = missingProduct(product);
-      missing.diagnostics.push(...diagnostics);
-      products.push(missing);
+      if (names.length > 0) {
+        // Manifest files exist but none is readable/valid: this is invalid
+        // evidence, never missing coverage.
+        const invalid = missingProduct(product);
+        invalid.status = "invalid";
+        invalid.diagnostics = [...diagnostics];
+        invalid.gates["coverage"] = gate("unknown", null, "ingestion manifests are present but unreadable or invalid; coverage cannot be evaluated");
+        products.push(invalid);
+      } else {
+        const missing = missingProduct(product);
+        missing.diagnostics.push(...diagnostics);
+        products.push(missing);
+      }
       continue;
     }
     const bundlePath = path.join(dir, latest.file.replace(/\.manifest\.yaml$/, ".bundle.yaml"));
     try {
       const bundleText = await io.readFile(bundlePath);
-      if (latest.bundleSha256 !== undefined && createHash("sha256").update(bundleText).digest("hex") !== latest.bundleSha256) {
+      const bundleDigest = createHash("sha256").update(bundleText).digest("hex");
+      if (bundleDigest !== latest.bundleSha256) {
         throw new Error("bundle digest does not match the ingestion manifest; stored evidence may have been replaced");
+      }
+      if (latest.ingestionId !== `ingestion-${bundleDigest.slice(0, 16)}`) {
+        throw new Error("ingestion id does not match the digest-derived ingestion identity");
       }
       const parsedBundle = telemetryExportBundleSchema.safeParse(parseYaml(bundleText));
       if (!parsedBundle.success) throw new Error(`bundle schema invalid: ${parsedBundle.error.issues[0]?.message ?? "invalid"}`);
