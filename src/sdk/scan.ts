@@ -138,7 +138,7 @@ export function scanPluginDependencyDirection(pluginDir: string): ScanViolation[
     // the anti-pattern is unowned capability, never pinned evidence-bearing providers.
     if (!dep.startsWith("@")) {
       const spec = (pkg.dependencies ?? {})[dep] ?? "";
-      const exactPinned = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(spec);
+      const exactPinned = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*)|[0-9A-Za-z-][0-9A-Za-z.-]*)(\.((0|[1-9]\d*)|[0-9A-Za-z-][0-9A-Za-z.-]*))*)?$/.test(spec);
       let declared = false;
       try {
         const manifestPath = join(pluginDir, "forge.plugin.yaml");
@@ -151,7 +151,7 @@ export function scanPluginDependencyDirection(pluginDir: string): ScanViolation[
           declared = Array.isArray(manifest?.pinnedProviders) && manifest.pinnedProviders.some(
             (p) => p?.name === dep
               && typeof p.pin === "string" && p.pin === spec
-              && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(p.pin)
+              && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*)|[0-9A-Za-z-][0-9A-Za-z.-]*)(\.((0|[1-9]\d*)|[0-9A-Za-z-][0-9A-Za-z.-]*))*)?$/.test(p.pin)
               && typeof p.rfc === "string" && p.rfc.trim().length > 0,
           );
         }
