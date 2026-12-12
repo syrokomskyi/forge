@@ -172,6 +172,7 @@ export async function runRfcVerificationRefresh(
         detail: result.detail,
         durationMs,
         ...(result.proof ? { proof: result.proof } : {}),
+        ...(result.page ? { page: result.page } : {}),
       });
     }
 

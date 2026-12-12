@@ -21,6 +21,7 @@ textPattern against the served HTML. A probe that cannot run reports
 */
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { parseHTML } from "linkedom";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
 import type { AcceptanceProbe, ProbeResult } from "./types.ts";
@@ -40,6 +41,39 @@ interface ServeHandle {
 interface TargetState {
   /** Set after the first attempt — build+serve are shared across probes of the same target. */
   outcome: { kind: "ready"; serve: ServeHandle } | { kind: "unverified"; detail: string };
+}
+
+/** Deployed evidence must not contain credentials or send them over insecure HTTP. */
+export function validDeployedUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password && (url.protocol === "https:" ||
+      (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1")));
+  } catch { return false; }
+}
+
+export function validDeployedBaseUrl(value: string): boolean {
+  if (!validDeployedUrl(value)) return false;
+  const url = new URL(value);
+  return !url.search && !url.hash;
+}
+
+async function boundedHtml(response: Response): Promise<string> {
+  const limit = 5 * 1024 * 1024;
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel(); throw new Error("response exceeds 5 MiB limit"); }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 export interface OutcomeSession {
@@ -281,6 +315,54 @@ export function createOutcomeSession(opts: {
 
   return {
     async runPageProbe(probe: PageProbe): Promise<ProbeResult> {
+      if (probe.expectRelease !== undefined && (typeof probe.expectRelease !== "string" || !probe.expectRelease.trim())) {
+        return {probe, ok: false, verdict: "unverified", detail: "expectRelease must be a non-empty string"};
+      }
+      if (probe.expectRelease !== undefined && probe.baseUrl === undefined) {
+        return {probe, ok: false, verdict: "unverified", detail: "expectRelease requires baseUrl"};
+      }
+      if (probe.baseUrl !== undefined) {
+        if (probe.target !== undefined || typeof probe.baseUrl !== "string" || !probe.baseUrl || typeof probe.path !== "string" || !probe.path.startsWith("/") || probe.path.startsWith("//") ||
+            (probe.releaseHeader !== undefined && (typeof probe.releaseHeader !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(probe.releaseHeader))) ||
+            (probe.baseUrl.startsWith("env:") && !/^env:[A-Z_][A-Z0-9_]*$/.test(probe.baseUrl))) {
+          return {probe, ok: false, verdict: "unverified", detail: "deployed page requires baseUrl and an absolute path, without target"};
+        }
+        const raw = probe.baseUrl.startsWith("env:") ? process.env[probe.baseUrl.slice(4)] : probe.baseUrl;
+        if (!raw || !validDeployedBaseUrl(raw)) return {probe, ok: false, verdict: "unverified", detail: "deployed baseUrl is missing, unsafe, or contains a query/fragment"};
+        const baseUrl = raw.replace(/\/+$/, "");
+        let url = `${baseUrl}${probe.path}`;
+        const initialUrl = new URL(baseUrl);
+        const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+        let response: Response;
+        try {
+          for (let redirects = 0;; redirects++) {
+            const destination = new URL(url);
+            if (!validDeployedUrl(url) || destination.origin !== initialUrl.origin) throw new Error("redirect leaves the declared origin");
+            response = await fetch(url, {redirect: "manual", signal: timeout});
+            if (![301, 302, 303, 307, 308].includes(response.status)) break;
+            const location = response.headers.get("location");
+            await response.body?.cancel();
+            if (!location || redirects >= 3) throw new Error("redirect limit exceeded or location missing");
+            url = new URL(location, url).href;
+          }
+        } catch (error) { return {probe, ok: false, verdict: "unverified", detail: `deployed fetch failed: ${String(error)}`}; }
+        const release = probe.expectRelease === undefined ? null : response.headers.get(probe.releaseHeader ?? "x-release-id");
+        const final = new URL(url);
+        const finalQuerySha256 = final.search ? createHash("sha256").update(final.search).digest("hex") : undefined;
+        final.search = ""; final.hash = "";
+        const page = {target: {kind: "deployed" as const, baseUrl, path: probe.path}, status: response.status, release,
+          finalUrl: final.href, ...(finalQuerySha256 ? {finalQuerySha256} : {})};
+        if (response.status !== (probe.expectStatus ?? 200)) return {probe, ok: false, verdict: "fail", detail: `status ${response.status} (expected ${probe.expectStatus ?? 200})`, page};
+        if (probe.expectRelease !== undefined && release !== probe.expectRelease) return {probe, ok: false, verdict: "fail", detail: `release ${release ?? "(missing)"} (expected ${probe.expectRelease})`, page};
+        try {
+          const evaluated = evaluateHtml(await boundedHtml(response), probe);
+          const safeUrl = new URL(url);
+          safeUrl.search = ""; safeUrl.hash = "";
+          return {probe, ok: evaluated.verdict === "pass", verdict: evaluated.verdict, detail: `${safeUrl.href} → ${evaluated.detail}`, page};
+        } catch (error) {
+          return {probe, ok: false, verdict: "unverified", detail: `deployed response could not be read: ${String(error)}`, page};
+        }
+      }
       if (!probe.target) {
         return {
           probe,
@@ -305,13 +387,14 @@ export function createOutcomeSession(opts: {
           detail: `fetch ${url} failed: ${String(err)}`,
         };
       }
+      const page = {target: {kind: "local" as const, baseUrl: state.outcome.serve.url, path: probe.path}, status: response.status, release: null};
       const expectedStatus = probe.expectStatus ?? 200;
       if (response.status !== expectedStatus) {
         return {
           probe,
           ok: false,
           verdict: "fail",
-          detail: `status ${response.status} (expected ${expectedStatus})`,
+          detail: `status ${response.status} (expected ${expectedStatus})`, page,
         };
       }
       const html = await response.text();
@@ -321,6 +404,7 @@ export function createOutcomeSession(opts: {
         ok: evaluated.verdict === "pass",
         verdict: evaluated.verdict,
         detail: `${url} → ${evaluated.detail}`,
+        page,
       };
     },
 

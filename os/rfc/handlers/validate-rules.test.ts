@@ -1125,3 +1125,17 @@ describe("V-52: draft reproposing a terminal precedent must cite it (RFC-1467)",
     expect(filterRule(violations, "V-52")).toHaveLength(0);
   });
 });
+
+describe("deployed page probe validation", () => {
+  test("accepts a staged target and refuses ambiguous or unsafe targets", async () => {
+    const probe = {probe: "page", path: "/", baseUrl: "http://127.0.0.1:8080", expectRelease: "r42"};
+    const validate = async (item: Record<string, unknown>) => runValidate(makeParsed("draft", BASE_BODY, {acceptance: [item]}));
+    const valid = await validate(probe);
+    expect(valid.filter((v) => ["V-47", "V-57", "V-58"].includes(v.rule))).toEqual([]);
+    expect((await validate({...probe, target: "site"})).some((v) => v.rule === "V-57")).toBe(true);
+    expect((await validate({...probe, baseUrl: "http://example.com"})).some((v) => v.rule === "V-58")).toBe(true);
+    expect((await validate({...probe, baseUrl: "https://example.com/?token=secret"})).some((v) => v.rule === "V-58")).toBe(true);
+    expect((await validate({...probe, baseUrl: "https://example.com/#fragment"})).some((v) => v.rule === "V-58")).toBe(true);
+    expect((await validate({probe: "page", path: "/", target: "site", expectRelease: "r42"})).some((v) => v.rule === "V-57")).toBe(true);
+  });
+});

@@ -61,6 +61,8 @@ follow-up port commit.</item>
 </CHANGE_SUMMARY>
 */
 
+import { validDeployedBaseUrl } from "../outcome-probe.ts";
+
 import path from "node:path";
 import { ambientIo } from "../../../src/utils/io.ts";
 import {
@@ -1436,9 +1438,18 @@ export async function validateSingleRfc(
     const acceptance = fm["acceptance"];
     const probes = Array.isArray(acceptance) ? (acceptance as AcceptanceProbe[]) : [];
     for (const [idx, probe] of probes.entries()) {
+      if (probe.probe === "page") {
+        if ((probe.baseUrl !== undefined && probe.target !== undefined) || (probe.expectRelease !== undefined && !probe.baseUrl)) {
+          addViolation(rfcId, relFile, "V-57", `acceptance[${idx}] page probe must choose baseUrl or target; expectRelease requires baseUrl`);
+        }
+        if (probe.baseUrl !== undefined && (typeof probe.baseUrl !== "string" ||
+            !(/^env:[A-Z_][A-Z0-9_]*$/.test(probe.baseUrl) || validDeployedBaseUrl(probe.baseUrl)))) {
+          addViolation(rfcId, relFile, "V-58", `acceptance[${idx}] page baseUrl must be HTTPS, loopback HTTP, or env:NAME`);
+        }
+      }
       if (
         probe.probe === "page" &&
-        (typeof probe.target !== "string" || probe.target.trim() === "")
+        (typeof probe.target !== "string" || probe.target.trim() === "") && !probe.baseUrl
       ) {
         addViolation(
           rfcId,

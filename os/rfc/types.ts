@@ -356,6 +356,9 @@ export type AcceptanceProbe = (
   | {
       probe: "page";
       target?: string;
+      baseUrl?: string;
+      releaseHeader?: string;
+      expectRelease?: string;
       path: string;
       expectStatus?: number;
       selector?: string;
@@ -403,6 +406,16 @@ export interface ProbeResult {
   verdict?: ProbeVerdict;
   /** RFC-1391: proof verdict payload — present when `probe` is `proof`. */
   proof?: ProofProbeEvidence;
+  page?: PageProbeEvidence;
+}
+
+export interface PageProbeEvidence {
+  target: { kind: "local" | "deployed"; baseUrl: string; path: string };
+  status: number;
+  release: string | null;
+  /** Final redirect destination without query/fragment; query is bound by hash. */
+  finalUrl?: string;
+  finalQuerySha256?: string;
 }
 
 /** RFC-1391: evidence fields a `proof` probe records on probe results and envelopes. */
@@ -440,6 +453,7 @@ export interface VerificationEvidenceProbeRecord {
   origin?: ProbeOriginRecord;
   /** RFC-1391: proof verdict payload — present when `probe` is `proof`. */
   proof?: ProofProbeEvidence;
+  page?: PageProbeEvidence;
   /** RFC-1458: newest ingested deploy-smoke verdict for this criterion — external-origin evidence. */
   externalVerdict?: ReleaseVerdictEvidence;
 }

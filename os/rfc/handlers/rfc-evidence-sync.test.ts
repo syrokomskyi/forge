@@ -247,6 +247,18 @@ describe("rfc.verification.emit — evidence-freshness reuse (RFC-1516)", () => 
     expect(entry.cheapProbesReRun).toEqual(["AC-2"]);
   });
 
+  test("deployed page always reruns even when a green envelope is reusable", async () => {
+    const {root} = await setupRepo();
+    await writeRfc(root, "RFC-9991", '  - probe: page\n    baseUrl: env:STAGING_URL\n    path: /\n    criterion: AC-1\n');
+    await commitGreenEnvelope(root, "RFC-9991");
+    mockRunProbe.mockResolvedValue({ok: false, verdict: "fail", detail: "release changed"});
+    const result = await emit(root, {id: "RFC-9991"});
+    expect(mockRunProbe).toHaveBeenCalledTimes(1);
+    expect(result.data!.emitted![0]!.heavyProbesReused ?? []).not.toContain("AC-1");
+    const envelope = yamlParse(await fs.readFile(envelopePath(root, "RFC-9991"), "utf8")) as {overall: string};
+    expect(envelope.overall).toBe("fail");
+  });
+
   test("AC-2: acceptanceHash mismatch re-executes every probe", async () => {
     const { root } = await setupRepo();
     await writeRfc(root, "RFC-9992");

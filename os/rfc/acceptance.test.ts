@@ -223,6 +223,7 @@ describe("RFC-1453 outcome session — page probes execute or report unverified"
       const pass = await session.runPageProbe(pageProbe());
       expect(pass.verdict).toBe("pass");
       expect(pass.ok).toBe(true);
+      expect(pass.page).toMatchObject({target: {kind: "local", path: "/"}, status: 200, release: null});
 
       const fail = await session.runPageProbe(pageProbe({ selector: "header .missing" }));
       expect(fail.verdict).toBe("fail");

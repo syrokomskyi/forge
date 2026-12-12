@@ -494,6 +494,10 @@ export function checkEvidenceEnvelope(
       const committedVerdict = committedProbe?.verdict ?? (committedProbe?.ok === true ? "pass" : "fail");
       const freshVerdict = rec.verdict ?? (rec.ok ? "pass" : "fail");
       if (committedVerdict !== freshVerdict) mismatches.push(`probes[${i}].verdict`);
+      if (rec.probe.probe === "page" && rec.probe.baseUrl !== undefined &&
+          JSON.stringify(sortKeysDeep(committedProbe?.page)) !== JSON.stringify(sortKeysDeep(rec.page))) {
+        mismatches.push(`probes[${i}].page`);
+      }
       if (JSON.stringify(sortKeysDeep(committedProbe?.probe)) !== JSON.stringify(sortKeysDeep(rec.probe))) {
         mismatches.push(`probes[${i}].probe`);
       }
@@ -647,7 +651,7 @@ export async function runRfcVerificationEmit(
     // on a reuse hit only the non-reusable classes run.
     const runIndexes = committedEnvelope
       ? probes
-          .map((probe, index) => ({ class: classifyProbeReuse(probe.probe), index }))
+          .map((probe, index) => ({ class: probe.probe === "page" && probe.baseUrl !== undefined ? "unchecked" : classifyProbeReuse(probe.probe), index }))
           .filter((e) => e.class !== "reusable")
           .map((e) => e.index)
       : probes.map((_, index) => index);
@@ -679,6 +683,7 @@ export async function runRfcVerificationEmit(
           durationMs: committedRecord.durationMs,
           verdict: committedRecord.verdict,
           ...(committedRecord.proof ? { proof: committedRecord.proof } : {}),
+          ...(committedRecord.page ? { page: committedRecord.page } : {}),
         });
         continue;
       }
@@ -692,6 +697,7 @@ export async function runRfcVerificationEmit(
         durationMs,
         verdict: result.verdict ?? (result.ok ? "pass" : "fail"),
         ...(result.proof ? { proof: result.proof } : {}),
+        ...(result.page ? { page: result.page } : {}),
       });
     }
 

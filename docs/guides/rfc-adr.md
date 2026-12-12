@@ -61,3 +61,29 @@ forge adr.implement.stamp    # Stamp an ADR as implemented
 ## Architecture DNA
 
 Architecture DNA invariants (`docs/architecture-dna.md`) are foundational rules that RFCs can reference via `satisfies: [DNA-N]`. Use `fo-extract-dna` to discover and formalize implicit invariants.
+
+### Page evidence for a deployed release
+
+A `page` acceptance probe can inspect a running deployment without an open
+mission or local build. Use `baseUrl` instead of `target`, and bind the
+observation to a release when the server exposes an identity header:
+
+```yaml
+- probe: page
+  baseUrl: env:STAGING_URL
+  path: /en/
+  selector: main h1
+  expectRelease: r42
+  releaseHeader: x-release-id
+  criterion: AC-1
+```
+
+The base URL may be literal HTTPS or `env:NAME`; HTTP is allowed for
+`localhost` and `127.0.0.1`. It cannot contain credentials, a query, or a
+fragment. Redirects stay on the declared origin and are limited to three.
+The default release header is `x-release-id`. Evidence records the resolved
+base URL, path, final URL without its query, a hash of any final query, status,
+and observed release; do not put secrets in these
+fields. A deployed probe runs again on emission even when other evidence is
+reused. If no `expectRelease` is declared, the result proves the observed
+page at that URL but does not identify a release.

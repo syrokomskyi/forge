@@ -151,6 +151,13 @@ export function validateAcceptanceShape(value: unknown): AcceptanceShapeIssue[] 
             message: 'probe "page" requires a string "path" starting with "/"',
           });
         }
+        for (const field of ["baseUrl", "releaseHeader", "expectRelease"]) {
+          const value = (entry as Record<string, unknown>)[field];
+          if (value !== undefined && (typeof value !== "string" || value.trim() === "")) issues.push({index, message: `probe "page" ${field} must be a non-empty string`});
+        }
+        const header = (entry as Record<string, unknown>)["releaseHeader"];
+        if (typeof header === "string" && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(header)) issues.push({index, message: 'probe "page" releaseHeader is not a valid HTTP header name'});
+        if ((entry as Record<string, unknown>)["baseUrl"] !== undefined && typeof p === "string" && p.startsWith("//")) issues.push({index, message: 'deployed page path must not start with "//"'});
         const expectStatus = (entry as Record<string, unknown>)["expectStatus"];
         if (expectStatus !== undefined && typeof expectStatus !== "number") {
           issues.push({ index, message: 'probe "page" expectStatus must be a number if present' });
