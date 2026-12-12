@@ -9,13 +9,14 @@
 
 ## Triggering a new release
 
-Release, outbound publication and the subsequent business runtime pin update follow their operator authorization paths (RFC-1499). For a managed Forge product, invoke the root-owned runtime from the enclosing business control plane with `--product forge`. Use the control plane's command policy wrapper where present. Preview the same target before applying:
+Release, outbound publication and the subsequent business runtime pin update follow their operator authorization paths (RFC-1499). For a managed Forge product, use the business-root-owned runtime in the approved Forge product context. A control-plane wrapper may allow integration targeting but deny `flow.cut`, `flow.digest` and `flow.push` at the business root; `--product forge` does not override that denial. Use a central wrapper only when its policy sanctions that exact command and target. The product-context invocation shape below requires the operator's release authorization; set the executable to the actual business authority, not a local worktree install:
 
 ```sh
-node scripts/forge-control-plane.mjs flow.cut --product forge --lines forge --dry-run --json
-FORGE_CP_APPLY=flow.cut node scripts/forge-control-plane.mjs flow.cut --product forge --lines forge --json
-node scripts/forge-control-plane.mjs flow.digest --product forge --json
-FORGE_CP_APPLY=flow.push node scripts/forge-control-plane.mjs flow.push --product forge --digest <digestId> --json
+forge_authority=/absolute/path/to/business/node_modules/.bin/forge
+"$forge_authority" flow.cut --lines forge --dry-run --json
+"$forge_authority" flow.cut --lines forge --json
+"$forge_authority" flow.digest --json
+"$forge_authority" flow.push --digest <digestId> --json
 ```
 
 `flow.cut` + `flow.push` (RFC-1490/1491/1499) is the **only** supported export path — the retired `scripts/publish-forge.mjs`/`bump-forge.mjs` were removed by the fixed-branch switch-over. The pipeline:
