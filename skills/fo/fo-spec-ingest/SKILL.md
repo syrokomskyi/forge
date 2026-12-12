@@ -27,6 +27,7 @@ Sweep batch 1: add Compass v2 headers to 45 SKILL.md files (purpose derived from
 
 Guides, fo-spec-ingest routing, command descriptions and regenerated command docs, remediation entries for SPEC-15..18 and CONF-07..09; resyncs the stale .agents fo-system-dispatch mirror (ADR-0126 source line).</item>
   <item>RFC-1539: drop platform ids from the fo-spec-ingest published-packages rule (SKILL-17)</item>
+  <item>RFC-0065/RFC-0066/RFC-0068: spec amplification inside spec-level grilling — exploration-cycle expansion of open spaces, surface-typed mockups, risk-seam identification into the frame block, objection-ritual references at handoff points.</item>
 </CHANGE_SUMMARY>
 -->
 
@@ -99,6 +100,20 @@ Invoke `/grilling` to stress-test the spec delta against the project:
 If `ref(forge.yaml bindings.paths.invariantsFile)` is `null` or the file is absent, skip the DNA-alignment part and report `Degraded: invariantsFile not configured — DNA alignment skipped`.
 
 Findings that require spec changes are recorded as **pre-acceptance amendments** in `amendments/` (RFC-XXXX format). The snapshot stays immutable even before acceptance.
+
+#### Amplification (RFC-0066)
+
+Inside spec-level grilling, before acceptance, amplify the spec — expand its open spaces rather than only stress-testing what exists:
+
+1. **Expansion** — enumerate the spec's open spaces; each material fork is expanded through the **exploration** cycle (`/fo-explore` in its amplification invocation point: rubrics before variants, operator collapse). Collapse outcomes enter the spec as pre-acceptance amendments — never as direct snapshot edits.
+2. **Mockups** — for every operator-facing UI surface: static HTML/JS mockup per form, no build step, for UI surfaces; for non-UI surfaces: Mermaid for non-UI surfaces fixing inputs/outputs. Lane-scoped obligatoriness: light lane optional for mockups. Durable home: `docs/specs/<id>/mockups/`. The operator reviews mockups as part of the grilling interaction.
+3. **Seam identification** — propose architectural risk seams (surfaces where behavioral reality may deviate from spec assumptions); the operator approves or trims the list (1–3 probes per spec by default). Record the result in the spec's `frame` block (lane + seam statuses).
+
+Amplification findings follow the same rule as grilling findings: pre-acceptance amendments in `amendments/`, snapshot immutable.
+
+#### Objection ritual at handoffs (RFC-0068)
+
+This skill's handoff points — amplification completion and materialize-readiness — follow the unified objection ritual whose normative wording lives in `packages/forge/docs/reference/spec-driven-frame.md`: the receiver performs a cold-read critique and declares objections in writing before execution. Reference the frame document; never copy its phrasing here.
 
 ### 7. Acceptance decision
 

@@ -24,6 +24,7 @@ triggerPhrases: ["нам надо закрыть открытые вопросы
 
 Sweep batch 1: add Compass v2 headers to 45 SKILL.md files (purpose derived from frontmatter description). Fix non-skill-markdown exclusion to check filename not workspace-relative path (packages/AGENTS.md escaped it). Add .coverage to ignoredDirs.</item>
   <item>RFC-1247: triggerPhrases vocabulary sync — mined operator phrasing applied to this skill's trigger set.</item>
+  <item>RFC-0065: generalized into the divergent-convergent exploration cycle — machine-readable rubrics before variants, explicit no-premature-collapse protocol, operator-only collapse authority, two invocation points (pre-spec and spec amplification).</item>
 </CHANGE_SUMMARY>
 -->
 
@@ -35,126 +36,93 @@ Before starting, read `PREFERENCES.md` at the repository root. If the file is mi
 
 ## Process
 
-### 1. Read the idea
+This skill implements the divergent-convergent exploration cycle (RFC-0065). One mechanism, two invocation points — pre-spec exploration and spec amplification inside `fo-spec-ingest`. Both produce the identical artifact shape.
 
-The operator describes what they want to explore. Identify:
+### The cycle
 
-- **What is being explored** — the core question or idea.
-- **Why exploration is needed** — is the operator unsure about approach, feasibility, or scope?
-- **What constraints are known** — packages, DNA invariants, existing RFCs, timeline.
-
-### 2. Explore the codebase
-
-Search for relevant code, existing patterns, constraints, and dependencies. This is interactive — ask clarifying questions if the idea is vague. Use `code_search`, `grep_search`, and `read_file` to understand the current state of the codebase.
-
-If the codebase is empty or inaccessible, document the constraint and focus on option analysis without codebase findings.
-
-### 3. Weigh options
-
-Present 2–5 options with trade-offs. For each option:
-
-- **Approach** — a brief description of how the idea would be implemented.
-- **Trade-offs** — pros and cons.
-- **DNA alignment** — which invariants from `ref(forge.yaml bindings.paths.invariantsFile)` are relevant.
-- **Blockers** — what needs to be resolved first (missing schema, missing command, conflicting RFC).
-- **Estimated effort** — small / medium / large.
-
-### 4. Assess feasibility
-
-For each option, identify:
-
-- **Blockers** — missing infrastructure, conflicting decisions, missing RFCs.
-- **Required RFCs** — does this option need a new RFC or ADR before implementation?
-- **Estimated effort** — small / medium / large.
-
-### 5. Persist the exploration note
-
-Write `docs/explorations/<slug>.md` using the exploration note format below. The slug must be kebab-case, lowercase, latin-only (matching the project naming convention).
-
-If the file already exists, append a new exploration section with a timestamp header instead of overwriting.
-
-After persisting, transition the note's `status` from `open` to `explored` by editing the frontmatter directly. This skill is `concern: document-only` and may edit `.md` files — no separate command is needed for this transition.
-
-### 6. Suggest next steps
-
-Recommend whether to:
-
-- **Create an RFC** — the exploration identified a cross-workspace change that needs governance.
-- **Create an ADR** — the exploration identified a local decision that needs recording.
-- **Shelve the idea** — the exploration revealed blockers or insufficient value.
-- **Explore further** — the exploration raised more questions than it answered.
-
-## Exploration note format
-
-```markdown
----
-id: <slug>
-title: "<exploration title>"
-createdAt: YYYY-MM-DD
-status: open
-related: []
----
-
-# Exploration: <title>
-
-## Idea
-
-<operator's description>
-
-## Codebase findings
-
-<what the agent found in the codebase — relevant files, existing patterns, constraints>
-
-## Options
-
-### Option 1: <name>
-- **Approach:** <description>
-- **Trade-offs:** <pros/cons>
-- **DNA alignment:** <which invariants are relevant>
-- **Blockers:** <what needs to be resolved first>
-- **Estimated effort:** <small/medium/large>
-
-### Option 2: <name>
-...
-
-## Recommendation
-
-<agent's recommendation with rationale>
-
-## Open questions
-
-- <unresolved questions for the operator>
+```
+rubrics (machine-readable, written FIRST)
+  → divergent variants (2–5 per open question, distinct in kind)
+  → evaluation against the pre-written rubrics
+  → operator collapse (recorded: chosen / rejected / rationale)
+  → optional re-divergence on operator bounce
+  → convergent handoff (to spec authoring, spec amplification, or shelving)
 ```
 
-## Frontmatter fields
+### Protocol rules (normative)
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `id` | string | Kebab-case slug, matches filename |
-| `title` | string | Human-readable title |
-| `createdAt` | date | Creation date |
-| `status` | enum | `open` (exploration in progress), `explored` (exploration complete, awaiting decision), `archived` (superseded by RFC or shelved) |
-| `related` | string[] | RFC/ADR ids that materialized from this exploration |
+1. **rubrics before variants** — hard ordering. Writing or adjusting rubrics after variants exist is forbidden unless the operator explicitly orders a re-divergence, in which case rubric changes are recorded with a reason. Criteria written under the influence of existing options are reverse-fit to a favorite.
+2. **Variants distinct in kind** — cosmetic variations of one approach are one variant. Each variant carries: approach, trade-offs, invariant alignment (from `ref(forge.yaml bindings.paths.invariantsFile)`), blockers, estimated effort (small / medium / large).
+3. **No premature collapse** — the agent never selects, never implements, never narrows to one branch before the operator collapses. A recommendation is lawful only when explicitly labeled with reasoning. Violation of this rule is a protocol violation, not a style issue.
+4. **the operator collapses the superposition** — selection authority is never the agent's. The collapse is recorded: chosen variant, rejected variants, rationale in the operator's words where given.
+5. **Honest evaluation** — the agent's own favorite must lose where it loses; evaluation language cites rubric criteria, not taste. `unknown` scores stay unknown — never upgrade an unverified score to fill the grid.
 
-## File system responsibilities
+### Rubrics — machine-readable, schema forge/exploration-rubrics@1
 
-| Path                          | Role                                     |
-| ----------------------------- | ---------------------------------------- |
-| `docs/explorations/<slug>.md` | Exploration note (created by this skill) |
-| `docs/explorations/`          | Directory for all exploration notes      |
+Every exploration note embeds a rubrics YAML block validated against the closed schema `forge/exploration-rubrics@1` (`packages/forge/src/spec/exploration-rubrics-schema.ts`):
 
-## Failure modes
+```yaml
+schema: forge/exploration-rubrics@1
+question: <string>
+criteria:
+  - id: <kebab-case>
+    name: <string>
+    weight: low | medium | high        # closed vocabulary; numeric weights forbidden
+    description: <string>
+evaluation:
+  - variant: <kebab-case>
+    scores:
+      <criterion-id>: strong | adequate | weak | unknown
+    notes: <string, optional>
+collapse:
+  status: open | collapsed | bounced
+  chosen: <variant id or null>
+  rejected: [<variant ids>]
+  rationale: <string or null while open>
+```
 
-- **Exploration note already exists:** Append a new exploration section with a timestamp header instead of overwriting.
-- **Invalid slug:** Slugs must be kebab-case, lowercase, latin-only. Invalid slugs are rejected by `exploration.archive` — exit code 1.
-- **No codebase access:** Document the constraint and focus on option analysis without codebase findings.
-- **Slug not found:** `exploration.show` and `exploration.archive` return exit code 1 if the slug does not exist.
-- **Already archived:** `exploration.archive` is idempotent — if the note is already `archived`, it returns exit code 0 with `previousStatus: "archived"` (no-op).
-- **Empty directory:** `exploration.list` returns `{ explorations: [] }` with exit code 0 when `docs/explorations/` is empty or does not exist.
+Unknown fields are rejected; numeric weights are forbidden — no pretend-precision before calibration evidence.
 
-## Constraints
+### Artifact shape
 
-- **No source code changes.** This skill is `concern: document-only`. It may only create and edit `.md` files in `docs/explorations/`.
-- **No governance authority.** Exploration notes are not RFCs or ADRs. They do not define contracts, policies, or decisions. They are informational artifacts.
-- **No pipeline integration.** Exploration notes are not part of any build or validation pipeline. They are discoverable via `exploration.list` and by browsing `docs/explorations/`.
-- **Bindings compliance.** Use `ref(forge.yaml bindings.*)` references for paths and commands — no hardcoded project literals in skill instruction lines.
+Write or extend `docs/explorations/<slug>.md`:
+
+```markdown
+# Exploration: <title>
+**Date:** YYYY-MM-DD · **Invocation point:** pre-spec | spec-amplification · **Status:** open | collapsed | bounced
+
+## Question
+<what is being explored and why>
+
+## Rubrics
+```yaml
+<the rubrics YAML block>
+```
+
+## Variants
+### Variant: <kebab-id>
+- **Approach** — ...
+- **Trade-offs** — ...
+- **Invariant alignment** — ...
+- **Blockers** — ...
+- **Estimated effort** — small / medium / large
+
+## Evaluation
+<per-variant assessment against the pre-written criteria — cite criteria ids, not taste>
+
+## Collapse record
+<chosen / rejected / rationale — empty while open>
+
+## Handoff
+<where the collapsed outcome goes: spec authoring, spec amplification amendments, or shelving with reason>
+```
+
+An existing note gains a new dated section rather than overwrite. Both invocation points produce this identical shape.
+
+### Invocation point: spec amplification
+
+When invoked from `fo-spec-ingest` amplification, the exploration targets open spaces inside a specification under ingestion. Collapse outcomes do not edit the spec directly — they enter as amendment proposals through the spec's amendment channel.
+
+## Completion
+
+Report in `aiLanguage`: the question, the variants held open, the rubric criteria, and the collapse state. If the superposition is still open, stop — the operator collapses, never the agent. Never end an open exploration with a recommendation phrased as a decision.
