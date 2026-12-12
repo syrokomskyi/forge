@@ -75,6 +75,8 @@ In `independent` mode the reviewing pass executes in a **clean agent context** �
 
 When dispatching through OpenCode, use `opencode-go/gpt-6-luna` as the default reviewer model unless the operator explicitly overrides it for that review. This is a budget-control policy, not permission to weaken isolation: the reviewer still receives artifacts only, and the persisted report records the model actually used rather than the requested default.
 
+Before a multi-round evidence program, check the selected backend's allowance through its supported status surface when available. If it exposes no quota status, record quota availability as unverified; a successful earlier dispatch is not a reservation for later rounds. Preserve quota failures and dispatch receipts, and record the actual model for every round after an authorized fallback. A provider failure is not a review verdict, and changing the model does not permit carrying forward an unperformed verification or claiming independent isolation for an inline pass.
+
 Concrete OpenCode dispatch mechanics (validated 2026-12-09):
 
 1. Write the reviewer prompt to a scratch file. The prompt carries artifact paths only: the diff range (`git diff develop...HEAD` / `git log develop..HEAD` in the target worktree), the rubric (this skill file), anchors (AGENTS.md files, DNA invariants, the RFC under implementation), and the required output shape (structured `forge/review-findings@1` observation entries — id/kind/axis/severity/status/claim/fix per the schema section below — plus the verdict line and contract-impact surfaces; on round N+1 the prompt includes the prior report’s open-entry ids and claims so persisting findings keep their ids). Never embed the executor's session narrative or self-assessment.
