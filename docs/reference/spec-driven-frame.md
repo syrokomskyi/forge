@@ -1,0 +1,55 @@
+# Spec-driven product development frame reference
+
+The spec-driven product development frame (RFC-0064) is the governed process posture for building products from specifications: divergence before commitment, amplification before materialization, behavioral sensing before mass RFC scaffolding, and disciplined artifact handoffs. This document is the single normative wording — skills reference it, never fork it.
+
+## The authority rule
+
+**the prototype is a sensing organ, the spec is the authority**
+
+Nothing a sensing probe produces is product input: probe code never merges into product code, never becomes a hidden authority, never substitutes for the spec. Findings enter the spec exclusively as amendments, and the operator re-accepts the amended spec before materialize.
+
+## Vocabulary
+
+| Term | Meaning |
+|---|---|
+| frame lane | one of `light`, `standard`, `program` — the risk-caliber classification of a spec-driven effort |
+| amplification | the extension of spec-level grilling inside `fo-spec-ingest` that expands the spec's open spaces, fixes surfaces visually, and identifies risk seams |
+| sensing probe | a disposable prototype built against one approved architectural risk seam to sense behavioral spec deviations before materialize |
+| proto-report | the durable evidence artifact of a sensing probe |
+| cold-read critique | the receiver's written objection round performed on artifact-only input before any execution |
+| collapse | the operator's explicit selection among held-open variants or dispositions |
+
+**the qualified term sensing probe is mandatory** — outcome probes (RFC-0041) verify deployed behavior; sensing probes sense behavioral spec deviations before materialize. The two artifact classes never share the bare word. <!-- RFC-0067 landing zone: phase placement, ephemeral discipline, evidence paths -->
+
+## Lanes
+
+One frame, three lanes — mechanism depth scales with risk, never uniformly. Lane enumeration: **light / standard / program**.
+
+| Lane | Trigger profile (start heuristic) | Obligatory frame phases |
+|---|---|---|
+| `light` | 1–2 RFC nodes, single product, narrow surface, reversible | cold-read critique at implementation handoff; everything else optional |
+| `standard` | 3–7 RFC nodes or significant UI/backend surface, single product | amplification incl. surface mockups; sensing probes per approved seam list; all rituals |
+| `program` | `>7` RFC nodes, or cross-product scope, or irreversible actions | full frame incl. external different-model artifact-only critique |
+
+Assignment: machine-computed proposal at ingest plus operator confirmation; upgrading is always free; downgrading requires an amendment-recorded evidence reason. **the >7 boundary is shared with the fo-idea escalation threshold** — one system constant, not two.
+
+All numeric lane thresholds carry the marker **calibration: pending**: they are start heuristics revised on pilot evidence after 2–3 pilot specs. Presenting them as final is a frame violation.
+
+## Artifact classes and boundaries
+
+- Vendored/authored spec packages (`docs/specs/<id>/` with `forge-spec.yaml`) are the input authority. Living feature specs under `docs/specs/live/` are as-built records downstream of implementation — a distinct artifact class the frame does not touch.
+- Mockups are durable spec-amplification documents (`docs/specs/<id>/mockups/`) — static, executable-nothing, prove-nothing artifacts that fix inputs/outputs.
+- Sensing-probe code is ephemeral scratch, deleted deliberately after report acceptance; durable evidence is only the proto-report.
+- Exploration notes with machine-readable rubrics are informational working documents, never governance artifacts.
+
+## Negative requirements (normative)
+
+- No uniform-maximal coverage: never demand prototypes, mockups, or maximal ritual depth everywhere — depth scales with lane.
+- No lane downgrade without an amendment-recorded evidence reason.
+- No prototype code in durable zones or product trees.
+- No pretend-precision: thresholds ship calibration-pending until pilot evidence exists.
+- No premature collapse: the agent never selects among held-open variants — the operator collapses.
+- No bare "probe" for sensing prototypes; no frame mechanism applied to living specs.
+
+<!-- RFC-0066 landing zone: closed zone vocabulary rule -->
+<!-- RFC-0068 landing zone: objection ritual normative text -->
