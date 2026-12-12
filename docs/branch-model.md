@@ -65,6 +65,16 @@ Guard authority boundaries (RFC-0045 item 9):
   and the three hook entry points, FLOW-INT-22): hook content reaches
   `develop` only through `flow.install` regeneration.
 
+## Integration ownership
+
+Use one coherent product workstream per session, with multiple atomic commits. Before closing it, stop or hand off every writer using that checkout. Do not edit the session or primary checkout while integration is running; keep backups outside those trees. A sibling session has its own checkout and can continue independently.
+
+Integration binds review and gate results to the candidate commit and content snapshot, merges the checked SHA, and rechecks the snapshot and branch before cleanup. `FLOW-INT-28` requires inspecting the changed session and repeating the affected checks; do not use automatic cleanup to erase the evidence. These comparisons detect observed drift but do not prevent arbitrary external writes or prove the absence of a transient edit restored between snapshots.
+
+Unknown ignored evidence is retained during removal. Untracked release output is retained for an explicit decision. The disposable set is limited to root `node_modules`, `.turbo`, `dist`, `coverage`, `.astro`, plus package-local `node_modules` and `.turbo`; tracked files inside these directories remain part of the content snapshot. A directory such as `.mission/dist` is evidence, not an automatic cache exception. A partial result distinguishes merge/release completion from cleanup completion and names the retained state.
+
+For managed products, invoke lifecycle operations through the business-root authority and its supported targeting. A direct business control plane does not open a session for its own edits.
+
 ## Sessions
 
 Every piece of work — a feature, a fix, an experiment — happens inside a

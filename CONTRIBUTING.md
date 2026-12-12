@@ -23,7 +23,22 @@ pnpm run build
 pnpm test
 ```
 
-Requires Node.js 24.x (`engines` declares `>=24 <25`) and pnpm.
+Requires Node.js 24 or newer and the pnpm version pinned by the source workspace.
+
+## Authoring workspace bootstrap
+
+In the Forge source workspace, prepare a fresh session before running broad suites:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm -r run build
+```
+
+First-party plugin and conformance-consumer tests resolve sibling package `dist` exports, so an install alone is insufficient. Run package-owned suites from their package root; some subprocess fixtures deliberately resolve their entrypoint relative to that root.
+
+The tracked `.forge-selfhost` directory is a test harness for the published npm artifact, separate from governance authority. Its dependencies must be available before `test/self-host.test.ts`; provision that harness with `pnpm --dir .forge-selfhost install --frozen-lockfile` when absent. Never use its executable to govern a managed product. Managed governance commands remain routed through the enclosing business-root runtime and its product target.
+
+After bootstrap, the previously sensitive suites are `packages/forge/test/first-party-plugin-e2e.test.ts`, `packages/forge/test/self-host.test.ts`, and `packages/forge/os/conformance/handlers/tests/conformance-package-consumer.test.ts`. A failure before bootstrap is not evidence that the source change broke those contracts; rerun against the prepared candidate and report any remaining failure.
 
 ## Security
 

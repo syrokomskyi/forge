@@ -16,6 +16,12 @@ No permission is needed for: reading files, analysis, planning, editing permitte
 
 Context-window pressure and runtime compaction are ordinary session maintenance inside the agent's existing authority. Checkpoint durable state, compact when the host exposes a compaction mechanism or let automatic compaction happen, and continue the same session. They are never independent reasons to stop, hand off, park work, or ask the operator for permission to continue.
 
+### Taking over interrupted work
+
+When an agent stops or crashes, inspect the actual diff, index, current branch and untracked files before continuing. Read the governing brief and compare each changed artifact with its expected result. A partially written file, a prior agent claim, or a staged change does not establish completion. Preserve unknown work, identify the remaining step, and rerun checks whose inputs may have changed; never commit an inherited partial state merely to make the tree clean.
+
+Before invoking an unfamiliar command, look up its exact command name, flags and enum values in the active runtime manifest or its help. Repeating a guessed flag after a parser error is not discovery. Resolve the authority runtime from repository topology before consulting the command surface.
+
 ## 3. Escalation boundaries — ask the operator ONLY when
 
 1. Ambiguity changes user-visible behavior, business meaning, or an acceptance criterion.
@@ -65,6 +71,8 @@ Every significant check has an expectation origin:
 
 Another AI agent is not automatically an independent verifier — independence is defined by criterion origin, access to normative sources, and real ability to catch the executor's error. Declare the class on probes via `expectationSource:`; declare what a check does not cover via `limitations:`. The `self` class is derived from git history of the implementation range (acceptance transition → HEAD), not taken on the author's word: a probe whose declaration or test file changed after acceptance is `self` unless the change came from the sanctioned independent-verifier workflow, and a declaration that history contradicts blocks the stamp. Declare `self` honestly for checks you wrote while implementing.
 
+A probe that exercises a new command implemented by the same RFC is `self` unless an independently fixed expectation and its provenance are actually established. Calling a command is an observation method, not an expectation source.
+
 A `self` oracle never covers an anchor of a product correctness manifest: `correctness.gate` derives each manifest oracle's origin from git (verifier trailer pair, a committed `forge/oracle-review@1` record naming its current sha256, or byte-identity with the governing RFC's acceptance commit) and refuses an `enforce`-mode integration whose entry is covered only by `self` oracles. Frozen oracles, captures, and support files change only through the verifier workflow; any other byte change is a weakening that lands only in an isolated session the operator accepts (`flow.integrate --accept-weakening`).
 
 ## 9. Evidence trust boundary
@@ -81,6 +89,8 @@ Report completion by state, never by the word "done":
 - **VERIFIED** — required checks ran against the corresponding version.
 - **ACCEPTED** — the result was accepted by the authorized mechanism or person.
 - **RELEASED** — the release actually happened.
+
+Where the supported product closure protocol requires a retrospective, invoke it and record its actual result before claiming that closure step completed. An intention, an acknowledgement, or a summary written without the invocation is not execution evidence. Use the business-direct branch for control-plane work; product session rituals do not automatically apply there.
 
 Never claim a check you lack an actual run result for; never claim release or merge that did not occur; do not flood the operator with a log of intermediate technical actions.
 

@@ -44,6 +44,14 @@ A workflow fix under `.github/workflows/forge-policy.yml` is itself part of the 
 3. **Regenerate the policy digest when the policy surface changes.** Run `policy.digest --write` with the same stable Forge artifact CI uses, commit `.forge/policy.digest`, and put the resulting hash in `X-Policy-Digest`.
 4. **Verify both modes before landing.** `policy.digest --verify` must pass for the current tree, and `policy.digest --verify --base <sha>` must prove the advancing range carries the matching digest attestation.
 
+## Changing contour keys
+
+Contour keys configure the judge itself, including `push.*`. An agent cannot authorize a contour change by adding a reason or verifier trailer to its own branch. Prepare the exact candidate commit, independent review, proposed acceptance/attestation changes, the expected base SHA and a clear statement of the authority being changed. Preserve these artifacts for the operator decision.
+
+For a managed product, the contour belongs to the business-root authority. Product-local configuration, hooks or a product-local executable cannot approve the change; route the proposal to the control-plane owner and follow that control plane's supported decision and validation path. Do not copy the standalone terminal sequence into a managed product or use it to bypass the business wrapper.
+
+In a standalone authority workspace where the standing policy explicitly reserves contour landing to the operator, the historical terminal path is an operator-performed `git merge --ff-only <approved-candidate-branch>` into `develop`, after verifying the current base and candidate against the reviewed decision. The agent prepares the branch and acceptance evidence; the operator performs that deliberate landing in their own terminal. It is an authority change, not a routine agent integration workaround. Resume normal validation and integration against the actual landed state, and re-review any intervening changes. Attestations such as `push.verifierReviewedThrough` must name an acceptance commit that is an ancestor of the pushed tip; a hash copied from an unrelated branch is not evidence.
+
 ## What this does NOT guarantee
 
 - The `.forge/policy.digest` file is an attestation artifact, not a trust root — a session could regenerate it in the same commit as the weakening. It holds because CODEOWNERS owns `.forge/` and the CI re-verifies it — the digest without the external layer is bookkeeping.
