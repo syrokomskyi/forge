@@ -7,3 +7,10 @@ export function isDisposableCachePath(relative: string): boolean {
   return ROOT_CACHES.has(parts[0] ?? "") ||
     (parts[0] === "packages" && parts.length >= 3 && PACKAGE_CACHES.has(parts[2] ?? ""));
 }
+/*
+<MODULE_CONTRACT>
+<purpose>Recognize the explicit recreatable cache path allowlist shared by session preservation checks.</purpose>
+<non-goals><item>No Git tracking decisions or broad directory wildcard exemptions.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>F-0271, F-0338: limit disposable cache exemptions while retaining durable session evidence.</item></CHANGE_SUMMARY>
+*/

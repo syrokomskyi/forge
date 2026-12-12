@@ -1,3 +1,10 @@
+/*
+<MODULE_CONTRACT>
+<purpose>The worktree-freeze module captures a session content fingerprint before integration and destructive cleanup.</purpose>
+<non-goals><item>No OS writer exclusion, hard lease, or atomic snapshot guarantee.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>F-0013, F-0045: compare content before gates, merge and cleanup against the approved first-stage freeze.</item></CHANGE_SUMMARY>
+*/
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, readlink } from "node:fs/promises";
