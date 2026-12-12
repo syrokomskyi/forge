@@ -121,6 +121,16 @@ urgent patches; `flow.backmerge` pulls `main` back into `develop`. Help:
 `pnpm exec forge flow.cut --help`, `pnpm exec forge flow.fix --help`,
 `pnpm exec forge flow.backmerge --help`.
 
+For a centrally managed Forge release, coordinate the cut with in-flight
+integrations from the business control plane. Inspect the active sessions and
+wait for their integrations to finish, or have them rebase and re-run review
+and verification against the advanced `develop` before integrating. A cut can
+move `develop`; earlier candidate evidence does not authorize a different
+revision. After publication, follow the control-plane pin upgrade procedure as
+part of the release: verify the released package and the consumer's installed
+version, then refresh generated guidance and rerun validation using that
+pinned authority. A source change or tag alone does not update the consumer.
+
 ## Outbound
 
 Nothing leaves the machine except through a reviewed digest:
