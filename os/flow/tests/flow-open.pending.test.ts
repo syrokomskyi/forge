@@ -23,10 +23,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WorkspaceIO } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { formatFlowBranch } from "../branch-name.ts";
+import { discardFlowBranch } from "../handlers/flow-discard.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import {
   commonGitDir,
   updateRegistry,
+  readRegistry,
+  readJournal,
   type FlowRegistryEntry,
 } from "../registry.ts";
 import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
@@ -92,6 +95,11 @@ describe("flow.open pending surface (RFC-1533)", () => {
     expect(result.pending).toMatchObject({ total: 1, missing: 1, stale: 0, byKind: { session: 1 } });
     expect(await ambientIo.readFile(join(common, "forge", "registry.yaml"))).toBe(before);
     expect(await ambientIo.readFile(journal)).toBe(evidence);
+    const cleanup = await discardFlowBranch(repo, ambientIo, {branch: missing, reason: "explicit missing-session cleanup", dirty: false, dryRun: false, now: NOW});
+    expect(cleanup.discarded).toBe(true);
+    expect((await readRegistry(ambientIo, common)).branches.map((row) => row.name)).toEqual([live]);
+    expect((await ambientIo.readFile(journal)).startsWith(evidence)).toBe(true);
+    expect((await readJournal(ambientIo, common)).find((event) => event.event === "discard")).toMatchObject({branch: missing, sha: "unknown", base: baseSha, detail: expect.stringContaining("no tip observed")});
   }, 20000);
 
   it("AC-1/AC-6: dirty primary warns FLOW-OPEN-01, names paths, still opens", async () => {

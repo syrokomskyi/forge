@@ -270,9 +270,10 @@ export async function discardFlowBranch(
 
   // W1-1: the journal records the tip being deleted, not the base — capture
   // it before `branch -D`.
-  const deletedTip = (await branchExists(primary, io, branch))
+  const branchWasPresent = await branchExists(primary, io, branch);
+  const deletedTip = branchWasPresent
     ? (await git(primary, io, ["rev-parse", branch])).stdout.trim()
-    : entry.baseSha;
+    : "unknown";
   if (await branchExists(primary, io, branch)) {
     // RFC-1515 AC-3: a vanished worktree leaves a stale `git worktree`
     // registration that pins the branch — prune it so `branch -D` proceeds.
@@ -330,7 +331,7 @@ export async function discardFlowBranch(
       branch,
       sha: deletedTip,
       base: entry.baseSha,
-      detail: opts.reason,
+      detail: branchWasPresent ? opts.reason : `${opts.reason} (branch already missing; no tip observed)`,
       ...(toleratedPaths.length > 0 ? { toleratedState: toleratedPaths } : {}),
     });
   } catch (error) {
