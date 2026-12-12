@@ -26,14 +26,16 @@ export async function evaluateImplementationApproval(input: {
   if (!head || !base || !/^[a-f0-9]{40,64}$/.test(head.trim()) || !/^[a-f0-9]{40,64}$/.test(base.trim())) {
     refuse("cannot resolve the implementation approval range"); return diagnostics;
   }
-  let commits = await git.run(["rev-list", "--reverse", `${base.trim()}..${head.trim()}`]);
+  let rangeBase = base.trim();
+  let commits = await git.run(["rev-list", "--reverse", `${rangeBase}..${head.trim()}`]);
   if (commits === null) { refuse("cannot read the implementation approval range"); return diagnostics; }
   if (commits.trim() === "" && input.sessionBase && input.sessionBase !== head.trim()) {
     const originalBase = await git.run(["rev-parse", "--verify", `${input.sessionBase}^{commit}`]);
     if (!originalBase || !/^[a-f0-9]{40,64}$/.test(originalBase.trim())) {
       refuse("cannot resolve the original session range for an already-contained candidate"); return diagnostics;
     }
-    commits = await git.run(["rev-list", "--reverse", `${originalBase.trim()}..${head.trim()}`]);
+    rangeBase = originalBase.trim();
+    commits = await git.run(["rev-list", "--reverse", `${rangeBase}..${head.trim()}`]);
     if (commits === null) { refuse("cannot read the original session range"); return diagnostics; }
   }
   const claims: Array<{commit: string; id: string}> = [];
@@ -63,6 +65,12 @@ export async function evaluateImplementationApproval(input: {
   if (!common || !/^[a-f0-9]{40,64}$/.test(common.trim())) { refuse("cannot resolve approval ancestry"); return diagnostics; }
   const paths = listed.split("\0").filter(Boolean);
   const basePaths = baseListed.split("\0").filter(Boolean);
+  // A local decision created and later deleted within this range is still
+  // local. Endpoint-only lookup would let deletion turn it into an exempt
+  // cross-product reference. Read the same pinned range used for the claims.
+  const history = await git.run(["log", "--format=", "--name-only", "--no-renames", "-z", `${rangeBase}..${head.trim()}`, "--", "docs/rfcs", "docs/adrs"]);
+  if (history === null) { refuse("cannot resolve historical local RFC/ADR records"); return diagnostics; }
+  const historicalPaths = history.split("\0").map((path) => path.replace(/^\n+/, "")).filter(Boolean);
   for (const {commit, id} of claims) {
     const stem = id.toLowerCase();
     const matchesId = (path: string): boolean => {
@@ -71,7 +79,7 @@ export async function evaluateImplementationApproval(input: {
     };
     const matches = paths.filter(matchesId);
     if (!matches.length) {
-      if (basePaths.some(matchesId)) refuse(`${commit.slice(0, 9)} implements ${id}, but its baseline local decision is missing from the candidate`);
+      if (basePaths.some(matchesId) || historicalPaths.some(matchesId)) refuse(`${commit.slice(0, 9)} implements ${id}, but its local decision is missing from the candidate`);
       continue; // Only genuinely external references are exempt.
     }
     if (matches.length !== 1) { refuse(`${commit.slice(0, 9)} claims ambiguous local ${id}: ${matches.join(", ")}`); continue; }

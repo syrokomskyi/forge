@@ -104,6 +104,14 @@ it("continues enforcing implementation approval after a manual pre-merge", async
   const preview = await integrateFlowBranch(repo, ambientIo, {branch, dryRun: true});
   expect(preview.diagnostics[0]?.ruleId).toBe("FLOW-INT-26");
 });
+it.each([false, true])("retains a newly created then deleted local decision (pre-merged=%s)", async (preMerged) => {
+  const {repo, wt, branch, originalBase} = await fixture("draft", "implement: RFC-9999");
+  await gitExec(wt, ["rm", "docs/rfcs/rfc-9999-fixture.md"]);
+  await gitExec(wt, ["commit", "-m", "remove newly authored decision"]);
+  if (preMerged) await gitExec(repo, ["merge", "--ff-only", branch]);
+  const result = await evaluateImplementationApproval({workspaceRoot: wt, base: "develop", head: "HEAD", sessionBase: originalBase});
+  expect(result).toContainEqual(expect.objectContaining({ruleId: "FLOW-INT-26", message: expect.stringContaining("local decision is missing from the candidate")}));
+});
 it.each(["README.md", ".agents/skills/example/SKILL.md", ".forge/evidence.yaml"])("does not classify authoring-only %s as implementation", async (file) => {
   const {wt} = await fixture("draft", "docs: draft", false);
   await mkdir(join(wt, dirname(file)), {recursive: true});
