@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.3.0] — 2026-12-12
+
+### Added
+
+- Page outcome probes can verify deployed releases, with release identity evidence, bounded same-origin redirects and response limits. Deployed checks are observed again rather than reused from local evidence.
+- CLI schemas support closed enum values and registered command/flag correction hints. A declared string `output` flag receives its value; otherwise bare `--output` retains the JSON alias.
+- Integration accepts a configurable lock wait budget and reports actionable holder/retry information.
+
+### Fixed
+
+- Preview operations preserve friction records and ID reservations. Flow preview summaries describe the planned operation without claiming it ran.
+- Managed-product setup and nested command guidance use the business authority in the intended session context. Undeclared `--root` overrides are refused before dispatch, including early agent-tools server entry.
+- Integration pins the reviewed commit and worktree contents, rechecks drift, conditionally deletes the merged branch, and preserves task archives and unknown ignored evidence. Visible resident processes retain the worktree; process-scan metadata explicitly does not claim a complete census.
+- Missing sessions are reported separately without erasing their evidence. Failed teardown, hooks and release steps retain truthful partial outcomes and retry information; terminal gate status and diagnostic counters survive cleanup.
+- Local implementation approval covers historical RFC/ADR decisions, including decisions deleted on merged side branches and manually pre-merged ranges. YAML-null certification metadata no longer falsely invalidates unchanged implementation evidence.
+- Review dispatch carries verified managed-product authority and the full prompt identity, preserves bounded provider/runner errors, and records actual backend/model and quota uncertainty.
+- Friction creation validates escalation obligations before allocation and normalizes signatures on write. Archive bookkeeping tolerates never-tracked moved sources without staging unrelated files. Compass comparison preserves source bytes while normalizing encoded item text.
+- Shared host security refinements from the previously integrated forge-astro guidance work remain included in the release tree.
+
+### Scope
+
+- This release section describes delivered behavior. It does not assert complete RFC acceptance, universal process ownership, orphan-session adoption, historical CI root-cause attribution, or verification in every original product host.
+
 ## [11.2.1] — 2026-12-11
 
 ### Changed
