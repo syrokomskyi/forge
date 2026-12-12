@@ -102,6 +102,18 @@ test("RFC-1550 AC-3: .forge/task/ appears exactly once after repeated regenerati
   expect(content.split(".forge/task/").length - 1).toBe(1);
 });
 
+test("OBS-X-3: forge-tmp/ staging tree is a managed ignore entry", async () => {
+  /* the forge-astro scan staging tree is generated scratch in a non-hidden
+     consumer-visible location — dropping the FIXED_ENTRIES line must turn
+     this pin red so the formatter-invisibility never silently regresses */
+  await withPrettier(tmpDir);
+  const plan = await planPrettierignore(tmpDir);
+  expect(plan.entries).toContain("forge-tmp/");
+  await applyPrettierignore(tmpDir, plan);
+  const content = await readFile(join(tmpDir, ".prettierignore"), "utf8");
+  expect(content.split("forge-tmp/").length - 1).toBe(1);
+});
+
 test("skill entries enumerate only marker-carrying dirs (AC-9)", async () => {
   await withPrettier(tmpDir);
   const skillsDir = join(tmpDir, ".agents", "skills");
