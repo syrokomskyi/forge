@@ -17,6 +17,14 @@ In a Forge business, the authority-bearing closure is the business root's npm-re
 
 Product-controlled hooks, arbitrary shell strings, product-local plugin overrides, and product-local Forge binaries are never authority-bearing. Product build/test/validation commands may run only as untrusted subprocesses; their output is evidence. Attestation, integration, correctness, signing, and push decisions are computed by the root-owned runtime from root-owned policy. A product can invalidate its own evidence, but it cannot approve, integrate, sign, or push itself.
 
+### Commands that require a session working directory
+
+Authority and working directory are separate inputs. A product-owned lifecycle command can require an already registered session worktree, while central `--product` context targeting selects the product primary. Do not silently substitute the primary or install a Forge shim in the session to satisfy that requirement.
+
+For an owner command whose approved host supports session context, invoke the business-root-owned executable with that session as its working directory. Resolve its exact command and flags in that host before dispatch. The existing managed-product authority discovery retains the enclosing business root while the command receives the session cwd; generated-owner adapter fixtures exercise two distinct session directories without local Forge executables. This context route permits product work only: attestation, integration, correctness and outbound decisions still use the central governance route and policy.
+
+For example, `mission.open`, `content.patch` and studio operations are owner-host surfaces, not commands supplied by standalone Forge. The product host must register and authorize them. If the required host is absent or the control-plane policy has no sanctioned context route, report that missing owner integration; a standalone unknown-command refusal does not establish support. Never invent a session selector or treat `--product` as selecting an active session.
+
 ## The three layers
 
 1. **In-repo freeze (RFC-1615).** `correctness.gate` judges `forge.yaml` policy keys, `freezeFiles` globs, oracle files, manifest entries, and the `policy:` declaration itself against `--base`. Necessary — and sufficient only against a lazy adversary. An agent with repo write access could, in principle, edit the gate's own inputs and the evidence in one commit; the gate narrows that window to "everything the freeze covers" but cannot leave the repository.
