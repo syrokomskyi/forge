@@ -59,6 +59,7 @@ const PRETTIER_CONFIG_NAMES = [
 /** Non-skill generated-artifact entries, in stable order. */
 const FIXED_ENTRIES = [
   ".forge/task/",
+  "forge-tmp/",
   "**/*.generated.yaml",
   "docs/sessions/",
   "docs/metrics/",
