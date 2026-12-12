@@ -64,6 +64,7 @@ import {
   reportsRepoGeometry,
   repoShaped,
 } from "../../src/utils/verifier-git.ts";
+import { isDisposableCachePath } from "./disposable-cache.ts";
 import { LockTimeoutError } from "./locks.ts";
 import {
   describeEvidenceLockError,
@@ -1222,7 +1223,7 @@ export async function protectedIgnoredPaths(worktree: string, includeUntracked =
   return result.stdout.split("\0")
     .filter((entry) => entry.startsWith("!! ") || (includeUntracked && entry.startsWith("?? ")))
     .map((entry) => entry.slice(3))
-    .filter((name) => !name.split("/").some((part) => part === "node_modules" || part === ".turbo"));
+    .filter((name) => !isDisposableCachePath(name));
 }
 
 /** Refuse removal when ignored evidence has no declared disposable classification. */

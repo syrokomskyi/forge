@@ -83,6 +83,145 @@ async function sha(repo: string, ref: string): Promise<string> {
 }
 
 describe("flow.integrate", () => {
+  it("allows regenerable untracked build output during verification", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "freeze-build-output");
+    await commitIn(session.worktree!, ".gitignore", "dist/\n");
+    await commitIn(session.worktree!, "candidate.txt", "candidate");
+    await mkdir(join(repo, "hooks"), { recursive: true });
+    const hook = join(repo, "hooks", "integration-gate.sh");
+    await writeFile(hook, `#!/bin/sh\nmkdir -p '${session.worktree!}/dist'\nprintf build > '${session.worktree!}/dist/output'\n`);
+    await chmod(hook, 0o755);
+    const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated, JSON.stringify(result.diagnostics)).toBe(true);
+    expect(result.cleanedUp, JSON.stringify(result.diagnostics)).toBe(true);
+  }, 30000);
+
+  it("retains the worktree if its branch disappears after merge", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "freeze-missing-ref");
+    await commitIn(session.worktree!, "candidate.txt", "candidate");
+    const candidate = await sha(session.worktree!, "HEAD");
+    const io = { ...ambientIo, exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+      const result = await ambientIo.exec(command, args, opts);
+      if (command === "git" && args.includes("--ff-only") && result.exitCode === 0) {
+        expect((await gitExec(repo, ["update-ref", "-d", `refs/heads/${session.branch}`, candidate])).exitCode).toBe(0);
+      }
+      return result;
+    } };
+    const result = await integrateFlowBranch(repo, io, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).toBe(true);
+    expect(result.cleanedUp).toBe(false);
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-INT-28");
+    expect(await ambientIo.exists(session.worktree!)).toBe(true);
+    expect(await sha(repo, "develop")).toBe(candidate);
+  }, 30000);
+
+  it("conditionally preserves a branch advanced at the point of deletion", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "freeze-branch-cas");
+    await commitIn(session.worktree!, "candidate.txt", "candidate");
+    const candidate = await sha(session.worktree!, "HEAD");
+    let late = "";
+    const io = { ...ambientIo, exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+      if (command === "git" && args.includes("update-ref") && args.includes("-d") && args.includes(`refs/heads/${session.branch}`)) {
+        const tree = (await gitExec(repo, ["rev-parse", `${candidate}^{tree}`])).stdout.trim();
+        late = (await gitExec(repo, ["commit-tree", tree, "-p", candidate, "-m", "late: evidence"])).stdout.trim();
+        expect((await gitExec(repo, ["update-ref", `refs/heads/${session.branch}`, late, candidate])).exitCode).toBe(0);
+      }
+      return ambientIo.exec(command, args, opts);
+    } };
+    const result = await integrateFlowBranch(repo, io, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).toBe(true);
+    expect(result.cleanedUp).toBe(false);
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-INT-04");
+    expect(await sha(repo, session.branch!)).toBe(late);
+    expect(await sha(repo, "develop")).toBe(candidate);
+  }, 30000);
+
+  it("merges the frozen commit when a writer advances the branch immediately before merge", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "freeze-moving-ref");
+    await commitIn(session.worktree!, "candidate.txt", "candidate");
+    const candidate = await sha(session.worktree!, "HEAD");
+    const io = { ...ambientIo, exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+      if (command === "git" && args.includes("--ff-only")) {
+        const commit = await gitExec(session.worktree!, ["commit", "--allow-empty", "-m", "late: unreviewed"]);
+        expect(commit.exitCode).toBe(0);
+      }
+      return ambientIo.exec(command, args, opts);
+    } };
+    const result = await integrateFlowBranch(repo, io, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(await sha(repo, "develop")).toBe(candidate);
+    expect(result.integrated).toBe(true);
+    expect(result.cleanedUp).toBe(false);
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-INT-28");
+    expect(await sha(repo, session.branch!)).not.toBe(candidate);
+  }, 30000);
+
+  it("retains a new empty commit after merge", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "freeze-empty-commit");
+    await commitIn(session.worktree!, "candidate.txt", "candidate");
+    const candidate = await sha(session.worktree!, "HEAD");
+    const io = { ...ambientIo, exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+      const result = await ambientIo.exec(command, args, opts);
+      if (command === "git" && args.includes("--ff-only") && result.exitCode === 0) {
+        const commit = await gitExec(session.worktree!, ["commit", "--allow-empty", "-m", "late: evidence trailer"]);
+        expect(commit.exitCode).toBe(0);
+      }
+      return result;
+    } };
+    const result = await integrateFlowBranch(repo, io, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).toBe(true);
+    expect(result.cleanedUp).toBe(false);
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-INT-28");
+    expect(await sha(repo, "develop")).toBe(candidate);
+    expect(await sha(repo, session.branch!)).not.toBe(candidate);
+    expect(await ambientIo.exists(session.worktree!)).toBe(true);
+  }, 30000);
+
+  it("preserves a write arriving after merge and reports the partial result", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "freeze-cleanup");
+    await commitIn(session.worktree!, "candidate.txt", "candidate");
+    const candidate = await sha(session.worktree!, "HEAD");
+    const io = { ...ambientIo, exec: async (command: string, args: string[], opts?: Parameters<typeof ambientIo.exec>[2]) => {
+      const result = await ambientIo.exec(command, args, opts);
+      if (command === "git" && args.includes("--ff-only") && result.exitCode === 0) {
+        await writeFile(join(session.worktree!, "candidate.txt"), "late writer");
+      }
+      return result;
+    } };
+    const result = await integrateFlowBranch(repo, io, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).toBe(true);
+    expect(result.cleanedUp).toBe(false);
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-INT-28");
+    expect(result.diagnostics[0]?.message).toContain("before cleanup");
+    expect(await sha(repo, "develop")).toBe(candidate);
+    expect(await readFile(join(session.worktree!, "candidate.txt"), "utf8")).toBe("late writer");
+  }, 30000);
+
+  it("refuses worktree changes during verification while a sibling remains usable", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "freeze-target");
+    const sibling = await openSession(repo, "freeze-sibling");
+    await commitIn(session.worktree!, "candidate.txt", "candidate");
+    const before = await sha(repo, "develop");
+    await mkdir(join(repo, "hooks"), { recursive: true });
+    const hook = join(repo, "hooks", "integration-gate.sh");
+    await writeFile(hook, `#!/bin/sh\nprintf changed >> '${session.worktree!}/candidate.txt'\n`);
+    await chmod(hook, 0o755);
+    const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
+    expect(result.integrated).toBe(false);
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-INT-28");
+    expect(result.diagnostics[0]?.message).toContain("changed after freeze");
+    expect(await sha(repo, "develop")).toBe(before);
+    expect(await readFile(join(session.worktree!, "candidate.txt"), "utf8")).toContain("changed");
+    expect(await ambientIo.exists(sibling.worktree!)).toBe(true);
+    expect(await sha(sibling.worktree!, "HEAD")).toBe(before);
+  }, 30000);
+
   it("preserves unknown ignored evidence before teardown and allows declared caches", async () => {
     const repo = await governedRepo();
     await writeFile(join(repo, ".gitignore"), ".mission/\nnode_modules/\n");

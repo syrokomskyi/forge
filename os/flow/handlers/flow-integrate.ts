@@ -40,6 +40,7 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
+import { worktreeFreeze } from "../worktree-freeze.ts";
 import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
@@ -127,6 +128,8 @@ export interface FlowPhaseTiming {
 
 export interface FlowIntegrateData {
   phaseTimings?: FlowPhaseTiming[];
+  freezeFingerprint?: string;
+  frozenBranchTip?: string;
   branch: string | null;
   integrated: boolean;
   /** develop tip before this invocation. */
@@ -327,8 +330,14 @@ async function cleanupIntegrated(
   },
   journalGateReport?: string,
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
+  expectedBranchTip?: string,
 ): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null }> {
   const branchExistsNow = await branchExists(primary, io, entry.name);
+  const observedTip = branchExistsNow ? await git(primary, io, ["rev-parse", `refs/heads/${entry.name}`]) : null;
+  if ((expectedBranchTip !== undefined && !branchExistsNow) || (branchExistsNow && (observedTip?.exitCode !== 0 || !observedTip.stdout.trim() || (expectedBranchTip !== undefined && observedTip.stdout.trim() !== expectedBranchTip)))) {
+    return { cleanedUp: false, gate: null, diagnostics: [{ ruleId: "FLOW-INT-28", severity: "error", message: "session branch changed or became unreadable before cleanup; develop already moved", fixHint: "preserve and inspect the session branch before deciding cleanup" }] };
+  }
+  const cleanupTip = observedTip?.stdout.trim();
   // Session lifecycle evidence is emitted before every fallible teardown step:
   // integration is already a fact when cleanup runs, and an early FLOW-INT-04
   // return must never lose the finished boundary — exactly-once is guaranteed
@@ -448,7 +457,11 @@ async function cleanupIntegrated(
     if (worktree !== null && !(await io.exists(worktree))) {
       await git(primary, io, ["worktree", "prune"]);
     }
-    const del = await git(primary, io, ["branch", "-D", entry.name]);
+    const remaining = await worktreeList(primary, io);
+    if (remaining.some((item) => item.branch === entry.name)) {
+      return { cleanedUp: false, gate: teardownRan, diagnostics: [{ ruleId: "FLOW-INT-04", severity: "error", message: `branch ${entry.name} is still checked out in a worktree`, fixHint: "inspect the remaining checkout before deciding cleanup" }] };
+    }
+    const del = await git(primary, io, ["update-ref", "-d", `refs/heads/${entry.name}`, cleanupTip!]);
     if (del.exitCode !== 0) {
       return {
         cleanedUp: false,
@@ -457,7 +470,7 @@ async function cleanupIntegrated(
           {
             ruleId: "FLOW-INT-04",
             severity: "error",
-            message: `git branch -d ${entry.name} failed: ${del.stderr.trim()}`,
+            message: `conditional branch removal for ${entry.name} failed: ${del.stderr.trim()}`,
             fixHint: `verify ${entry.name} is merged into develop, then re-run flow.integrate`,
           },
         ],
@@ -625,6 +638,7 @@ interface IntegrateGateState {
   rebaseBase: string;
   /** Post-gate branch tip the recorded pre-lock verdict covers. */
   branchTip: string;
+  freezeFingerprint: string;
   dirtyToleratedState: string[];
   toleratedDirt: Array<{ path: string; class: string }>;
   autoResolved: string[];
@@ -1639,6 +1653,18 @@ async function integrateFlowBranchAttempt(
       postRebaseRegen = regen ?? undefined;
     }
 
+    // Freeze after rebase/regeneration and before review and verification.
+    let freezeFingerprint: string;
+    let frozenTip: string;
+    try {
+      freezeFingerprint = await worktreeFreeze(branchWorktree);
+      const tip = await git(primary, io, ["rev-parse", branch]);
+      if (tip.exitCode !== 0) throw new Error("branch tip unreadable");
+      frozenTip = tip.stdout.trim();
+    } catch (error) {
+      return refuse("FLOW-INT-28", `session freeze could not be established: ${error instanceof Error ? error.message : String(error)}`, "inspect the session and retry when its files are stable", { branch, developBefore });
+    }
+
     // (3c) RFC-0029: an RFC implementation may not land before independent
     // review evidence closes. Generated artifacts are freshness-neutral only
     // for paths the owner commands in step (3b) actually re-rendered; a
@@ -1764,13 +1790,23 @@ async function integrateFlowBranchAttempt(
       `correctness gate: ${correctness.status}${correctness.bundlePath ? ` (${correctness.bundlePath})` : ""}`,
     );
 
+    try {
+      const currentTip = await git(primary, io, ["rev-parse", branch]);
+      if (currentTip.exitCode !== 0 || currentTip.stdout.trim() !== frozenTip || await worktreeFreeze(branchWorktree) !== freezeFingerprint) {
+        return refuse("FLOW-INT-28", "session changed after freeze during review or verification", "stop concurrent writers, inspect changes, and rerun review and integration", { branch, developBefore });
+      }
+    } catch (error) {
+      return refuse("FLOW-INT-28", `session freeze could not be rechecked: ${error instanceof Error ? error.message : String(error)}`, "inspect the session and retry when its files are stable", { branch, developBefore });
+    }
+
     const state: IntegrateGateState = {
       branch,
       entry,
       branchWorktree,
       developBefore,
       rebaseBase,
-      branchTip: (await git(primary, io, ["rev-parse", branch])).stdout.trim(),
+      branchTip: frozenTip,
+      freezeFingerprint,
       dirtyToleratedState: dirty.toleratedState,
       toleratedDirt,
       autoResolved,
@@ -1827,6 +1863,14 @@ async function integrateFlowBranchAttempt(
     // (5) primary must sit clean on develop, then fast-forward. Mid-gate
     // importer churn from another session's open mission tolerates here too
     // (RFC-1537) — the same classifier the preflight ran.
+    try {
+      const tip = await git(primary, io, ["rev-parse", branch]);
+      if (tip.exitCode !== 0 || tip.stdout.trim() !== s.branchTip || await worktreeFreeze(branchWorktree) !== s.freezeFingerprint) {
+        return refuse("FLOW-INT-28", "session changed after freeze before integration", "stop concurrent writers, inspect changes, and rerun review and integration", { branch, developBefore });
+      }
+    } catch (error) {
+      return refuse("FLOW-INT-28", `session freeze could not be rechecked before integration: ${error instanceof Error ? error.message : String(error)}`, "inspect the session and retry", { branch, developBefore });
+    }
     const primaryBranch = await currentBranch(primary, io);
     const primaryDirty = await statusTracked(primary, io);
     if (primaryBranch !== "develop" || primaryDirty.entries.length > 0) {
@@ -1868,6 +1912,7 @@ async function integrateFlowBranchAttempt(
         { branch, developBefore, rebased: entry.port === null, gate },
       );
     }
+    let mergeTip = s.branchTip;
     if (correctness.acceptedWeakening) {
       // RFC-1580: the accepted weakening is recorded on the integration itself.
       const { CORRECTNESS_WEAKENING_TRAILER } = await import("../correctness-step.ts");
@@ -1885,6 +1930,12 @@ async function integrateFlowBranchAttempt(
           { branch, developBefore, rebased: entry.port === null, gate },
         );
       }
+      const created = await git(branchWorktree, io, ["rev-parse", "HEAD"]);
+      const parent = await git(branchWorktree, io, ["rev-parse", "HEAD^"]);
+      if (created.exitCode !== 0 || parent.exitCode !== 0 || parent.stdout.trim() !== s.branchTip) {
+        return refuse("FLOW-INT-28", "session branch changed while recording the accepted weakening", "inspect the branch and rerun verification", { branch, developBefore });
+      }
+      mergeTip = created.stdout.trim();
     }
     // RFC-0045 item 9 round-1: ownership authenticity at the merge point.
     // Two transitions never enter develop through session integration:
@@ -1971,7 +2022,7 @@ async function integrateFlowBranchAttempt(
         }
       }
     }
-    const merge = await git(primary, io, ["merge", "--ff-only", branch]);
+    const merge = await git(primary, io, ["merge", "--ff-only", mergeTip]);
     if (merge.exitCode !== 0) {
       return refuse(
         "FLOW-INT-07",
@@ -1984,6 +2035,8 @@ async function integrateFlowBranchAttempt(
     return {
       branch,
       integrated: true,
+      freezeFingerprint: s.freezeFingerprint,
+      frozenBranchTip: mergeTip,
       developBefore,
       developAfter,
       rebased: entry.port === null,
@@ -2235,6 +2288,15 @@ async function integrateFlowBranchAttempt(
           mode = "locked-delta";
         }
       }
+      let lockedFreeze: string;
+      let lockedTip: string;
+      try {
+        lockedFreeze = await worktreeFreeze(s.branchWorktree);
+        const tip = await git(primary, io, ["rev-parse", branch]);
+        if (tip.exitCode !== 0) throw new Error("branch tip unreadable");
+        lockedTip = tip.stdout.trim();
+      }
+      catch (error) { return out(mode, refuse("FLOW-INT-28", `session freeze could not be established: ${error instanceof Error ? error.message : String(error)}`, "inspect the session and retry", { branch, developBefore: s.developBefore })); }
       // Under the lock the gate runs with FLOW_BASE_SHA = the recorded B0:
       // on the judged worktree the gate's own RFC-1582 selection runs over
       // ours ∪ delta — a superset of the delta selection + always rows,
@@ -2302,7 +2364,12 @@ async function integrateFlowBranchAttempt(
         bundlePath: correctness.bundlePath,
         acceptedWeakening: correctness.acceptedWeakening,
       };
-      s.branchTip = (await git(primary, io, ["rev-parse", branch])).stdout.trim();
+      try {
+        const tip = await git(primary, io, ["rev-parse", branch]);
+        if (tip.exitCode !== 0 || tip.stdout.trim() !== lockedTip || await worktreeFreeze(s.branchWorktree) !== lockedFreeze) return out(mode, refuse("FLOW-INT-28", "session changed after freeze during locked verification", "stop concurrent writers, inspect changes, and rerun integration", { branch, developBefore: s.developBefore }));
+      } catch (error) { return out(mode, refuse("FLOW-INT-28", `session freeze could not be rechecked: ${error instanceof Error ? error.message : String(error)}`, "inspect the session and retry", { branch, developBefore: s.developBefore })); }
+      s.freezeFingerprint = lockedFreeze;
+      s.branchTip = lockedTip;
     }
     const data = await measure(
       "finalization",
@@ -2400,10 +2467,17 @@ async function integrateFlowBranchAttempt(
   // (6) cleanup — outside the lock; every git call runs with -C primary.
   // RFC-1536: prune this session's own id reservations once the branch
   // landed — other sessions' entries stay untouched.
-  await pruneReservationsForSession(io, primary, branch);
-
   const worktrees = await worktreeList(primary, io);
   const branchWorktree = worktrees.find((w) => w.branch === branch)?.path ?? entry.worktree;
+  if (branchWorktree !== null && inner.freezeFingerprint !== undefined) {
+    try {
+      if (await worktreeFreeze(branchWorktree) !== inner.freezeFingerprint) {
+        return { ...inner, cleanedUp: false, diagnostics: [...inner.diagnostics, { ruleId: "FLOW-INT-28", severity: "error", message: "session changed after freeze before cleanup; develop already moved", fixHint: "preserve and inspect the session changes before deciding cleanup" }] };
+      }
+    } catch (error) {
+      return { ...inner, cleanedUp: false, diagnostics: [...inner.diagnostics, { ruleId: "FLOW-INT-28", severity: "error", message: `session freeze could not be rechecked before cleanup; develop already moved: ${error instanceof Error ? error.message : String(error)}`, fixHint: "preserve and inspect the session before deciding cleanup" }] };
+    }
+  }
   const cleanup = await cleanupIntegrated(
     primary,
     branchWorktree,
@@ -2433,7 +2507,9 @@ async function integrateFlowBranchAttempt(
           preLockAttempts: inner.preLockAttempts,
         }
       : undefined,
+    inner.frozenBranchTip,
   );
+  if (cleanup.cleanedUp) await pruneReservationsForSession(io, primary, branch);
   return {
     ...inner,
     gate: inner.gate,
