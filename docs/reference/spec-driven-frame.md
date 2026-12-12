@@ -19,7 +19,19 @@ Nothing a sensing probe produces is product input: probe code never merges into 
 | cold-read critique | the receiver's written objection round performed on artifact-only input before any execution |
 | collapse | the operator's explicit selection among held-open variants or dispositions |
 
-**the qualified term sensing probe is mandatory** — outcome probes (RFC-0041) verify deployed behavior; sensing probes sense behavioral spec deviations before materialize. The two artifact classes never share the bare word. <!-- RFC-0067 landing zone: phase placement, ephemeral discipline, evidence paths -->
+**the qualified term sensing probe is mandatory** — outcome probes (RFC-0041) verify deployed behavior; sensing probes sense behavioral spec deviations before materialize. The two artifact classes never share the bare word. ### Sensing-prototype phase (RFC-0067)
+
+Phase placement: spec acceptance → amplification → operator-approved seam list → per seam: minimal bespoke probe → proto-report → findings enter the spec as amendments → operator re-acceptance → probe code deleted → `spec.materialize`. Every seam carries a terminal status (`probed`/`resolved`/`dropped` with reason) before materialize proceeds.
+
+Ephemeral discipline and scoping — negative requirements:
+
+- Probe code **never survives** in durable zones or product trees; deletion is deliberate and recorded in the report's disposal block.
+- Probes are scoped to **1–3 probes per spec by risk seams** — the seam list is operator-approved; probing everything is forbidden.
+- Probes are minimal bespoke throwaway code — no scaffolding, templates, or generators are built for them.
+
+Durable evidence: proto-reports live at `docs/specs/<id>/evidence/prototypes/<seam>-proto-report.yaml` (schema `forge/proto-report@1`), carrying a SHA-256 manifest of the exact code tree that produced the readings — evidence bound to revision even though the tree itself is gone. `spec.validate` validates every report against the schema and rejects orphan evidence naming seams absent from the frame block.
+
+
 
 ## Lanes
 

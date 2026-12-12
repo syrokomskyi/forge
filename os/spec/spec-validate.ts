@@ -24,6 +24,7 @@ import { byteHash } from "../../src/utils/hash.ts";
 import { collectFiles } from "../../src/utils/fs.ts";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
 import { listRfcFiles } from "../rfc/frontmatter-io.ts";
+import { protoReportSchema } from "../../src/spec/proto-report-schema.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -132,6 +133,41 @@ async function checkIntegrity(
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// SPEC-19/20: proto-report validation (RFC-0067)
+// ---------------------------------------------------------------------------
+
+async function checkProtoReports(
+  specDir: string,
+  spec: ForgeSpec,
+  violations: SpecViolation[],
+): Promise<void> {
+  const prototypesDir = path.join(specDir, "evidence", "prototypes");
+  if (!existsSync(prototypesDir)) return;
+  const seamIds = new Set((spec.frame?.seams ?? []).map((s) => s.id));
+  const files = await collectFiles(prototypesDir);
+  for (const fullPath of files) {
+    if (!fullPath.endsWith("-proto-report.yaml") && !fullPath.endsWith("-proto-report.yml")) continue;
+    const file = path.basename(fullPath);
+    let raw: unknown;
+    try {
+      raw = parseYaml(await fs.readFile(fullPath));
+    } catch (error) {
+      violations.push({ rule: "SPEC-19", message: `proto-report ${file} is not parseable YAML: ${(error as Error).message}` });
+      continue;
+    }
+    const parsed = protoReportSchema.safeParse(raw);
+    if (!parsed.success) {
+      const detail = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      violations.push({ rule: "SPEC-19", message: `proto-report ${file} violates forge/proto-report@1: ${detail}` });
+      continue;
+    }
+    if (spec.frame && !seamIds.has(parsed.data.seam)) {
+      violations.push({ rule: "SPEC-20", message: `proto-report ${file} names seam "${parsed.data.seam}" absent from the spec frame block — orphan evidence` });
+    }
+  }
+}
+
 // SPEC-02: Schema validation
 // ---------------------------------------------------------------------------
 
@@ -564,6 +600,11 @@ export async function runSpecValidate(
 
     // SPEC-01: Integrity (an installed package adds package.json, never hash-covered)
     await checkIntegrity(specDir, violations, pkg ? ["package.json", "node_modules"] : []);
+
+    // SPEC-19/20: proto-reports in evidence/prototypes (RFC-0067)
+    if (!pkg) {
+      await checkProtoReports(specDir, spec, violations);
+    }
 
     // SPEC-03: Cycles
     checkCycles(spec, violations);
