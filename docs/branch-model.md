@@ -178,3 +178,7 @@ that session. Re-run checks and obtain review bound to the resulting candidate
 before `flow.integrate`. Do not copy a prior report's candidate SHA onto a new
 history. If part of the orphan already landed, establish the exact remaining
 changes first: Git merge-base alone does not prove the original session base.
+
+### Integration lock wait
+
+Use `forge flow.integrate --wait-lock <seconds>` to choose the live-holder wait budget. A value of `0` refuses immediately; values must be finite and nonnegative. On FLOW-INT-08, inspect `forge flow.peers` and `forge flow.status`, then retry after the named holder finishes. A timeout does not authorize breaking a live lock. `flow.cut --wait-lock` uses the same seconds convention.

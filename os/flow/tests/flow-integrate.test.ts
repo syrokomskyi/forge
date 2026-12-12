@@ -884,15 +884,16 @@ describe("flow.integrate — RFC-1515 lifecycle hardening", () => {
     // reports live and the wait budget must elapse to refuse.
     await writeFile(lockPath, JSON.stringify({ pid: process.pid, host: hostname(), at }));
 
-    const data = await integrateFlowBranch(repo, ambientIo, {
-      branch: session.branch!,
-      dryRun: false,
-      now: NOW,
-      lockWaitMs: 300,
-    });
+    for (const invalid of ["-1", "NaN", "Infinity", ""]) {
+      await expect(runFlowIntegrate({argv: [], flags: {branch: session.branch!, "wait-lock": invalid}}, makeBusinessContext(repo))).rejects.toThrow("finite nonnegative");
+    }
+    const result = await runFlowIntegrate({argv: [], flags: {branch: session.branch!, "wait-lock": "0"}}, makeBusinessContext(repo));
+    const data = result.data!;
 
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-08");
     expect(data.diagnostics[0]?.fixHint).toContain("forge flow.peers");
+    expect(data.diagnostics[0]?.fixHint).toContain("waited 0 ms");
+    expect(data.diagnostics[0]?.fixHint).toContain("--wait-lock");
     expect(data.diagnostics[0]?.fixHint).not.toContain("werkstatt.lock");
     expect(data.lock).toMatchObject({
       pid: process.pid,

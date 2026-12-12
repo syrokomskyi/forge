@@ -2484,7 +2484,7 @@ async function integrateFlowBranchAttempt(
         lock === undefined
           ? `integration lock ${error.lockPath} is held by another integration (holder unknown)`
           : `integration lock ${error.lockPath} is held by pid ${lock.pid} on ${lock.host ?? "unknown host"} since ${lock.at} (${lock.disposition})`,
-        `waited ${lockOpts.waitMs} ms; run forge flow.peers to inspect the holder or forge flow.status to inspect live sessions, then retry`,
+        `waited ${lockOpts.waitMs} ms; run forge flow.peers to inspect the holder or forge flow.status to inspect live sessions; retry after the holder finishes, or set --wait-lock <seconds> (0 refuses immediately)`,
         { branch, lock },
       );
     }
@@ -2573,12 +2573,18 @@ export async function runFlowIntegrate(
   }
 
   const branchFlag = input.flags["branch"];
+  const waitLockFlag = input.flags["wait-lock"];
+  const waitLockSeconds = waitLockFlag === undefined ? undefined : Number(waitLockFlag);
+  if (waitLockSeconds !== undefined && (!Number.isFinite(waitLockSeconds) || waitLockSeconds < 0 || String(waitLockFlag).trim() === "")) {
+    throw new Error("flow.integrate --wait-lock requires a finite nonnegative number of seconds");
+  }
   const data = await integrateFlowBranch(repoRoot, io, {
     branch: typeof branchFlag === "string" ? branchFlag : null,
     dryRun: context.dryRun || input.flags["dry-run"] === true,
     onProgress: (m) => logger.info(`  ${m}`),
     invoke: context.invoke,
     commandRegistry: context.commandRegistry,
+    ...(waitLockSeconds !== undefined ? { lockWaitMs: waitLockSeconds * 1000 } : {}),
     reattach: input.flags["reattach"] === true,
     autoClean: input.flags["auto-clean"] === true,
     autocommit: input.flags["autocommit"] === true,

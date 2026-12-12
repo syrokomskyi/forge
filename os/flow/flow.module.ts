@@ -401,6 +401,11 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
             description:
               "RFC-1543: seconds to wait for live foreign op-claim holders on the primary before FLOW-INT-03 refuses (default 600; 0 restores fail-fast).",
           },
+          "wait-lock": {
+            kind: "string",
+            required: false,
+            description: "Seconds to wait for a live integration lock; 0 refuses immediately. The default remains the configured integration wait budget.",
+          },
           "gate-under-lock": {
             kind: "boolean",
             required: false,
