@@ -53,6 +53,8 @@ shell strings (F-0037/F-0054/F-0083/F-0116/F-0239 signature).
 </CHANGE_SUMMARY>
 */
 
+import { captureRuleCounters } from "../src/rule-counters.ts";
+
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, realpathSync } from "node:fs";
@@ -734,7 +736,8 @@ async function main(): Promise<void> {
       dryRun,
       outputFormat,
       warn: (message) => logger.warn(message),
-      execute: async () => (await command.execute(input, context)) as ForgeCommandResult | void,
+      execute: () => captureRuleCounters({command, cwd: workspaceRoot, io: resolveIo(undefined), dryRun,
+        warn: (message) => logger.warn(message), execute: async () => (await command.execute(input, context)) as ForgeCommandResult | void}),
     })) as ForgeCommandResult | void;
     if (result && outputFormat === "json") {
       const output = shapeJsonOutput(result);

@@ -17,6 +17,8 @@ context, and reports the minimal ForgeInvokeResult shape.
 </CHANGE_SUMMARY>
 </MODULE_CONTRACT>
 */
+import { captureRuleCounters } from "./rule-counters.ts";
+
 import type {
   CommandRegistry,
   ForgeCommandResult,
@@ -49,7 +51,8 @@ export function createRegistryInvoke(
     }
     const timeoutMs = options.timeoutMs ?? command.timeoutMs;
     const execute = () =>
-      captureCommandLifecycle<ForgeCommandResult | void>({
+      captureRuleCounters({command, cwd: context().workspaceRoot, io: resolveIo(context().io), dryRun: flags["dry-run"] === true,
+      warn: (message) => context().logger?.warn?.(message), execute: () => captureCommandLifecycle<ForgeCommandResult | void>({
         io: resolveIo(context().io),
         cwd: context().workspaceRoot,
         commandName: command.name,
@@ -78,7 +81,7 @@ export function createRegistryInvoke(
             if (timer) clearTimeout(timer);
           }
         },
-      });
+      })});
     try {
       const result = await execute();
       const exitCode = result?.exitCode ?? 0;
