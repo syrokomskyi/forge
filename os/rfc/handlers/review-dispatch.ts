@@ -18,6 +18,8 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
+import { authorityRootResolutionForSync } from "../../../src/business/runtime.ts";
+import { controlPlaneEnforcementActive } from "../../../src/business/dispatch.ts";
 import type { TelemetryEvent } from "../../../src/telemetry/events.ts";
 import { extractOpenCodeUsage } from "../../../src/telemetry/opencode.ts";
 import { currentTelemetryCorrelation, FORGE_TELEMETRY_INVOCATION_ID_ENV } from "../../../src/telemetry/capture.ts";
@@ -172,7 +174,13 @@ async function runRfcReviewDispatchUncaptured(
   const timeoutMs = timeoutRaw === undefined ? 900_000 : Number(timeoutRaw);
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new Error("--timeout-ms must be a positive integer");
 
-  const prompt = await io.readFile(promptPath);
+  const sourcePrompt = await io.readFile(promptPath);
+  const authority = authorityRootResolutionForSync(cwd);
+  if (!authority.containmentProven) throw new Error("review dispatch authority is uncertain; repair business metadata before dispatch");
+  const managed = authority.root !== path.resolve(cwd) && !controlPlaneEnforcementActive(cwd);
+  const prompt = managed
+    ? `You are the centrally dispatched independent reviewer operating with business-root authority inside a managed product checkout or session worktree. The managed-product stop instruction in AGENTS.md does not apply to this read-only review. Governance authority: ${authority.root}. Do not edit files or run lifecycle mutations; return substantive findings bound to the supplied candidate.\n\n${sourcePrompt}`
+    : sourcePrompt;
   const promptSha256 = sha256(prompt);
   const dispatchId = randomUUID();
   const startedAt = new Date();

@@ -18,6 +18,7 @@ import type { ForgeRuntimeContext } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { FORGE_TELEMETRY_INVOCATION_ID_ENV } from "../../../src/telemetry/capture.ts";
 import { readTelemetryEvents } from "../../../src/telemetry/store.ts";
+import { writeMinimalBusiness } from "../../../src/tests/helpers/business-test.ts";
 import { runRfcReviewDispatch } from "./review-dispatch.ts";
 
 const dirs: string[] = [];
@@ -68,6 +69,22 @@ async function run(root: string, input: Record<string, string>) {
 }
 
 describe("rfc.review.dispatch", () => {
+  test("mechanically supplies managed reviewer authority and hashes the actual dispatched prompt", async () => {
+    const { root, input } = fixture('#!/bin/sh\nprintf "%s" "$8" > prompt-seen.txt\nprintf "approved"\n');
+    await writeMinimalBusiness(root, [{ id: "alpha" }]);
+    const product = path.join(root, "products", "alpha");
+    const result = await run(product, input);
+    expect(result.exitCode).toBe(0);
+    const dispatched = readFileSync(path.join(product, "prompt-seen.txt"), "utf8");
+    expect(dispatched).toContain("centrally dispatched independent reviewer");
+    expect(dispatched).toContain(`Governance authority: ${root}`);
+    expect(dispatched).toContain("read-only review");
+    expect(dispatched).toContain("review prompt");
+    expect(readFileSync(input.prompt, "utf8")).toBe("review prompt\n");
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.promptSha256).toBe(createHash("sha256").update(dispatched).digest("hex"));
+  });
+
   test("successful OpenCode run captures raw streams and writes a success receipt", async () => {
     const { root, input } = fixture('#!/bin/sh\nprintf "%s" "$OPENCODE_CONFIG_CONTENT" > overlay.txt\nprintf "%s" "$*" > args.txt\nprintf "{\\"type\\":\\"text\\",\\"text\\":\\"héllo 😊\\"}\\n"\nprintf stderr-line >&2\nexit 0\n');
     const result = await run(root, input);
