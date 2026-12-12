@@ -2056,6 +2056,18 @@ async function integrateFlowBranchAttempt(
       );
     }
     const developAfter = (await git(primary, io, ["rev-parse", "develop"])).stdout.trim();
+    // Record the landed revision before teardown can remove the checkout or
+    // registration. This is merge evidence, not a completed gate-run verdict.
+    try {
+      await appendJournal(io, common, { at: new Date().toISOString(), event: "integrate-merged",
+        branch, sha: developAfter, base: developBefore, detail: "merge landed; cleanup pending",
+        ...(gate?.reportPath ? { gateReport: gate.reportPath } : {}) });
+    } catch (error) {
+      return { branch, integrated: true, developBefore, developAfter, rebased: entry.port === null,
+        gate, cleanedUp: false, diagnostics: [{ruleId: "FLOW-INT-04", severity: "error",
+          message: `merge landed but merge evidence could not be journaled: ${String(error)}`,
+          fixHint: "preserve the checkout and registry; repair the journal and retry cleanup"}] };
+    }
     return {
       branch,
       integrated: true,

@@ -126,6 +126,7 @@ export interface FlowJournalEvent {
   event:
     | "open"
     | "integrate"
+    | "integrate-merged"
     | "discard"
     | "cut"
     | "fix"

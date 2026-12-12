@@ -260,6 +260,8 @@ describe("flow.integrate", () => {
     expect(first.diagnostics[0]?.message).toContain("simulated-teardown-error");
     expect(await sha(repo, "develop")).toBe(candidate);
     expect(await ambientIo.exists(session.worktree!)).toBe(true);
+    const journal = await readJournal(ambientIo, await commonGitDir(ambientIo, repo));
+    expect(journal).toContainEqual(expect.objectContaining({event: "integrate-merged", branch: session.branch, sha: candidate}));
     await writeFile(hook, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const retry = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
     expect(retry.diagnostics).toEqual([]);
