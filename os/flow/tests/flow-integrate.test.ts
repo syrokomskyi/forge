@@ -450,6 +450,30 @@ describe("flow.integrate", () => {
     expect(await sha(repo, "develop")).toBe(developSha);
   }, 20_000);
 
+  it("refuses a malformed review and accepts a fresh report bound to the repaired candidate", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "review-repair");
+    const wt = session.worktree!;
+    await mkdir(join(wt, "docs/rfcs"), {recursive: true});
+    await mkdir(join(wt, "packages/demo/src"), {recursive: true});
+    await writeFile(join(wt, "docs/rfcs/rfc-9028-demo.md"), "---\nid: RFC-9028\nstatus: accepted\n---\n# demo\n");
+    await writeFile(join(wt, "packages/demo/src/index.ts"), "export const value = 1;\n");
+    await gitExec(wt, ["add", "."]); await gitExec(wt, ["commit", "-m", "implement: RFC-9028"]);
+    const report = "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md";
+    await mkdir(join(wt, "docs/reviews/code/packages-demo"), {recursive: true});
+    await writeFile(join(wt, report), "---\nreviewId: broken\nverdict: approved\n---\n");
+    await gitExec(wt, ["add", report]); await gitExec(wt, ["commit", "-m", "review: incomplete evidence"]);
+    const first = await integrateFlowBranch(repo, ambientIo, {branch: session.branch!, dryRun: false, now: NOW});
+    expect(first.integrated).toBe(false); expect(first.diagnostics[0]?.ruleId).toBe("FLOW-INT-21");
+    await gitExec(wt, ["rm", report]); await gitExec(wt, ["commit", "-m", "review: remove malformed report"]);
+    const candidate = await sha(wt, "HEAD");
+    await mkdir(join(wt, "docs/reviews/code/packages-demo"), {recursive: true});
+    await writeFile(join(wt, report), `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${candidate}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# review\n`);
+    await gitExec(wt, ["add", report]); await gitExec(wt, ["commit", "-m", "review: correct evidence"]);
+    const second = await integrateFlowBranch(repo, ambientIo, {branch: session.branch!, dryRun: false, now: NOW});
+    expect(second.diagnostics, JSON.stringify(second.diagnostics)).toEqual([]); expect(second.integrated).toBe(true);
+  }, 30000);
+
   it("accepts RFC implementation work when committed independent review evidence is fresh", async () => {
     const repo = await governedRepo();
     const session = await openSession(repo, "review-positive");
