@@ -728,6 +728,7 @@ contractSemantics: none
       now: NOW,
     });
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-06");
+    expect(data.diagnostics[0]?.fixHint).toContain("does not register an existing branch");
   }, 15_000);
 
   it("waits for a held integration lock and completes after release", async () => {

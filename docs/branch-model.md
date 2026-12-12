@@ -167,3 +167,14 @@ Explicit implementation claims (`implement: RFC-NNNN`, scoped `implement`,
 FLOW-INT-26 refuses code for a local RFC/ADR whose committed candidate record is
 not accepted or implemented. Documentation-only commits and references without a
 local record do not require local approval. Preview performs the same check.
+
+### Recovering an unregistered session branch
+
+`flow.open` creates a new registered branch; it cannot attach registry metadata
+to an arbitrary existing branch. Preserve the orphan branch and its worktree.
+Open a new registered session through the appropriate authority, inspect the
+orphan's commits and uncommitted evidence, and replay the intended changes into
+that session. Re-run checks and obtain review bound to the resulting candidate
+before `flow.integrate`. Do not copy a prior report's candidate SHA onto a new
+history. If part of the orphan already landed, establish the exact remaining
+changes first: Git merge-base alone does not prove the original session base.

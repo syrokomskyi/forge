@@ -148,6 +148,19 @@ async function writeReceipt(
   return { receiptSha256: sha256(text) };
 }
 
+/** Providers can report structured errors on stdout while leaving stderr empty. */
+function dispatchFailureMessage(stdout: string, stderr: string, code: number | null): string {
+  const tail = stderr.trim().split("\n").filter(Boolean).at(-1);
+  if (tail) return tail.slice(0, 2000);
+  for (const line of stdout.split("\n").reverse()) {
+    try {
+      const event = JSON.parse(line) as {type?: unknown; error?: {message?: unknown}};
+      if (event.type === "error" && typeof event.error?.message === "string" && event.error.message.trim()) return event.error.message.slice(0, 2000);
+    } catch { /* not a provider JSON event */ }
+  }
+  return `opencode exited ${code ?? "without an exit code"}`;
+}
+
 async function runRfcReviewDispatchUncaptured(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -237,7 +250,7 @@ async function runRfcReviewDispatchUncaptured(
       stderr = run.stderr;
       const timedOut = run.timedOut === true || (run.timedOut === undefined && exitCode === null);
       outcome = timedOut ? "timeout" : exitCode === 0 ? "success" : "execution-failed";
-      if (outcome === "execution-failed") error = stderr.trim().split("\n").at(-1) ?? `opencode exited ${exitCode}`;
+      if (outcome === "execution-failed") error = dispatchFailureMessage(stdout, stderr, exitCode);
       if (outcome === "timeout") error = `opencode exceeded timeoutMs ${timeoutMs}`;
     } catch (cause) {
       outcome = "spawn-failed";

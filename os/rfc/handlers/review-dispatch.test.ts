@@ -173,6 +173,14 @@ exit 0
   });
 
 
+  test("a provider error on stdout is retained when stderr is empty", async () => {
+    const {root, input} = fixture("#!/bin/sh\nprintf '%s\\n' '{\"type\":\"error\",\"error\":{\"message\":\"weekly usage limit reached\"}}'\nexit 1\n");
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(1);
+    const receipt = parseYaml(readFileSync(input.receipt, "utf8")) as Record<string, unknown>;
+    expect(receipt.error).toBe("weekly usage limit reached");
+  });
+
   test("spawn failure writes spawn-failed receipt and exits non-zero", async () => {
     const { root, input } = fixture("#!/bin/sh\nexit 0\n");
     chmodSync(process.env.OPENCODE_BIN!, 0o644);

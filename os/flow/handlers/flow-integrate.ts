@@ -790,7 +790,7 @@ async function integrateFlowBranchAttempt(
     return refuse(
       "FLOW-INT-06",
       `${branch} is not a registered session/task branch`,
-      "register it with flow.open, or check flow.status for live entries",
+      "inspect flow.status; flow.open creates a new registered session, it does not register an existing branch. Preserve the orphan, replay its reviewed changes into a fresh session, and regenerate review/verification for the new candidate (docs/branch-model.md)",
       { branch },
     );
   }
