@@ -452,9 +452,17 @@ async function main(): Promise<void> {
   }
 
   // RFC-1591: `forge agent-tools serve` is a CLI verb pair, not a registry
-  // command — dispatch before command resolution so the stdio server starts
-  // without flag parsing.
+  // command. It accepts no extra argv: silently ignoring a workspace-looking
+  // flag here would expose commands against a different context than intended.
   if (argv[0] === "agent-tools" && argv[1] === "serve") {
+    if (argv.length > 2) {
+      const diagnostic = {ruleId: argv[2]!.startsWith("--") ? "KERNEL-FLAG-01" : "KERNEL-ARG-01", severity: "error",
+        message: `agent-tools serve accepts no additional CLI arguments (received ${argv[2]}).`,
+        fixHint: "Run agent-tools serve without additional arguments in the intended approved workspace; the host may configure FORGE_WORKSPACE_ROOT explicitly."};
+      if (argv.includes("--json") || argv.includes("--json=true")) console.log(JSON.stringify({command: "agent-tools serve", status: "error", exitCode: 1, diagnostics: [diagnostic], nextSteps: []}, null, 2));
+      else logger.error(diagnostic.message);
+      await exitAfterFlush(1);
+    }
     const { serveAgentTools } = await import("../os/agent-tools/serve.ts");
     await serveAgentTools({
       workspaceRoot: process.env["FORGE_WORKSPACE_ROOT"] ?? process.cwd(),

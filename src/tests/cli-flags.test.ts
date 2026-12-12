@@ -34,6 +34,11 @@ const errorRuleIds = (diagnostics: { ruleId: string; severity: string }[]) =>
   diagnostics.filter((d) => d.severity === "error").map((d) => d.ruleId);
 
 describe("closed values and nearby names", () => {
+  test("rejects an undeclared root override but preserves command-owned root semantics", () => {
+    for (const flags of [undefined, {}]) expect(errorRuleIds(resolveCliFlags(["--root", "/other"], command(flags)).diagnostics)).toContain("KERNEL-FLAG-01");
+    const declared = command({root: {kind: "string[]", description: "Roots to scan"}});
+    expect(resolveCliFlags(["--root", "/one", "/two"], declared)).toEqual({flags: {root: ["/one", "/two"]}, diagnostics: []});
+  });
   test.each([{argv: ["--mode=bad"]}, {argv: ["--mode", "bad"]}, {argv: ["--modes", "ready", "bad"]}])("rejects invalid enum members $argv", ({argv}) => {
     const spec = command({mode: {kind: "string", description: "mode", enum: ["ready", "done"]}, modes: {kind: "string[]", description: "modes", enum: ["ready", "done"]}});
     expect(errorRuleIds(resolveCliFlags(argv, spec).diagnostics)).toContain("KERNEL-FLAG-11");

@@ -38,9 +38,9 @@ export function nearestCliName(input: string, names: readonly string[]): string 
 }
 
 /**
- * Flags every CLI command accepts regardless of its own declared schema —
- * mirrors the kernel's KERNEL_UNIVERSAL_FLAGS so both entry points accept the
- * same universal switches.
+ * Flags supported by the standalone dispatcher regardless of command schema.
+ * Workspace context comes from cwd; root is accepted only as a command-owned
+ * input, because this dispatcher does not implement a global root override.
  */
 export const CLI_UNIVERSAL_FLAGS: Record<string, ForgeFlagSpec> = {
   site: { kind: "string", description: "Target a specific site by name." },
@@ -48,7 +48,6 @@ export const CLI_UNIVERSAL_FLAGS: Record<string, ForgeFlagSpec> = {
   json: { kind: "boolean", description: "Emit machine-readable JSON instead of pretty output." },
   quiet: { kind: "boolean", description: "Suppress non-essential log output." },
   verbose: { kind: "boolean", description: "Emit additional diagnostic log output." },
-  root: { kind: "string", description: "Override the resolved workspace root." },
   product: { kind: "string", description: "Target a managed product by id from a business control plane." },
   "dry-run": { kind: "boolean", description: "Report intended mutations without writing them." },
   force: { kind: "boolean", description: "Bypass a normally-blocking safety check." },
@@ -325,7 +324,7 @@ function resolveStrict(
         ruleId: "KERNEL-FLAG-01",
         severity: "error",
         message: `Unknown flag "--${flagName}" for command "${command.name}". Valid flags: ${validFlagNames.join(", ")}`,
-        fixHint: siblingCommand ? `Run forge ${siblingCommand} as a separate command; see its --help.` : nearby ? `Did you mean --${nearby}? See ${command.name} --help.` : `See ${command.name} --help for declared flags.`,
+        fixHint: flagName === "root" ? "This CLI uses cwd for workspace context. Run from the intended approved directory; --root is accepted only when the command declares its own root flag." : siblingCommand ? `Run forge ${siblingCommand} as a separate command; see its --help.` : nearby ? `Did you mean --${nearby}? See ${command.name} --help.` : `See ${command.name} --help for declared flags.`,
         ...(nearby ? {didYouMeanFlag: nearby} : {}),
         ...(siblingCommand ? {didYouMeanCommand: siblingCommand} : {}),
       });
@@ -435,5 +434,11 @@ export function resolveCliFlags(
   if (command.flags) {
     return resolveStrict(argv, command, commandNames);
   }
-  return parseCliArgs(argv);
+  const parsed = parseCliArgs(argv);
+  if (Object.hasOwn(parsed.flags, "root")) parsed.diagnostics.push({
+    ruleId: "KERNEL-FLAG-01", severity: "error",
+    message: `Command "${command.name}" does not declare --root; a global workspace override is not supported.`,
+    fixHint: "Run from the intended approved directory; do not assume --root changes the command context.",
+  });
+  return parsed;
 }

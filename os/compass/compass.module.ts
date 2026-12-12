@@ -49,7 +49,7 @@ const compassScanFlags = {
   root: {
     kind: "string[]",
     description:
-      "Scan root directory (repeatable — overrides the universal --root workspace override on scan commands).",
+      "Scan root directory (repeatable; selects scan inputs without changing the governance workspace).",
   },
 } satisfies Record<string, ForgeFlagSpec>;
 
