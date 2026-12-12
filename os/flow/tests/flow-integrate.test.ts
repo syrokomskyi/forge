@@ -222,22 +222,22 @@ describe("flow.integrate", () => {
     expect(await sha(sibling.worktree!, "HEAD")).toBe(before);
   }, 30000);
 
-  it("preserves unknown ignored evidence before teardown and allows declared caches", async () => {
+  it.each([".mission", "missions/m000001", ".agents/memory/daily"])("preserves ignored %s before teardown and allows declared caches", async (evidenceDir) => {
     const repo = await governedRepo();
-    await writeFile(join(repo, ".gitignore"), ".mission/\nnode_modules/\n");
+    await writeFile(join(repo, ".gitignore"), `${evidenceDir}/\nnode_modules/\n`);
     await gitExec(repo, ["add", ".gitignore"]); await gitExec(repo, ["commit", "-m", "ignore fixture data"]);
     const session = await openSession(repo, "ignored-evidence");
     await commitIn(session.worktree!, "content.txt", "candidate");
-    await mkdir(join(session.worktree!, ".mission"));
-    await writeFile(join(session.worktree!, ".mission", "evidence.yaml"), "preserve me");
+    await mkdir(join(session.worktree!, evidenceDir), {recursive: true});
+    await writeFile(join(session.worktree!, evidenceDir, "evidence.yaml"), "preserve me");
     await mkdir(join(session.worktree!, "node_modules"));
     await writeFile(join(session.worktree!, "node_modules", "cache"), "discardable");
     const first = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
     expect(first.integrated).toBe(true);
     expect(first.cleanedUp).toBe(false);
-    expect(first.diagnostics[0]?.message).toContain(".mission/");
-    expect(await readFile(join(session.worktree!, ".mission", "evidence.yaml"), "utf8")).toBe("preserve me");
-    await rm(join(session.worktree!, ".mission"), { recursive: true });
+    expect(first.diagnostics[0]?.message).toContain(`${evidenceDir}/`);
+    expect(await readFile(join(session.worktree!, evidenceDir, "evidence.yaml"), "utf8")).toBe("preserve me");
+    await rm(join(session.worktree!, evidenceDir), { recursive: true });
     const retry = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
     expect(retry.cleanedUp).toBe(true);
     expect(retry.diagnostics).toEqual([]);
