@@ -32,6 +32,7 @@ import {
   createCompassInventoryEntries,
   evaluateV2Rules,
   getEntrySource,
+  resolveExplicitCompassRoots,
   resolveCompassMode,
   type CompassInventoryEntry,
 } from "./compass-inventory.ts";
@@ -614,14 +615,17 @@ export async function runCompassValidation(
         })),
       );
     }
+    const baselineRoots = scanRoot === undefined
+      ? resolveExplicitCompassRoots(context.workspaceRoot, input)
+      : [scanRoot];
     for (const diag of evaluateInvariantRules(
       allInvariants,
       baseline,
       new Set(index?.retiredIds ?? []),
-      scanRoot === undefined ? undefined : (file) => {
-        const within = relative(scanRoot, resolve(context.workspaceRoot, file));
+      baselineRoots === undefined ? undefined : (file) => baselineRoots.some((root) => {
+        const within = relative(root, resolve(context.workspaceRoot, file));
         return within !== ".." && !within.startsWith("../") && !within.startsWith("..\\") && !isAbsolute(within);
-      },
+      }),
     )) {
       const log = `[compass.validate] ${diag.ruleId}: ${diag.file}: ${diag.message}`;
       if (diag.severity === "error") context.logger.error(log);

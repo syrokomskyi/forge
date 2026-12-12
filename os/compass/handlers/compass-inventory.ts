@@ -131,14 +131,22 @@ function getFlagValues(input: ForgeCommandInput, key: string): string[] {
   return typeof value === "string" ? [value] : [];
 }
 
+/** Explicit scan inputs shared by inventory enumeration and baseline coverage. */
+export function resolveExplicitCompassRoots(
+  workspaceRoot: string,
+  input: ForgeCommandInput,
+): string[] | undefined {
+  const values = getFlagValues(input, "root");
+  return values.length > 0 ? values.map((value) => resolve(workspaceRoot, value)) : undefined;
+}
+
 function resolveScanRoots(
   workspaceRoot: string,
   input: ForgeCommandInput,
   policy: CompassPolicy,
 ): string[] {
-  const values = getFlagValues(input, "root");
-  const roots = values.length > 0 ? values : policy.scanRoots;
-  return roots.map((value) => resolve(workspaceRoot, value));
+  return resolveExplicitCompassRoots(workspaceRoot, input)
+    ?? policy.scanRoots.map((value) => resolve(workspaceRoot, value));
 }
 
 function shouldIgnoreDirectory(name: string, policy: CompassPolicy): boolean {

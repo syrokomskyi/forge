@@ -128,6 +128,25 @@ describe("RFC-1390 invariant bindings", () => {
     expect(readFileSync(join(tempDir, "docs/invariants.baseline.generated.yaml"), "utf8")).toBe(baseline);
   });
 
+  it("uses the actual union of explicit roots for baseline staleness and preserves package precedence", async () => {
+    const statement = "The fixture keeps its deliberately unratified constraint for now";
+    writeSource(LOW_FILE, `// ${AI_INV}: ${statement}`);
+    const other = "packages/other-pkg/src/notes.ts";
+    const outside = "packages/outside-pkg/src/notes.ts";
+    for (const file of [other, outside]) writeSource(file, "// the old invariant was removed");
+    const baseline = `schema: forge/invariant-baseline@1\nentries:\n${[LOW_FILE, other, outside].map((file) => `  - path: ${file}\n    statementSha256: ${invariantStatementSha(statement)}\n`).join("")}`;
+    write("docs/invariants.baseline.generated.yaml", baseline);
+    const stale = async (flags: Record<string, unknown>) => {
+      const result = await runCompassValidation(makeInput(flags), makeContext(tempDir));
+      return dataOf(result).diagnostics.filter((d) => d.ruleId === "COMPASS-INVARIANT-07").map((d) => d.file);
+    };
+    expect(await stale({ root: "packages/fixture-pkg/src" })).toEqual([]);
+    expect(await stale({ root: [join(tempDir, "packages/fixture-pkg/src"), "packages/other-pkg/src"] })).toEqual([other]);
+    expect(await stale({ package: "fixture-pkg", root: "packages/other-pkg/src" })).toEqual([]);
+    expect(await stale({})).toEqual([other, outside]);
+    expect(readFileSync(join(tempDir, "docs/invariants.baseline.generated.yaml"), "utf8")).toBe(baseline);
+  });
+
   it("parses id, statement and checked-by bindings from a tagged invariant", async () => {
     const parsed = extractInvariants(
       `// ${AI_INV}[INV-guard-01]: resolveWinner picks the same winner for any arrival order (checked-by: test:${TEST_FILE}, lint:COMPASS-INVARIANT-01)\nexport const x = 1;`,

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.3.1] — 2026-12-12
+
+### Fixed
+
+- Compass baseline staleness now follows the actual union of explicit `--root` inputs, including repeated and absolute roots. Package/workpiece/site selection keeps its existing precedence; full scans retain global stale-entry detection. Baseline files remain unchanged.
+
 ## [11.3.0] — 2026-12-12
 
 ### Added
