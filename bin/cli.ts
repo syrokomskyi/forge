@@ -574,6 +574,10 @@ async function main(): Promise<void> {
   const { flags, diagnostics } = resolveCliFlags(rest, command);
   const flagErrors = diagnostics.filter((d) => d.severity === "error");
   if (flagErrors.length > 0) {
+    if (flags["json"] === true) {
+      console.log(JSON.stringify({status: "error", exitCode: 1, summary: `${command.name}: invalid flags`, diagnostics, nextSteps: []}, null, 2));
+      await exitAfterFlush(1);
+    }
     logger.error(
       `[${command.name}] ${flagErrors.length} flag error${flagErrors.length === 1 ? "" : "s"}`,
     );
