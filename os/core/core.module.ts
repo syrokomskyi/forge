@@ -1430,7 +1430,6 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           let deferredRegenFile: string | null = null;
           const {
             collectInvalidatedGenerators,
-            findUnstageablePaths,
             generatedPathProbe,
             recordDeferredRegen,
             stageMovedPairs,
@@ -1492,10 +1491,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           // the index (destination add + source delete) so the next commit
           // captures the move as one unit instead of splitting it across two
           // commits. --dry-run stays report-only: nothing is staged.
-          // RFC-1602 (F-0245): the bookkeeping set is validated BEFORE the
-          // first git add — an untracked missions/<id>-class pathspec makes
-          // `git add -A` refuse mid-set, which is how partially staged
-          // bookkeeping happened; refusal precedes any staging now.
+          // F-0245: stage tracked deletions and present destinations together.
+          // A moved source that was never tracked needs no index deletion;
+          // the staging helper reports that exclusion and refuses unreadable
+          // tracked evidence before any git add.
           let stagedMovePairs = 0;
           const bookkeepingWarnings: string[] = [];
           if (!dryRun && totalMoved > 0) {
@@ -1513,46 +1512,15 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
               }
             }
             const stagePathList = [...stagePaths];
-            const unstageable = await findUnstageablePaths({
-              paths: stagePathList,
-              workspaceRoot: routedContext.workspaceRoot,
-              exists: (relPath) =>
-                io.exists(path.join(routedContext.workspaceRoot, relPath)),
-            });
-            if (unstageable.length > 0) {
-              return {
-                exitCode: 1,
-                data: {
-                  command: "docs.archive",
-                  status: "fail",
-                  totalMoved,
-                  totalSkipped,
-                  results,
-                  dryRun,
-                  deferredRegen: {
-                    owners: deferredOwners,
-                    excluded: regenExcluded,
-                    file: deferredRegenFile,
-                  },
-                  stagedMovePairs: 0,
-                  unstageable,
-                  warnings: bookkeepingWarnings,
-                },
-                summary: `docs.archive refused before staging — pathspec(s) not stageable: ${unstageable.join(", ")}`,
-              };
-            }
             const staged = await stageMovedPairs({
               movedPaths: stagePathList,
               workspaceRoot: routedContext.workspaceRoot,
             });
+            for (const skipped of staged.skipped ?? []) bookkeepingWarnings.push(`${skipped} is absent and was never tracked — no source deletion needs staging`);
             if (staged.error) {
-              // Non-fatal — the commit-side EC-31 check is the safety net
-              // for any pair that stayed half-staged.
-              if (outputFormat === "pretty") {
-                logger.warn(
-                  `  docs.archive: move staging failed — run 'git add -A docs/' before committing: ${staged.error}`,
-                );
-              }
+              return {exitCode: 1, data: {command: "docs.archive", status: "fail", totalMoved, totalSkipped, results, dryRun,
+                stagedMovePairs: 0, stagingError: staged.error, warnings: bookkeepingWarnings},
+                summary: `docs.archive moved files but could not verify/stage bookkeeping: ${staged.error}`};
             } else if (staged.staged > 0) {
               stagedMovePairs = staged.staged;
               if (outputFormat === "pretty") {
@@ -1565,7 +1533,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             // would carry the source `D` alone and pinned.validate flags it.
             for (const ignoredPath of staged.ignored) {
               bookkeepingWarnings.push(
-                `${ignoredPath} is .gitignore'd — the move destination was not staged; commit would carry the source delete alone`,
+                `${ignoredPath} is .gitignore'd — the destination was not staged; inspect any tracked source deletion before committing`,
               );
             }
             // RFC-1602 AC-4: MM sweep over the bookkeeping set — staged

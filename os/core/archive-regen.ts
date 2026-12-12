@@ -271,7 +271,7 @@ export async function runArchiveRegen(options: {
 export async function stageMovedPairs(options: {
   movedPaths: string[];
   workspaceRoot: string;
-}): Promise<{ staged: number; ignored: string[]; error?: string }> {
+}): Promise<{ staged: number; ignored: string[]; skipped?: string[]; error?: string }> {
   const { movedPaths, workspaceRoot } = options;
   if (movedPaths.length === 0) return { staged: 0, ignored: [] };
   // Anchored mutation on the judged channel — the ambient exec layer
@@ -301,9 +301,14 @@ export async function stageMovedPairs(options: {
             .split("\n")
             .filter((l) => l.length > 0 && existsSync(path.join(workspaceRoot, l)))
         : [];
-    const stageable = movedPaths.filter((p) => !ignored.includes(p));
+    const trackedResult = await verifierGit(workspaceRoot, ["ls-files", "-z", "--", ...movedPaths]);
+    if (trackedResult.exitCode !== 0) return {staged: 0, ignored, error: "tracked move paths could not be verified; staging refused"};
+    const tracked = trackedResult.stdout.split("\0").filter(Boolean);
+    const skipped = movedPaths.filter((p) => !existsSync(path.join(workspaceRoot, p)) &&
+      !tracked.some((file) => file === p || file.startsWith(`${p.replace(/\/$/, "")}/`)));
+    const stageable = movedPaths.filter((p) => !ignored.includes(p) && !skipped.includes(p));
     if (stageable.length === 0) {
-      return { staged: 0, ignored };
+      return { staged: 0, ignored, ...(skipped.length ? {skipped} : {}) };
     }
     const result = await evidenceAnchoredGit(workspaceRoot, ["add", "-A", "--", ...stageable], {
       preflight,
@@ -311,7 +316,7 @@ export async function stageMovedPairs(options: {
     if (result.exitCode !== 0) {
       return { staged: 0, ignored, error: result.stderr || `git add exit ${result.exitCode}` };
     }
-    return { staged: stageable.length, ignored };
+    return { staged: stageable.length, ignored, ...(skipped.length ? {skipped} : {}) };
   } catch (error) {
     return {
       staged: 0,
