@@ -14,14 +14,14 @@ it("retains integrate diagnostics in the primary checkout after the session is r
   try {
     git("init", "-q", "-b", "develop"); git("config", "user.name", "fixture"); git("config", "user.email", "fixture@example.invalid");
     git("commit", "--allow-empty", "-qm", "initial"); git("worktree", "add", "-qb", "session", session);
-    const command: ForgeCommandDefinition = {name: "flow.integrate", description: "fixture", scope: "workspace", contract: "flow", rules: [{id: "FLOW-INT-04", severity: "error"}, {id: "FLOW-INT-05", severity: "error"}], execute: () => {}};
+    const command: ForgeCommandDefinition = {name: "flow.integrate", description: "fixture", scope: "workspace", contract: "flow", rules: [{id: "COUNTER-FIXTURE-901", severity: "error"}, {id: "COUNTER-FIXTURE-902", severity: "error"}], execute: () => {}};
     await captureRuleCounters({command, cwd: session, io: ambientIo, dryRun: false, execute: async () => {
       git("worktree", "remove", session);
-      return {exitCode: 1, data: {diagnostics: [{ruleId: "FLOW-INT-04"}]}};
+      return {exitCode: 1, data: {diagnostics: [{ruleId: "COUNTER-FIXTURE-901"}]}};
     }});
     const lines = (await readFile(join(root, "docs/.index/checks/counters.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ruleId: "flow/FLOW-INT-04", outcome: "diagnostic"});
+    expect(lines[0]).toMatchObject({ruleId: "flow/COUNTER-FIXTURE-901", outcome: "diagnostic"});
     await expect(mkdir(session)).resolves.toBeUndefined();
   } finally { await rm(session, {recursive: true, force: true}); await rm(root, {recursive: true, force: true}); }
 });
