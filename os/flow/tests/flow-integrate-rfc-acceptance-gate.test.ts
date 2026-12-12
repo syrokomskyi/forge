@@ -112,6 +112,19 @@ it.each([false, true])("retains a newly created then deleted local decision (pre
   const result = await evaluateImplementationApproval({workspaceRoot: wt, base: "develop", head: "HEAD", sessionBase: originalBase});
   expect(result).toContainEqual(expect.objectContaining({ruleId: "FLOW-INT-26", message: expect.stringContaining("local decision is missing from the candidate")}));
 });
+it("retains local decisions created and deleted on a merged side branch", async () => {
+  const {wt, branch} = await fixture("accepted", "fix: ordinary implementation");
+  await gitExec(wt, ["switch", "-c", "approval-side"]);
+  await writeFile(join(wt, "docs/rfcs/rfc-9998-side.md"), "---\nid: RFC-9998\nstatus: draft\n---\n");
+  await writeFile(join(wt, "side.ts"), "export {};\n");
+  await gitExec(wt, ["add", "."]); await gitExec(wt, ["commit", "-m", "implement: RFC-9998"]);
+  await gitExec(wt, ["rm", "docs/rfcs/rfc-9998-side.md"]);
+  await gitExec(wt, ["commit", "-m", "remove side decision"]);
+  await gitExec(wt, ["switch", branch]);
+  expect((await gitExec(wt, ["merge", "--no-ff", "approval-side", "-m", "merge side implementation"])).exitCode).toBe(0);
+  const result = await evaluateImplementationApproval({workspaceRoot: wt, base: "develop", head: "HEAD"});
+  expect(result).toContainEqual(expect.objectContaining({ruleId: "FLOW-INT-26", message: expect.stringContaining("RFC-9998")}));
+});
 it.each(["README.md", ".agents/skills/example/SKILL.md", ".forge/evidence.yaml"])("does not classify authoring-only %s as implementation", async (file) => {
   const {wt} = await fixture("draft", "docs: draft", false);
   await mkdir(join(wt, dirname(file)), {recursive: true});

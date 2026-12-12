@@ -68,7 +68,7 @@ export async function evaluateImplementationApproval(input: {
   // A local decision created and later deleted within this range is still
   // local. Endpoint-only lookup would let deletion turn it into an exempt
   // cross-product reference. Read the same pinned range used for the claims.
-  const history = await git.run(["log", "--format=", "--name-only", "--no-renames", "-z", `${rangeBase}..${head.trim()}`, "--", "docs/rfcs", "docs/adrs"]);
+  const history = await git.run(["log", "--full-history", "--format=", "--name-only", "--no-renames", "-z", `${rangeBase}..${head.trim()}`, "--", "docs/rfcs", "docs/adrs"]);
   if (history === null) { refuse("cannot resolve historical local RFC/ADR records"); return diagnostics; }
   const historicalPaths = history.split("\0").map((path) => path.replace(/^\n+/, "")).filter(Boolean);
   for (const {commit, id} of claims) {
