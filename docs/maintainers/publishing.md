@@ -2,19 +2,20 @@
 
 ## How it works
 
-1. The source lives in the [warpgogol/werkstatt](https://github.com/syrokomskyi/werkstatt) monorepo under `packages/forge/`.
+1. The source lives in the Forge product repository under `packages/forge/`; its sibling packages are built in the same source workspace.
 2. [`@warpgogol/repo-extract`](https://github.com/syrokomskyi/repo-extract) extracts the package into the standalone [syrokomskyi/forge](https://github.com/syrokomskyi/forge) repository, flattening to repo root and stripping workspace dependencies.
 3. The generated GitHub Actions CI workflow (`.github/workflows/ci.yml`) runs on every push to `main`: lint → typecheck → build → test → `npm publish --provenance --access public`.
 4. The `NPM_TOKEN` secret must be set in the [repository settings](https://github.com/syrokomskyi/forge/settings/secrets/actions).
 
 ## Triggering a new release
 
-From the werkstatt monorepo root (operator acts, RFC-1499):
+Release, outbound publication and the subsequent business runtime pin update follow their operator authorization paths (RFC-1499). For a managed Forge product, invoke the root-owned runtime from the enclosing business control plane with `--product forge`. Use the control plane's command policy wrapper where present. Preview the same target before applying:
 
 ```sh
-forge flow.cut --lines forge          # writes the version, lands the release, tags forge@X.Y.Z
-forge flow.digest                   # review the outbound digest
-forge flow.push --digest <digestId> # the only outbound step
+node scripts/forge-control-plane.mjs flow.cut --product forge --lines forge --dry-run --json
+FORGE_CP_APPLY=flow.cut node scripts/forge-control-plane.mjs flow.cut --product forge --lines forge --json
+node scripts/forge-control-plane.mjs flow.digest --product forge --json
+FORGE_CP_APPLY=flow.push node scripts/forge-control-plane.mjs flow.push --product forge --digest <digestId> --json
 ```
 
 `flow.cut` + `flow.push` (RFC-1490/1491/1499) is the **only** supported export path — the retired `scripts/publish-forge.mjs`/`bump-forge.mjs` were removed by the fixed-branch switch-over. The pipeline:
@@ -28,6 +29,8 @@ forge flow.push --digest <digestId> # the only outbound step
 **Do NOT invoke `repo-extract` directly for releases** — it bypasses verification and the clean-source contract.
 
 After CI completes, verify the new version on [npmjs.com/package/@warpgogol/forge](https://www.npmjs.com/package/@warpgogol/forge).
+
+Upgrade the business authority pin deliberately after publication, then replay each affected original case through that installed runtime. A local tarball with the old nominal version is candidate evidence only. Keep the actual published version, package integrity and consumer observation with the closure record.
 
 ## Version
 
@@ -47,8 +50,8 @@ Hard-won facts from the 10.13.x–10.15.0 release series — read before cutting
 
 - **Coupled lines are sequential, never parallel** — cut the dependency first, push, wait for the npm version-document endpoint (`curl https://registry.npmjs.org/<pkg>/<ver>` → 200 within seconds; the dist-tag lags minutes), then cut the dependent. The repo line needs a pending commit in every cut — an intervening `flow.integrate` of any session supplies it.
 - **Run `flow.cut --dry-run --lines <id> --json` first** — one pass names every blocker (missing changelog sections, dirty tree, wrong branch) before the real cut burns minutes in preflight.
-- **Never invoke flow commands through `pnpm exec`** — it rewrites `pnpm-lock.yaml` as a side effect (F-0201) and dirties the tree the next preflight then blames. Use `node packages/forge/dist/bin/cli.js <cmd>`.
-- **`flow.integrate` from a fresh session worktree requires `pnpm install` in that worktree first** — the worktree has no `node_modules` and the binary does not exist there yet. Diagnose "gate never started" by checking the worktree install before suspecting the pipeline.
+- **Resolve governance authority before invocation.** Managed products use the enclosing business runtime and product target, including integration; a missing worktree-local Forge binary is expected. Standalone source development can use its own built CLI.
+- **Prepare the gate dependencies in a fresh source worktree.** Run the source install and workspace build described in CONTRIBUTING.md. These dependencies support the tests and hooks; they do not supply a managed product's governance authority. A missing setup hook reports skipped rather than claiming the install ran.
 - **Consumer-testing a release must not nest the scaffold inside a harness-dirtied ancestor.** A harness that installs the CLI in `/tmp/x` and scaffolds the test project in `/tmp/x/site` lets Node resolution walk upward into the harness `node_modules` and pick wrong dependency copies (observed: CJS `cookie@0.7.2` shadowing astro's ESM `cookie@2.0.2`, breaking `astro build` with a phantom `parseCookie` export error). Keep harness modules and the scaffold in sibling trees.
 - **`hooks/**` is frozen by CORR-GATE-02** — changes to hook files are refused in ordinary sessions. The legal path is an isolated session integrated with `flow.integrate --accept-weakening "<reason>"` (the flag requires a value), on an explicit operator-delegated decision.
 - **Verify file existence with `python3 -c "import os; os.path.exists(...)"` or `git status`, never `rtk ls`** — the rtk wrapper drops and truncates entries in crowded directories (F-0026/F-0115) and produced phantom listings twice during the 10.14.x consumer verification.
