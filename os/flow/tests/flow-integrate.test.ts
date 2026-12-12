@@ -430,7 +430,7 @@ describe("flow.integrate", () => {
     const session = await openSession(repo, "review-gate");
     await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
     await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
-    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9028-demo.md"), "---\nid: RFC-9028\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9028-demo.md"), "---\nid: RFC-9028\nstatus: accepted\n---\n\n# demo\n");
     await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
     await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9028-demo.md", "packages/demo/src/index.ts"]);
     await gitExec(session.worktree!, ["commit", "-m", "implement: RFC-9028 — demo"]);
@@ -453,7 +453,7 @@ describe("flow.integrate", () => {
     const session = await openSession(repo, "review-positive");
     await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
     await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
-    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9028-demo.md"), "---\nid: RFC-9028\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9028-demo.md"), "---\nid: RFC-9028\nstatus: accepted\n---\n\n# demo\n");
     await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
     await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9028-demo.md", "packages/demo/src/index.ts"]);
     await gitExec(session.worktree!, ["commit", "-m", "implement: RFC-9028 — demo"]);
@@ -486,7 +486,7 @@ describe("flow.integrate", () => {
     const session = await openSession(repo, "review-generated-proof");
     await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
     await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
-    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9030-demo.md"), "---\nid: RFC-9030\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9030-demo.md"), "---\nid: RFC-9030\nstatus: accepted\n---\n\n# demo\n");
     await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
     await mkdir(join(session.worktree!, "docs"), { recursive: true });
     await writeFile(join(session.worktree!, "docs/ecosystem.generated.yaml"), "meta:\n  deterministic: true\n");
@@ -547,7 +547,7 @@ contractSemantics: none
     const session = await openSession(repo, "review-generated-unwitnessed");
     await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
     await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
-    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9031-demo.md"), "---\nid: RFC-9031\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9031-demo.md"), "---\nid: RFC-9031\nstatus: accepted\n---\n\n# demo\n");
     await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
     await writeFile(join(session.worktree!, "docs/ecosystem.generated.yaml"), "meta:\n  deterministic: true\n");
     await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9031-demo.md", "packages/demo/src/index.ts", "docs/ecosystem.generated.yaml"]);
@@ -580,7 +580,7 @@ contractSemantics: none
     const session = await openSession(repo, "review-stale-rebase");
     await mkdir(join(session.worktree!, "docs/rfcs"), { recursive: true });
     await mkdir(join(session.worktree!, "packages/demo/src"), { recursive: true });
-    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9029-demo.md"), "---\nid: RFC-9029\n---\n\n# demo\n");
+    await writeFile(join(session.worktree!, "docs/rfcs/rfc-9029-demo.md"), "---\nid: RFC-9029\nstatus: accepted\n---\n\n# demo\n");
     await writeFile(join(session.worktree!, "packages/demo/src/index.ts"), "export const x = 1;\n");
     await gitExec(session.worktree!, ["add", "docs/rfcs/rfc-9029-demo.md", "packages/demo/src/index.ts"]);
     await gitExec(session.worktree!, ["commit", "-m", "implement: RFC-9029 — demo"]);
@@ -865,6 +865,8 @@ describe("flow.integrate — RFC-1515 lifecycle hardening", () => {
     });
 
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-08");
+    expect(data.diagnostics[0]?.fixHint).toContain("forge flow.peers");
+    expect(data.diagnostics[0]?.fixHint).not.toContain("werkstatt.lock");
     expect(data.lock).toMatchObject({
       pid: process.pid,
       host: hostname(),
@@ -929,6 +931,8 @@ describe("flow.integrate — RFC-1515 lifecycle hardening", () => {
     });
 
     expect(data.diagnostics[0]?.ruleId).toBe("FLOW-INT-08");
+    expect(data.diagnostics[0]?.fixHint).toContain("forge flow.peers");
+    expect(data.diagnostics[0]?.fixHint).not.toContain("werkstatt.lock");
     expect(data.diagnostics[0]?.message).toContain("holder unknown");
     expect(data.lock).toBeUndefined();
     expect(data.integrated).toBe(false);

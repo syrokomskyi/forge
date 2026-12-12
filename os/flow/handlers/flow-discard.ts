@@ -54,7 +54,7 @@ import {
   updateRegistry,
 } from "../registry.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
-import { preserveTaskFiles } from "../task-files.ts";
+import { preserveTaskFiles, taskFilesMatchArchive, validateTaskPreservation } from "../task-files.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import { resolveFlowCommandTarget } from "../business-targeting.ts";
@@ -153,7 +153,14 @@ export async function discardFlowBranch(
 
   const worktreePresent = worktree !== null && (await io.exists(worktree));
   if (worktreePresent) {
-    const protectedPaths = await protectedIgnoredPaths(worktree);
+    if (entry.owner.kind === "task") {
+      try { await validateTaskPreservation(common, worktree, entry.owner.id); }
+      catch (error) {
+        return refuse("FLOW-DIS-02", String(error), "preserve the task payload and resolve the archive conflict before cleanup", { branch });
+      }
+    }
+    const protectedPaths = (await protectedIgnoredPaths(worktree)).filter((name) =>
+      !(entry.owner.kind === "task" && (name === ".forge/task" || name.startsWith(".forge/task/"))));
     if (protectedPaths.length > 0) {
       return refuse(
         "FLOW-DIS-02",
@@ -231,6 +238,11 @@ export async function discardFlowBranch(
       );
     }
 
+    if (entry.owner.kind === "task" && await io.exists(join(worktree, ".forge/task")) &&
+        !(await taskFilesMatchArchive(worktree, join(common, "forge", "tasks", entry.owner.id)))) {
+      return refuse("FLOW-DIS-02", "task payload changed after archival; worktree retained",
+        "preserve the changed task payload, then retry cleanup", { branch, teardown });
+    }
     // RFC-1515: `statusDirty` predicts `git worktree remove` — allowlisted
     // forge-local state is untracked-not-ignored, so a tolerated-only tree
     // still refuses removal. Delete the tolerated paths first (declared-
@@ -245,7 +257,7 @@ export async function discardFlowBranch(
         }
       }
     }
-    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false);
+    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined);
     if (remove.exitCode !== 0) {
       return refuse(
         "FLOW-DIS-02",

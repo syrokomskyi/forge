@@ -77,6 +77,36 @@ async function openSession(repo: string, slug: string) {
 }
 
 describe("flow.discard", () => {
+  it("archives task payload under a collapsed ignored parent but protects its neighbours", async () => {
+    for (const neighbour of [false, true]) {
+      const repo = await governedRepo();
+      await writeFile(join(repo, ".gitignore"), ".forge/\n");
+      await gitExec(repo, ["add", ".gitignore"]);
+      await gitExec(repo, ["commit", "-m", "ignore local state"]);
+      const session = await openFlowBranch(repo, ambientIo, {kind: "task", slug: "archive", brief: null,
+        owner: "T-0001", dryRun: false, now: NOW});
+      dirs.push(session.worktree!);
+      await mkdir(join(session.worktree!, ".forge/task"), {recursive: true});
+      await writeFile(join(session.worktree!, ".forge/task/report.yaml"), "report");
+      if (neighbour) await writeFile(join(session.worktree!, ".forge/evidence.yaml"), "keep");
+      for (const dryRun of [true, false]) {
+        const result = await discardFlowBranch(repo, ambientIo, {branch: session.branch!, reason: "fixture", dirty: true, dryRun, now: NOW});
+        if (neighbour) {
+          expect(result.discarded).toBe(false);
+          expect(result.diagnostics[0]?.message).toContain(".forge/evidence.yaml");
+          expect(await readFile(join(session.worktree!, ".forge/evidence.yaml"), "utf8")).toBe("keep");
+        } else {
+          expect(result.diagnostics).toEqual([]);
+          expect(result.discarded).toBe(!dryRun);
+        }
+      }
+      if (!neighbour) {
+        const common = await commonGitDir(ambientIo, repo);
+        expect(await readFile(join(common, "forge/tasks/T-0001/report.yaml"), "utf8")).toBe("report");
+      }
+    }
+  }, 30000);
+
   it("refuses ignored durable data even with dirty acknowledgement", async () => {
     const repo = await governedRepo();
     await writeFile(join(repo, ".gitignore"), ".mission/\nnode_modules/\n");

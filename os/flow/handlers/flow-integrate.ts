@@ -30,6 +30,8 @@ at cleanup without moving develop again.</purpose>
 </CHANGE_SUMMARY>
 */
 
+import { evaluateImplementationApproval } from "../../rfc/implementation-approval-gate.ts";
+
 import type {
   CommandRegistry,
   Diagnostic,
@@ -104,7 +106,7 @@ import {
 } from "../post-rebase-regen.ts";
 import { standaloneInvoke } from "../standalone-invoke.ts";
 import { clearDeferredRegen, consumeDeferredRegen } from "../../core/archive-regen.ts";
-import { preserveTaskFiles } from "../task-files.ts";
+import { preserveTaskFiles, taskFilesMatchArchive, validateTaskPreservation } from "../task-files.ts";
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { loadForgeConfig } from "../../../src/config/forge-config.ts";
@@ -368,7 +370,14 @@ async function cleanupIntegrated(
   let teardownRan: FlowScriptResult | null = null;
   let toleratedPaths: string[] = [];
   if (worktree !== null && (await io.exists(worktree))) {
-    const protectedPaths = await protectedIgnoredPaths(worktree);
+    if (entry.owner.kind === "task") {
+      try { await validateTaskPreservation(common, worktree, entry.owner.id); }
+      catch (error) {
+        return { cleanedUp: false, gate: null, diagnostics: [{ ruleId: "FLOW-INT-04", severity: "error", message: String(error), fixHint: "preserve the task payload and resolve the archive conflict before cleanup" }] };
+      }
+    }
+    const protectedPaths = (await protectedIgnoredPaths(worktree)).filter((name) =>
+      !(entry.owner.kind === "task" && (name === ".forge/task" || name.startsWith(".forge/task/"))));
     if (protectedPaths.length > 0) {
       return {
         cleanedUp: false,
@@ -420,6 +429,11 @@ async function cleanupIntegrated(
         ],
       };
     }
+    if (entry.owner.kind === "task" && await io.exists(join(worktree, ".forge/task")) &&
+        !(await taskFilesMatchArchive(worktree, join(common, "forge", "tasks", entry.owner.id)))) {
+      return { cleanedUp: false, gate: teardown, diagnostics: [{ ruleId: "FLOW-INT-04", severity: "error",
+        message: "task payload changed after archival; worktree retained", fixHint: "preserve the changed task payload, then retry cleanup" }] };
+    }
     // RFC-1515: `statusDirty` predicts `git worktree remove` — allowlisted
     // forge-local state is untracked-not-ignored, so a tolerated-only tree
     // still refuses removal. Delete the tolerated paths first (declared-
@@ -432,7 +446,7 @@ async function cleanupIntegrated(
         await rm(join(worktree, rel), { force: true, recursive: true });
       }
     }
-    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false);
+    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined);
     if (remove.exitCode !== 0) {
       return {
         cleanedUp: false,
@@ -837,6 +851,9 @@ async function integrateFlowBranchAttempt(
         ],
       };
     }
+    const approval = await evaluateImplementationApproval({workspaceRoot: wtPath, base: "develop", head: "HEAD", sessionBase: entry.baseSha});
+    if (approval.length) return { branch, integrated: false, developBefore: null, developAfter: null,
+      rebased: false, gate: null, cleanedUp: false, diagnostics: approval };
     const dirty = await statusDirty(wtPath, io);
     // RFC-1531: the dry-run diagnostic carries the classified dirty set so
     // the operator reads the remedy (--auto-clean scope) without mutating.
@@ -1399,6 +1416,9 @@ async function integrateFlowBranchAttempt(
         dirty = await statusDirty(branchWorktree, io);
       }
     }
+    const approval = await evaluateImplementationApproval({workspaceRoot: branchWorktree, base: "develop", head: "HEAD", sessionBase: entry.baseSha});
+    if (approval.length) return { branch, integrated: false, developBefore, developAfter: null,
+      rebased: false, gate: null, cleanedUp: false, diagnostics: approval };
     // RFC-1537: declared regenerable dirt tolerated on this attempt —
     // surfaced in data + journaled on integrate/refusal, never committed.
     let toleratedDirt: Array<{ path: string; class: string }> = [];
@@ -1664,6 +1684,10 @@ async function integrateFlowBranchAttempt(
     } catch (error) {
       return refuse("FLOW-INT-28", `session freeze could not be established: ${error instanceof Error ? error.message : String(error)}`, "inspect the session and retry when its files are stable", { branch, developBefore });
     }
+
+    const frozenApproval = await evaluateImplementationApproval({workspaceRoot: branchWorktree, base: rebaseBase, head: frozenTip, sessionBase: entry.baseSha});
+    if (frozenApproval.length) return { branch, integrated: false, developBefore, developAfter: null,
+      rebased: true, gate: null, cleanedUp: false, diagnostics: frozenApproval };
 
     // (3c) RFC-0029: an RFC implementation may not land before independent
     // review evidence closes. Generated artifacts are freshness-neutral only
@@ -2448,7 +2472,7 @@ async function integrateFlowBranchAttempt(
         lock === undefined
           ? `integration lock ${error.lockPath} is held by another integration (holder unknown)`
           : `integration lock ${error.lockPath} is held by pid ${lock.pid} on ${lock.host ?? "unknown host"} since ${lock.at} (${lock.disposition})`,
-        "run forge werkstatt.lock.status for the live view, or forge werkstatt.lock.recover to break a dead holder's lock",
+        `waited ${lockOpts.waitMs} ms; run forge flow.peers to inspect the holder or forge flow.status to inspect live sessions, then retry`,
         { branch, lock },
       );
     }

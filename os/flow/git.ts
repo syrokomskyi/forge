@@ -22,6 +22,12 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
 </CHANGE_SUMMARY>
 */
 
+import { join } from "node:path";
+
+import { lstat as ignoredLstat, readdir as ignoredReaddir } from "node:fs/promises";
+
+import { taskFilesMatchArchive } from "./task-files.ts";
+
 import type { ExecResult, WorkspaceIO } from "../../src/types.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
 import { createHash } from "node:crypto";
@@ -1215,20 +1221,34 @@ export async function statusTracked(worktree: string, io: WorkspaceIO): Promise<
  * propagating exit-128.
  */
 /** Ignored data is durable unless it is in an explicitly disposable cache directory. */
-export async function protectedIgnoredPaths(worktree: string, includeUntracked = false): Promise<string[]> {
+export async function protectedIgnoredPaths(worktree: string, includeUntracked = false, archivedTaskRoot?: string): Promise<string[]> {
   const result = throwOnFailure(
     await gitEvidence(worktree, ["status", "--porcelain", "-z", "-uall", "--ignored=matching"]),
     "git status ignored paths",
   );
-  return result.stdout.split("\0")
+  const taskArchived = archivedTaskRoot !== undefined && await taskFilesMatchArchive(worktree, archivedTaskRoot);
+  const paths = result.stdout.split("\0")
     .filter((entry) => entry.startsWith("!! ") || (includeUntracked && entry.startsWith("?? ")))
     .map((entry) => entry.slice(3))
-    .filter((name) => !isDisposableCachePath(name));
+    .filter((name) => !isDisposableCachePath(name))
+    ;
+  const expanded: string[] = [];
+  async function visit(name: string): Promise<void> {
+    if (isDisposableCachePath(name)) return;
+    const stat = await ignoredLstat(join(worktree, name));
+    if (stat.isDirectory() && !stat.isSymbolicLink()) {
+      const children = await ignoredReaddir(join(worktree, name));
+      if (!children.length) expanded.push(name);
+      for (const child of children) await visit(`${name.replace(/\/$/, "")}/${child}`);
+    } else expanded.push(name);
+  }
+  for (const name of paths) await visit(name);
+  return expanded.filter((name) => !(taskArchived && (name === ".forge/task" || name.startsWith(".forge/task/"))));
 }
 
 /** Refuse removal when ignored evidence has no declared disposable classification. */
-export async function removeWorktreePreservingIgnored(repo: string, io: WorkspaceIO, worktree: string, force: boolean, protectUntracked = force): Promise<ExecResult> {
-  const protectedPaths = await protectedIgnoredPaths(worktree, protectUntracked);
+export async function removeWorktreePreservingIgnored(repo: string, io: WorkspaceIO, worktree: string, force: boolean, protectUntracked = force, archivedTaskRoot?: string): Promise<ExecResult> {
+  const protectedPaths = await protectedIgnoredPaths(worktree, protectUntracked, archivedTaskRoot);
   if (protectedPaths.length > 0) {
     return { exitCode: 1, stdout: "", stderr: `untracked or ignored data requires preservation in ${worktree}: ${protectedPaths.slice(0, 10).join(", ")}` };
   }

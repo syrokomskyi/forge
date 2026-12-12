@@ -151,3 +151,9 @@ managed exclusively by flow commands — never edit them by hand.
 - `pnpm exec forge flow.install --dry-run` previews adoption for a
   repository created earlier; `pnpm exec forge flow.install` performs it
   and is safe to re-run (it also repairs guard drift).
+
+Explicit implementation claims (`implement: RFC-NNNN`, scoped `implement`,
+`rfc: implement`, or an `Implements:` Git trailer) are checked before integration.
+FLOW-INT-26 refuses code for a local RFC/ADR whose committed candidate record is
+not accepted or implemented. Documentation-only commits and references without a
+local record do not require local approval. Preview performs the same check.
