@@ -552,7 +552,7 @@ export async function openFlowBranchCore(
             : "") +
           " — the primary is clean",
         fixHint:
-          "the paths stage on the new branch — commit them inside the session worktree or move them back",
+          "before the first commit, inspect git status --short and git diff --cached --name-status; swept paths are already staged and a plain git commit includes them. Commit only your intended paths with git commit --only -- <paths>; preserve other owners' work for explicit routing",
       });
     }
     for (const [path, reason] of Object.entries(sweep?.refused ?? {})) {

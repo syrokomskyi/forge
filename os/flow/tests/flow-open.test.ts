@@ -316,6 +316,17 @@ describe("flow.open", () => {
       (d) => d.ruleId === "FLOW-OPEN-01" && d.severity === "warning",
     );
     expect(warning?.message).toContain("swept 5 path(s)");
+    expect(warning?.fixHint).toContain("git diff --cached --name-status");
+    expect(warning?.fixHint).toContain("git commit --only -- <paths>");
+    await writeFile(join(wt, "owned.txt"), "session work\n");
+    const ownCommit = await gitExec(wt, ["commit", "--only", "-m", "owned work", "--", "owned.txt"]);
+    // A new untracked file must first enter the index; the failed attempt
+    // must not accidentally commit the previously swept files.
+    expect(ownCommit.exitCode).not.toBe(0);
+    await gitExec(wt, ["add", "owned.txt"]);
+    expect((await gitExec(wt, ["commit", "--only", "-m", "owned work", "--", "owned.txt"])).exitCode).toBe(0);
+    expect((await gitExec(wt, ["show", "--format=", "--name-only", "HEAD"])).stdout.trim()).toBe("owned.txt");
+    expect((await gitExec(wt, ["diff", "--cached", "--name-only"])).stdout).toContain("loose.txt");
   }, 15_000);
 
   it("refuses FLOW-OPEN-01 on a mid-merge primary without mutating either checkout (RFC-1599 AC-2)", async () => {
