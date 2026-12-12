@@ -9,6 +9,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
+import { listGateRuns } from "../../gate-run/record.ts";
+import { commonGitDir } from "../registry.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
 import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
 
@@ -36,5 +38,8 @@ it("retains teardown refusal counters after a successful cleanup retry", async (
     expect(second.stdout).toContain('"cleanedUp": true');
     expect(await ambientIo.exists(wt)).toBe(false);
     expect(await readFile(journal, "utf8")).toContain('"ruleId":"flow/FLOW-INT-04"');
+    const runs = await listGateRuns(await commonGitDir(ambientIo, repo), ambientIo, {command: "flow.integrate"});
+    expect(runs.map((run) => run.status).sort()).toEqual(["failed", "succeeded"]);
+    expect(runs.every((run) => run.endedAt !== undefined)).toBe(true);
   } finally { if (wt) await rmrfSettled(wt); await rmrfSettled(repo); }
 }, 90000);
