@@ -143,6 +143,7 @@ export interface FlowIntegrateData {
   gate: FlowScriptResult | null;
   /** worktree-teardown script result when cleanup ran — never an integration-gate result. */
   teardown?: FlowScriptResult | null;
+  processScan?: import("../resident-processes.ts").ResidentProcessScan;
   cleanedUp: boolean;
   /** RFC-1515: forge-local state paths the cleanliness check tolerated this
    * run — journaled so "tolerated" is auditable, never a suppressed blocker. */
@@ -333,7 +334,9 @@ async function cleanupIntegrated(
   journalGateReport?: string,
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
   expectedBranchTip?: string,
-): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null }> {
+): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan }> {
+  let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
+  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan }> => {
   const branchExistsNow = await branchExists(primary, io, entry.name);
   const observedTip = branchExistsNow ? await git(primary, io, ["rev-parse", `refs/heads/${entry.name}`]) : null;
   if ((expectedBranchTip !== undefined && !branchExistsNow) || (branchExistsNow && (observedTip?.exitCode !== 0 || !observedTip.stdout.trim() || (expectedBranchTip !== undefined && observedTip.stdout.trim() !== expectedBranchTip)))) {
@@ -370,6 +373,10 @@ async function cleanupIntegrated(
   let teardownRan: FlowScriptResult | null = null;
   let toleratedPaths: string[] = [];
   if (worktree !== null && (await io.exists(worktree))) {
+    const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
+    processScan = await inspectResidentProcesses(worktree);
+    const residents = residentProcessRefusal(processScan);
+    if (residents) return {cleanedUp: false, gate: null, processScan, diagnostics: [{ruleId: "FLOW-INT-04", severity: "error", message: residents, fixHint: "inspect the listed processes and stop or move them if appropriate, then retry cleanup; develop already moved"}]};
     if (entry.owner.kind === "task") {
       try { await validateTaskPreservation(common, worktree, entry.owner.id); }
       catch (error) {
@@ -439,6 +446,9 @@ async function cleanupIntegrated(
     // still refuses removal. Delete the tolerated paths first (declared-
     // disposable state; task payloads are already preserved above); a
     // fresh check showing real entries leaves remove to report them.
+    processScan = await inspectResidentProcesses(worktree);
+    const afterHookResidents = residentProcessRefusal(processScan);
+    if (afterHookResidents) return {cleanedUp: false, gate: teardown, processScan, diagnostics: [{ruleId: "FLOW-INT-04", severity: "error", message: afterHookResidents, fixHint: "inspect the listed processes before cleanup; develop already moved and session state was retained"}]};
     const residual = await statusDirty(worktree, io);
     if (residual.entries.length === 0 && residual.toleratedState.length > 0) {
       toleratedPaths = residual.toleratedState;
@@ -447,9 +457,11 @@ async function cleanupIntegrated(
       }
     }
     const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined);
+    processScan = remove.processScan ?? processScan;
     if (remove.exitCode !== 0) {
       return {
         cleanedUp: false,
+        processScan,
         gate: teardown,
         diagnostics: [
           {
@@ -546,7 +558,9 @@ async function cleanupIntegrated(
     }
     throw error;
   }
-  return { cleanedUp: true, gate: teardownRan, diagnostics: [] };
+  return { cleanedUp: true, gate: teardownRan, diagnostics: [], processScan };
+  };
+  return {...await perform(), ...(processScan ? {processScan} : {})};
 }
 
 /**
@@ -2550,6 +2564,7 @@ async function integrateFlowBranchAttempt(
     ...inner,
     gate: inner.gate,
     teardown: cleanup.gate,
+    processScan: cleanup.processScan,
     cleanedUp: cleanup.cleanedUp,
     // Integration warnings (FLOW-INT-16, FLOW-INT-18) survive the cleanup report.
     diagnostics: [

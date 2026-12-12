@@ -62,6 +62,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 export interface FlowDiscardData {
+  processScan?: import("../resident-processes.ts").ResidentProcessScan;
   branch: string | null;
   discarded: boolean;
   reason: string | null;
@@ -80,6 +81,7 @@ function refuse(
     discarded: false,
     reason: partial?.reason ?? null,
     teardown: partial?.teardown ?? null,
+    ...(partial?.processScan ? {processScan: partial.processScan} : {}),
     diagnostics: [{ ruleId, severity: "error", message, fixHint }],
   };
 }
@@ -99,6 +101,8 @@ export async function discardFlowBranch(
     now?: Date;
   },
 ): Promise<FlowDiscardData> {
+  let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
+  const perform = async (): Promise<FlowDiscardData> => {
   const now = opts.now ?? new Date();
 
   if (opts.reason === null || opts.reason.trim() === "") {
@@ -153,6 +157,10 @@ export async function discardFlowBranch(
 
   const worktreePresent = worktree !== null && (await io.exists(worktree));
   if (worktreePresent) {
+    const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
+    processScan = await inspectResidentProcesses(worktree);
+    const residents = residentProcessRefusal(processScan);
+    if (residents) return refuse("FLOW-DIS-02", residents, "inspect the listed processes and stop or move them if appropriate, then retry; no teardown hook ran", {branch, processScan});
     if (entry.owner.kind === "task") {
       try { await validateTaskPreservation(common, worktree, entry.owner.id); }
       catch (error) {
@@ -248,6 +256,10 @@ export async function discardFlowBranch(
     // still refuses removal. Delete the tolerated paths first (declared-
     // disposable state; task payloads are already preserved above); real
     // entries leave remove to report them.
+    const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
+    processScan = await inspectResidentProcesses(worktree);
+    const afterHookResidents = residentProcessRefusal(processScan);
+    if (afterHookResidents) return refuse("FLOW-DIS-02", afterHookResidents, "inspect the listed processes before cleanup; session state was retained", {branch, teardown, processScan});
     if (!opts.dirty) {
       const residual = await statusDirty(worktree, io);
       if (residual.entries.length === 0 && residual.toleratedState.length > 0) {
@@ -258,12 +270,13 @@ export async function discardFlowBranch(
       }
     }
     const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined);
+    processScan = remove.processScan ?? processScan;
     if (remove.exitCode !== 0) {
       return refuse(
         "FLOW-DIS-02",
         `git worktree remove ${worktree} failed: ${remove.stderr.trim()}`,
         "clear the blocker and re-run — the branch and registry entry are kept",
-        { branch, teardown },
+        { branch, teardown, processScan },
       );
     }
   }
@@ -348,10 +361,13 @@ export async function discardFlowBranch(
   return {
     branch,
     discarded: true,
+    processScan,
     reason: opts.reason,
     teardown: teardownRan,
     diagnostics: [],
   };
+  };
+  return {...await perform(), ...(processScan ? {processScan} : {})};
 }
 
 export async function runFlowDiscard(

@@ -182,3 +182,9 @@ changes first: Git merge-base alone does not prove the original session base.
 ### Integration lock wait
 
 Use `forge flow.integrate --wait-lock <seconds>` to choose the live-holder wait budget. A value of `0` refuses immediately; values must be finite and nonnegative. On FLOW-INT-08, inspect `forge flow.peers` and `forge flow.status`, then retry after the named holder finishes. A timeout does not authorize breaking a live lock. `flow.cut --wait-lock` uses the same seconds convention.
+
+### Resident process observations
+
+Before teardown hooks, integrate/discard inspect accessible same-user processes in the current Linux `/proc` namespace. Observed background processes with cwd inside the worktree cause cleanup refusal and retain the checkout; Forge never signals them. Inspect the reported PID and command and stop or move the process when appropriate. The removal helper repeats the observation after the hook. An invocation and its ancestors are excluded so a session shell can invoke its own cleanup.
+
+The JSON `processScan` records `observed`, `incomplete` or `unsupported`, the observed residents, inaccessible-entry count and excluded ancestry. `completeCensus` is always false: hidden PID namespaces, other users, opaque cwd entries and concurrent processes are outside this observation. An incomplete or unsupported observation is not an empty-process proof and does not by itself block unrelated worktrees. `cleanedUp` only means the directory was removed. Stronger process ownership needs a separately governed supervisor or host isolation boundary; this guard does not establish one.

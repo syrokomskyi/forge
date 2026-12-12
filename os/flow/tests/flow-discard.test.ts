@@ -122,6 +122,7 @@ describe("flow.discard", () => {
       const result = await discardFlowBranch(repo, ambientIo, { branch: session.branch!, reason: "test", dirty: true, dryRun, now: NOW });
       expect(result.discarded).toBe(false);
       expect(result.diagnostics[0]?.message).toContain(".mission/");
+      expect(result.processScan?.completeCensus).toBe(false);
       expect(await readFile(join(session.worktree!, ".mission", "evidence.yaml"), "utf8")).toBe("preserve me");
       expect(await ambientIo.exists(join(session.worktree!, "teardown-ran"))).toBe(false);
     }

@@ -236,6 +236,7 @@ describe("flow.integrate", () => {
     expect(first.integrated).toBe(true);
     expect(first.cleanedUp).toBe(false);
     expect(first.diagnostics[0]?.message).toContain(`${evidenceDir}/`);
+    expect(first.processScan?.completeCensus).toBe(false);
     expect(await readFile(join(session.worktree!, evidenceDir, "evidence.yaml"), "utf8")).toBe("preserve me");
     await rm(join(session.worktree!, evidenceDir), { recursive: true });
     const retry = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });

@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { lstat as ignoredLstat, readdir as ignoredReaddir } from "node:fs/promises";
 
 import { taskFilesMatchArchive } from "./task-files.ts";
+import { inspectResidentProcesses, residentProcessRefusal, type ResidentProcessScan } from "./resident-processes.ts";
 
 import type { ExecResult, WorkspaceIO } from "../../src/types.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
@@ -1247,12 +1248,15 @@ export async function protectedIgnoredPaths(worktree: string, includeUntracked =
 }
 
 /** Refuse removal when ignored evidence has no declared disposable classification. */
-export async function removeWorktreePreservingIgnored(repo: string, io: WorkspaceIO, worktree: string, force: boolean, protectUntracked = force, archivedTaskRoot?: string): Promise<ExecResult> {
+export async function removeWorktreePreservingIgnored(repo: string, io: WorkspaceIO, worktree: string, force: boolean, protectUntracked = force, archivedTaskRoot?: string): Promise<ExecResult & {processScan?: ResidentProcessScan}> {
+  const processScan = await inspectResidentProcesses(worktree);
+  const residents = residentProcessRefusal(processScan);
+  if (residents) return {exitCode: 1, stdout: "", stderr: residents, processScan};
   const protectedPaths = await protectedIgnoredPaths(worktree, protectUntracked, archivedTaskRoot);
   if (protectedPaths.length > 0) {
-    return { exitCode: 1, stdout: "", stderr: `untracked or ignored data requires preservation in ${worktree}: ${protectedPaths.slice(0, 10).join(", ")}` };
+    return { exitCode: 1, stdout: "", stderr: `untracked or ignored data requires preservation in ${worktree}: ${protectedPaths.slice(0, 10).join(", ")}`, processScan };
   }
-  return git(repo, io, ["worktree", "remove", ...(force ? ["--force"] : []), worktree]);
+  return {...await git(repo, io, ["worktree", "remove", ...(force ? ["--force"] : []), worktree]), processScan};
 }
 
 export async function statusDirty(worktree: string, io: WorkspaceIO): Promise<DirtyStatus> {
