@@ -46,3 +46,10 @@ Roster IO and lifecycle commands honor that configured path. The value must stay
 ## Boundary rule
 
 Do not implement stack-specific or Warpgogol-specific migration behavior in Forge core. Core owns generic lifecycle mechanics only. Federation policy, external product estates, version-set coordination, and cross-business task routing belong to the optional plugin layer.
+
+
+## Closing ready work completed elsewhere
+
+`system.task.move --task T-NNNN --to done --reason "completed outside this queue" --completed-elsewhere RFC-0123:abcdef1` records external completion without dispatching redundant work. A ready task can also move to `cancelled` with a reason. The completion reference accepts an RFC/ADR id with an optional 7–40 digit hexadecimal commit, a commit alone, or a task id. It is recorded as operator-supplied provenance; move does not clone a product or prove the referenced work. Review the reference before closing. Status reports `completion: elsewhere`, while dispatch, report and integratedCommit remain unchanged.
+
+External completion writes `forge/system-task@2`; upgrade every consumer of the queue before the first such transition. The new reader also accepts @1. Reopened tasks retain previous attempt data, and status exposes a previous branch separately from the active branch.

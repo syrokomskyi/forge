@@ -73,3 +73,8 @@ Task files, briefs and collected reports live under `queue/` in the system repos
 - **A `needs-decision` report becomes one operator question** — relay it verbatim, do not answer it yourself.
 - **Briefs are the whole contract.** If a brief would not let a cold session finish the task, rewrite the brief before dispatching.
 - **Task state changes only through `system.task.move`, dispatch, and collect** — free text goes into the brief or the report, never into `history` (F-0141).
+
+
+## Ready work completed elsewhere
+
+Before dispatching a ready task, check whether its obligation has already landed. If so, use the authorized system runtime to move it to `done` with `--reason` and `--completed-elsewhere <RFC/ADR[:commit]|commit|task-id>`. The transition records external provenance in history; it does not fabricate a dispatch, integration commit or report. Cancel superseded ready work with `--to cancelled --reason <reason>`. Do not dispatch redundant work or call it parked solely because its implementation landed outside this queue.

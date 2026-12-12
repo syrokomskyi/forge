@@ -76,3 +76,8 @@ outbox: [<entry ids this work served, if any>]
 - **Integration stays the product's own `flow.integrate`** — nothing pushes, nothing merges behind the operator's back.
 - **`.forge/task/` is scratch the worktree owns** — brief in, report out; do not commit it into the product's tracked tree.
 - **Report honestly.** `blocked` is a first-class outcome; a wedged report helps nobody.
+
+
+## Ready work completed elsewhere
+
+Before dispatching a ready task, check whether its obligation has already landed. If so, use the authorized system runtime to move it to `done` with `--reason` and `--completed-elsewhere <RFC/ADR[:commit]|commit|task-id>`. The transition records external provenance in history; it does not fabricate a dispatch, integration commit or report. Cancel superseded ready work with `--to cancelled --reason <reason>`. Do not dispatch redundant work or call it parked solely because its implementation landed outside this queue.
