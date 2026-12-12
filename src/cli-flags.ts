@@ -20,6 +20,23 @@ with `TypeError: targetId.toLowerCase is not a function`.</purpose>
 
 import type { Diagnostic, ForgeCommandDefinition, ForgeFlagSpec, ForgeFlagValue } from "./types.ts";
 
+/** Deterministic nearby-name hint; never changes the invocation. */
+export function nearestCliName(input: string, names: readonly string[]): string | undefined {
+  let best: string | undefined;
+  let distance = 3;
+  for (const name of [...new Set(names)].sort()) {
+    if (Math.abs(name.length - input.length) > 2) continue;
+    let row = Array.from({length: name.length + 1}, (_, i) => i);
+    for (let i = 0; i < input.length; i++) {
+      const next = [i + 1];
+      for (let j = 0; j < name.length; j++) next.push(Math.min(next[j]! + 1, row[j + 1]! + 1, row[j]! + (input[i] === name[j] ? 0 : 1)));
+      row = next;
+    }
+    if (row[name.length]! < distance) { distance = row[name.length]!; best = name; }
+  }
+  return best;
+}
+
 /**
  * Flags every CLI command accepts regardless of its own declared schema —
  * mirrors the kernel's KERNEL_UNIVERSAL_FLAGS so both entry points accept the
@@ -249,6 +266,7 @@ export function parseCliArgs(argv: string[]): {
 function resolveStrict(
   rawArgv: string[],
   command: ForgeCommandDefinition,
+  commandNames: readonly string[],
 ): { flags: Record<string, ForgeFlagValue>; diagnostics: Diagnostic[] } {
   const schema: Record<string, ForgeFlagSpec> = {
     ...CLI_UNIVERSAL_FLAGS,
@@ -300,11 +318,16 @@ function resolveStrict(
 
     const spec = schema[flagName];
     if (!spec) {
+      const nearby = nearestCliName(flagName, validFlagNames);
+      const sibling = `${command.name.slice(0, command.name.lastIndexOf(".") + 1)}${flagName}`;
+      const siblingCommand = flagName.includes(".") && commandNames.includes(sibling) ? sibling : undefined;
       diagnostics.push({
         ruleId: "KERNEL-FLAG-01",
         severity: "error",
         message: `Unknown flag "--${flagName}" for command "${command.name}". Valid flags: ${validFlagNames.join(", ")}`,
-        fixHint: `Remove --${flagName}, fix the typo, or add it to the flags schema for ${command.name}.`,
+        fixHint: siblingCommand ? `Run forge ${siblingCommand} as a separate command; see its --help.` : nearby ? `Did you mean --${nearby}? See ${command.name} --help.` : `See ${command.name} --help for declared flags.`,
+        ...(nearby ? {didYouMeanFlag: nearby} : {}),
+        ...(siblingCommand ? {didYouMeanCommand: siblingCommand} : {}),
       });
       continue;
     }
@@ -382,6 +405,16 @@ function resolveStrict(
         fixHint: `Pass --${flagName} once, or declare the flag as kind "string[]" if multiple values are intended.`,
       });
     }
+    const effective = flags[flagName];
+    if (effective !== undefined && spec.enum) {
+      for (const member of Array.isArray(effective) ? effective : [effective]) {
+        if (typeof member !== "string" || !spec.enum.includes(member)) diagnostics.push({
+          ruleId: "KERNEL-FLAG-11", severity: "error",
+          message: `Flag "--${flagName}" for command "${command.name}" received invalid value "${String(member)}". Accepted values: ${spec.enum.join(", ")}.`,
+          fixHint: `Pass --${flagName} with one of: ${spec.enum.join(", ")}.`,
+        });
+      }
+    }
   }
 
   return { flags, diagnostics };
@@ -397,9 +430,10 @@ function resolveStrict(
 export function resolveCliFlags(
   argv: string[],
   command: ForgeCommandDefinition,
+  commandNames: readonly string[] = [],
 ): { flags: Record<string, ForgeFlagValue>; diagnostics: Diagnostic[] } {
   if (command.flags) {
-    return resolveStrict(argv, command);
+    return resolveStrict(argv, command, commandNames);
   }
   return parseCliArgs(argv);
 }

@@ -161,6 +161,7 @@ export interface ForgeCommandResult<TData = unknown> {
 
 export interface ForgeFlagSpec {
   kind: "boolean" | "string" | "string[]";
+  enum?: readonly string[];
   required?: boolean;
   default?: ForgeFlagValue;
   description: string;
@@ -392,6 +393,8 @@ export interface Diagnostic {
   id?: string;
   blockId?: string;
   suggestion?: string;
+  didYouMeanFlag?: string;
+  didYouMeanCommand?: string;
 }
 
 export interface CheckResult {

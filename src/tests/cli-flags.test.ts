@@ -17,7 +17,7 @@ KERNEL-ARG-01 diagnostics, legacy heuristic path for schema-less commands).</pur
 
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { parseCliArgs, resolveCliFlags } from "../cli-flags.ts";
+import { nearestCliName, parseCliArgs, resolveCliFlags } from "../cli-flags.ts";
 import type { ForgeCommandDefinition, ForgeFlagSpec } from "../types.ts";
 
 function command(flags?: Record<string, ForgeFlagSpec>): ForgeCommandDefinition {
@@ -32,6 +32,24 @@ function command(flags?: Record<string, ForgeFlagSpec>): ForgeCommandDefinition 
 
 const errorRuleIds = (diagnostics: { ruleId: string; severity: string }[]) =>
   diagnostics.filter((d) => d.severity === "error").map((d) => d.ruleId);
+
+describe("closed values and nearby names", () => {
+  test.each([{argv: ["--mode=bad"]}, {argv: ["--mode", "bad"]}, {argv: ["--modes", "ready", "bad"]}])("rejects invalid enum members $argv", ({argv}) => {
+    const spec = command({mode: {kind: "string", description: "mode", enum: ["ready", "done"]}, modes: {kind: "string[]", description: "modes", enum: ["ready", "done"]}});
+    expect(errorRuleIds(resolveCliFlags(argv, spec).diagnostics)).toContain("KERNEL-FLAG-11");
+    expect(resolveCliFlags(["--modes", "ready", "done"], spec).diagnostics).toEqual([]);
+  });
+  test("suggests only nearby declared names deterministically", () => {
+    expect(nearestCliName("messge", ["message", "mode"])).toBe("message");
+    expect(nearestCliName("unrelated", ["message", "mode"])).toBeUndefined();
+    expect(resolveCliFlags(["--messge", "text"], command({message: {kind: "string", description: "message"}})).diagnostics[0]).toMatchObject({ruleId: "KERNEL-FLAG-01", didYouMeanFlag: "message"});
+  });
+  test("names a sibling command only when the active registry declares it", () => {
+    const spec = {...command({}), name: "rfc.validate"};
+    expect(resolveCliFlags(["--acceptance.run"], spec, ["rfc.acceptance.run"]).diagnostics[0]).toMatchObject({didYouMeanCommand: "rfc.acceptance.run"});
+    expect(resolveCliFlags(["--acceptance.run"], spec).diagnostics[0]?.didYouMeanCommand).toBeUndefined();
+  });
+});
 
 describe("resolveCliFlags — strict (schema-carrying) path", () => {
   const rfcValidate = command({

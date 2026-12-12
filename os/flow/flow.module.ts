@@ -262,6 +262,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           kind: {
             kind: "string",
             required: true,
+            enum: ["session", "task"],
             description: "Branch kind: session or task.",
           },
           slug: {

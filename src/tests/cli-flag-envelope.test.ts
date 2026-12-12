@@ -7,6 +7,20 @@ import { promisify } from "node:util";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
+it("refuses an out-of-vocabulary flag before executing the lifecycle handler", async () => {
+  const run = await promisify(execFile)(process.execPath, [resolve("bin/cli.ts"), "flow.open", "--kind", "invalid", "--slug", "enum-check", "--dry-run", "--json"], {env: {...process.env, NODE_OPTIONS: ""}})
+    .catch((error) => ({stdout: String(error.stdout), code: error.code}));
+  expect("code" in run && run.code).toBe(1);
+  expect(JSON.parse(run.stdout)).toMatchObject({status: "error", exitCode: 1, diagnostics: [{ruleId: "KERNEL-FLAG-11"}]});
+}, 30000);
+
+it("reports an unknown command with a registered correction in JSON", async () => {
+  const run = await promisify(execFile)(process.execPath, [resolve("bin/cli.ts"), "flow.integrat", "--json"], {env: {...process.env, NODE_OPTIONS: ""}})
+    .catch((error) => ({stdout: String(error.stdout), code: error.code}));
+  expect("code" in run && run.code).toBe(1);
+  expect(JSON.parse(run.stdout)).toMatchObject({status: "error", exitCode: 1, diagnostics: [{ruleId: "KERNEL-CMD-01", didYouMeanCommand: "flow.integrate"}]});
+}, 30000);
+
 it("reports a missing string value in a failed JSON envelope", async () => {
   const cli = resolve("bin/cli.ts");
   const run = await promisify(execFile)(process.execPath, [cli, "flow.integrate", "--branch", "--json"], {env: {...process.env, NODE_OPTIONS: ""}})

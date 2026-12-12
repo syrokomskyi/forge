@@ -107,7 +107,7 @@ import {
   generateHelp,
   shapeJsonOutput,
 } from "../src/cli-output.ts";
-import { resolveCliFlags } from "../src/cli-flags.ts";
+import { nearestCliName, resolveCliFlags } from "../src/cli-flags.ts";
 import type {
   ForgeModuleRegistry,
   ForgePipelineStep,
@@ -369,7 +369,8 @@ function printCommandHelp(
     console.log("\nFlags:");
     for (const [flagName, flagSpec] of Object.entries(cmd.flags)) {
       const required = flagSpec.required ? " (required)" : "";
-      console.log(`  --${flagName}${required}  ${flagSpec.description}`);
+      const values = flagSpec.enum ? ` Values: ${flagSpec.enum.join(", ")}.` : "";
+      console.log(`  --${flagName}${required}  ${flagSpec.description}${values}`);
     }
   }
   process.exit(0);
@@ -564,14 +565,21 @@ async function main(): Promise<void> {
       }
       if (probe.stderr) process.stderr.write(probe.stderr);
     }
-    logger.error(`Unknown command: ${commandName}`);
+    const nearby = nearestCliName(commandName, registry.listCommandNames().map((name) => name.replace(/^forge\./, "")));
     const hint = kernelCommandHint(commandName, process.cwd());
-    if (hint) logger.info(hint);
-    logger.info(`Run 'forge --help' for available commands.`);
+    const diagnostic = {ruleId: "KERNEL-CMD-01", severity: "error", message: `Unknown command: ${commandName}`,
+      fixHint: hint ?? (nearby ? `Did you mean forge ${nearby}?` : "Run forge --help for available commands."),
+      ...(nearby ? {didYouMeanCommand: nearby} : {})};
+    if (rest.includes("--json") || rest.includes("--json=true")) {
+      console.log(JSON.stringify({command: commandName, status: "error", exitCode: 1, diagnostics: [diagnostic], nextSteps: []}, null, 2));
+      await exitAfterFlush(1);
+    }
+    logger.error(diagnostic.message);
+    logger.info(diagnostic.fixHint);
     process.exit(1);
   }
 
-  const { flags, diagnostics } = resolveCliFlags(rest, command);
+  const { flags, diagnostics } = resolveCliFlags(rest, command, registry.listCommandNames());
   const flagErrors = diagnostics.filter((d) => d.severity === "error");
   if (flagErrors.length > 0) {
     if (flags["json"] === true) {
