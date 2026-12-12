@@ -10,7 +10,7 @@
 </CHANGE_SUMMARY>
 */
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -61,6 +61,21 @@ describe("createRegistryInvoke", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("does not write rule counters for an inherited dry-run context", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "invoke-counter-dryrun-"));
+    try {
+      const command = {...def("fixture.check", async () => ({exitCode: 1, data: {diagnostics: [{ruleId: "FIXTURE-01"}]}})), contract: "fixture", rules: [{id: "FIXTURE-01", severity: "error" as const}]};
+      const context = {...ctx, workspaceRoot: root, io: ambientIo, dryRun: true};
+      const invoke = createRegistryInvoke(registry([command]), () => context);
+      await invoke("fixture.check");
+      const file = path.join(root, "docs/.index/checks/counters.jsonl");
+      expect(existsSync(file)).toBe(false);
+      context.dryRun = false;
+      await invoke("fixture.check");
+      expect(existsSync(file)).toBe(true);
+    } finally { rmSync(root, {recursive: true, force: true}); }
   });
 
   it("runs the named command with the given flags and the caller context", async () => {

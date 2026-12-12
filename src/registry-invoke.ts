@@ -51,7 +51,7 @@ export function createRegistryInvoke(
     }
     const timeoutMs = options.timeoutMs ?? command.timeoutMs;
     const execute = () =>
-      captureRuleCounters({command, cwd: context().workspaceRoot, io: resolveIo(context().io), dryRun: flags["dry-run"] === true,
+      captureRuleCounters({command, cwd: context().workspaceRoot, io: resolveIo(context().io), dryRun: context().dryRun === true || flags["dry-run"] === true,
       warn: (message) => context().logger?.warn?.(message), execute: () => captureCommandLifecycle<ForgeCommandResult | void>({
         io: resolveIo(context().io),
         cwd: context().workspaceRoot,

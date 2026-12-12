@@ -47,6 +47,15 @@ Deliverables that are new exported modules or commands get a `probe: reachable` 
 
 When the RFC's `packagesImpacted` touches a project-declared `outcomeSurfaces` glob (files that decide what the user sees), the criteria set needs at least one **outcome probe**: a `page` probe, or a `run` probe equal to the project's `outcomeBuild` binding. Prefer `page` with a `target` and a `selector` naming the user-visible element the change alters — not `body`/`html`. `page` probes execute against the built, served output and return `pass`/`fail`/`unverified`; `unverified` blocks the stamp (RFC-IMP-14), so a page probe is a promise the implementation must keep, not a formality.
 
+## Reviewer identity before a decision
+
+Keep `reviewers: []` while a draft has no deciding reviewer. When the authorized
+decision is recorded, use the actual identity in the validator's
+`human:<lowercase-handle>` format; never invent a placeholder to make V-25 pass.
+An `agent:<handle>` entry requires the explicit decision-delegation metadata
+that V-25 checks. A code-review report and the RFC's deciding reviewer serve
+different purposes; one does not manufacture the other.
+
 ## Fixed inputs (RFC-1455)
 
 When the RFC fixes a user-visible value — verbatim copy, a label, a name, a decided option value — record it in a `## Fixed inputs` section and bind it to a criterion whose outcome probe can see it:
