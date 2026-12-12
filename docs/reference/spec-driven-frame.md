@@ -68,4 +68,22 @@ All numeric lane thresholds carry the marker **calibration: pending**: they are 
 Post-ingest zones `mockups/` and `evidence/` inside a vendored spec are excluded from SPEC-01 integrity comparison with the same semantics as `amendments/` — mutable-by-design zones, never snapshot content. The exclusion set is a **closed zone vocabulary, extension only by superseding RFC** — no configuration mechanism, no globs, no open-ended extension. Hash-covering mutable zones is impossible by construction: every probe run would become an invalidation event.
 
 
-<!-- RFC-0068 landing zone: objection ritual normative text -->
+## The unified objection ritual (RFC-0068)
+
+At every artifact handoff inside the frame — spec to sensing-probe build, spec to implementation, and (program lane) any artifact to independent review — the receiver performs the ritual before any execution. This section is the single normative wording; skills reference it, never fork it.
+
+### Ritual depth
+
+**cold-read critique by the executor at every handoff, plus independent different-model artifact-only critique in program lane**
+
+The executor's own critique is never optional, in any lane. In program lane the independent critique is performed by a different model than the executor, artifact-only, without seeing the executor's critique first — independence, not confirmation. Where a different-model review is genuinely unavailable, the operator records the deviation explicitly rather than silently skipping.
+
+### The ritual steps
+
+1. **Trigger** — the handoff moment itself; no execution planning precedes the critique.
+2. **Cold read** — the receiver reads the artifact package alone, explicitly as a critic, with no access to the author's intent beyond what the artifact carries.
+3. **Written critique** — objections are enumerated; each objection names what the artifact says, why it is objectionable, and what would resolve it. **an explicitly empty critique is lawful; silence is not** — the absence of a critique artifact is itself a protocol violation.
+4. **Dispositions** — every objection receives a recorded disposition from the artifact owner or operator: `accepted` (artifact amended), `rejected` (with reason), or `deferred` (with explicit revisit trigger). **execution begins only after every objection has a recorded disposition**.
+5. **Record** — critiques and dispositions are lightweight written records attached to the handoff context (for spec handoffs, in the spec's evidence or amendment trail); they are working records, not governance documents. The protocol fixes their existence and completeness, not a heavy format.
+
+
