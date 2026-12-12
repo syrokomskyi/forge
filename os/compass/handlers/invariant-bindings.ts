@@ -386,6 +386,7 @@ export function evaluateInvariantRules(
   invariants: CodeInvariant[],
   baseline: InvariantBaseline | null,
   retiredIds: Set<string>,
+  inScannedScope?: (file: string) => boolean,
 ): InvariantDiagnostic[] {
   const diagnostics: InvariantDiagnostic[] = [];
   const baselineKeys = baselineSet(baseline);
@@ -507,6 +508,7 @@ export function evaluateInvariantRules(
       invariants.map((inv) => baselineKey(inv.file, inv.statementSha256)),
     );
     for (const entry of baseline.entries) {
+      if (inScannedScope && !inScannedScope(entry.path)) continue;
       const key = baselineKey(entry.path, entry.statementSha256);
       if (currentKeys.has(key)) continue;
       const reason = boundOrGone.has(key)

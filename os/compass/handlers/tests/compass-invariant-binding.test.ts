@@ -19,7 +19,7 @@ semantics, and the COMPASS-INVARIANT-02..07 rule table over tmp workspaces.
 </CHANGE_SUMMARY>
 */
 
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
@@ -112,6 +112,20 @@ describe("RFC-1390 invariant bindings", () => {
 
   afterEach(() => {
     rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("limits baseline staleness to the requested package without rewriting other entries", async () => {
+    const statement = "The fixture keeps its deliberately unratified constraint for now";
+    writeSource(LOW_FILE, `// ${AI_INV}: ${statement}`);
+    const other = "packages/other-pkg/src/notes.ts";
+    writeSource(other, "// the old invariant was removed");
+    const baseline = `schema: forge/invariant-baseline@1\nentries:\n  - path: ${LOW_FILE}\n    statementSha256: ${invariantStatementSha(statement)}\n  - path: ${other}\n    statementSha256: ${invariantStatementSha(statement)}\n`;
+    write("docs/invariants.baseline.generated.yaml", baseline);
+    const scoped = await runCompassValidation(makeInput({ package: "fixture-pkg" }), makeContext(tempDir));
+    expect(dataOf(scoped).diagnostics.filter((d) => d.ruleId === "COMPASS-INVARIANT-07")).toEqual([]);
+    const full = await validate();
+    expect(dataOf(full).diagnostics.filter((d) => d.ruleId === "COMPASS-INVARIANT-07").map((d) => d.file)).toEqual([other]);
+    expect(readFileSync(join(tempDir, "docs/invariants.baseline.generated.yaml"), "utf8")).toBe(baseline);
   });
 
   it("parses id, statement and checked-by bindings from a tagged invariant", async () => {

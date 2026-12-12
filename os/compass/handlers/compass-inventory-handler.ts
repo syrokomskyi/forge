@@ -25,7 +25,7 @@ Sweep batch 2: real KEY_DECISIONS on 10 files, expanded purposes (CONTRACT-02/PU
 </CHANGE_SUMMARY>
 */
 
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { resolveIo } from "../../../src/utils/io.ts";
 
 import {
@@ -618,6 +618,10 @@ export async function runCompassValidation(
       allInvariants,
       baseline,
       new Set(index?.retiredIds ?? []),
+      scanRoot === undefined ? undefined : (file) => {
+        const within = relative(scanRoot, resolve(context.workspaceRoot, file));
+        return within !== ".." && !within.startsWith("../") && !within.startsWith("..\\") && !isAbsolute(within);
+      },
     )) {
       const log = `[compass.validate] ${diag.ruleId}: ${diag.file}: ${diag.message}`;
       if (diag.severity === "error") context.logger.error(log);

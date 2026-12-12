@@ -59,6 +59,7 @@ follow-up port commit.</item>
 </CHANGE_SUMMARY>
 */
 
+import { normalizeCompassItemText } from "../../../src/compass/item-text.ts";
 import { existsSync } from "../../../src/utils/sync-fs.ts";
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
 import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
@@ -141,7 +142,7 @@ export function parseChangeSummary(block: string): ParsedChangeSummary {
 }
 
 function normalizeItemText(text: string): string {
-  return text.trim().replace(/\s+/g, " ");
+  return normalizeCompassItemText(text);
 }
 
 function leadingGovernanceId(item: string, policy: CompassPolicy): string | null {

@@ -35,3 +35,5 @@ export {
   type ParsedInvariant,
   type RawBinding,
 } from "./invariant-parser.ts";
+
+export { normalizeCompassItemText } from "./item-text.ts";

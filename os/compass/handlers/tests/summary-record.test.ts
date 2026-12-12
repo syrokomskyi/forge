@@ -116,6 +116,14 @@ describe("compass.summary.record", () => {
     expect(result.data?.recorded).toEqual(["src/a.ts"]);
   });
 
+  it("matches escaped item text without changing its original bytes", async () => {
+    const source = TS_HEADER(["RFC-1095: compares &lt;token&gt; &amp; values"]);
+    await writeFile(join(root, "src", "a.ts"), source);
+    const result = await runCompassSummaryRecord(makeInput({ id: "RFC-1095", files: ["src/a.ts"], text: "compares <token> & values" }), makeContext(root));
+    expect(result.data?.skipped).toEqual([{ file: "src/a.ts", reason: "duplicate" }]);
+    expect(await readFile(join(root, "src", "a.ts"), "utf8")).toBe(source);
+  });
+
   it("skips duplicate items with identical ID+text (AC-2)", async () => {
     await writeFile(join(root, "src", "a.ts"), TS_HEADER(["RFC-1095: added record command"]));
     const result = await runCompassSummaryRecord(

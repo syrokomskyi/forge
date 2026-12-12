@@ -25,6 +25,7 @@ for Compass source-file inventory.</purpose>
 
 */
 
+import { normalizeCompassItemText } from "../../../src/compass/item-text.ts";
 import { join, relative, resolve } from "node:path";
 import { ambientIo } from "../../../src/utils/io.ts";
 import type { ForgeCommandInput } from "../../../src/types.ts";
@@ -416,7 +417,7 @@ function extractItems(block: string): string[] {
   const re = /<item>([\s\S]*?)<\/item>/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(block)) !== null) {
-    items.push(m[1]!.trim());
+    items.push(normalizeCompassItemText(m[1]!));
   }
   return items;
 }
