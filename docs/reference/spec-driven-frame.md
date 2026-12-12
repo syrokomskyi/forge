@@ -51,5 +51,9 @@ All numeric lane thresholds carry the marker **calibration: pending**: they are 
 - No premature collapse: the agent never selects among held-open variants — the operator collapses.
 - No bare "probe" for sensing prototypes; no frame mechanism applied to living specs.
 
-<!-- RFC-0066 landing zone: closed zone vocabulary rule -->
+## Frame zones integrity posture
+
+Post-ingest zones `mockups/` and `evidence/` inside a vendored spec are excluded from SPEC-01 integrity comparison with the same semantics as `amendments/` — mutable-by-design zones, never snapshot content. The exclusion set is a **closed zone vocabulary, extension only by superseding RFC** — no configuration mechanism, no globs, no open-ended extension. Hash-covering mutable zones is impossible by construction: every probe run would become an invalidation event.
+
+
 <!-- RFC-0068 landing zone: objection ritual normative text -->

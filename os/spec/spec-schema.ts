@@ -10,6 +10,7 @@
 <item>RFC-0394: initial spec schema — forge/spec@1, integrity manifest, decision/rfc/wave types.</item>
 <item>RFC-1240: consumers field on roadmap nodes (consumer ownership filtering); severity field on SpecViolation for warning diagnostics.</item>
 <item>RFC-1539: package-sourced specs and published consumer validators in Forge</item>
+  <item>RFC-0066: optional frame block — lane enum and closed seam-status vocabulary for the spec-driven development frame.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -62,6 +63,27 @@ export type SpecWave = z.infer<typeof specWaveSchema>;
 // Forge spec (forge/spec@1)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Frame block (RFC-0066) — spec-driven development frame state
+// ---------------------------------------------------------------------------
+
+export const specFrameSeamSchema = z
+  .object({
+    id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "seam id must be kebab-case"),
+    surface: z.string().min(1),
+    status: z.enum(["pending", "approved", "probed", "resolved", "dropped"]),
+  })
+  .strict();
+
+export const specFrameBlockSchema = z
+  .object({
+    lane: z.enum(["light", "standard", "program"]),
+    seams: z.array(specFrameSeamSchema).default([]),
+  })
+  .strict();
+
+export type SpecFrameBlock = z.infer<typeof specFrameBlockSchema>;
+
 export const forgeSpecSchema = z.object({
   schema: z.literal("forge/spec@1"),
   id: z.string().min(1),
@@ -77,6 +99,8 @@ export const forgeSpecSchema = z.object({
   waves: z.array(specWaveSchema).default([]),
   /** Set when this spec supersedes an older version (RFC-0397). */
   supersedes: z.string().optional(),
+  /** RFC-0066: optional spec-driven frame state — lane plus risk-seam statuses. */
+  frame: specFrameBlockSchema.optional(),
 });
 
 export type ForgeSpec = z.infer<typeof forgeSpecSchema>;

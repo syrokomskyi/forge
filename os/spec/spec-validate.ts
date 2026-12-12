@@ -12,6 +12,7 @@
 <item>RFC-1302: consumer-aware SPEC-07, narrowed SPEC-10, source-first bin entry (RFC-1302)</item>
 <item>RFC-1363: fail-closed amendment loader SPEC-14 + target repairs AMD-008..011</item>
 <item>RFC-1539: package-sourced specs and published consumer validators in Forge</item>
+  <item>RFC-0066: frame zones mockups/ and evidence/ join the closed SPEC-01 exclusion vocabulary — post-ingest mutable-by-design zones, extension only by superseding RFC.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -97,7 +98,7 @@ async function checkIntegrity(
 
   const manifest = parsed.data;
   // RFC-1539: an installed package adds its own package.json (and may hold node_modules).
-  const exclude = new Set(["forge-spec.yaml", "integrity.yaml", "amendments", ...extraExclude]);
+  const exclude = new Set(["forge-spec.yaml", "integrity.yaml", "amendments", "mockups", "evidence", ...extraExclude]);
 
   for (const [relPath, expectedHash] of Object.entries(manifest.files)) {
     const fullPath = path.join(specDir, relPath);
@@ -142,7 +143,17 @@ function checkSchema(
   if (!parsed.success) {
     violations.push({
       rule: "SPEC-02",
-      message: `forge-spec.yaml schema violation: ${parsed.error.issues.map((i) => i.message).join("; ")}`,
+      message: `forge-spec.yaml schema violation: ${parsed.error.issues
+        .map((i) => {
+          let cursor: unknown = raw;
+          for (const segment of i.path) {
+            cursor = cursor !== null && typeof cursor === "object" ? (cursor as Record<string, unknown>)[String(segment)] : undefined;
+          }
+          const received = cursor !== undefined && (typeof cursor !== "object" || cursor === null) ? ` (received: ${JSON.stringify(cursor)})` : "";
+          const at = i.path.length > 0 ? ` at ${i.path.join(".")}` : "";
+          return `${i.message}${received}${at}`;
+        })
+        .join("; ")}`,
     });
     return null;
   }
