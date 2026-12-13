@@ -41,8 +41,9 @@ import {
   branchExists,
   ensureRerere,
   git,
-  listLocalBranches,
+  listLocalBranchTips,
   listRemoteBranches,
+  worktreeList,
   requireGit,
   statusTracked,
   topLevel,
@@ -68,7 +69,6 @@ import {
   type FlowRegistryEntry,
 } from "../registry.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
-import { collectFlowStatus } from "./flow-status.ts";
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { businessDiscoverySync } from "../../../src/business/runtime.ts";
 import { resolveProductTarget } from "../../../src/business/targeting.ts";
@@ -325,10 +325,19 @@ export async function openFlowBranchCore(
     }
     throw error;
   }
-  const [local, remote] = await Promise.all([
-    listLocalBranches(repoRoot, io),
-    listRemoteBranches(repoRoot, io),
+  // Candidate names and the pending projection are advisory open-time
+  // data, not verdict inputs: a missed or phantom collision only changes
+  // the previewed sequence number, while the real branch allocation is
+  // atomically enforced by `git worktree add -b` below. RFC-1633's
+  // bestEffort mode is therefore the correct contour here; keeping these
+  // three reads judged would serialize three full evidence windows into
+  // every ordinary open without strengthening any verdict.
+  const [localTips, remote, worktrees] = await Promise.all([
+    listLocalBranchTips(repoRoot, io, { mode: "bestEffort" }),
+    listRemoteBranches(repoRoot, io, { mode: "bestEffort" }),
+    worktreeList(repoRoot, io, { mode: "bestEffort" }),
   ]);
+  const local = localTips.map((tip) => tip.name);
   // Remote-tracking shorts are `<remote>/<branch>` — strip the remote segment
   // so parseFlowBranch sees the auto name.
   const remoteNames = remote.map((r) => r.slice(r.indexOf("/") + 1));
@@ -367,9 +376,17 @@ export async function openFlowBranchCore(
   }
 
   // RFC-1533 pending summary — registered siblings excluding the branch just
-  // opened, computed through collectFlowStatus (single fact source). A
-  // registry read failure degrades to `pending: null` + FLOW-OPEN-02 warning;
-  // surfacing must never wedge worktree creation.
+  // opened. This intentionally does NOT expand collectFlowStatus here: that
+  // projection repeats serialized judged consults for distance/dirty/last
+  // facts the open summary never reports. The same registry facts are instead
+  // folded against the already-needed branch-tip and worktree enumerations.
+  // A registry or filesystem read failure still degrades to pending:null +
+  // FLOW-OPEN-02 — surfacing must never wedge worktree creation.
+  const localTipByName = new Map(localTips.map((tip) => [tip.name, tip.committerTimeMs]));
+  const worktreeByBranch = new Map(
+    worktrees.filter((w) => w.branch !== null).map((w) => [w.branch as string, w.path]),
+  );
+  const staleBeforeMs = now.getTime() - 72 * 3_600_000;
   const pendingSummary = async (
     excludeName: string,
   ): Promise<{ pending: FlowOpenData["pending"]; diags: Diagnostic[] }> => {
@@ -389,20 +406,33 @@ export async function openFlowBranchCore(
       // it) — the absent branch is reachable on a dry-run over a repo that
       // never opened a flow branch.
       if (!(await io.exists(registryPath(common)))) return unreadable;
-      const status = await collectFlowStatus(repoRoot, io, { now });
-      if (status.registryError) throw status.registryError;
-      const registered = status.data.branches.filter((b) => b.registered && b.name !== excludeName);
-      const siblings = registered.filter((b) => !b.missing);
+      const registry = await readRegistry(io, common);
+      const rows: { kind: FlowRegistryEntry["kind"]; missing: boolean; stale: boolean }[] = [];
+      for (const entry of registry.branches) {
+        if (entry.name === excludeName) continue;
+        const branchRefExists = localTipByName.has(entry.name);
+        const checkedOutPath = worktreeByBranch.get(entry.name);
+        const worktreePath = checkedOutPath ?? entry.worktree;
+        const worktreeExists = worktreePath !== null && (await io.exists(worktreePath));
+        const missing = entry.held === null && !branchRefExists && !worktreeExists;
+        const newest = Math.max(
+          localTipByName.get(entry.name) ?? 0,
+          Date.parse(entry.updatedAt) || 0,
+        );
+        const stale = !missing && entry.held === null && newest > 0 && newest < staleBeforeMs;
+        rows.push({ kind: entry.kind, missing, stale });
+      }
+      const siblings = rows.filter((row) => !row.missing);
       return {
         pending: {
           total: siblings.length,
           byKind: {
-            session: siblings.filter((b) => b.kind === "session").length,
-            task: siblings.filter((b) => b.kind === "task").length,
-            fix: siblings.filter((b) => b.kind === "fix").length,
+            session: siblings.filter((row) => row.kind === "session").length,
+            task: siblings.filter((row) => row.kind === "task").length,
+            fix: siblings.filter((row) => row.kind === "fix").length,
           },
-          stale: siblings.filter((b) => b.stale).length,
-          missing: registered.filter((b) => b.missing).length,
+          stale: siblings.filter((row) => row.stale).length,
+          missing: rows.filter((row) => row.missing).length,
         },
         diags: [],
       };

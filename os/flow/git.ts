@@ -919,10 +919,57 @@ export async function listLocalBranches(repoRoot: string, _io: WorkspaceIO): Pro
     .filter((line) => line.length > 0);
 }
 
-/** Remote-tracking refs under `refs/remotes` as `<remote>/<branch>` shorts. */
-export async function listRemoteBranches(repoRoot: string, _io: WorkspaceIO): Promise<string[]> {
+
+export interface LocalBranchTip {
+  name: string;
+  /** Committer time of the branch tip in milliseconds since epoch. */
+  committerTimeMs: number | null;
+}
+
+/**
+ * Local branch names plus tip committer times in ONE evidence consult.
+ * flow.open's pending projection needs both facts for every branch; separate
+ * `log -1` consults multiply the serialized judged-evidence cost linearly.
+ * Refnames cannot contain horizontal whitespace, so the tab separator is
+ * exact.
+ */
+export async function listLocalBranchTips(
+  repoRoot: string,
+  _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<LocalBranchTip[]> {
   const result = throwOnFailure(
-    await gitEvidence(repoRoot, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"]),
+    await gitEvidence(
+      repoRoot,
+      ["for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)", "refs/heads"],
+      { mode: opts?.mode },
+    ),
+    "git for-each-ref branch tips",
+  );
+  return result.stdout
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const tab = line.lastIndexOf("\t");
+      const seconds = tab === -1 ? Number.NaN : Number(line.slice(tab + 1));
+      return {
+        name: tab === -1 ? line : line.slice(0, tab),
+        committerTimeMs: Number.isFinite(seconds) ? seconds * 1000 : null,
+      };
+    });
+}
+
+/** Remote-tracking refs under `refs/remotes` as `<remote>/<branch>` shorts. */
+export async function listRemoteBranches(
+  repoRoot: string,
+  _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<string[]> {
+  const result = throwOnFailure(
+    await gitEvidence(repoRoot, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"], {
+      mode: opts?.mode,
+    }),
     "git for-each-ref refs/remotes",
   );
   return result.stdout
@@ -1054,11 +1101,15 @@ function unquotePorcelain(value: string): string {
 }
 
 /** Parse `git worktree list --porcelain`; first entry is always the primary. */
-export async function worktreeList(repoRoot: string, _io: WorkspaceIO): Promise<FlowWorktree[]> {
+export async function worktreeList(
+  repoRoot: string,
+  _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<FlowWorktree[]> {
   // Worktree topology feeds primary-checkout resolution on the boundary —
   // scrubbed channel so a session GIT_* cannot redirect it (CX-51 class).
   const result = throwOnFailure(
-    await gitEvidence(repoRoot, ["worktree", "list", "--porcelain"]),
+    await gitEvidence(repoRoot, ["worktree", "list", "--porcelain"], { mode: opts?.mode }),
     "git worktree list",
   );
   return parseWorktreeListPorcelain(result.stdout);

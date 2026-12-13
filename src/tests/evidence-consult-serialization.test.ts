@@ -179,7 +179,10 @@ describe("consult budget (AC-5)", () => {
 describe("bestEffort call-site scan", () => {
   it("mode:'bestEffort' appears only in the enumerated non-judging call sites", () => {
     const PKG_DIR = resolve(__dirname, "../..");
-    const ALLOWLIST = new Set(["digest.ts", "worktree-path.ts"]);
+    // flow.open's candidate/pending projection is advisory data — branch
+    // allocation is atomically re-proven by `git worktree add -b`, and no
+    // integration verdict consumes the previewed sequence or counts.
+    const ALLOWLIST = new Set(["digest.ts", "worktree-path.ts", "flow-open.ts"]);
     const offenders: string[] = [];
     const scan = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
