@@ -28,6 +28,7 @@ propagates its teardown result and predicts FLOW-DIS-03 on --dry-run,
 and integrate exposes teardown as its own field.</item>
   <item>RFC-1495: step 1 - forge state roots</item>
   <item>RFC-1495: steps 2-3 - workshop paths resolver and call-site migration</item>
+  <item>RFC-0077: topology probes fall back loudly to a best-effort read on EVIDENCE-REFUSED</item>
 </CHANGE_SUMMARY>
 */
 
@@ -36,7 +37,9 @@ import { basename, dirname, join } from "node:path";
 import type { WorkspaceIO } from "../../src/types.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
 
-import { topLevel, worktreeList } from "./git.ts";
+import { EVIDENCE_REFUSED_PREFIX, repoShaped } from "../../src/utils/verifier-git.ts";
+
+import { gitEvidence, parseWorktreeListPorcelain, worktreeList } from "./git.ts";
 
 /**
  * Absolute path of the repository's primary worktree — the first entry of
@@ -78,8 +81,43 @@ export interface StateRoots {
   isPrimary: boolean;
 }
 
+/** Sink for RFC-0077 topology-fallback warnings — replaceable in tests. */
+export const topologyWarn: { current: (message: string) => void } = {
+  current: (message) => {
+    process.stderr.write(`${message}\n`);
+  },
+};
+
+/**
+ * RFC-0077 (F-0479): workshop topology (`rev-parse --show-toplevel`,
+ * `worktree list`) is path resolution, not a verdict input — it never
+ * needs the evidence-grade channel. The judged read is tried first; an
+ * EVIDENCE-REFUSED answer warns LOUDLY, naming the refused surface, and
+ * re-reads through the scrubbed best-effort channel (same argv
+ * allowlist, no judgment) instead of silently degrading to single-root.
+ */
+async function topologyRead(repoRoot: string, args: string[]): Promise<string | null> {
+  const judged = await gitEvidence(repoRoot, args);
+  if (judged.exitCode === 0) return judged.stdout;
+  if (!judged.stderr.startsWith(EVIDENCE_REFUSED_PREFIX)) return null;
+  // A refused read on a dir with no repo shape is a true "not a repo"
+  // (CX-151 discriminator) — the honest single-root answer, no warning.
+  if (!repoShaped(repoRoot)) return null;
+  topologyWarn.current(
+    `forge: warning: workshop topology probe \`git ${args.join(" ")}\` in ${repoRoot} was refused by the evidence channel (${judged.stderr.trim()}); falling back to a best-effort read`,
+  );
+  const fallback = await gitEvidence(repoRoot, args, { mode: "bestEffort" });
+  if (fallback.exitCode === 0) return fallback.stdout;
+  topologyWarn.current(
+    `forge: warning: best-effort \`git ${args.join(" ")}\` in ${repoRoot} also failed (exit ${fallback.exitCode}); state roots degrade to single-root — the primary checkout (and its .env) is unreachable`,
+  );
+  return null;
+}
+
 export async function resolveStateRoots(repoRoot: string, io: WorkspaceIO): Promise<StateRoots> {
-  const top = await topLevel(repoRoot, io);
+  void io;
+  const topOut = await topologyRead(repoRoot, ["rev-parse", "--show-toplevel"]);
+  const top = topOut === null ? null : canonicalRepoDir(topOut.trim());
   // Both frames canonicalized — git's toplevel and worktreeList paths are
   // native real paths, while the caller's repoRoot may be an 8.3 alias or
   // symlinked spelling of the same directory. Comparing raw strings would
@@ -91,17 +129,17 @@ export async function resolveStateRoots(repoRoot: string, io: WorkspaceIO): Prom
   if (!top || top !== canonicalRoot) {
     return { worktreeRoot: repoRoot, primaryRoot: repoRoot, isPrimary: true };
   }
-  let primaryRoot: string;
-  try {
-    primaryRoot = await primaryWorktree(io, repoRoot);
-  } catch {
+  const listOut = await topologyRead(repoRoot, ["worktree", "list", "--porcelain"]);
+  const worktrees = listOut === null ? [] : parseWorktreeListPorcelain(listOut);
+  const primary = worktrees.find((w) => !w.bare) ?? worktrees[0];
+  if (!primary) {
     // worktree list empty or unparseable (non-git io, bare fixtures) —
     // degrade to single-root rather than throwing.
     return { worktreeRoot: repoRoot, primaryRoot: repoRoot, isPrimary: true };
   }
   return {
     worktreeRoot: top,
-    primaryRoot,
-    isPrimary: top === primaryRoot,
+    primaryRoot: primary.path,
+    isPrimary: top === primary.path,
   };
 }

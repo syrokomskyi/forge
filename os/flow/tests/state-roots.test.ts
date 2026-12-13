@@ -13,18 +13,19 @@ mission source stays where the command ran.
 <CHANGE_SUMMARY>
   <item>RFC-1495: step 1 — state-roots + primary-archive tests</item>
   <item>RFC-1495: step 1 - forge state roots</item>
+  <item>RFC-0077: runtime-owned info/exclude and loud topology fallback tests</item>
 </CHANGE_SUMMARY>
 */
 
 import { test, expect, describe, afterEach } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { canonicalRepoDir } from "../../../src/utils/repo-path.ts";
 
-import { resolveStateRoots } from "../worktree-path.ts";
+import { resolveStateRoots, topologyWarn } from "../worktree-path.ts";
 import { gitExec, initRepo } from "./helpers.ts";
 
 const io = ambientIo;
@@ -77,4 +78,61 @@ describe("resolveStateRoots (RFC-1495)", () => {
     });
   });
 
+});
+
+describe("resolveStateRoots with .git/info/exclude (RFC-0077, F-0479)", () => {
+  const CLAUDE_RUNTIME_BLOCK = [
+    "# git ls-files --others --exclude-from=.git/info/exclude",
+    "# claude-code-runtime",
+    "**/.claude/scheduled_tasks.lock",
+    "**/.claude/worktrees/",
+    "**/.claude/agent-memory-local",
+    "",
+  ].join("\n");
+
+  async function linkedSession(): Promise<{ repo: string; wt: string }> {
+    const repo = await initRepo({ prefix: "state-roots-excl-" });
+    dirs.push(repo);
+    const wt = join(dirname(repo), `${basename(repo)}@session-x`);
+    const add = await gitExec(repo, ["worktree", "add", "-b", "session-x", wt]);
+    expect(add.exitCode).toBe(0);
+    dirs.push(wt);
+    return { repo, wt };
+  }
+
+  function captureWarnings(): string[] {
+    const seen: string[] = [];
+    const prior = topologyWarn.current;
+    topologyWarn.current = (m) => seen.push(m);
+    afterEachRestore.push(() => {
+      topologyWarn.current = prior;
+    });
+    return seen;
+  }
+  const afterEachRestore: Array<() => void> = [];
+  afterEach(() => {
+    for (const r of afterEachRestore.splice(0)) r();
+  });
+
+  test("a claude-code-runtime exclude keeps the two-root topology silently", async () => {
+    const { repo, wt } = await linkedSession();
+    await writeFile(join(repo, ".git", "info", "exclude"), CLAUDE_RUNTIME_BLOCK);
+    const warnings = captureWarnings();
+    const roots = await resolveStateRoots(wt, io);
+    expect(roots.primaryRoot).toBe(canonicalRepoDir(repo));
+    expect(roots.isPrimary).toBe(false);
+    expect(warnings).toEqual([]);
+  });
+
+  test("a foreign exclude rule warns loudly, naming the path, and still resolves the primary", async () => {
+    const { repo, wt } = await linkedSession();
+    await writeFile(join(repo, ".git", "info", "exclude"), "secret-payload.txt\n");
+    const warnings = captureWarnings();
+    const roots = await resolveStateRoots(wt, io);
+    expect(roots.primaryRoot).toBe(canonicalRepoDir(repo));
+    expect(roots.isPrimary).toBe(false);
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings[0]).toContain("EVIDENCE-REFUSED");
+    expect(warnings[0]).toContain("info/exclude");
+  });
 });

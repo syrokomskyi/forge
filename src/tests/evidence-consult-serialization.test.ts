@@ -179,7 +179,7 @@ describe("consult budget (AC-5)", () => {
 describe("bestEffort call-site scan", () => {
   it("mode:'bestEffort' appears only in the enumerated non-judging call sites", () => {
     const PKG_DIR = resolve(__dirname, "../..");
-    const ALLOWLIST = new Set(["digest.ts"]);
+    const ALLOWLIST = new Set(["digest.ts", "worktree-path.ts"]);
     const offenders: string[] = [];
     const scan = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {

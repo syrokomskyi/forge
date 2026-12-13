@@ -1061,10 +1061,15 @@ export async function worktreeList(repoRoot: string, _io: WorkspaceIO): Promise<
     await gitEvidence(repoRoot, ["worktree", "list", "--porcelain"]),
     "git worktree list",
   );
+  return parseWorktreeListPorcelain(result.stdout);
+}
+
+/** Parse `git worktree list --porcelain` output (shared with RFC-0077's topology probe). */
+export function parseWorktreeListPorcelain(stdout: string): FlowWorktree[] {
   const worktrees: FlowWorktree[] = [];
   // Entries are blank-line separated; quoted paths escape real newlines,
   // so a split on "\n\n" is safe against embedded whitespace.
-  for (const block of result.stdout.split("\n\n")) {
+  for (const block of stdout.split("\n\n")) {
     if (block === "") continue;
     let pathField: string | undefined;
     let head = "";

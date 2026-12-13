@@ -21,6 +21,7 @@ runProbeSet is the single shared execution point: barrier-free segments of test 
 <item>RFC-1516: add an evidence-freshness window to the stamp-sync chain for rfc-1516</item>
 <item>RFC-1516: bind evidence reuse to the oldest replayed result and harden committed-envelope reads for rfc-1516</item>
   <history> RFC-0268, RFC-0998, RFC-1271, RFC-1334, RFC-1391, RFC-1401, RFC-1445, RFC-1453 </history>
+<item>RFC-0077: run probes resolve the governing forge CLI; spawn errors fail clearly</item>
 </CHANGE_SUMMARY>
 */
 
@@ -28,6 +29,7 @@ import { probeReachableCommand, probeReachableSymbol } from "./reachable-symbol.
 import { createOutcomeSession, type OutcomeSession } from "./outcome-probe.ts";
 import { spawn } from "../../src/utils/sync-fs.ts";
 import { resolveSpawnPlan } from "../../src/utils/spawn.ts";
+import { resolveForgeInvocation } from "../../src/utils/forge-bin.ts";
 import { ambientIo, resolveIo } from "../../src/utils/io.ts";
 import { runProofCheck } from "../../src/formal/index.ts";
 
@@ -293,45 +295,69 @@ export function validateAcceptanceShape(value: unknown): AcceptanceShapeIssue[] 
   return issues;
 }
 
-async function spawnForgeCli(
+export async function spawnForgeCli(
   workspaceRoot: string,
   commandLine: string,
   timeoutMs?: number,
-): Promise<{ exitCode: number | null; timedOut: boolean }> {
+): Promise<{ exitCode: number | null; timedOut: boolean; spawnError?: string }> {
   const args = commandLine
     .slice(RUN_PROBE_ALLOWED_PREFIX.length)
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  // The probe runs the consumer's own forge CLI — the same surface operators use.
-  const binPath = path.join(workspaceRoot, "node_modules", ".bin", "forge");
+  // RFC-0077: the probe runs the governing forge CLI — a managed product
+  // has no `node_modules/.bin/forge` of its own, so resolve env → running
+  // forge → ancestor walk instead of assuming a workspace-local binary.
+  const invocation = resolveForgeInvocation({ workspaceRoot });
+  const plan = resolveSpawnPlan(invocation.command, [...invocation.prefixArgs, ...args]);
 
   return new Promise((resolve) => {
-    const child = spawn(binPath, args, {
-      cwd: workspaceRoot,
-      stdio: "ignore",
-    });
     let settled = false;
+    let child: ReturnType<typeof spawn> | undefined;
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const message = error instanceof Error ? error.message : String(error);
+      resolve({
+        exitCode: null,
+        timedOut: false,
+        spawnError: `could not spawn forge CLI ${invocation.command} (resolved via ${invocation.source}): ${message}`,
+      });
+    };
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill();
+      child?.kill();
       resolve({ exitCode: null, timedOut: true });
     }, timeoutMs ?? RUN_PROBE_TIMEOUT_MS);
     timer.unref?.();
+    try {
+      child = spawn(plan.command, plan.args, {
+        cwd: workspaceRoot,
+        stdio: "ignore",
+        windowsVerbatimArguments: plan.verbatim,
+      });
+    } catch (error) {
+      fail(error);
+      return;
+    }
 
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (code === null) {
+        resolve({
+          exitCode: null,
+          timedOut: false,
+          spawnError: `forge CLI ${invocation.command} terminated by signal ${signal ?? "unknown"}`,
+        });
+        return;
+      }
       resolve({ exitCode: code, timedOut: false });
     });
-    child.on("error", () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({ exitCode: null, timedOut: false });
-    });
+    child.on("error", fail);
   });
 }
 
@@ -397,11 +423,14 @@ export async function runProbe(
           detail: `rejected: command must start with "${RUN_PROBE_ALLOWED_PREFIX}"`,
         };
       }
-      const { exitCode, timedOut } = await spawnForgeCli(
+      const { exitCode, timedOut, spawnError } = await spawnForgeCli(
         workspaceRoot,
         probe.command,
         probe.timeoutMs,
       );
+      if (spawnError !== undefined) {
+        return { probe, ok: false, detail: `spawn failed: ${spawnError}` };
+      }
       if (timedOut) {
         return {
           probe,

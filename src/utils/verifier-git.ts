@@ -1633,6 +1633,43 @@ const EVIDENCE_SHAPE_PATHS = [
 ] as const;
 
 /**
+ * RFC-0077 (F-0479): runtime-state directories an agent runtime may hide
+ * through `info/exclude` without refusing the evidence channel. The
+ * Claude Code runtime writes a `# claude-code-runtime` block of
+ * `.claude/<state>` rules under a double-star anchor there.
+ */
+export const RUNTIME_STATE_EXCLUDE_DIRS = [".claude"] as const;
+
+/**
+ * One exclude rule that can only match paths INSIDE an allow-listed
+ * runtime-state directory: optional `/` or double-star anchor, the dir name,
+ * a `/`, then a non-empty glob tail. No negation (`!` could re-include
+ * nothing here but is refused for a closed grammar), no backslash
+ * escapes, no whitespace (git trims unescaped trailing blanks — any
+ * spelling ambiguity refuses), and no `**` reaching back above the dir
+ * (a glob after `<dir>/` never matches outside `<dir>/`).
+ */
+const RUNTIME_STATE_RULE = new RegExp(
+  `^(?:/|\\*\\*/)?(?:${RUNTIME_STATE_EXCLUDE_DIRS.map((d) => d.replace(/\./g, "\\.")).join("|")})/[^\\s\\\\!]+$`,
+);
+
+/**
+ * True when every effective `info/exclude` line (git comments col-0 `#`
+ * only; any other non-empty line is a rule) is a runtime-state rule —
+ * see `RUNTIME_STATE_RULE`. A file with no effective line is not judged
+ * here (the caller already accepts it).
+ */
+export function isRuntimeStateExclude(body: string): boolean {
+  let rules = 0;
+  for (const line of body.split("\n")) {
+    if (line.length === 0 || line.startsWith("#")) continue;
+    if (!RUNTIME_STATE_RULE.test(line)) return false;
+    rules += 1;
+  }
+  return rules > 0;
+}
+
+/**
  * Shape paths reported as diagnostics without refusing — they cannot
  * falsify committed-object reads once the reader pins hold: the
  * commit-graph/MIDX caches are ignored under the
@@ -3550,6 +3587,10 @@ export function judgeEvidenceRepoSurface(
     // CX-95); only a bare first-byte `#` is a comment.
     const effective = body.split("\n").some((l) => l.length > 0 && !l.startsWith("#"));
     if (!effective) return;
+    // RFC-0077 (F-0479): a runtime-owned exclude whose every effective
+    // rule hides only allow-listed runtime state (`.claude/`) cannot
+    // hide a judged payload outside that set — accept it.
+    if (name === "info/exclude" && isRuntimeStateExclude(body)) return;
     if (i < EVIDENCE_SHAPE_PATHS.length) shapeViolations.push(name);
     else warnedShape.push(name);
   });
