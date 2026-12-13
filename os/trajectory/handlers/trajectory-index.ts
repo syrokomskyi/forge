@@ -475,13 +475,16 @@ export async function runTrajectoryIndex(
   }
   const recallUnits = new Map(recalls.map((r) => [r.id, journalUnitIds(r)]));
   for (const o of outcomes) {
-    for (const uid of recallUnits.get(o.recallId ?? "") ?? []) {
-      const u = unitsById.get(uid);
-      if (!u) continue;
-      if (o.helped === true) u.usedBy.helped++;
-      if (o.hurt === true) u.usedBy.hurt++;
-      u.utilityScore = u.usedBy.helped - u.usedBy.hurt;
-    }
+    // W01: event-level rows weight exactly their attributed unit. Legacy
+    // recall-level rows remain readable history but carry zero per-unit and
+    // producer weight — no guessed attribution survives rebuild.
+    if (typeof o.unit !== "string" || typeof o.action !== "string") continue;
+    if (!journalUnitIds({ id: o.recallId, unitsReturned: recallUnits.get(o.recallId ?? "") } as never).includes(o.unit) && !(recallUnits.get(o.recallId ?? "") ?? []).includes(o.unit)) continue;
+    const u = unitsById.get(o.unit);
+    if (!u) continue;
+    if (o.helped === true) u.usedBy.helped++;
+    if (o.hurt === true) u.usedBy.hurt++;
+    u.utilityScore = u.usedBy.helped - u.usedBy.hurt;
   }
 
   // RFC-1475 TRAJ-04 — re-resolve every unit's verdictRef post-admission;
@@ -500,7 +503,7 @@ export async function runTrajectoryIndex(
   const indexRel = "docs/.index/trajectory/units.yaml";
   await io.writeFile(
     path.join(root, indexRel),
-    yamlStringify({ schema: "forge/trajectory-index@1", sourceWatermark, units }) + "\n",
+    yamlStringify({ schema: "forge/trajectory-index@1", indexVersion: 2, sourceWatermark, units }) + "\n",
   );
 
   if (exportPath) {

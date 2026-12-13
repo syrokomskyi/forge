@@ -85,6 +85,8 @@ Before running the implementation on each RFC, perform these checks **in order**
 
 If all checks pass, proceed to step 4.2.
 
+**Work-step protocol (W01):** when the RFC has a sealed program packet with a `work` block, treat the work projection as the outer control loop for the implementation phase. Run `rfc.pipeline.status --id RFC-XXXX --work --branch <branch> --json`, follow exactly its returned `action`, and use only the returned `tools`/symbolic capabilities. After every mutation, commit, verification, completion, review, or external decision, fetch a fresh work view before choosing the next step. Do not infer the next action from chat history. For `ask-owner`, present the two sealed alternatives with their consequences and wait for the owner disposition. For `ask-expert`, request one smallest input whose expected outputs distinguish the alternatives. Begin with the packet's normative sources; add only one surgical evidence reference when the current step needs more context. The underlying commands re-check eligibility, so never use this projection to widen scope or skip a gate.
+
 **Decision-ledger read:** when this skill runs inside an orchestrator-driven queue run (the caller passes a queue manifest / ledger path), first load `docs/queues/<id>.decisions.yaml` — every `answered` entry for this document binds the implementation (apply the recorded answer, never re-ask). An `open` entry that survived to execution means the gate was bypassed — treat it as an error checkpoint, not a question.
 
 #### 4.2. Read the RFC and related context
@@ -262,32 +264,13 @@ The **evidence envelope is NOT emitted or committed manually** — `rfc.implemen
 
 **Note:** If acceptance probes are commented out (`# acceptance:`) in the RFC frontmatter, `rfc.verification.emit` silently skips creating an evidence file (`filesModified: []`, zero errors). This is expected behavior — RFCs with commented-out probes get no evidence file, and `rfc.implement.stamp` still works without it.
 
-#### 4.8. Stamp implemented
+#### 4.8. Prepare stamp evidence — do not stamp yet
 
-Transition the RFC to `implemented` using the `rfc.implement.stamp` command. Direct edits to `status`, `implementedAt`, and `updatedAt` are prohibited for all actors.
+The stamp is deliberately **after** mandatory independent review (step 4.10) and any required fixes (step 4.11). This step only prepares the evidence the final stamp will consume. Direct edits to `status`, `implementedAt`, and `updatedAt` remain prohibited for all actors.
 
 1. Ensure the working tree is clean (all implementation changes committed — including the RFC file itself carrying the verified, annotated, still-unchecked criteria).
 2. Identify the implementation commit SHA — use the **first** `implement:` commit (the commit where implementation began), not the latest fix or documentation commit. Find it via `git log --oneline` and locate the first commit with an `implement:` prefix after the `plan:` or `rfc: accept` commit.
-3. Run the stamp command **with `--check-criteria`** (the default invocation; the flag auto-checks evidenced criteria, refreshes a missing/stale envelope in-process, and lands flips + frontmatter in one atomic write):
-
-   ```sh
-   ref(forge.yaml bindings.commands.implementStamp) --id RFC-XXXX --implementation-commit <sha> --check-criteria
-   ```
-
-   The command atomically validates all preconditions (accepted status, checked+evidenced criteria — flipped in-place when evidenced under the flag, clean tree, reachable RFC-referencing commit, passing probe evidence) and sets `status: implemented`, `implementedAt`, and `updatedAt` in one atomic write. The result reports `criteriaAutoChecked` — the criterion ids the stamp flipped.
-
-   **Troubleshooting:** If the stamp fails with `Could not parse target RFC` (RFC-IMP-01), the RFC frontmatter has a YAML syntax error — not a missing file. Check for unquoted backtick values in `successSignals`, `nonGoals`, or other list items. YAML plain scalars starting with a backtick must be double-quoted. If it fails STAMP-CHECK-01, the named criteria carry no resolvable `(evidence: ...)` annotation — fix the annotation (or verify the criterion is actually met), commit, and re-stamp; the flag never blank-checks. If it fails RFC-IMP-15, a committed review report carries an `amend` design deviation missing from the RFC's `## Deviations` section — record `- <id> (review <reviewId>): <what changed>` there, edit the affected criterion/probe in the same change, commit, and re-stamp.
-
-4. Commit the stamped artifacts — **one commit** covering the stamped RFC file, the regenerated `docs/rfcs/verification/rfc-xxxx.generated.yaml` envelope, and `docs/metrics/rfcs/rfc-xxxx.metrics.yaml`:
-
-   ```txt
-   rfc: implement RFC-XXXX <short title>
-
-   Transition RFC-XXXX to implemented status via rfc.implement.stamp.
-   All acceptance criteria met, verification evidence emitted, scoped build passes.
-   ```
-
-   Stage the RFC file and the generated envelope + metrics together. The implementation commit and the stamp commit MUST be separate.
+3. Do **not** run `rfc.implement.stamp` here. A premature stamp violates the mandatory independent-review gate (RFC-IMP-17). Continue through manifest/agent regeneration, documentation audit, independent review, and fixes first.
 
 #### 4.8b. Regenerate command manifest (MANDATORY)
 
@@ -368,13 +351,36 @@ If `fo-review` (step 4.10) reported **any open finding** — structured `kind: f
 
 If `fo-review` returned `blockLevel: pass` with zero open entries, skip this step — a structured `pass` may legitimately carry closed observations, and body prose is non-operative elaboration. Enter Fix for every open `kind: finding` entry routed here by step 4.10.5; for a pre-contract report, enter Fix whenever any axis section records a finding and skip only when every axis states no issues.
 
+#### 4.11a. Stamp implemented — after review evidence
+
+Only after the mandatory independent review is committed, all open findings are resolved, and the work view (when present) returns `stamp`, transition the RFC to `implemented` using `rfc.implement.stamp`. If the work view instead returns `review`, `repair`, or `blocked`, follow that diagnostic — never bypass the underlying gate.
+
+1. Run the stamp command with `--check-criteria` (the default repair invocation):
+
+   ```sh
+   ref(forge.yaml bindings.commands.implementStamp) --id RFC-XXXX --implementation-commit <sha> --check-criteria
+   ```
+
+   The command validates the accepted status, evidence, clean committed bytes, implementation provenance, probe envelope, and committed independent-review evidence, then atomically flips evidenced criteria and sets `status: implemented`, `implementedAt`, and `updatedAt`. If it fails RFC-IMP-17, the independent review is absent, stale, malformed, blocking, or not bound to the candidate — return to step 4.10 rather than editing evidence by hand.
+
+2. Commit the stamped artifacts — **one commit** covering the stamped RFC file, the regenerated `docs/rfcs/verification/rfc-xxxx.generated.yaml` envelope, and `docs/metrics/rfcs/rfc-xxxx.metrics.yaml`:
+
+   ```txt
+   rfc: implement RFC-XXXX <short title>
+
+   Transition RFC-XXXX to implemented status via rfc.implement.stamp.
+   All acceptance criteria met, verification evidence emitted, independent review committed.
+   ```
+
+   Stage the RFC file and the generated envelope + metrics together. The implementation commit and the stamp commit MUST be separate.
+
 #### 4.11b. Implementation status gate (RFC)
 
 Before reporting completion, verify the RFC has been stamped as `implemented`:
 
 1. Read the RFC frontmatter — confirm `status: implemented` and `implementedAt` is set.
 2. Run `ref(forge.yaml bindings.commands.validateRfc) --id RFC-XXXX --json` — confirm zero errors.
-3. If status is not `implemented`, go back to step 4.8 (Stamp implemented) and run the stamp command.
+3. If status is not `implemented`, go back to step 4.11a (Stamp implemented — after review evidence) and run the stamp command only when review evidence is current.
 4. If `rfc.validate` reports errors, fix them before proceeding.
 
 This gate is MANDATORY. Do not proceed to step 4.12 (report) until the RFC is `implemented`.

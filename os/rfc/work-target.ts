@@ -202,6 +202,44 @@ export async function writeWorkIndexEntry(workspaceRoot: string, product: string
   writeFileSync(file, `${JSON.stringify(index, null, 2)}\n`, "utf8");
 }
 
+export interface RunnerDiagnostic {
+  nodeId: string;
+  candidate: string;
+  tree: string;
+  seal: string;
+  message: string;
+  at: string;
+}
+
+function runnerDiagnosticPath(root: string, nodeId: string, candidate: string): string {
+  return join(root, "runner-diagnostics", `${createHash("sha256").update(`${nodeId}@${candidate}`).digest("hex")}.json`);
+}
+
+export async function writeRunnerDiagnostic(workspaceRoot: string, product: string, diagnostic: RunnerDiagnostic): Promise<void> {
+  const root = await workEvidenceRoot(workspaceRoot, product);
+  if (!root) return;
+  const file = runnerDiagnosticPath(root, diagnostic.nodeId, diagnostic.candidate);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(diagnostic, null, 2)}\n`, "utf8");
+}
+
+export async function readRunnerDiagnostic(workspaceRoot: string, product: string, nodeId: string, candidate: string, tree: string, seal: string): Promise<RunnerDiagnostic | null> {
+  const root = await workEvidenceRoot(workspaceRoot, product);
+  if (!root) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(runnerDiagnosticPath(root, nodeId, candidate), "utf8")) as RunnerDiagnostic;
+    return parsed.tree === tree && parsed.seal === seal ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearRunnerDiagnostic(workspaceRoot: string, product: string, nodeId: string, candidate: string): Promise<void> {
+  const root = await workEvidenceRoot(workspaceRoot, product);
+  if (!root) return;
+  try { (await import("node:fs")).rmSync(runnerDiagnosticPath(root, nodeId, candidate), { force: true }); } catch { /* absent */ }
+}
+
 export function workNodeInputDigest(node: ContractNode, target: WorkTarget, oracleFixtureDigest: string): string {
   return sha256Text(JSON.stringify({
     nodeId: node.id,

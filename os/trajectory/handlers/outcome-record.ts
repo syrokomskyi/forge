@@ -247,14 +247,20 @@ export async function runOutcomeRecord(
   // second label for the same recallId must not double-count until rebuild.
   const firstLabel = !outcomesRead.records.some((o) => o.recallId === recallId);
   let updated = 0;
-  for (const uid of journalUnitIds(recall)) {
+  const targetUnitIds = tupleCount === 3 ? [unit] : journalUnitIds(recall);
+  for (const uid of targetUnitIds) {
     const u = units.find((x) => x.id === uid);
     if (!u) continue;
     if (firstLabel) u.usedBy.recalled++;
-    if (helped) u.usedBy.helped++;
-    if (hurt) u.usedBy.hurt++;
-    u.utilityScore = u.usedBy.helped - u.usedBy.hurt;
-    updated++;
+    // W01: only event-level attribution carries per-unit utility weight.
+    // Backward-compatible recall-level rows remain exposure history, not
+    // evidence that any particular returned unit helped or hurt.
+    if (tupleCount === 3) {
+      if (helped) u.usedBy.helped++;
+      if (hurt) u.usedBy.hurt++;
+      u.utilityScore = u.usedBy.helped - u.usedBy.hurt;
+      updated++;
+    }
   }
   // RFC-1475 F11 — append-only outcomes.jsonl: appendFile only, never
   // read-modify-write; the eager units.yaml update keeps recall-time

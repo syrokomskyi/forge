@@ -13,7 +13,7 @@ import { createEvidenceStore } from "../../../src/contract/evidence-store.ts";
 import { evaluateGraph } from "../../../src/contract/evaluator.ts";
 import { loadContractGraph, subgraphForNodes } from "../../../src/contract/graph.ts";
 import { materializeTree } from "../../../src/integration/materialize.ts";
-import { openWorkEvidenceStore, resolveRef, resolveWorkTarget, writeWorkIndexEntry } from "../work-target.ts";
+import { clearRunnerDiagnostic, openWorkEvidenceStore, resolveRef, resolveWorkTarget, writeRunnerDiagnostic, writeWorkIndexEntry } from "../work-target.ts";
 
 export interface WorkVerifyResult {
   command: "rfc.work.verify";
@@ -102,7 +102,7 @@ export async function runRfcWorkVerify(
       changeUnit,
       executors,
       treeRoot: materialized.root,
-      env: {},
+      env: { FORGE_WORK_SUBJECT: JSON.stringify({ candidate: target.candidate, tree: target.tree, seal: target.seal, program: target.program, packet: target.packetId, allowedFiles: target.packet.allowedFiles, forbiddenFiles: target.packet.forbiddenFiles, oracleFixtureDigest: "a132ce0d04c32201bf9af690ab03d67c4aea8cf03ca12fdae68367af14e81225" }) },
       executorTimeoutMs: 8000,
     });
     // Re-resolve the mutable branch before linking results into the work projection.
@@ -126,6 +126,17 @@ export async function runRfcWorkVerify(
           seal: target.seal,
           evidenceKey: row.evidenceKey,
           artifact: record?.artifactRefs[0],
+        });
+        await clearRunnerDiagnostic(context.workspaceRoot, target.product, row.nodeId, target.candidate);
+      } else if (row.verdict === "error") {
+        const nodeReport = report.nodes.find((n) => n.nodeId === row.nodeId);
+        await writeRunnerDiagnostic(context.workspaceRoot, target.product, {
+          nodeId: row.nodeId,
+          candidate: target.candidate,
+          tree: target.tree,
+          seal: target.seal,
+          message: nodeReport?.verdict.status === "error" ? nodeReport.verdict.message : "verifier runner error",
+          at: new Date().toISOString(),
         });
       }
     }

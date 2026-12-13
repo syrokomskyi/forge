@@ -867,6 +867,8 @@ export type RfcImplementStampRule =
   // product correctness manifest (warning when no manifest is bound).
   | "RFC-IMP-16"
   | "RFC-IMP-17"
+  // W01: explicit --branch targeting does not resolve to the writable checkout being stamped.
+  | "TARGET_MISMATCH"
   // RFC-1310: commit-time governance provenance — the implementation commit
   // must carry the X-RFC trailer or an injected CHANGE_SUMMARY item.
   | "STAMP-GOV-01"

@@ -708,6 +708,10 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
             required: true,
             description: "Target RFC id to stamp (e.g. RFC-0476).",
           },
+          branch: {
+            kind: "string",
+            description: "W01: exact writable branch whose checkout is the stamp target; mismatches refuse before mutation.",
+          },
           "implementation-commit": {
             kind: "string",
             required: false,

@@ -13,7 +13,7 @@ import { resolveWorkTransition, type QuestionState, type WitnessState } from "..
 import type { ForgeRuntimeContext } from "../../src/types.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 import { createOriginGit } from "./verification-origin.ts";
-import { listRefFiles, projectWitnesses, readRefFile, resolveWorkTarget, type WorkTarget } from "./work-target.ts";
+import { listRefFiles, projectWitnesses, readRefFile, readRunnerDiagnostic, resolveWorkTarget, type WorkTarget } from "./work-target.ts";
 
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -114,6 +114,10 @@ export async function buildWorkView(
   const nodes = registrations.map((r) => r.node);
   const missingNodes = target.packet.work!.proof.filter((binding) => !nodes.some((node) => node.id === binding.nodeId));
   const witnesses = await projectWitnesses(context.workspaceRoot, target, nodes);
+  let runnerDiagnostic = false;
+  for (const binding of target.packet.work!.proof) {
+    if ((await readRunnerDiagnostic(context.workspaceRoot, target.product, binding.nodeId, target.candidate, target.tree, target.seal)) !== null) runnerDiagnostic = true;
+  }
   const terminalValue = typeof target.rfcFrontmatter["status"] === "string" && ["implemented", "rejected", "superseded"].includes(String(target.rfcFrontmatter["status"]))
     ? String(target.rfcFrontmatter["status"]) as "implemented" | "rejected" | "superseded"
     : null;
@@ -128,7 +132,7 @@ export async function buildWorkView(
     ready: !firstMissingPipelineFact(target, refFiles),
     question: await questionState(context.workspaceRoot, target),
     changed,
-    runner: missingNodes.length > 0 ? "missing" as const : "available" as const,
+    runner: missingNodes.length > 0 ? "missing" as const : runnerDiagnostic ? "error" as const : "available" as const,
     witnesses: witnesses.map((w) => w.state),
     packet: packetState,
     review,

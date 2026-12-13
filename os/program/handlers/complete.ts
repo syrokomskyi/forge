@@ -36,6 +36,7 @@ import { readLease, deleteLease, isLeaseStale, hashLeaseToken } from "../lease.t
 import { validateCompleteTransition, type PacketViolation } from "../state.ts";
 import type { ProgramManifest, ProgramPacket, ProgramPacketCompletion } from "../schemas.ts";
 import { openWorkEvidenceStore, projectWitnesses, readWorkIndex } from "../../rfc/work-target.ts";
+import { verifierGit } from "../../../src/utils/verifier-git.ts";
 
 
 const LEGACY_WORK_BINDINGS: Record<string, string> = {
@@ -65,11 +66,13 @@ async function resolveCompletionEvidence(
     command: validation.command,
     nodeId: LEGACY_WORK_BINDINGS[validation.command] ?? "",
   }));
+  const treeResult = await verifierGit(workspaceRoot, ["rev-parse", `${candidate}^{tree}`]);
+  const tree = treeResult.exitCode === 0 ? treeResult.stdout.trim() : "";
   const target = {
     product,
     branch: "",
     candidate,
-    tree: "",
+    tree,
     seal,
     program: packet.program,
     packetId: packet.packetId,
@@ -230,6 +233,54 @@ export async function runComplete(
     ]);
   }
 
+  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, implementationHead, sealCommit);
+  if (evidence.violation) return completeFail(program, packetId, [evidence.violation]);
+
+  // W01 resumable publish: an interrupted or retried completion may already
+  // have produced exactly the immutable completion bytes and the manifest
+  // advance. Those files are still uncommitted, so the normal dirty-tree
+  // transition check would otherwise deadlock the restart. Byte equality is
+  // the retry token — conflicting content never takes this path.
+  const completionsDirProbe = path.join(programDir, "completions");
+  const completionPathProbe = path.join(completionsDirProbe, `${packetId}.json`);
+  const expectedCompletionProbe: ProgramPacketCompletion = {
+    schema: "forge/program-packet-completion@1",
+    program,
+    packetId,
+    baseCommit: entry.baseCommit ?? lease.baseCommit,
+    sealCommit: lease.sealCommit ?? lease.baseCommit,
+    implementationCommits: [implementationHead],
+    implementationHead,
+    changedFiles,
+    validations: (evidence.bindings ?? []).map((binding) => ({
+      command: binding.command,
+      status: "pass" as const,
+      evidenceDigest: binding.evidenceDigest,
+    })),
+    remainingTransitionDiagnostics: [],
+    unexpectedDiagnostics: [],
+    recoveryStatus: "not-applicable",
+    cleanTrees: true,
+    completedBy: steward as ProgramPacketCompletion["completedBy"],
+  };
+  const expectedCompletionBytes = JSON.stringify(expectedCompletionProbe, null, 2) + "\n";
+  if (fs.existsSync(completionPathProbe) && fs.readFileSync(completionPathProbe, "utf8") === expectedCompletionBytes) {
+    const manifestNow = parseYaml(fs.readFileSync(manifestPath, "utf8")) as ProgramManifest;
+    const entryNow = manifestNow.packets.find((p) => p.packetId === packetId);
+    const nextEntry = manifest.packets.find((p) => p.dependsOnPacket === packetId);
+    const advanced = entryNow?.state === "completed" && entryNow.completion === head &&
+      (nextEntry ? manifestNow.currentPacket === nextEntry.packetId : manifestNow.state === "complete");
+    if (advanced) {
+      deleteLease(workspaceRoot, program, packetId);
+      const filesModified = [path.relative(workspaceRoot, completionPathProbe), path.relative(workspaceRoot, manifestPath)];
+      return {
+        data: { command: "program.packet.complete", status: "pass", program, packetId, filesModified, violations: [] },
+        exitCode: 0,
+        summary: `program.packet.complete: ${packetId} completion already prepared at ${head.slice(0, 8)} — commit the returned paths`,
+      };
+    }
+  }
+
   // Validate transition
   const violations = validateCompleteTransition(manifest, entry, lease, {
     head,
@@ -245,9 +296,6 @@ export async function runComplete(
   if (violations.length > 0) {
     return completeFail(program, packetId, violations);
   }
-
-  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, implementationHead, sealCommit);
-  if (evidence.violation) return completeFail(program, packetId, [evidence.violation]);
 
   // Write completion report
   const completionsDir = path.join(programDir, "completions");

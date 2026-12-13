@@ -1003,6 +1003,22 @@ export async function runRfcImplementStamp(
 
   const violations: RfcImplementStampViolation[] = [];
   const isDryRun = dryRun || input.flags["dry-run"] === true;
+  // W01: explicit branch targeting is a narrow checkout resolver — it may
+  // select the writable checkout for that branch, but it must never silently
+  // stamp a different checkout's HEAD. Fully qualified and short branch names
+  // denote the same local branch here.
+  const branchFlag = typeof input.flags["branch"] === "string" ? input.flags["branch"] as string : undefined;
+  if (branchFlag !== undefined) {
+    const current = await execGit(workspaceRoot, ["branch", "--show-current"]);
+    const normalize = (value: string) => value.replace(/^refs\/heads\//, "");
+    if (normalize(branchFlag) !== current) {
+      violations.push({
+        rule: "TARGET_MISMATCH",
+        message: `requested branch ${branchFlag} is not the writable checkout branch ${current || "<detached>"} — refusing to stamp another checkout's HEAD`,
+      });
+      return stampFailResult(violations, isDryRun, outputFormat, logger);
+    }
+  }
   // RFC-1322: the stamp performs the checkbox flips itself — but only for
   // criteria whose (evidence: ...) annotation resolves — and refreshes a
   // missing/stale envelope in-process before the gates evaluate it.
