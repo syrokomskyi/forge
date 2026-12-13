@@ -266,7 +266,7 @@ const DOCS_SURFACE_EXCLUDE_RES = [
 const DOC_TOKEN_RE = /\b([a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+)\b/g;
 // File-extension tails — applied unconditionally (a command never ends in one).
 const DOC_REF_EXT_RE =
-  /\.(?:ts|mts|cts|js|mjs|cjs|jsx|tsx|json|ya?ml|toml|md|mdx|markdown|astro|css|scss|less|html|xml|svg|png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|eot|zip|gz|tgz|bz2|xz|7z|wasm|pdf|mp[34]|webm|mov|map|db|sqlite3?|lock|sh|bash|zsh|fish|py|rb|go|rs|java|kt|cs|php|pl|lua|sql|csv|tsv|txt|log|env|ini|cfg|conf|d.ts|editorconfig|gitignore|npmrc|dockerfile|jsonl|hex|pem)$/i;
+  /\.(?:ts|mts|cts|js|mjs|cjs|jsx|tsx|json|ya?ml|toml|md|mdx|markdown|astro|css|scss|less|html|xml|svg|png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|eot|zip|gz|tgz|bz2|xz|7z|wasm|pdf|mp[34]|webm|mov|map|db|sqlite3?|lock|git|sh|bash|zsh|fish|py|rb|go|rs|java|kt|cs|php|pl|lua|sql|csv|tsv|txt|log|env|ini|cfg|conf|d.ts|editorconfig|gitignore|npmrc|dockerfile|jsonl|hex|pem)$/i;
 // TLD-shaped tails (domains, not commands) — fallback heuristic only when no
 // live inventory is available; registered namespaces can end in one
 // (forge.dev, forge.build would otherwise be filtered out).
@@ -354,7 +354,10 @@ export function scanDocsSurface(
       const tokens = [...line.matchAll(DOC_TOKEN_RE)]
         // Namespace-family wildcards (`forge.assets.*`) are documentation of a
         // command family, not references to a literal `forge.assets` command.
-        .filter((m) => !line.slice((m.index ?? 0) + m[1]!.length).startsWith(".*"))
+        .filter((m) => {
+          const rest = line.slice((m.index ?? 0) + m[1]!.length);
+          return !rest.startsWith(".*") && !rest.startsWith("(") && !rest.startsWith("[]") && !rest.startsWith('":') && !rest.startsWith("':");
+        })
         .map((m) => m[1]!)
         .filter((t) => !DOC_REF_EXT_RE.test(t))
         .filter((t) => {

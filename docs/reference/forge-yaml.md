@@ -83,7 +83,7 @@ bindings:
 | `compassDocs` | string[] | Compass docs corpus paths (RFC-1253) — see [compass-docs.md](compass-docs.md). Written by `compass.docs.scaffold` |
 | `correctnessManifest` | string \| null | Product correctness manifest (RFC-1578), default `null` = none declared — see [correctness-manifest.md](correctness-manifest.md) |
 
-`bindings.commands.checkRun` (RFC-1578) runs one correctness-manifest oracle; `{file}` is replaced by the oracle's check file. Required when `correctness.mode` is `enforce` (CORR-01).
+`bindings.commands.checkRun` (RFC-1578) runs one correctness-manifest oracle; `{file}` is replaced by the oracle's check file. Required when `correctness.mode` is `enforce` <!-- pkg-health-12: forge.yaml config key, not a command --> (CORR-01).
 
 ## bindings.terminology
 

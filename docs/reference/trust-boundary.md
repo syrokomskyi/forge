@@ -31,7 +31,7 @@ For example, `mission.open`, `content.patch` and studio operations are owner-hos
 
 2. **Attestation & provenance (RFC-1616, in-repo half).** `policy.digest --write` records a canonical SHA-256 bundle (`forge/policy-bundle@1`) over the declared policy surface; `policy.digest --verify` re-checks it, and `--verify --base <sha>` refuses when the surface advanced without a commit carrying `X-Policy-Digest`. `flow.push` scans the unpushed range for the verifier/audit trailers (`X-Expectation-Origin`, `X-Verifier-Report`, `X-Correctness-Weakening`, `X-Policy-Digest`) and refuses `FLOW-PUSH-08` until the operator passes `--accept-verifier-trailers "<reason>"` — verifier evidence must be seen by a human before it leaves the machine. `push.requireVerifierReview` defaults to `true`; a repository may opt out with `false` — itself a frozen key. `adversarial.run` replays the packaged catalog of 12 seeded attacks in a scratch clone against the real spawned gate and reports expected-vs-observed refusal rules.
 
-3. **External enforcement (RFC-1616, platform half).** The scaffolded `.github/workflows/forge-policy.yml` re-judges the policy surface in CI (`correctness.gate --policy-only`, `pinned.validate --mode ci`, `policy.digest --verify`) on every push and pull request — a job the session's credentials do not control. `.github/CODEOWNERS` assigns `forge.yaml`, `.forge/`, `hooks/`, `.github/workflows/`, and `.github/CODEOWNERS` itself to `project.owner`, so a pull request that edits the policy surface — including the workflow and the ownership file that watch it — needs the owner's review.
+3. **External enforcement (RFC-1616, platform half).** The scaffolded `.github/workflows/forge-policy.yml` re-judges the policy surface in CI (`correctness.gate --policy-only`, `pinned.validate --mode ci`, `policy.digest --verify`) on every push and pull request — a job the session's credentials do not control. `.github/CODEOWNERS` assigns `forge.yaml`, `.forge/`, `hooks/`, `.github/workflows/`, and `.github/CODEOWNERS` itself to `project.owner` <!-- pkg-health-12: forge.yaml config key, not a command -->, so a pull request that edits the policy surface — including the workflow and the ownership file that watch it — needs the owner's review.
 
 ## The two switches (GitHub)
 
@@ -41,7 +41,7 @@ The in-repo files are inert until the platform enforces them. On the repository'
 
 2. **Require status checks.** Same page → "Require status checks to pass" → select the `forge-policy` job. This makes the CI re-judgment binding: the policy surface must verify outside the session's environment.
 
-`forge init`/`forge upgrade` write both files when absent (`project.owner` renders the CODEOWNERS handle; absent it keeps the documented `@OWNER` placeholder) and never overwrite them afterwards — operator-tuned content is the adoption.
+`forge init`/`forge upgrade` write both files when absent (`project.owner` <!-- pkg-health-12: forge.yaml config key, not a command --> renders the CODEOWNERS handle; absent it keeps the documented `@OWNER` placeholder) and never overwrite them afterwards — operator-tuned content is the adoption.
 
 ## Frozen-policy CI landing checklist
 

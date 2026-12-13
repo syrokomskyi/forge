@@ -762,7 +762,7 @@ test("PKG-HEALTH-12: a doc token resolving to no registered command errors at do
   seedDocsPkg({
     docs: {
       "guide.md":
-        "# Guide\n\nRun `lib.retired` first, use the `lib.family.*` family, then check `9.1.0` and `extract.config.yaml`.\n",
+        "# Guide\n\nRun `lib.retired` first, use the `lib.family.*` family, `lib.call()`, `'lib.key': value`, `lib.items[]`, then check `9.1.0` and `extract.config.yaml`.\n",
     },
   });
   const ctx = makeRegistryContext(tmpDir, [{ name: "lib.alpha", module: "lib-mod" }]);

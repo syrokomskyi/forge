@@ -104,7 +104,7 @@ recordedAt: 2026-11-12T14:05:00Z
 provider: workers-ai
 model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 ttlDays: 30
-origin: "L3 run: dialogue-steward correctness.capture 2026-11-12"
+origin: "L3 run: dialogue-steward correctness capture 2026-11-12"
 ```
 
 A capture older than `ttlDays`, a `recordedAt` in the future, or a capture path outside the workspace is a CORR-07 error; within 7 days of expiry it is a warning, so a refresh can be scheduled before the integration gate (RFC-1580) refuses.
@@ -119,7 +119,7 @@ A capture older than `ttlDays`, a `recordedAt` in the future, or a capture path 
 | `enforce` | CORR-01 and CORR-08 are errors; `bindings.commands.checkRun` is required |
 | `exempt` | a repository without a product runtime: no rule is evaluated, status `exempt`, exit 0; a manifest binding beside it is CORR-02 |
 
-A product flips to `enforce` in the commit that adds its manifest. `correctness.tier` (`standard | high | formal`) is repository-level; its effect is enforced at integration by RFC-1580.
+A product flips to `enforce` in the commit that adds its manifest. `correctness.tier` (`standard | high | formal`) is repository-level; <!-- pkg-health-12: forge.yaml config key, not a command --> its effect is enforced at integration by RFC-1580.
 
 ## Rules
 

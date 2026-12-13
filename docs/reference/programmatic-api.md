@@ -75,7 +75,7 @@ Factories return `Promise<ForgeModule>`; `forgeCompassModule`, `forgeWerkstattMo
 
 | Module | Command surface (canonical names; the CLI also resolves the unqualified spelling) |
 | --- | --- |
-| `createForgeCoreModule` | `forge.create`, `forge.init`, `forge.scaffold`, `forge.doctor`, `forge.upgrade`, `forge.validate`, `forge.dev`, `forge.build`, `forge.skill.*`, `forge.agents.generate`, `forge.profile.validate`, `forge.port.*`, `forge.public-surface.validate`, `forge.autonomy.validate`, `forge.package.health`, `forge.release.*`, `forge.determinism.check`, `forge.assets.*`, `docs.archive`, `memory.compact`, `pinned.*`, `file.size.lint` |
+| `createForgeCoreModule` | `forge.init`, `forge.scaffold`, `forge.doctor`, `forge.upgrade`, `forge.validate`, `forge.dev`, `forge.build`, `forge.skill.*`, `forge.agents.generate`, `forge.profile.validate`, `forge.port.*`, `forge.public-surface.validate`, `forge.package.health`, `forge.release.*`, `forge.determinism.check`, `forge.assets.*`, `docs.archive`, `memory.compact`, `pinned.*`, `file.size.lint` |
 | `createForgeRfcModule` | `rfc.list`, `rfc.create`, `rfc.validate`, `rfc.next-id`, `rfc.check`, `rfc.archive`, `rfc.acceptance.run`, `rfc.verification.*`, `rfc.implement.stamp`, `rfc.evidence.sync`, `rfc.verify.workspace`, `rfc.supersede.propose`, `rfc.index.*`, `rfc.graph`, `rfc.decision-log.generate`, `rfc.dna.trace.*`, `rfc.pipeline.status`, `rfc.command-lifecycle.validate` |
 | `createForgeAdrModule` | `adr.list`, `adr.create`, `adr.validate`, `adr.archive`, `adr.implement.stamp` |
 | `createForgePlanModule` | `plan.archive` |

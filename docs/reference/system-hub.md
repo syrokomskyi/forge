@@ -7,7 +7,7 @@ Advanced multi-business federation is **optional plugin functionality** supplied
 ## Core topology
 
 - the business root carries `forge/business@1` metadata and the authoritative npm-released Forge runtime;
-- `business.roster` names the core business roster (`forge/business-roster@1`); it defaults to `system/products.yaml` for a simple business;
+- `business.roster` names the core business roster <!-- pkg-health-12: forge.yaml config key, not a command --> (`forge/business-roster@1`); it defaults to `system/products.yaml` for a simple business;
 - managed products live below `products/` and carry `forge/managed-product@1` metadata;
 - standalone projects carry `forge/standalone-project@1` metadata and host their own runtime.
 

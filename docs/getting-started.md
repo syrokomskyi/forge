@@ -34,7 +34,7 @@ This creates:
 
 - the business control-plane repository at the folder root;
 - the first managed product at `products/alpha`;
-- the product roster at the default `system/products.yaml` path (override with `business.roster` when federation data needs that path);
+- the product roster at the default `system/products.yaml` path (override with `business.roster` when federation data needs that path <!-- pkg-health-12: forge.yaml config key, not a command -->);
 - managed-product instructions that tell agents to stop and ask the operator to open the business folder.
 
 The business root is **direct-mode only**: no Forge autosessions or session worktrees are opened for the control plane itself. Managed products remain session-mode repositories.

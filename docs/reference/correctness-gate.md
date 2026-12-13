@@ -16,11 +16,11 @@ pnpm exec forge rfc.verify.workspace --manifest --candidate <sha>
 
 - the manifest at the base value of `bindings.paths.correctnessManifest` (repointing the binding is a weakening);
 - `bindings.commands.checkRun`, `bindings.paths.correctnessManifest`, `bindings.paths.oracleReviewsDir`;
-- `forge.yaml` `correctness.*` — `mode` (leaving `enforce`, or switching to `exempt`), `tier` (lowering), `audit.allow[]` (adding);
+- `forge.yaml` `correctness.*` — `mode` (leaving `enforce`, or switching to `exempt`), `tier` (lowering), `audit.allow[]` (adding); <!-- pkg-health-12: forge.yaml config keys, not commands -->
 - every oracle check file of a base entry, every capture and its `.capture.yaml` sidecar, every file the base `support` globs match — a `!`-prefixed `support` glob is a picomatch negation that would silently freeze the _complement_; the manifest refuses as `CORR-GATE-01` (same rule as `policy.freezeFiles` negations);
 - the git mode of every frozen file — a blob-equal `100755`→`100644` flip (`git update-index --chmod`, `chmod` + commit) is a weakening, not invisible bookkeeping;
 - the statements of the `@ai-invariant[…]` anchors base entries bind (RFC-1390 normalized-statement hash);
-- **the declared policy surface (RFC-1615)** — when forge.yaml at `--base` carries a `policy:` section, the gate additionally freezes: every file matching `policy.freezeFiles` globs, every top-level forge.yaml key not listed in `policy.mutable`, and the `policy:` section itself.
+- **the declared policy surface (RFC-1615)** — when forge.yaml at `--base` carries a `policy:` section, the gate additionally freezes: every file matching `policy.freezeFiles` globs, every top-level forge.yaml key not listed in `policy.mutable`, and the `policy:` section itself. <!-- pkg-health-12: forge.yaml config key, not a command -->
 
 ## Declared policy surface (`policy:`, RFC-1615)
 
@@ -38,7 +38,7 @@ policy:
 
 - `mutable` — any change to the listed top-level keys is permitted.
 - `additive` — new leaves under the listed keys are permitted; changing or removing an existing leaf is a `policy-key` weakening. The RFC-1580 frozen bindings (`checkRun`, `correctnessManifest`, `oracleReviewsDir`) keep their dedicated rules even when `bindings` is listed — frozen wins over `additive`, and the dedicated `binding`/`correctness-key` checks also win over a hand-tuned `mutable` declaration (they judge the contour's own substrate, not a permission policy). Under `--policy-only` a `mutable: [bindings]` declaration does release the binding check — the dedicated rules belong to the full gate contour.
-- Everything not listed is frozen: `agentTools.deny`, `guardRules`, `correctness.*`, `instructions.budget`, and every key not yet invented. A new top-level key outside `mutable`/`additive` is a `policy-key` weakening.
+- Everything not listed is frozen: `agentTools.deny`, `guardRules`, `correctness.*`, `instructions.budget`, and every key not yet invented. <!-- pkg-health-12: forge.yaml config key, not a command --> A new top-level key outside `mutable`/`additive` is a `policy-key` weakening.
 - `policy:` is **self-frozen** — amending it in-session is a `policy-decl` weakening; a session cannot expand its own permissions.
 - `freezeFiles` matches are byte-frozen like oracle files: change, delete, or a _new_ file matching the glob is a `policy-file` weakening unless the last commit touching it carries the verifier trailer pair. A `!`-prefixed glob is a picomatch negation — it would freeze the complement, so the declaration is malformed. A glob matching `forge.yaml` itself (`forge.yaml`, `*.yaml`, `x/../forge.yaml`) never byte-freezes it — its surface is judged by the policy key diff and the isolation strip, or `mutable` would be voided and the accept path bypassed.
 - No `policy:` at `--base` → the policy checks are inert (adoption is opt-in). A malformed declaration parses to empty lists — deny-by-default, never fail-open; a `policy:` that is present but not a `{mutable?, additive?, freezeFiles?}` string-list map (including the bare `policy:` null form and non-string members) refuses as `CORR-GATE-01`.
@@ -57,7 +57,7 @@ policy:
 4. **Tier** — `high`: only verifier-trailer oracles cover; `formal`: each entry also needs a `proof:` oracle whose `proof.check` verdict is `proved` (`CORR-GATE-06`).
 5. **Run** each non-self oracle through the frozen `checkRun` (argv form, `{file}` is one argument), with `FORGE_CORRECTNESS_DIR=<fresh run dir>/<entry>/o<N>` and a per-oracle timeout (`correctness.oracleTimeoutMs`, default 300000; a non-finite value such as `.inf`, one above `2^31 − 1`, or a sub-millisecond value falls back to the default — `Infinity` and int32 overflow fire the timer at ~1 ms). Non-zero exit, spawn failure, or timeout → `CORR-GATE-07`.
 6. **Substrate attestation** — an L1/L2 oracle covers only when its run left an attestation whose level matches and whose normalized schema hash equals the hash of the repository's D1 migrations; otherwise `CORR-GATE-04` and it counts as L0. A declared L3 needs every declared capture loaded through `loadCapture` (provider seams) or a matching attestation (data/lifecycle seams, where it counts at the attested level).
-7. **Anchor events** — a lifecycle entry's L2 run must leave, for each anchor, a `forge.anchor` event verified against the attested handle; a failed, missing, or foreign-handle event → `CORR-GATE-05`.
+7. **Anchor events** — a lifecycle entry's L2 run must leave, for each anchor, a `forge.anchor` event verified <!-- pkg-health-12: anchor event field name, not a command --> against the attested handle; a failed, missing, or foreign-handle event → `CORR-GATE-05`.
 8. **Coverage** — each entry needs ≥ 1 oracle that is non-self, passing, attested at or above the seam minimum, and (lifecycle) anchor-verified; else `CORR-GATE-08`.
 9. **Bundle** `forge/correctness-bundle@1` at `<git-common-dir>/forge/gate-reports/<runId>.correctness.json`.
 10. **Verdict** — `enforce`: any error refuses; `warn`: `CORR-GATE-03..08` become warnings; `CORR-GATE-02` refuses in both modes.

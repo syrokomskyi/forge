@@ -50,7 +50,7 @@ Grammar: `// @state-machine[<name>] (writers: <fn>[, <fn>]) [(column: <sql colum
 
 ### 4. `bindings.verify.substance`
 
-Error when `bindings.commands.verify` is `null`, equals `bindings.commands.test` or `bindings.commands.typecheck`, or consists only of `test`, `typecheck`, `build:check`, `tsc`, or `vitest` invocations. Not differential: present means `introduced`. A repository declaring `correctness.mode: exempt` is skipped (`skipped: exempt`).
+Error when `bindings.commands.verify` is `null`, equals `bindings.commands.test` or `bindings.commands.typecheck`, or consists only of `test`, `typecheck`, `build:check`, `tsc`, or `vitest` invocations. Not differential: present means `introduced`. A repository declaring `correctness.mode: exempt` is skipped <!-- pkg-health-12: forge.yaml config key, not a command --> (`skipped: exempt`).
 
 ## Differential attribution
 
