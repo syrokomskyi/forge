@@ -12,11 +12,23 @@ ancestor `node_modules/.bin/forge` → the workspace-local path.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0077: forge CLI resolution for acceptance run probes</item>
+  <item>RFC-0078: createForgeChildEnv — a FORGE_BIN/PATH shim so shell-bound children (outcomeBuild/outcomeServe) run the same governing forge</item>
 </CHANGE_SUMMARY>
 */
 
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmdirSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface ForgeInvocation {
@@ -109,5 +121,86 @@ export function resolveForgeInvocation(options: {
     command: join(resolve(options.workspaceRoot), "node_modules", ".bin", "forge"),
     prefixArgs: [],
     source: "workspace",
+  };
+}
+
+export interface ForgeChildEnv {
+  /** Environment for the child: FORGE_BIN and a PATH that resolves `forge` to the shim. */
+  env: Record<string, string | undefined>;
+  /** The invocation the shim forwards to; null when nothing resolvable was found. */
+  invocation: ForgeInvocation | null;
+  /** Removes the shim directory. Idempotent. */
+  dispose(): void;
+}
+
+function shQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+function pathKeyOf(env: Record<string, string | undefined>): string {
+  return Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+}
+
+/**
+ * RFC-0078: environment for a shell-bound child that may itself call forge —
+ * `outcomeBuild`/`outcomeServe` bindings and whatever they spawn (`forge …`,
+ * `pnpm exec forge …`, or a resolver that honours FORGE_BIN). A managed
+ * product has no `node_modules/.bin/forge`, so without this a bare `forge`
+ * falls through to whatever PATH holds — a stale global install that cannot
+ * resolve the control plane's plugins. The shim directory holds one `forge`
+ * launcher that forwards to exactly the invocation `resolveForgeInvocation`
+ * picks (RFC-0077 order), and is prepended to PATH; FORGE_BIN names it.
+ * Never materialises forge inside the product: the shim lives under tmpdir.
+ */
+export function createForgeChildEnv(options: {
+  workspaceRoot: string;
+  baseEnv?: Record<string, string | undefined>;
+  /** Injected invocation (tests); default resolves through resolveForgeInvocation. */
+  invocation?: ForgeInvocation;
+  platform?: NodeJS.Platform;
+}): ForgeChildEnv {
+  const baseEnv = options.baseEnv ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const invocation =
+    options.invocation ?? resolveForgeInvocation({ workspaceRoot: options.workspaceRoot, env: baseEnv });
+  // The last-resort workspace path is a guess that does not exist in a
+  // managed product; shimming it would only mask the real failure.
+  if (invocation.source === "workspace" && !existsSync(invocation.command)) {
+    return { env: { ...baseEnv }, invocation: null, dispose: () => {} };
+  }
+  const shimDir = mkdtempSync(join(tmpdir(), "forge-child-bin-"));
+  const windows = platform === "win32";
+  const shimPath = join(shimDir, windows ? "forge.cmd" : "forge");
+  const body = windows
+    ? `@echo off\r\n${[invocation.command, ...invocation.prefixArgs].map((a) => `"${a}"`).join(" ")} %*\r\n`
+    : `#!/bin/sh\nexec ${[invocation.command, ...invocation.prefixArgs].map(shQuote).join(" ")} "$@"\n`;
+  const fd = openSync(shimPath, "w");
+  try {
+    writeSync(fd, body);
+    if (!windows) fchmodSync(fd, 0o755);
+  } finally {
+    closeSync(fd);
+  }
+  const pathKey = pathKeyOf(baseEnv);
+  const currentPath = baseEnv[pathKey];
+  const env: Record<string, string | undefined> = {
+    ...baseEnv,
+    FORGE_BIN: shimPath,
+    [pathKey]: currentPath ? `${shimDir}${delimiter}${currentPath}` : shimDir,
+  };
+  let disposed = false;
+  return {
+    env,
+    invocation,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      try {
+        unlinkSync(shimPath);
+        rmdirSync(shimDir);
+      } catch {
+        /* already removed */
+      }
+    },
   };
 }

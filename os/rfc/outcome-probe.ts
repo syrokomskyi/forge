@@ -17,6 +17,7 @@ textPattern against the served HTML. A probe that cannot run reports
   <item>RFC-1453: outcome session — per-target build+serve, tri-state page verdicts, process-tree teardown.</item>
   <item>RFC-1453: executed outcome probes, IMP-14 surface gate, outcome.serve + V-47/V-48</item>
   <item>RFC-1617: outcomeBuildTimeoutMs binding for sites exceeding the 15-minute probe build cap; regenerate command manifest; heal SKILL-17 id + twin drift</item>
+  <item>RFC-0078: build/serve children run with createForgeChildEnv — FORGE_BIN and PATH resolve forge to the governing runtime, never a stale global install.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -24,6 +25,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { parseHTML } from "linkedom";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
+import { createForgeChildEnv, type ForgeChildEnv, type ForgeInvocation } from "../../src/utils/forge-bin.ts";
 import type { AcceptanceProbe, ProbeResult } from "./types.ts";
 
 type PageProbe = Extract<AcceptanceProbe, { probe: "page" }>;
@@ -91,9 +93,11 @@ export function substituteTarget(command: string, target: string): string {
   return command.replaceAll("{target}", target);
 }
 
-function runShell(command: string, cwd: string, timeoutMs: number): Promise<{ exitCode: number | null; timedOut: boolean; output: string }> {
+type ChildEnv = Record<string, string | undefined>;
+
+function runShell(command: string, cwd: string, timeoutMs: number, env: ChildEnv): Promise<{ exitCode: number | null; timedOut: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout?.on("data", (d: Buffer) => {
       output += d.toString();
@@ -126,10 +130,11 @@ function runShell(command: string, cwd: string, timeoutMs: number): Promise<{ ex
  * posix so the whole tree can be killed later; on Windows the tree is killed
  * via taskkill /T.
  */
-function startServe(command: string, cwd: string): Promise<{ serve?: ServeHandle; detail?: string }> {
+function startServe(command: string, cwd: string, env: ChildEnv): Promise<{ serve?: ServeHandle; detail?: string }> {
   return new Promise((resolve) => {
     const child = spawn(command, {
       cwd,
+      env,
       shell: true,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
@@ -236,10 +241,21 @@ function evaluateHtml(html: string, probe: PageProbe): { verdict: "pass" | "fail
 export function createOutcomeSession(opts: {
   workspaceRoot: string;
   forgeRoot?: string;
+  /** RFC-0078: injected forge invocation for the child shim (tests). */
+  forgeInvocation?: ForgeInvocation;
 }): OutcomeSession {
   const { workspaceRoot, forgeRoot } = opts;
   const states = new Map<string, TargetState>();
   const serves: ServeHandle[] = [];
+  // RFC-0078: one shim per session, created on the first build, removed on dispose.
+  let childEnv: ForgeChildEnv | null = null;
+  const envForChildren = (): ChildEnv => {
+    childEnv ??= createForgeChildEnv({
+      workspaceRoot,
+      ...(opts.forgeInvocation ? { invocation: opts.forgeInvocation } : {}),
+    });
+    return childEnv.env;
+  };
   let bindings: {
     outcomeBuild: string | null;
     outcomeServe: string | null;
@@ -284,7 +300,7 @@ export function createOutcomeSession(opts: {
       };
     } else {
       const buildTimeoutMs = bound.outcomeBuildTimeoutMs ?? BUILD_TIMEOUT_MS;
-      const build = await runShell(substituteTarget(bound.outcomeBuild, target), workspaceRoot, buildTimeoutMs);
+      const build = await runShell(substituteTarget(bound.outcomeBuild, target), workspaceRoot, buildTimeoutMs, envForChildren());
       if (build.timedOut) {
         state = {
           outcome: {
@@ -300,7 +316,7 @@ export function createOutcomeSession(opts: {
           },
         };
       } else {
-        const started = await startServe(substituteTarget(bound.outcomeServe, target), workspaceRoot);
+        const started = await startServe(substituteTarget(bound.outcomeServe, target), workspaceRoot, envForChildren());
         if (started.serve) {
           serves.push(started.serve);
           state = { outcome: { kind: "ready", serve: started.serve } };
@@ -414,6 +430,8 @@ export function createOutcomeSession(opts: {
       }
       serves.length = 0;
       states.clear();
+      childEnv?.dispose();
+      childEnv = null;
     },
   };
 }

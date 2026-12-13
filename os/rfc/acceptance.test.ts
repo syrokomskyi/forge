@@ -11,13 +11,14 @@ Unit tests for acceptance covering validateAcceptanceShape — RFC-1271 optional
   <item>RFC-1311: Compass header sweep — declares the acceptance suite's contract for test-file scaffold coverage.</item>
   <item>RFC-1334: step 4 — reachable acceptance probe (symbol and command modes) and V-45</item>
   <item>RFC-1453: executed outcome probes, IMP-14 surface gate, outcome.serve + V-47/V-48</item>
+  <item>RFC-0078: outcome build/serve children resolve a bare `forge` to the governing runtime.</item>
 </CHANGE_SUMMARY>
 */
 
 import { test, expect, describe } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { runRfcAcceptanceRun, validateAcceptanceShape } from "./acceptance.ts";
 import { createOutcomeSession } from "./outcome-probe.ts";
 import { validateSingleRfc, type AddViolationFn } from "./handlers/validate-rules.ts";
@@ -319,6 +320,45 @@ describe("RFC-1453 outcome session — page probes execute or report unverified"
       await session.dispose();
     }
   });
+});
+
+describe("RFC-0078 outcome children run the governing forge", () => {
+  test.skipIf(process.platform === "win32")(
+    "outcomeBuild calling a bare `forge` reaches the resolved runtime, not PATH's",
+    async () => {
+      const dir = await makeWorkspace(FORGE_YAML("forge outcome.build --site {target}", "node serve-fixture.mjs"));
+      // A decoy `forge` earlier on PATH stands in for a stale global install.
+      const decoyDir = join(dir, "decoy-bin");
+      await mkdir(decoyDir);
+      await writeFile(join(decoyDir, "forge"), "#!/bin/sh\necho decoy >&2\nexit 7\n", { mode: 0o755 });
+      const governing = join(dir, "governing-cli.mjs");
+      await writeFile(
+        governing,
+        `import { writeFileSync } from "node:fs";\nwriteFileSync("build-argv.json", JSON.stringify({ argv: process.argv.slice(2), forgeBin: process.env.FORGE_BIN ?? null }));\n`,
+      );
+      const savedPath = process.env["PATH"];
+      process.env["PATH"] = `${decoyDir}:${savedPath ?? ""}`;
+      const session = createOutcomeSession({
+        workspaceRoot: dir,
+        forgeInvocation: { command: process.execPath, prefixArgs: [governing], source: "argv" },
+      });
+      try {
+        const res = await session.runPageProbe(pageProbe());
+        expect(res.detail).not.toContain("decoy");
+        expect(res.verdict).toBe("pass");
+        const recorded = JSON.parse(await readFile(join(dir, "build-argv.json"), "utf8")) as {
+          argv: string[];
+          forgeBin: string | null;
+        };
+        expect(recorded.argv).toEqual(["outcome.build", "--site", "fixture"]);
+        expect(recorded.forgeBin).toMatch(/forge-child-bin-[^/]+\/forge$/);
+      } finally {
+        process.env["PATH"] = savedPath;
+        await session.dispose();
+      }
+    },
+    60_000,
+  );
 });
 
 describe("RFC-1453 rfc.acceptance.run — RFC-ACC-04 on unverified (AC-4)", () => {

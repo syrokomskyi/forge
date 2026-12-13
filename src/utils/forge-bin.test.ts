@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
-import { forgePackageRoot, resolveForgeInvocation } from "./forge-bin.ts";
+import { createForgeChildEnv, forgePackageRoot, resolveForgeInvocation } from "./forge-bin.ts";
 
 describe("resolveForgeInvocation (RFC-0077)", () => {
   const base = { workspaceRoot: "/biz/products/app", execPath: "/usr/bin/node" };
@@ -55,5 +56,53 @@ describe("resolveForgeInvocation (RFC-0077)", () => {
     mkdirSync(nested, { recursive: true });
     expect(forgePackageRoot(nested)).toBe(root);
     expect(forgePackageRoot(tmpdir())).toBeNull();
+  });
+});
+
+describe("createForgeChildEnv (RFC-0078)", () => {
+  // A fake forge cli that records its argv and cwd — stands in for the governing runtime.
+  function fakeCli(): string {
+    const dir = mkdtempSync(join(tmpdir(), "forge-child-fake-"));
+    const cli = join(dir, "cli it's.mjs");
+    writeFileSync(
+      cli,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync("argv.json", JSON.stringify(process.argv.slice(2)));\n`,
+    );
+    return cli;
+  }
+
+  test.skipIf(process.platform === "win32")("a bare `forge` in a shell child runs the resolved invocation", () => {
+    const cli = fakeCli();
+    const cwd = mkdtempSync(join(tmpdir(), "forge-child-cwd-"));
+    const child = createForgeChildEnv({
+      workspaceRoot: cwd,
+      baseEnv: { ...process.env, FORGE_BIN: undefined },
+      invocation: { command: process.execPath, prefixArgs: [cli], source: "argv" },
+    });
+    try {
+      expect(child.env["FORGE_BIN"]).toBe(join(dirname(child.env["FORGE_BIN"]!), "forge"));
+      expect(child.env["PATH"]!.split(delimiter)[0]).toBe(dirname(child.env["FORGE_BIN"]!));
+      const r = spawnSync("forge mission.validate --mission m-1", { cwd, env: child.env, shell: true });
+      expect(r.status).toBe(0);
+      expect(JSON.parse(readFileSync(join(cwd, "argv.json"), "utf8"))).toEqual(["mission.validate", "--mission", "m-1"]);
+      // FORGE_BIN is itself directly executable (resolvers that honour it spawn it without a shell).
+      const direct = spawnSync(child.env["FORGE_BIN"]!, ["x.y"], { cwd, env: child.env });
+      expect(direct.status).toBe(0);
+      expect(JSON.parse(readFileSync(join(cwd, "argv.json"), "utf8"))).toEqual(["x.y"]);
+    } finally {
+      child.dispose();
+    }
+    expect(existsSync(dirname(child.env["FORGE_BIN"]!))).toBe(false);
+  });
+
+  test("an unresolvable workspace guess is not shimmed", () => {
+    const child = createForgeChildEnv({
+      workspaceRoot: "/nonexistent/app",
+      baseEnv: { PATH: "/usr/bin" },
+      invocation: { command: "/nonexistent/app/node_modules/.bin/forge", prefixArgs: [], source: "workspace" },
+    });
+    expect(child.invocation).toBeNull();
+    expect(child.env).toEqual({ PATH: "/usr/bin" });
+    child.dispose();
   });
 });

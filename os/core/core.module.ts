@@ -751,6 +751,10 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         coverage: "ci" as const,
         coverageNote: "managed-product external verifier evidence",
         mutatesState: false,
+        // RFC-0078: a validator declares its contract and rules. It relays the
+        // selected plugin validators' diagnostics and owns no rule ids itself.
+        contract: "forge",
+        rules: [],
         description:
           "Execute explicitly selected read-only plugin validators against this checkout through an externally provisioned npm closure. Non-authoritative CI evidence only; it performs no policy attestation, lifecycle decision, signing, or push.",
         scope: "workspace",

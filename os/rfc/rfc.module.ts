@@ -613,7 +613,10 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
           "dry-run": { kind: "boolean", description: "Describe subject and obligations without evaluation or evidence publication." },
         },
         reads: ["docs/plans/**", "docs/rfcs/**"],
-        writes: [],
+        // RFC-0078: evidence, work index and runner diagnostics live under the
+        // common git dir (work-target.ts workEvidenceRoot); not generated docs.
+        writes: [".git/forge/work-evidence/**"],
+        generates: [],
         execute: runRfcWorkVerify,
       },
       {
@@ -635,6 +638,8 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         },
         reads: ["docs/plans/**", "docs/rfcs/**"],
         writes: ["docs/plans/**/completions/**", "docs/plans/**/program.yaml"],
+        // RFC-0078: completion records are authored state, not generated artifacts.
+        generates: [],
         execute: runRfcWorkComplete,
       },
       {
@@ -660,6 +665,8 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         },
         reads: ["**", ".git/**"],
         writes: ["**"],
+        // RFC-0078: caller-named capture and receipt paths, not generated artifacts.
+        generates: [],
         execute: runRfcReviewDispatch,
       },
       {
