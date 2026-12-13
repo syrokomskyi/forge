@@ -11,6 +11,15 @@ touch raw node capabilities.
 <CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial SDK contracts.</item></CHANGE_SUMMARY>
 */
 
+import type { Executor } from "../contract/evaluator.ts";
+import type { ContractNode } from "../contract/types.ts";
+
+/** Typed contract-node module exported by a trusted plugin (W01). */
+export interface ContractNodeModule {
+  node: ContractNode;
+  execute: Executor;
+}
+
 export interface PluginManifest {
   schema: "forge:plugin-manifest/v1";
   /** e.g. "forge-typescript" — npm name minus scope. */

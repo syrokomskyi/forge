@@ -95,6 +95,47 @@ export const requiredValidationSchema = z.object({
   expectedDiagnostics: z.array(z.string()),
 });
 
+export const workProofBindingSchema = z
+  .object({
+    command: z.string().min(1),
+    nodeId: z.string().min(1),
+  })
+  .strict();
+
+export const workQuestionOptionSchema = z
+  .object({
+    label: z.string().min(1),
+    consequence: z.string().min(1),
+  })
+  .strict();
+
+export const workQuestionSchema = z
+  .object({
+    kind: z.enum(["behavior", "preference"]),
+    prompt: z.string().min(1),
+    options: z.array(workQuestionOptionSchema).length(2),
+    decisionRef: z.string().min(1),
+  })
+  .strict();
+
+export const packetWorkSchema = z
+  .object({
+    goal: z.string().min(1),
+    proof: z.array(workProofBindingSchema).min(1),
+    question: workQuestionSchema.optional(),
+  })
+  .strict()
+  .superRefine((work, ctx) => {
+    const commands = work.proof.map((p) => p.command);
+    const nodes = work.proof.map((p) => p.nodeId);
+    if (new Set(commands).size !== commands.length) {
+      ctx.addIssue({ code: "custom", message: "work proof command labels must be unique", path: ["proof"] });
+    }
+    if (new Set(nodes).size !== nodes.length) {
+      ctx.addIssue({ code: "custom", message: "work proof node bindings must be unique", path: ["proof"] });
+    }
+  });
+
 export const programPacketSchema = z.preprocess(
   stripLegacyBranch,
   z
@@ -114,8 +155,21 @@ export const programPacketSchema = z.preprocess(
       forbiddenFiles: z.array(z.string().min(1)),
       permittedTransitionDiagnostics: z.array(z.string()),
       requiredValidations: z.array(requiredValidationSchema),
+      work: packetWorkSchema.optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine((packet, ctx) => {
+      if (!packet.work) return;
+      const required = packet.requiredValidations.map((v) => v.command).sort();
+      const bound = packet.work.proof.map((p) => p.command).sort();
+      if (JSON.stringify(required) !== JSON.stringify(bound)) {
+        ctx.addIssue({
+          code: "custom",
+          message: "work proof must cover exactly every requiredValidations command label",
+          path: ["work", "proof"],
+        });
+      }
+    }),
 );
 
 // ---------------------------------------------------------------------------
@@ -226,6 +280,10 @@ export type ProgramPacketIndexEntry = z.infer<typeof programPacketIndexEntrySche
 export type ProgramPacket = z.infer<typeof programPacketSchema>;
 export type NormativeSource = z.infer<typeof normativeSourceSchema>;
 export type RequiredValidation = z.infer<typeof requiredValidationSchema>;
+export type WorkProofBinding = z.infer<typeof workProofBindingSchema>;
+export type WorkQuestionOption = z.infer<typeof workQuestionOptionSchema>;
+export type WorkQuestion = z.infer<typeof workQuestionSchema>;
+export type PacketWork = z.infer<typeof packetWorkSchema>;
 export type ProgramLeasePhase = z.infer<typeof programLeasePhaseSchema>;
 export type ProgramPacketLease = z.infer<typeof programPacketLeaseSchema>;
 export type PreparationValidation = z.infer<typeof preparationValidationSchema>;

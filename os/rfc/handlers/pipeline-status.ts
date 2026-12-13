@@ -40,6 +40,7 @@ import {
 } from "../../../src/pipeline-status.ts";
 import type { PipelineStage, RfcPipelineStageInfo } from "../../../src/pipeline-status.ts";
 import type { RfcStatus } from "../types.ts";
+import { buildWorkView } from "../work-view.ts";
 import { RFC_DIR } from "../types.ts";
 
 export type { PipelineStage, RfcPipelineStageInfo };
@@ -59,6 +60,7 @@ export interface RfcPipelineStatusResult {
   status: "ok";
   count: number;
   entries: RfcPipelineEntry[];
+  work?: Record<string, unknown>;
 }
 
 export async function runRfcPipelineStatus(
@@ -69,6 +71,21 @@ export async function runRfcPipelineStatus(
   const rfcDirPath = path.join(workspaceRoot, RFC_DIR);
 
   const targetId = input.flags["id"] as string | undefined;
+
+  if (input.flags["work"] === true) {
+    if (!targetId) throw new Error("rfc.pipeline.status --work requires --id <RFC-NNNN>.");
+    const built = await buildWorkView(
+      { id: targetId, branch: typeof input.flags["branch"] === "string" ? input.flags["branch"] as string : undefined },
+      context,
+    );
+    if (outputFormat === "pretty") {
+      logger.info(`${targetId} work action: ${String(built.work["action"])} (${String(built.work["reason"] ?? "current")})`);
+    }
+    return {
+      data: { command: "rfc.pipeline.status", status: "ok", count: 1, entries: [], work: built.work },
+      summary: `Work action for ${targetId}: ${String(built.work["action"])}`,
+    };
+  }
 
   let files = await listRfcFiles(rfcDirPath);
   if (targetId) {

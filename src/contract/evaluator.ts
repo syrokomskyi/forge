@@ -19,12 +19,14 @@ both cacheable — evidence of failure is still evidence.
 </CHANGE_SUMMARY>
 */
 
-import { computeInputFingerprint, evidenceKey, verdictDigest, type FingerprintContext } from "./fingerprint.ts";
+import { canonicalJson, computeInputFingerprint, evidenceKey, verdictDigest, type FingerprintContext } from "./fingerprint.ts";
 import type { ContractGraph } from "./graph.ts";
 import type { EvidenceStore } from "./evidence-store.ts";
 import type { ChangeUnit, ContractNode, Verdict, Violation } from "./types.ts";
 
-export type ExecutorResult = { status: "pass" } | { status: "fail"; violations: Violation[] };
+export type ExecutorResult =
+  | { status: "pass"; observed?: unknown }
+  | { status: "fail"; violations: Violation[]; observed?: unknown };
 
 export type Executor = (input: {
   node: ContractNode;
@@ -71,7 +73,7 @@ async function runExecutor(
   executor: Executor,
   input: { node: ContractNode; treeRoot: string; changeUnit: ChangeUnit },
   timeoutMs: number,
-): Promise<Verdict> {
+): Promise<ExecutorResult | Verdict> {
   let timer: NodeJS.Timeout | undefined;
   try {
     const result = await Promise.race([
@@ -168,6 +170,12 @@ export async function evaluateGraph(options: EvaluationOptions): Promise<Evaluat
     if (!uncacheable && (finalVerdict.status === "pass" || finalVerdict.status === "fail")) {
       const fp = fingerprints.get(nodeId) ?? computeInputFingerprint(nodeId, node.inputs, { ...ctxBase, verdictDigests });
       key = evidenceKey(nodeId, fp.digest, node.executorVersion);
+      const artifactRefs: string[] = [];
+      if (typeof verdict === "object" && verdict !== null && "observed" in verdict && verdict.observed !== undefined) {
+        // Observed bytes are content-addressed BEFORE the record becomes visible;
+        // a record never points at a blob the store cannot already serve.
+        artifactRefs.push(store.writeArtifact(canonicalJson(verdict.observed)));
+      }
       store.write({
         schema: "forge:evidence/v1",
         key,
@@ -178,7 +186,7 @@ export async function evaluateGraph(options: EvaluationOptions): Promise<Evaluat
         startedAt: startedAt.toISOString(),
         durationMs: Date.now() - startedAt.getTime(),
         changeUnitId: changeUnit.id,
-        artifactRefs: [],
+        artifactRefs,
       });
     }
 

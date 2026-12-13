@@ -424,6 +424,12 @@ export interface CommandRegistry {
   listCommandNames(): string[];
   listCommands(): ForgeRegisteredCommandInfo[];
   getCommand(name: string): ForgeCommandDefinition | undefined;
+  /** Typed contract registrations gathered from core and trusted consumer plugins (W01). */
+  listContractRegistrations?(): Array<{
+    pluginId: string;
+    node: import("./contract/types.ts").ContractNode;
+    execute: import("./contract/evaluator.ts").Executor;
+  }>;
 }
 
 // ---------------------------------------------------------------------------

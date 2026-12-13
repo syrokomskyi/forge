@@ -57,6 +57,31 @@ export async function runOutcomeRecord(
   const helped = input.flags["helped"] === true;
   const hurt = input.flags["hurt"] === true;
   const note = String(input.flags["note"] ?? "");
+  const unit = String(input.flags["unit"] ?? "");
+  const action = String(input.flags["action"] ?? "");
+  const evidence = String(input.flags["evidence"] ?? "");
+  const tupleCount = [unit, action, evidence].filter((v) => v !== "").length;
+  if (helped === hurt) {
+    return {
+      data: { command: "trajectory.outcome.record", status: "ok", recallId, helped: 0, hurt: 0, unitUpdates: 0 },
+      summary: "exactly one of --helped and --hurt is required",
+      exitCode: 1,
+    };
+  }
+  if (tupleCount !== 0 && tupleCount !== 3) {
+    return {
+      data: { command: "trajectory.outcome.record", status: "ok", recallId, helped: 0, hurt: 0, unitUpdates: 0 },
+      summary: "--unit, --action, and --evidence must be supplied together",
+      exitCode: 1,
+    };
+  }
+  if (tupleCount === 3 && !/^[^/]+\/[^/]+\/(implement|repair|verify|complete-packet|review|stamp)\/[0-9a-f]{40}$/.test(action)) {
+    return {
+      data: { command: "trajectory.outcome.record", status: "ok", recallId, helped: 0, hurt: 0, unitUpdates: 0 },
+      summary: "TRAJ-08 action id must be <rfc>/<packet>/<action>/<full-resulting-commit>",
+      exitCode: 1,
+    };
+  }
   if (!recallId || (!helped && !hurt)) {
     return {
       data: {
@@ -109,6 +134,59 @@ export async function runOutcomeRecord(
       summary: `TRAJ-05 recall ${recallId} not found`,
       exitCode: 1,
     };
+  }
+  if (tupleCount === 3) {
+    if (!journalUnitIds(recall).includes(unit)) {
+      return {
+        data: { command: "trajectory.outcome.record", status: "ok", recallId, helped: 0, hurt: 0, unitUpdates: 0, diagnostics: [{ ruleId: "TRAJ-09", severity: "error", message: `unit ${unit} is not a member of recall ${recallId}` }] },
+        summary: `TRAJ-09 unit ${unit} not returned by recall`,
+        exitCode: 1,
+      };
+    }
+    const key = `${recallId}|${unit}|${action}`;
+    const prior = outcomesRead.records.find((o) => o.recallId === recallId && o.unit === unit && o.action === action);
+    if (prior) {
+      const sameLabel = prior.helped === helped && prior.hurt === hurt;
+      if (sameLabel && prior.evidence === evidence) {
+        return {
+          data: { command: "trajectory.outcome.record", status: "ok", recallId, helped: 0, hurt: 0, unitUpdates: 0 },
+          summary: `outcome already recorded for ${key}`,
+          exitCode: 0,
+        };
+      }
+      return {
+        data: { command: "trajectory.outcome.record", status: "ok", recallId, helped: 0, hurt: 0, unitUpdates: 0, diagnostics: [{ ruleId: "TRAJ-10", severity: "error", message: `conflicting outcome attribution for ${key}` }] },
+        summary: `TRAJ-10 conflicting outcome attribution`,
+        exitCode: 1,
+      };
+    }
+    // Validate the evidence reference as a verifier-owned observation in one
+    // of this repository's work-evidence product stores. The artifact itself
+    // must bind the same RFC, packet, and resulting commit as the action id.
+    const [rfcPart, packetPart, , commitPart] = action.split("/");
+    const evidenceRoot = path.join(root, ".git", "forge", "work-evidence");
+    let evidenceValid = false;
+    try {
+      const { readdirSync, readFileSync, existsSync } = await import("node:fs");
+      if (existsSync(evidenceRoot)) {
+        for (const product of readdirSync(evidenceRoot, { withFileTypes: true })) {
+          if (!product.isDirectory()) continue;
+          const artifactKey = evidence.replace(/^sha256:/, "");
+          const blob = path.join(evidenceRoot, product.name, "artifacts", artifactKey.slice(0, 2), artifactKey);
+          try {
+            const parsed = JSON.parse(readFileSync(blob, "utf8")) as Record<string, unknown>;
+            if (parsed["schema"] === "forge/work-witness@1" && parsed["rfc"] === rfcPart && parsed["packet"] === packetPart && parsed["candidate"] === commitPart) evidenceValid = true;
+          } catch { /* try next product */ }
+        }
+      }
+    } catch { /* validation stays false */ }
+    if (!evidenceValid) {
+      return {
+        data: { command: "trajectory.outcome.record", status: "ok", recallId, helped: 0, hurt: 0, unitUpdates: 0, diagnostics: [{ ruleId: "TRAJ-11", severity: "error", message: `evidence reference does not resolve to a verifier-owned observation for ${action}` }] },
+        summary: "TRAJ-11 invalid evidence reference",
+        exitCode: 1,
+      };
+    }
   }
   const indexRel = path.join(root, "docs", ".index", "trajectory", "units.yaml");
   const indexSrc = await io.readFile(indexRel).catch((e) => {
@@ -186,6 +264,7 @@ export async function runOutcomeRecord(
     helped,
     hurt,
     note,
+    ...(tupleCount === 3 ? { unit, action, evidence } : {}),
     at: new Date().toISOString(),
   });
   await io.writeFile(

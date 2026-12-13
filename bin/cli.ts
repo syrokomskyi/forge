@@ -114,6 +114,9 @@ import type {
 } from "../src/forge-module.ts";
 import { loadForgeCommandModules } from "../src/command-modules.ts";
 import { adaptCommand, loadConsumerPlugins } from "../src/sdk/cli-bridge.ts";
+import { coreContractNodes, coreExecutors } from "../src/contract/core-nodes.ts";
+import type { ContractNode } from "../src/contract/types.ts";
+import type { Executor } from "../src/contract/evaluator.ts";
 import { createRegistryInvoke } from "../src/registry-invoke.ts";
 import { captureCommandLifecycle } from "../src/telemetry/capture.ts";
 import { resolveIo } from "../src/utils/io.ts";
@@ -151,6 +154,15 @@ let activeRuntimeContext: ForgeRuntimeContext | undefined;
 
 class ForgeCliRegistry implements ForgeModuleRegistry, CommandRegistry {
   private commands = new Map<string, ForgeCommandDefinition>();
+  private contractRegistrations: Array<{ pluginId: string; node: ContractNode; execute: Executor }> = [];
+
+  registerContractNode(pluginId: string, node: ContractNode, execute: Executor): void {
+    this.contractRegistrations.push({ pluginId, node, execute });
+  }
+
+  listContractRegistrations(): Array<{ pluginId: string; node: ContractNode; execute: Executor }> {
+    return [...this.contractRegistrations];
+  }
 
   registerCommand(command: ForgeCommandDefinition): void {
     this.commands.set(command.name, command);
@@ -207,6 +219,14 @@ class ForgeCliRegistry implements ForgeModuleRegistry, CommandRegistry {
 async function buildRegistry(options: { workspaceRoot?: string } = {}): Promise<ForgeCliRegistry> {
   const consumerRoot = options.workspaceRoot ?? process.cwd();
   const registry = new ForgeCliRegistry();
+  const coreNodes = coreContractNodes();
+  const coreExecs = coreExecutors(() => {
+    throw new Error("core graph introspection unavailable during CLI registration");
+  });
+  for (const node of coreNodes) {
+    const execute = coreExecs[node.executorRef];
+    if (execute) registry.registerContractNode("core", node, execute);
+  }
 
   const modules = await loadForgeCommandModules();
 
@@ -236,6 +256,9 @@ async function buildRegistry(options: { workspaceRoot?: string } = {}): Promise<
         registry.registerCommand(
           adaptCommand(cmd, plugin.ctx, plugin.manifest.id),
         );
+      }
+      for (const contractNode of plugin.contractNodes ?? []) {
+        registry.registerContractNode(plugin.manifest.id, contractNode.node, contractNode.execute);
       }
     }
     for (const failure of report.failed) {

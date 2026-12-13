@@ -22,7 +22,6 @@ import type {
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
 import { writeFileAtomic } from "../../../src/utils/fs-atomic.ts";
-import { byteHash } from "../../../src/utils/hash.ts";
 import {
   discoverProgram,
   findPacketEntry,
@@ -35,7 +34,72 @@ import {
 } from "../discovery.ts";
 import { readLease, deleteLease, isLeaseStale, hashLeaseToken } from "../lease.ts";
 import { validateCompleteTransition, type PacketViolation } from "../state.ts";
-import type { ProgramManifest, ProgramPacketCompletion } from "../schemas.ts";
+import type { ProgramManifest, ProgramPacket, ProgramPacketCompletion } from "../schemas.ts";
+import { openWorkEvidenceStore, projectWitnesses, readWorkIndex } from "../../rfc/work-target.ts";
+
+
+const LEGACY_WORK_BINDINGS: Record<string, string> = {
+  "astro.scan.stable-key": "forge-astro.scan.stable-key",
+};
+
+interface CompletionEvidenceBinding {
+  command: string;
+  nodeId: string;
+  evidenceDigest: string;
+}
+
+async function resolveCompletionEvidence(
+  workspaceRoot: string,
+  packet: ProgramPacket,
+  candidate: string,
+  seal: string,
+): Promise<{ bindings?: CompletionEvidenceBinding[]; violation?: PacketViolation }> {
+  if (packet.requiredValidations.length === 0) return { bindings: [] };
+  const product = workspaceRoot.split("/").filter(Boolean).pop() ?? "workspace";
+  const store = await openWorkEvidenceStore(workspaceRoot, product);
+  const index = await readWorkIndex(workspaceRoot, product);
+  if (!store) {
+    return { violation: { rule: "PROGRAM-PACKET-12", message: "verifier-owned work evidence store is unavailable" } };
+  }
+  const proof = packet.work?.proof ?? packet.requiredValidations.map((validation) => ({
+    command: validation.command,
+    nodeId: LEGACY_WORK_BINDINGS[validation.command] ?? "",
+  }));
+  const target = {
+    product,
+    branch: "",
+    candidate,
+    tree: "",
+    seal,
+    program: packet.program,
+    packetId: packet.packetId,
+    packetPath: "",
+    manifest: { packets: [] } as never,
+    packet,
+    rfcFile: "",
+    rfcFrontmatter: {},
+    rfcBody: "",
+  };
+  const witnesses = await projectWitnesses(workspaceRoot, target, []);
+  const bindings: CompletionEvidenceBinding[] = [];
+  for (const binding of proof) {
+    if (!binding.nodeId) {
+      return { violation: { rule: "PROGRAM-PACKET-12", message: `UNBOUND_VALIDATION: ${binding.command} — migrate the packet work.proof block to a namespaced nodeId` } };
+    }
+    const witness = witnesses.find((w) => w.nodeId === binding.nodeId);
+    if (!witness || witness.state !== "pass") {
+      return { violation: { rule: "PROGRAM-PACKET-12", message: `required validation ${binding.command} lacks a current eligible verifier pass (${witness?.state ?? "missing"})` } };
+    }
+    const entry = index[`${binding.nodeId}@${candidate}`];
+    const record = witness.evidenceKey ? store.read(witness.evidenceKey) : null;
+    const artifact = entry?.artifact ?? record?.artifactRefs[0];
+    if (!artifact) {
+      return { violation: { rule: "PROGRAM-PACKET-12", message: `required validation ${binding.command} has no readable witness artifact` } };
+    }
+    bindings.push({ command: binding.command, nodeId: binding.nodeId, evidenceDigest: `sha256:${artifact}` });
+  }
+  return { bindings };
+}
 
 export interface CompleteResultData {
   command: string;
@@ -182,6 +246,9 @@ export async function runComplete(
     return completeFail(program, packetId, violations);
   }
 
+  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, implementationHead, sealCommit);
+  if (evidence.violation) return completeFail(program, packetId, [evidence.violation]);
+
   // Write completion report
   const completionsDir = path.join(programDir, "completions");
   fs.mkdirSync(completionsDir, { recursive: true });
@@ -195,10 +262,10 @@ export async function runComplete(
     implementationCommits: [implementationHead],
     implementationHead,
     changedFiles,
-    validations: packet.requiredValidations.map((v) => ({
-      command: v.command,
+    validations: (evidence.bindings ?? []).map((binding) => ({
+      command: binding.command,
       status: "pass" as const,
-      evidenceDigest: byteHash(v.command),
+      evidenceDigest: binding.evidenceDigest,
     })),
     remainingTransitionDiagnostics: [],
     unexpectedDiagnostics: [],
@@ -357,6 +424,9 @@ async function bootstrapComplete(
     }
   }
 
+  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, head, sealCommit);
+  if (evidence.violation) return completeFail(program, packetId, [evidence.violation]);
+
   // Write completion report
   const completionsDir = path.join(programDir, "completions");
   fs.mkdirSync(completionsDir, { recursive: true });
@@ -370,7 +440,11 @@ async function bootstrapComplete(
     implementationCommits: [head],
     implementationHead: head,
     changedFiles,
-    validations: [],
+    validations: (evidence.bindings ?? []).map((binding) => ({
+      command: binding.command,
+      status: "pass" as const,
+      evidenceDigest: binding.evidenceDigest,
+    })),
     remainingTransitionDiagnostics: [],
     unexpectedDiagnostics: [],
     recoveryStatus: "not-applicable",

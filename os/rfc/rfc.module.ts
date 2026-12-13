@@ -57,6 +57,8 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
   const { runRfcSupersedePropose } = await import("./handlers/supersede-propose.ts");
   const { runRfcArchive } = await import("./handlers/archive.ts");
   const { runRfcPipelineStatus } = await import("./handlers/pipeline-status.ts");
+  const { runRfcWorkVerify } = await import("./handlers/work-verify.ts");
+  const { runRfcWorkComplete } = await import("./handlers/work-complete.ts");
   const { runRfcImplementStamp } = await import("./handlers/implement-stamp.ts");
   const { runRfcEvidenceSync } = await import("./handlers/rfc-evidence-sync.ts");
   const { runRfcVerifyWorkspace } = await import("./verify-workspace.ts");
@@ -591,9 +593,49 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         scope: "workspace",
         flags: {
           id: { kind: "string", description: "Target a single RFC by id (e.g. RFC-0609)." },
+          work: { kind: "boolean", description: "W01: return the read-only forge/work-step@1 projection for one RFC packet." },
+          branch: { kind: "string", description: "W01: exact branch/ref whose committed bytes define the work subject." },
         },
-        reads: ["docs/rfcs/**/*.md"],
+        reads: ["docs/rfcs/**/*.md", "docs/plans/**"],
         execute: runRfcPipelineStatus,
+      },
+      {
+        name: "rfc.work.verify",
+        coverage: "operator" as const,
+        mutatesState: true,
+        description:
+          "W01: evaluate the exact packet-bound trusted verifier nodes for one candidate commit and publish immutable work evidence. Use --dry-run for the read-only obligation preview.",
+        scope: "workspace",
+        flags: {
+          id: { kind: "string", required: true, description: "Target RFC/program id." },
+          branch: { kind: "string", description: "Exact branch/ref whose tip must equal --candidate." },
+          candidate: { kind: "string", required: true, description: "Full 40-hex candidate commit to evaluate." },
+          "dry-run": { kind: "boolean", description: "Describe subject and obligations without evaluation or evidence publication." },
+        },
+        reads: ["docs/plans/**", "docs/rfcs/**"],
+        writes: [],
+        execute: runRfcWorkVerify,
+      },
+      {
+        name: "rfc.work.complete",
+        coverage: "operator" as const,
+        mutatesState: true,
+        description:
+          "W01: targeted adapter for native program packet completion — validates the exact branch/candidate subject, forwards lease authority, and returns the generated paths for the steward commit.",
+        scope: "workspace",
+        flags: {
+          id: { kind: "string", required: true, description: "Target RFC/program id." },
+          branch: { kind: "string", description: "Exact writable branch/ref." },
+          candidate: { kind: "string", required: true, description: "Full implementation head commit." },
+          steward: { kind: "string", required: true, description: "Native packet steward actor." },
+          "lease-token": { kind: "string", description: "Forwarded active lease token for normal completion." },
+          bootstrap: { kind: "boolean", description: "Forwarded native bootstrap completion for packet 000 only." },
+          "seal-commit": { kind: "string", description: "Bootstrap seal commit." },
+          "idempotency-key": { kind: "string", description: "Forwarded idempotency key." },
+        },
+        reads: ["docs/plans/**", "docs/rfcs/**"],
+        writes: ["docs/plans/**/completions/**", "docs/plans/**/program.yaml"],
+        execute: runRfcWorkComplete,
       },
       {
         name: "rfc.review.dispatch",

@@ -1,0 +1,269 @@
+/*
+<MODULE_CONTRACT>
+<purpose>W01 targeted work adapter — Git-object reads at one exact ref,
+program/packet extraction, evidence-store location, witness projection, and the
+shared subject tuple used by status, verify, completion, and attribution.</purpose>
+<non-goals><item>No checkout fallback and no packet-command execution.</item></non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>W01: initial targeted work adapter.</item></CHANGE_SUMMARY>
+*/
+
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { parse as parseYaml } from "yaml";
+
+import { createEvidenceStore, type EvidenceStore } from "../../src/contract/evidence-store.ts";
+import { evidenceKey } from "../../src/contract/fingerprint.ts";
+import type { ContractNode } from "../../src/contract/types.ts";
+import type { WitnessState } from "../../src/work-step.ts";
+import { parseFrontmatter } from "../../src/pipeline-status.ts";
+import { resolveGitCommonDir } from "../../src/sdk/context.ts";
+import { programManifestSchema, programPacketSchema, type ProgramManifest, type ProgramPacket } from "../program/schemas.ts";
+
+const execFileAsync = promisify(execFile);
+
+export interface WorkTarget {
+  product: string;
+  branch: string;
+  candidate: string;
+  tree: string;
+  seal: string;
+  program: string;
+  packetId: string;
+  packetPath: string;
+  manifest: ProgramManifest;
+  packet: ProgramPacket;
+  rfcFile: string;
+  rfcFrontmatter: Record<string, unknown>;
+  rfcBody: string;
+}
+
+export interface WorkTargetFailure {
+  ok: false;
+  reason: string;
+  message: string;
+}
+export type WorkTargetResolution = { ok: true; target: WorkTarget } | WorkTargetFailure;
+
+export async function gitAtRef(root: string, args: string[]): Promise<string | null> {
+  try {
+    const result = await execFileAsync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    return result.stdout;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveRef(root: string, ref: string): Promise<{ commit: string; tree: string } | null> {
+  const commit = (await gitAtRef(root, ["rev-parse", "--verify", `${ref}^{commit}`]))?.trim();
+  if (!commit || !/^[0-9a-f]{40}$/.test(commit)) return null;
+  const tree = (await gitAtRef(root, ["rev-parse", "--verify", `${commit}^{tree}`]))?.trim();
+  if (!tree || !/^[0-9a-f]{40}$/.test(tree)) return null;
+  return { commit, tree };
+}
+
+export async function readRefFile(root: string, ref: string, path: string): Promise<string | null> {
+  return gitAtRef(root, ["show", `${ref}:${path}`]);
+}
+
+export async function listRefFiles(root: string, ref: string, prefix = ""): Promise<string[] | null> {
+  const out = await gitAtRef(root, ["ls-tree", "-r", "--name-only", ref, ...(prefix ? [prefix] : [])]);
+  if (out === null) return null;
+  return out.split("\n").map((l) => l.trim()).filter(Boolean).sort();
+}
+
+function parsePacketMarkdown(raw: string, path: string): ProgramPacket {
+  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) throw new Error(`missing frontmatter in ${path}`);
+  const parsed = programPacketSchema.safeParse(parseYaml(match[1]!));
+  if (!parsed.success) throw new Error(`malformed packet ${path}: ${parsed.error.issues[0]?.message ?? "schema error"}`);
+  return parsed.data;
+}
+
+export function sha256Text(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+export async function defaultBranch(root: string): Promise<string> {
+  const branch = (await gitAtRef(root, ["branch", "--show-current"]))?.trim();
+  return branch || "HEAD";
+}
+
+/** Resolve all durable target facts from the requested ref only. */
+export async function resolveWorkTarget(workspaceRoot: string, rfcIdRaw: string, branchInput?: string): Promise<WorkTargetResolution> {
+  const rfcId = rfcIdRaw.toUpperCase();
+  const branch = branchInput?.trim() || await defaultBranch(workspaceRoot);
+  const resolved = await resolveRef(workspaceRoot, branch);
+  if (!resolved) return { ok: false, reason: "TARGET_UNRESOLVABLE", message: `branch/ref ${branch} is not a full resolvable commit` };
+
+  const planFiles = await listRefFiles(workspaceRoot, branch, "docs/plans");
+  if (!planFiles) return { ok: false, reason: "TARGET_UNRESOLVABLE", message: "docs/plans cannot be enumerated at the target ref" };
+  const manifests = planFiles.filter((p) => /(^|\/)program\.yaml$/.test(p));
+  const matches: Array<{ manifestPath: string; manifest: ProgramManifest }> = [];
+  for (const manifestPath of manifests) {
+    const raw = await readRefFile(workspaceRoot, branch, manifestPath);
+    if (raw === null) continue;
+    let parsedYaml: unknown;
+    try { parsedYaml = parseYaml(raw); } catch { continue; }
+    const parsed = programManifestSchema.safeParse(parsedYaml);
+    if (parsed.success && parsed.data.program === rfcId) matches.push({ manifestPath, manifest: parsed.data });
+  }
+  if (matches.length !== 1) {
+    return { ok: false, reason: matches.length === 0 ? "PROGRAM_MISSING" : "PROGRAM_AMBIGUOUS", message: `${matches.length} program manifests bind ${rfcId}` };
+  }
+  const { manifestPath, manifest } = matches[0]!;
+  const programDir = dirname(manifestPath).split("\\").join("/");
+  const entry = manifest.packets.find((p) => p.packetId === manifest.currentPacket);
+  if (!entry) return { ok: false, reason: "PACKET_MISSING", message: `currentPacket ${manifest.currentPacket} is absent` };
+  if (entry.resolvedRfc !== rfcId) return { ok: false, reason: "RFC_MISMATCH", message: `current packet resolves ${entry.resolvedRfc ?? "null"}, not ${rfcId}` };
+  const packetPath = `${programDir}/${entry.file}`.replace(/\/+/g, "/");
+  const packetRaw = await readRefFile(workspaceRoot, branch, packetPath);
+  if (packetRaw === null) return { ok: false, reason: "PACKET_MISSING", message: `packet ${packetPath} is absent at ${branch}` };
+  let packet: ProgramPacket;
+  try { packet = parsePacketMarkdown(packetRaw, packetPath); } catch (error) {
+    return { ok: false, reason: "PACKET_MALFORMED", message: error instanceof Error ? error.message : String(error) };
+  }
+  if (!packet.work) return { ok: false, reason: "WORK_BLOCK_MISSING", message: "packet has no strict work block" };
+
+  const rfcFiles = await listRefFiles(workspaceRoot, branch, "docs/rfcs");
+  const rfcFile = (rfcFiles ?? []).find((p) => p.toLowerCase().includes(`/${rfcId.toLowerCase()}-`) || p.toLowerCase().endsWith(`/${rfcId.toLowerCase()}.md`) || p.toLowerCase().startsWith(`${rfcId.toLowerCase()}-`));
+  if (!rfcFile) return { ok: false, reason: "RFC_MISSING", message: `${rfcId} is absent under docs/rfcs at ${branch}` };
+  const rfcRaw = await readRefFile(workspaceRoot, branch, rfcFile);
+  if (rfcRaw === null) return { ok: false, reason: "RFC_MISSING", message: `${rfcFile} is unreadable at ${branch}` };
+  const parsedRfc = parseFrontmatter(rfcRaw);
+
+  // The seal authority is the packet entry's seal commit when present, otherwise
+  // the packet base commit. It is a subject fact, not a mutable checkout lookup.
+  const seal = entry.sealCommit ?? packet.baseCommit ?? entry.baseCommit ?? "";
+  if (!/^[0-9a-f]{40}$/.test(seal)) return { ok: false, reason: "SEAL_MISSING", message: "current packet has no full seal/base commit" };
+
+  return {
+    ok: true,
+    target: {
+      product: workspaceRoot.split("/").filter(Boolean).pop() ?? "workspace",
+      branch,
+      candidate: resolved.commit,
+      tree: resolved.tree,
+      seal,
+      program: manifest.program,
+      packetId: packet.packetId,
+      packetPath,
+      manifest,
+      packet,
+      rfcFile,
+      rfcFrontmatter: parsedRfc.frontmatter,
+      rfcBody: parsedRfc.body,
+    },
+  };
+}
+
+export async function workEvidenceRoot(workspaceRoot: string, product: string): Promise<string | null> {
+  const common = await resolveGitCommonDir(workspaceRoot);
+  if (!common) return null;
+  return join(common, "forge", "work-evidence", product.replace(/[^A-Za-z0-9._-]/g, "_"));
+}
+
+export async function openWorkEvidenceStore(workspaceRoot: string, product: string): Promise<EvidenceStore | null> {
+  const root = await workEvidenceRoot(workspaceRoot, product);
+  return root ? createEvidenceStore(root) : null;
+}
+
+interface WorkIndexEntry {
+  nodeId: string;
+  candidate: string;
+  tree: string;
+  seal: string;
+  evidenceKey: string;
+  artifact?: string;
+}
+type WorkIndex = Record<string, WorkIndexEntry>;
+
+function indexSlot(nodeId: string, candidate: string): string {
+  return `${nodeId}@${candidate}`;
+}
+
+export async function readWorkIndex(workspaceRoot: string, product: string): Promise<WorkIndex> {
+  const root = await workEvidenceRoot(workspaceRoot, product);
+  if (!root) return {};
+  const file = join(root, "work-index.json");
+  try { return JSON.parse(readFileSync(file, "utf8")) as WorkIndex; } catch { return {}; }
+}
+
+export async function writeWorkIndexEntry(workspaceRoot: string, product: string, entry: WorkIndexEntry): Promise<void> {
+  const root = await workEvidenceRoot(workspaceRoot, product);
+  if (!root) throw new Error("common git dir unavailable");
+  mkdirSync(root, { recursive: true });
+  const file = join(root, "work-index.json");
+  const index = await readWorkIndex(workspaceRoot, product);
+  index[indexSlot(entry.nodeId, entry.candidate)] = entry;
+  writeFileSync(file, `${JSON.stringify(index, null, 2)}\n`, "utf8");
+}
+
+export function workNodeInputDigest(node: ContractNode, target: WorkTarget, oracleFixtureDigest: string): string {
+  return sha256Text(JSON.stringify({
+    nodeId: node.id,
+    candidate: target.candidate,
+    tree: target.tree,
+    seal: target.seal,
+    program: target.program,
+    packet: target.packetId,
+    scope: { allowed: target.packet.allowedFiles, forbidden: target.packet.forbiddenFiles },
+    oracleFixtureDigest,
+  }));
+}
+
+export function expectedWorkEvidenceKey(node: ContractNode, target: WorkTarget, oracleFixtureDigest: string): string {
+  return evidenceKey(node.id, workNodeInputDigest(node, target, oracleFixtureDigest), node.executorVersion);
+}
+
+export interface WitnessProjection {
+  nodeId: string;
+  state: WitnessState;
+  evidenceKey: string | null;
+  observed: unknown | null;
+  reason?: string;
+}
+
+/** Read back only index-linked verifier-owned evidence and validate the artifact binding. */
+export async function projectWitnesses(workspaceRoot: string, target: WorkTarget, nodes: readonly ContractNode[]): Promise<WitnessProjection[]> {
+  const store = await openWorkEvidenceStore(workspaceRoot, target.product);
+  const index = await readWorkIndex(workspaceRoot, target.product);
+  const projections: WitnessProjection[] = [];
+  for (const binding of [...target.packet.work!.proof].sort((a, b) => a.nodeId.localeCompare(b.nodeId))) {
+    const entry = index[indexSlot(binding.nodeId, target.candidate)];
+    if (!entry || !store) {
+      projections.push({ nodeId: binding.nodeId, state: "missing", evidenceKey: null, observed: null });
+      continue;
+    }
+    if (entry.tree !== target.tree || entry.seal !== target.seal) {
+      projections.push({ nodeId: binding.nodeId, state: "stale", evidenceKey: entry.evidenceKey, observed: null, reason: "SUBJECT_CHANGED" });
+      continue;
+    }
+    const record = store.read(entry.evidenceKey);
+    if (!record || record.nodeId !== binding.nodeId) {
+      projections.push({ nodeId: binding.nodeId, state: "stale", evidenceKey: entry.evidenceKey, observed: null, reason: "RECORD_MISSING" });
+      continue;
+    }
+    const artifactRef = record.artifactRefs[0];
+    const artifact = artifactRef ? store.readArtifact(artifactRef) : null;
+    if (!artifact) {
+      projections.push({ nodeId: binding.nodeId, state: "stale", evidenceKey: entry.evidenceKey, observed: null, reason: "ARTIFACT_MISSING" });
+      continue;
+    }
+    let observed: Record<string, unknown> | null = null;
+    try { observed = JSON.parse(artifact.toString("utf8")) as Record<string, unknown>; } catch { observed = null; }
+    if (!observed || observed["schema"] !== "forge/work-witness@1" || observed["nodeId"] !== binding.nodeId || observed["candidate"] !== target.candidate || observed["tree"] !== target.tree || observed["seal"] !== target.seal) {
+      projections.push({ nodeId: binding.nodeId, state: "stale", evidenceKey: entry.evidenceKey, observed: null, reason: "ARTIFACT_MISMATCH" });
+      continue;
+    }
+    if (record.verdict.status === "pass") projections.push({ nodeId: binding.nodeId, state: "pass", evidenceKey: entry.evidenceKey, observed });
+    else if (record.verdict.status === "fail") projections.push({ nodeId: binding.nodeId, state: "fail", evidenceKey: entry.evidenceKey, observed });
+    else projections.push({ nodeId: binding.nodeId, state: "stale", evidenceKey: entry.evidenceKey, observed, reason: "INELIGIBLE_VERDICT" });
+  }
+  return projections;
+}
+
+export { existsSync as workPathExists };

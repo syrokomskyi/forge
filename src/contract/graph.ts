@@ -180,3 +180,23 @@ export function loadContractGraph(
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, graph: { nodes, topologicalOrder: topoSort(nodes) } };
 }
+
+/** Restrict a loaded graph to target nodes plus their transitive dependencies. */
+export function subgraphForNodes(graph: ContractGraph, targetIds: readonly string[]): ContractGraph {
+  const keep = new Set<string>();
+  const visit = (id: string): void => {
+    if (keep.has(id)) return;
+    const node = graph.nodes[id];
+    if (!node) return;
+    keep.add(id);
+    for (const dep of node.dependsOn ?? []) visit(dep);
+  };
+  for (const id of targetIds) visit(id);
+  const nodes = Object.fromEntries(
+    Object.entries(graph.nodes).filter(([id]) => keep.has(id)),
+  );
+  return {
+    nodes,
+    topologicalOrder: graph.topologicalOrder.filter((id) => keep.has(id)),
+  };
+}

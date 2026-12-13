@@ -34,6 +34,9 @@ export interface OutcomeRecord {
   hurt?: boolean;
   note?: string;
   at?: string;
+  unit?: string;
+  action?: string;
+  evidence?: string;
 }
 
 export interface RecallJournalRecord {

@@ -21,7 +21,7 @@ import { parse as parseYaml } from "yaml";
 import { createPluginContext, type ContextHostServices } from "./context.ts";
 import { businessDiscoverySync, physicalPath } from "../business/runtime.ts";
 import { commandMetadataProblems } from "./command-metadata.ts";
-import { LIFECYCLE_HOOKS, PluginLoadError, type CommandModule, type HookModule, type PluginContext, type PluginManifest } from "./types.ts";
+import { LIFECYCLE_HOOKS, PluginLoadError, type CommandModule, type ContractNodeModule, type HookModule, type PluginContext, type PluginManifest } from "./types.ts";
 
 /** The running core version — plugins' forgeRange is checked against this. */
 export function coreVersion(): string {
@@ -103,6 +103,7 @@ export interface LoadedPlugin {
   manifest: PluginManifest;
   ctx: PluginContext;
   commands: CommandModule[];
+  contractNodes: ContractNodeModule[];
   hooks: HookModule[];
   skillsDir: string | null;
   /** RFC-0026: absolute path of the plugin-shipped stack-profile directory, null when undeclared. */
@@ -194,6 +195,33 @@ export async function loadPlugin(entry: string, consumerRoot: string, host: Cont
     commands.push(command);
   }
 
+  // Register typed contract-node modules — same trusted closure and fail-closed
+  // activation rule as commands. Executor references are namespaced by plugin id
+  // here so two plugins cannot collide or impersonate one another's executor.
+  const contractNodes: ContractNodeModule[] = [];
+  for (const modulePath of manifest.registers.contractNodes ?? []) {
+    const abs = join(dir, modulePath);
+    if (!existsSync(abs)) {
+      throw new PluginLoadError("registration-refused", `contract node module missing: ${modulePath}`, manifest.id);
+    }
+    const mod = (await import(pathToFileURL(abs).href)) as {
+      node?: ContractNodeModule["node"];
+      execute?: ContractNodeModule["execute"];
+      default?: ContractNodeModule;
+    };
+    const exported = mod.default ?? { node: mod.node, execute: mod.execute } as ContractNodeModule;
+    if (!exported.node || typeof exported.node !== "object" || typeof exported.execute !== "function") {
+      throw new PluginLoadError("registration-refused", `contract node module ${modulePath} does not export node and execute`, manifest.id);
+    }
+    const executorRef = exported.node.executorRef.startsWith(`${manifest.id}.`)
+      ? exported.node.executorRef
+      : `${manifest.id}.${exported.node.executorRef}`;
+    contractNodes.push({
+      node: { ...exported.node, executorRef },
+      execute: exported.execute,
+    });
+  }
+
   // Register lifecycle-hook modules — fail-closed: each module's declared hook
   // must be in the closed vocabulary; duplicates within one plugin refuse.
   const hooks: HookModule[] = [];
@@ -217,7 +245,7 @@ export async function loadPlugin(entry: string, consumerRoot: string, host: Cont
 
   const skillsDir = manifest.registers.skills ? join(dir, manifest.registers.skills) : null;
   const profilesDir = manifest.registers.profiles ? join(dir, manifest.registers.profiles.replace(/\/+$/, "")) : null;
-  return { manifest, ctx, commands, hooks, skillsDir, profilesDir, dir };
+  return { manifest, ctx, commands, contractNodes, hooks, skillsDir, profilesDir, dir };
 }
 
 /** Plugin dependency resolution — refuse-on-conflict across the active set. */

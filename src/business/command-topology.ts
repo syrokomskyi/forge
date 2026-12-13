@@ -83,6 +83,8 @@ const ALLOW = [
   "rfc.list",
   "rfc.next-id",
   "rfc.pipeline.status",
+  "rfc.work.complete",
+  "rfc.work.verify",
   "rfc.supersede.propose",
   "rfc.validate",
   "rfc.verification.emit",
