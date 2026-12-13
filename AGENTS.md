@@ -2,7 +2,7 @@
 
 Portable governance skills and command modules extracted from the engine (RFC-0374).
 
-> **Budget rule (RFC-1522):** detailed topic guidance currently lives in `docs/guides/`, `docs/reference/`, and `docs/maintainers/` — this file keeps architecture and the skill packaging contract within the injection budget. The planned `docs/agent-guides/` extraction has not landed in this standalone package.
+> **Budget rule:** detailed topic guidance permanently lives in `docs/guides/`, `docs/reference/`, and `docs/maintainers/` — this file keeps architecture and the skill packaging contract within the injection budget. The existing-docs map below is the adopted Forge documentation structure; no separate `docs/agent-guides/` extraction is planned.
 
 ## Architecture
 
