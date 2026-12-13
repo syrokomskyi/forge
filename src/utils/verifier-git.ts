@@ -4041,21 +4041,22 @@ export function repoShaped(repoRoot: string): boolean {
     const dotGit = path.join(dir, ".git");
     try {
       const st = lstatSync(dotGit);
-      // A `.git` DIRECTORY whose only member is the evidence-lock
-      // machinery's own `forge/` fragment is contamination, not a
-      // repository: the consult lock materializes `<commonGitDir>/forge`
-      // recursively, and a stray mint in a non-repo surface (e.g. a
-      // fixture parented by a tmpdir) leaves a `.git` husk that would
-      // otherwise reclassify every fixture beneath it as repo-shaped —
-      // the consult then refuses against a surface that never was a
-      // repository. Real gitdirs always carry HEAD/objects/refs — never
-      // a lone `forge/` — so the discrimination is exact. Any other node
-      // type or content stays fail-closed repo-shaped: a same-UID
-      // session can fabricate the not-a-repo shape, and existence of
-      // git state to forge is the honest discriminator.
+      // A `.git` DIRECTORY that is empty or whose only member is the
+      // evidence-lock machinery's own `forge/` fragment is contamination,
+      // not a repository: the consult lock materializes
+      // `<commonGitDir>/forge` recursively, and a stray mint in a non-repo
+      // surface (e.g. a fixture parented by a tmpdir) leaves a `.git`
+      // husk that would otherwise reclassify every fixture beneath it as
+      // repo-shaped — the consult then refuses against a surface that
+      // never was a repository. Real gitdirs always carry
+      // HEAD/objects/refs — never nothing or a lone `forge/` — so the
+      // discrimination is exact. Any other node type or content stays
+      // fail-closed repo-shaped: a same-UID session can fabricate the
+      // not-a-repo shape, and existence of git state to forge is the
+      // honest discriminator.
       if (st.isDirectory()) {
         const members = readdirSync(dotGit);
-        if (members.length === 1 && members[0] === "forge") {
+        if (members.length === 0 || (members.length === 1 && members[0] === "forge")) {
           /* contamination husk — keep walking */
         } else {
           return true;

@@ -19,6 +19,17 @@ describe("repoShaped — evidence-lock contamination discrimination", () => {
     }
   });
 
+  it("an empty .git husk is contamination, not a repository", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "reposhaped-test-"));
+    try {
+      await mkdir(path.join(root, ".git"), { recursive: true });
+      expect(repoShaped(path.join(root, "fixture", "nested"))).toBe(false);
+      expect(repoShaped(root)).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("a real gitdir (.git with HEAD) stays fail-closed repo-shaped", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "reposhaped-test-"));
     try {
