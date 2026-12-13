@@ -67,7 +67,7 @@ async function listSnapshotFiles(
   exclude: Set<string>,
 ): Promise<string[]> {
   const files = await collectFiles(specDir, {
-    ignore: (name) => exclude.has(name),
+    ignore: (name, relativePath) => relativePath === name && exclude.has(name),
   });
   return files.map((abs) => path.relative(specDir, abs).replace(/\\/g, "/"));
 }

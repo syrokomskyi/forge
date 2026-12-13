@@ -27,7 +27,7 @@ import { join } from "node:path";
 
 export interface CollectFilesOptions {
   extensions?: string[];
-  ignore?: (name: string) => boolean;
+  ignore?: (name: string, relativePath: string) => boolean;
   withDirs?: boolean;
 }
 
@@ -44,7 +44,7 @@ export async function collectFiles(
 
   // fs.walk.lint: allow — this is the canonical collectFiles implementation,
   // inlined from @warpgogol/werkstatt-shared/node/fs to keep @warpgogol/forge dependency-free (RFC-0303).
-  async function walk(dir: string): Promise<void> {
+  async function walk(dir: string, relativeDir = ""): Promise<void> {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -53,13 +53,14 @@ export async function collectFiles(
     }
 
     for (const entry of entries) {
-      if (ignore(entry.name)) continue;
+      const relativePath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+      if (ignore(entry.name, relativePath)) continue;
 
       const full = join(dir, entry.name);
 
       if (entry.isDirectory()) {
         if (withDirs) results.push(full);
-        await walk(full);
+        await walk(full, relativePath);
         continue;
       }
 

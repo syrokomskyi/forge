@@ -67,7 +67,7 @@ All numeric lane thresholds carry the marker **calibration: pending**: they are 
 
 ## Frame zones integrity posture
 
-Post-ingest zones `mockups/` and `evidence/` inside a vendored spec are excluded from SPEC-01 integrity comparison with the same semantics as `amendments/` — mutable-by-design zones, never snapshot content. The exclusion set is a **closed zone vocabulary, extension only by superseding RFC** — no configuration mechanism, no globs, no open-ended extension. Hash-covering mutable zones is impossible by construction: every probe run would become an invalidation event.
+Post-ingest zones `mockups/` and `evidence/` inside a vendored spec are excluded from SPEC-01 integrity comparison with the same semantics as `amendments/` — mutable-by-design zones, never snapshot content. These zones are excluded only as direct children of the vendored spec root; nested directories that happen to carry the same names remain immutable snapshot content. The exclusion set is a **closed zone vocabulary, extension only by superseding RFC** — no configuration mechanism, no globs, no open-ended extension. Hash-covering mutable zones is impossible by construction: every probe run would become an invalidation event.
 
 
 ## The unified objection ritual (RFC-0068)

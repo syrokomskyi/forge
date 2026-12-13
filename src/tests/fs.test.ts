@@ -110,6 +110,42 @@ describe("collectFiles", () => {
     }
   });
 
+  test("passes root-relative paths to ignore for path-aware callers", async () => {
+    const dir = await makeTempDir();
+    try {
+      await mkdir(join(dir, "skip"));
+      await writeFile(join(dir, "skip", "root.ts"), "");
+      await mkdir(join(dir, "sub", "skip"), { recursive: true });
+      await writeFile(join(dir, "sub", "skip", "kept.ts"), "");
+      const files = await collectFiles(dir, {
+        ignore: (_name, relativePath) => relativePath === "skip",
+      });
+      const normalized = files.map((file) => file.split(/[/\\]/).join("/"));
+      expect(normalized.some((file) => file.endsWith("skip/root.ts"))).toBe(false);
+      expect(normalized.some((file) => file.endsWith("sub/skip/kept.ts"))).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps basename-any-depth semantics for existing ignore callers", async () => {
+    const dir = await makeTempDir();
+    try {
+      await mkdir(join(dir, "skip"));
+      await writeFile(join(dir, "skip", "root.ts"), "");
+      await mkdir(join(dir, "sub", "skip"), { recursive: true });
+      await writeFile(join(dir, "sub", "skip", "nested.ts"), "");
+      await writeFile(join(dir, "kept.ts"), "");
+      const files = await collectFiles(dir, {
+        ignore: (name) => name === "skip",
+      });
+      const names = files.map((f) => f.split(/[/\\]/).pop());
+      expect(names).toEqual(["kept.ts"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("returns empty for nonexistent directory", async () => {
     const files = await collectFiles(join(tmpdir(), "nonexistent-xyz-999"));
     expect(files).toEqual([]);

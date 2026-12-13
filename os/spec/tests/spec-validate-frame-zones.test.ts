@@ -59,6 +59,8 @@ describe("spec.validate frame zones (RFC-0066)", () => {
     const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spec-frame-zones-"));
     roots.push(workspaceRoot);
     const specDir = await writeSpec(workspaceRoot);
+    await fs.mkdir(path.join(specDir, "amendments"), { recursive: true });
+    await fs.writeFile(path.join(specDir, "amendments", "note.txt"), "x");
     await fs.mkdir(path.join(specDir, "mockups"), { recursive: true });
     await fs.writeFile(path.join(specDir, "mockups", "form.html"), "<html></html>");
     await fs.mkdir(path.join(specDir, "evidence", "prototypes"), { recursive: true });
@@ -66,6 +68,23 @@ describe("spec.validate frame zones (RFC-0066)", () => {
     const result = await run(workspaceRoot);
     const violations = result.specs[0]?.violations ?? [];
     expect(violations.filter((v) => v.rule === "SPEC-01")).toEqual([]);
+  });
+
+  it("RFC-0070 AC-2: nested lookalike zone names do not escape SPEC-01", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spec-frame-zones-"));
+    roots.push(workspaceRoot);
+    const specDir = await writeSpec(workspaceRoot);
+    for (const zone of ["amendments", "mockups", "evidence"]) {
+      const dir = path.join(specDir, "snapshot", zone);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, `${zone}.txt`), "unmanifested");
+    }
+    const result = await run(workspaceRoot);
+    const spec01 = (result.specs[0]?.violations ?? []).filter((v) => v.rule === "SPEC-01");
+    for (const zone of ["amendments", "mockups", "evidence"]) {
+      expect(spec01.some((v) => v.message.includes(`snapshot/${zone}/${zone}.txt`))).toBe(true);
+    }
+    expect(result.status).toBe("fail");
   });
 
   it("AC-2: unknown lane or seam status fails with schema error naming the value", async () => {
