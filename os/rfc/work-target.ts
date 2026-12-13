@@ -5,7 +5,7 @@ program/packet extraction, evidence-store location, witness projection, and the
 shared subject tuple used by status, verify, completion, and attribution.</purpose>
 <non-goals><item>No checkout fallback and no packet-command execution.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>W01: initial targeted work adapter.</item><item>W01: pin the post-completion subject to the verified implementation head retained in the manifest so process-only continuations do not invalidate the proof subject</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>W01: initial targeted work adapter.</item><item>W01: pin the post-completion subject to the verified implementation head retained in the manifest so process-only continuations do not invalidate the proof subject</item><item>W12: packetProofBindings shares the legacy-label fallback across completion, witness projection, and the work view</item></CHANGE_SUMMARY>
 */
 
 import { execFile } from "node:child_process";
@@ -351,12 +351,31 @@ export interface WitnessProjection {
   reason?: string;
 }
 
+/** W12: labels bound before the work.proof schema existed still resolve to their namespaced nodes. */
+export const LEGACY_WORK_BINDINGS: Record<string, string> = {
+  "astro.scan.stable-key": "forge-astro.scan.stable-key",
+};
+
+/**
+ * Proof bindings of a packet — the explicit work.proof block when present,
+ * otherwise the legacy requiredValidations labels mapped through
+ * LEGACY_WORK_BINDINGS (unknown labels yield an empty nodeId, which no
+ * witness can satisfy and completion refuses as UNBOUND_VALIDATION).
+ */
+export function packetProofBindings(packet: ProgramPacket): Array<{ command: string; nodeId: string }> {
+  if (packet.work) return packet.work.proof;
+  return packet.requiredValidations.map((validation) => ({
+    command: validation.command,
+    nodeId: LEGACY_WORK_BINDINGS[validation.command] ?? "",
+  }));
+}
+
 /** Read back only index-linked verifier-owned evidence and validate the artifact binding. */
 export async function projectWitnesses(workspaceRoot: string, target: WorkTarget, nodes: readonly ContractNode[]): Promise<WitnessProjection[]> {
   const store = await openWorkEvidenceStore(workspaceRoot, target.product);
   const index = await readWorkIndex(workspaceRoot, target.product);
   const projections: WitnessProjection[] = [];
-  for (const binding of [...target.packet.work!.proof].sort((a, b) => a.nodeId.localeCompare(b.nodeId))) {
+  for (const binding of [...packetProofBindings(target.packet)].sort((a, b) => a.nodeId.localeCompare(b.nodeId))) {
     const entry = index[indexSlot(binding.nodeId, target.candidate)];
     if (!entry || !store) {
       projections.push({ nodeId: binding.nodeId, state: "missing", evidenceKey: null, observed: null });

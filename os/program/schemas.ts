@@ -12,6 +12,7 @@ reject unknown fields (RFC-0856).</purpose>
   <item>RFC-0856: initial program control-plane schemas.</item>
   <item>RFC-0857: phase-aware lease schema (preparation | execution) and preparation report schema.</item>
   <item>RFC-1499: step 3 — program manifests drop branch; legacy branch key stripped at parse</item>
+  <item>W12: completion validation rows tolerate pre-witness reports — missing evidenceDigest reads as legacy-unverified, never as proof</item>
 </CHANGE_SUMMARY>
 */
 
@@ -227,8 +228,20 @@ export const programPacketPreparationSchema = z
 export const completionValidationSchema = z.object({
   command: z.string().min(1),
   status: z.literal("pass"),
-  evidenceDigest: z.string().min(1),
+  // W12: pre-W01 reports carry only the command identity. They remain
+  // readable, but a missing digest classifies as legacy-unverified — never
+  // as verifier-owned witness proof.
+  evidenceDigest: z.string().min(1).optional(),
 });
+
+/** W12: evidentiary class of one completion validation row. */
+export function completionEvidenceClass(validation: {
+  evidenceDigest?: string | undefined;
+}): "verified" | "legacy-unverified" {
+  return typeof validation.evidenceDigest === "string" && validation.evidenceDigest.length > 0
+    ? "verified"
+    : "legacy-unverified";
+}
 
 export const programPacketCompletionSchema = z
   .object({

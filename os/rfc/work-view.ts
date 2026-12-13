@@ -4,7 +4,7 @@
 first-match resolver and renders the bounded forge/work-step@1 object.</purpose>
 <non-goals><item>No validation execution, approval, mutation, or transcript state.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>W01: initial work-view projection.</item><item>W01: project the terminal disposition onto done so a fresh process reads the implemented outcome from durable state</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>W01: initial work-view projection.</item><item>W01: project the terminal disposition onto done so a fresh process reads the implemented outcome from durable state</item><item>W12: project obligations from shared proof bindings so legacy packets without a work block no longer crash the view</item></CHANGE_SUMMARY>
 */
 
 import { createHash } from "node:crypto";
@@ -13,7 +13,7 @@ import { resolveWorkTransition, type QuestionState, type WitnessState } from "..
 import type { ForgeRuntimeContext } from "../../src/types.ts";
 import { collectCommittedReviews, evaluateIndependentReviewGate, type CommittedReview } from "./handlers/implement-stamp-deviations.ts";
 import { createOriginGit } from "./verification-origin.ts";
-import { listRefFiles, projectWitnesses, readRefFile, readRunnerDiagnostic, resolveWorkTarget, type WorkTarget } from "./work-target.ts";
+import { listRefFiles, packetProofBindings, projectWitnesses, readRefFile, readRunnerDiagnostic, resolveWorkTarget, type WorkTarget } from "./work-target.ts";
 
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -135,10 +135,11 @@ export async function buildWorkView(
   const target = resolution.target;
   const registrations = context.commandRegistry?.listContractRegistrations?.() ?? [];
   const nodes = registrations.map((r) => r.node);
-  const missingNodes = target.packet.work!.proof.filter((binding) => !nodes.some((node) => node.id === binding.nodeId));
+  const proofBindings = packetProofBindings(target.packet);
+  const missingNodes = proofBindings.filter((binding) => !nodes.some((node) => node.id === binding.nodeId));
   const witnesses = await projectWitnesses(context.workspaceRoot, target, nodes);
   let runnerDiagnostic = false;
-  for (const binding of target.packet.work!.proof) {
+  for (const binding of proofBindings) {
     if ((await readRunnerDiagnostic(context.workspaceRoot, target.product, binding.nodeId, target.candidate, target.tree, target.seal)) !== null) runnerDiagnostic = true;
   }
   const terminalValue = typeof target.rfcFrontmatter["status"] === "string" && ["implemented", "rejected", "superseded"].includes(String(target.rfcFrontmatter["status"]))
@@ -167,7 +168,7 @@ export async function buildWorkView(
     const raw = await readRefFile(context.workspaceRoot, target.branch, source.path);
     read.push({ path: source.path, sha256: raw === null ? source.sha256 : sha256(raw) });
   }
-  const obligations = target.packet.work!.proof.map((binding) => {
+  const obligations = proofBindings.map((binding) => {
     const witness = witnesses.find((w) => w.nodeId === binding.nodeId);
     return {
       nodeId: binding.nodeId,

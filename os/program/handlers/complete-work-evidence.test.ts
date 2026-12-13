@@ -12,6 +12,7 @@ import type { ContractNode, EvidenceRecord } from "../../../src/contract/types.t
 import { createEvidenceStore } from "../../../src/contract/evidence-store.ts";
 import { runComplete } from "./complete.ts";
 import { writeLease, hashLeaseToken, readLease } from "../lease.ts";
+import { completionEvidenceClass, programPacketCompletionSchema } from "../schemas.ts";
 import { openWorkEvidenceStore, recomputeWorkEvidenceKey, writeWorkIndexEntry, type WorkTarget } from "../../rfc/work-target.ts";
 
 let root: string;
@@ -70,7 +71,7 @@ interface Fixture {
   token: string;
 }
 
-function seedProgram(): Fixture {
+function seedProgram(packetTransform: (packet: string) => string = (x) => x): Fixture {
   execFileSync("git", ["init", "-b", "main", root], { stdio: "ignore" });
   git("config", "user.name", "W01");
   git("config", "user.email", "w01@example.com");
@@ -100,7 +101,7 @@ packets:
     sealCommit: null
     completion: null
 `);
-  write("docs/plans/rfc-0001/001.md", `---
+  write("docs/plans/rfc-0001/001.md", packetTransform(`---
 schema: forge/program-packet@1
 program: RFC-0001
 packetId: "001"
@@ -129,7 +130,7 @@ work:
     - command: astro.scan.stable-key
       nodeId: forge-astro.scan.stable-key
 ---
-`);
+`));
   const base = commit("base fixture");
   for (const rel of ["docs/plans/rfc-0001/program.yaml", "docs/plans/rfc-0001/001.md"]) {
     write(rel, readFileSync(join(root, rel), "utf8").replaceAll("baseCommit: null", `baseCommit: ${base}`));
@@ -313,4 +314,58 @@ describe("W01 completion evidence", () => {
     expect(completion.implementationHead).toBe(fixture.candidate);
     expect(readLease(root, "RFC-0001", "001")).toBeNull();
   });
+  it("W12: refuses an unknown legacy validation label with UNBOUND_VALIDATION and writes nothing", async () => {
+    const dropWorkAndRename = (packet: string): string =>
+      packet
+        .replace("astro.scan.stable-key\n", "astro.scan.no-such-oracle\n")
+        .replace(/work:[\s\S]*$/, "---\n")
+        .replace("requiredValidations:\n  - command: astro.scan.stable-key", "requiredValidations:\n  - command: astro.scan.no-such-oracle");
+    const fixture = seedProgram(dropWorkAndRename);
+    const result = await runComplete(completeArgs(fixture), ctx([node]));
+    expect(result.exitCode).toBe(1);
+    expect(JSON.stringify(result)).toContain("UNBOUND_VALIDATION");
+    expect(() => readFileSync(join(root, "docs/plans/rfc-0001/completions/001.json"), "utf8")).toThrow();
+  });
+
+  it("W12: a known legacy label without a work block still requires a live verified binding", async () => {
+    const dropWork = (packet: string): string => packet.replace(/work:[\s\S]*$/, "---\n");
+    const fixture = seedProgram(dropWork);
+
+    // No witness — the legacy label resolves to the namespaced node but the
+    // binding must be a current eligible pass, not the historical label alone.
+    const refused = await runComplete(completeArgs(fixture), ctx([node]));
+    expect(refused.exitCode).toBe(1);
+    expect(JSON.stringify(refused)).toContain("lacks a current eligible verifier pass");
+
+    await seedEvidence(fixture, "pass");
+    const completed = await runComplete(completeArgs(fixture), ctx([node]));
+    expect(completed.exitCode).toBe(0);
+    const report = JSON.parse(readFileSync(join(root, "docs/plans/rfc-0001/completions/001.json"), "utf8"));
+    expect(report.validations[0].evidenceDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  it("W12: a pre-W01 report without digests stays readable and classifies legacy-unverified", () => {
+    const legacy = {
+      schema: "forge/program-packet-completion@1",
+      program: "RFC-0001",
+      packetId: "001",
+      baseCommit: "a".repeat(40),
+      sealCommit: "b".repeat(40),
+      implementationCommits: ["c".repeat(40)],
+      implementationHead: "c".repeat(40),
+      changedFiles: ["packages/forge-astro/src/commands/modernize-scan.ts"],
+      validations: [{ command: "astro.scan.stable-key", status: "pass" }],
+      remainingTransitionDiagnostics: [],
+      unexpectedDiagnostics: [],
+      recoveryStatus: "not-applicable",
+      cleanTrees: true,
+      completedBy: "human:owner",
+    };
+    const parsed = programPacketCompletionSchema.parse(legacy);
+    expect(completionEvidenceClass(parsed.validations[0]!)).toBe("legacy-unverified");
+    expect(
+      completionEvidenceClass({ evidenceDigest: `sha256:${"d".repeat(64)}` }),
+    ).toBe("verified");
+  });
+
 });

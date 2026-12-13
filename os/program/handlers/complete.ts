@@ -10,6 +10,7 @@ manifest. Supports --bootstrap for packet 000 (RFC-0856).</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0856: initial complete command handler.</item>
+  <item>W12: proof bindings resolve through the shared legacy-label fallback so pre-work-block packets refuse cleanly instead of crashing the witness projection</item>
 </CHANGE_SUMMARY>
 */
 
@@ -35,16 +36,12 @@ import {
 import { readLease, deleteLease, isLeaseStale, hashLeaseToken } from "../lease.ts";
 import { validateCompleteTransition, type PacketViolation } from "../state.ts";
 import type { ProgramManifest, ProgramPacket, ProgramPacketCompletion } from "../schemas.ts";
-import { openWorkEvidenceStore, projectWitnesses, readWorkIndex } from "../../rfc/work-target.ts";
+import { packetProofBindings, openWorkEvidenceStore, projectWitnesses, readWorkIndex } from "../../rfc/work-target.ts";
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
 import { resolveGitCommonDir } from "../../../src/sdk/context.ts";
 import { withFlowLock } from "../../flow/locks.ts";
 import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
 
-
-const LEGACY_WORK_BINDINGS: Record<string, string> = {
-  "astro.scan.stable-key": "forge-astro.scan.stable-key",
-};
 
 interface CompletionEvidenceBinding {
   command: string;
@@ -66,10 +63,7 @@ async function resolveCompletionEvidence(
   if (!store) {
     return { violation: { rule: "PROGRAM-PACKET-12", message: "verifier-owned work evidence store is unavailable" } };
   }
-  const proof = packet.work?.proof ?? packet.requiredValidations.map((validation) => ({
-    command: validation.command,
-    nodeId: LEGACY_WORK_BINDINGS[validation.command] ?? "",
-  }));
+  const proof = packetProofBindings(packet);
   const treeResult = await verifierGit(workspaceRoot, ["rev-parse", `${candidate}^{tree}`]);
   const tree = treeResult.exitCode === 0 ? treeResult.stdout.trim() : "";
   const target = {
