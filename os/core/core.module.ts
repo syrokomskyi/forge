@@ -84,6 +84,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
   const { runDev } = await import("./handlers/dev.ts");
   const { runBuild } = await import("./handlers/build.ts");
   const { runValidate } = await import("./handlers/validate.ts");
+  const { runCiValidate } = await import("./handlers/ci-validate.ts");
   const { runPinnedValidate } = await import("./handlers/pinned-validate.ts");
   const { runPolicyDigest } = await import("./handlers/policy-digest.ts");
   const { runPinnedInit } = await import("./handlers/pinned-init.ts");
@@ -744,6 +745,37 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         reads: ["forge.yaml", "packages/forge/profiles/*.yaml"],
         cacheable: false,
         execute: runValidate,
+      },
+      {
+        name: "forge.ci.validate",
+        coverage: "ci" as const,
+        coverageNote: "managed-product external verifier evidence",
+        mutatesState: false,
+        description:
+          "Execute explicitly selected read-only plugin validators against this checkout through an externally provisioned npm closure. Non-authoritative CI evidence only; it performs no policy attestation, lifecycle decision, signing, or push.",
+        scope: "workspace",
+        acceptsAllFlag: false,
+        flags: {
+          closure: {
+            kind: "string",
+            required: true,
+            description: "Absolute or relative path to the externally provisioned verifier closure root. It must be outside the product checkout.",
+          },
+          command: {
+            kind: "string[]",
+            required: true,
+            description: "Plugin validator command to execute; repeatable.",
+          },
+          json: {
+            kind: "boolean",
+            description: "Output structured JSON result.",
+          },
+        },
+        reads: ["forge.yaml", "**/*"],
+        writes: [],
+        generates: [],
+        cacheable: false,
+        execute: runCiValidate,
       },
       {
         name: "forge.determinism.check",

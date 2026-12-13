@@ -17,6 +17,22 @@ In a Forge business, the authority-bearing closure is the business root's npm-re
 
 Product-controlled hooks, arbitrary shell strings, product-local plugin overrides, and product-local Forge binaries are never authority-bearing. Product build/test/validation commands may run only as untrusted subprocesses; their output is evidence. Attestation, integration, correctness, signing, and push decisions are computed by the root-owned runtime from root-owned policy. A product can invalidate its own evidence, but it cannot approve, integrate, sign, or push itself.
 
+### Managed-product verifier CI
+
+A managed product must not install `@warpgogol/forge` merely to make a legacy standalone workflow pass. Product CI is **non-authoritative verifier evidence**: it may run read-only validators, but it performs no attestation, no correctness-gate weakening judgment, no integration, no signing, and no push decision.
+
+The verifier shape is explicit rather than topological emulation:
+
+1. CI provisions a temporary npm closure outside the product checkout, with exact operator-approved versions of `@warpgogol/forge` and the required first-party plugins.
+2. CI invokes `forge ci.validate --closure <outside-checkout-path> --command <validator>` from the product checkout.
+3. `ci.validate` loads only npm plugin entries declared by the product and explicitly present in the closure dependency manifest. Project-local plugin entries are refused in verifier mode.
+4. Only commands declared by their plugin as non-mutating, non-network validators (`mutatesState: false`, empty `writes`, no required network) are eligible.
+5. The resulting pass/fail is branch-protection evidence. It is not a policy attestation and does not replace control-plane lifecycle authority.
+
+This model works for public products because the closure consists of public npm packages; it does not require checkout of a private control-plane repository or fabrication of business topology in CI. Managed scaffolds therefore omit generated policy workflows until such a verifier workflow is deliberately configured. The standalone `forge-policy.yml` trust-boundary workflow remains correct only for authority-bearing standalone repositories, not for managed products.
+
+The executable workflow shape and rollout prerequisites are documented in `docs/reference/managed-product-ci.md`.
+
 ### Commands that require a session working directory
 
 Authority and working directory are separate inputs. A product-owned lifecycle command can require an already registered session worktree, while central `--product` context targeting selects the product primary. Do not silently substitute the primary or install a Forge shim in the session to satisfy that requirement.

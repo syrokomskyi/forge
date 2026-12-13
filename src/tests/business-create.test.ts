@@ -61,6 +61,16 @@ test("business.create creates a git control plane and first managed product with
   expect(pkg.devDependencies?.["@warpgogol/forge"]).toBeUndefined();
   expect(existsSync(path.join(productRoot, "node_modules", ".bin", "forge"))).toBe(false);
 
+  expect(existsSync(path.join(productRoot, ".github"))).toBe(false);
+  const nextSteps = await readFile(path.join(productRoot, "NEXT_STEPS.md"), "utf8");
+  expect(nextSteps).toContain("managed product");
+  expect(nextSteps).not.toContain("/forge-bootstrap");
+  expect(nextSteps).not.toContain("flow.install");
+  expect(nextSteps).not.toContain("pnpm exec forge");
+  const planTemplate = await readFile(path.join(productRoot, "docs/plans/plan-0000-template.md"), "utf8");
+  expect(planTemplate).not.toContain("pnpm exec forge");
+  expect(planTemplate).toContain("../../node_modules/.bin/forge");
+
   const roster = await loadBusinessRoster(businessRoot);
   expect(roster.products.map((p) => p.id)).toEqual(["alpha"]);
 }, 180000);

@@ -25,6 +25,7 @@ N1 index-hint rows count only for files in the workspace listing; N2 forge creat
 */
 
 import path from "node:path";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolveIo } from "../utils/io.ts";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { runScaffoldProject } from "./scaffold-project.ts";
@@ -212,6 +213,47 @@ function omitForgeRuntimeFromProfile(profile: StackProfile): StackProfile {
   };
 }
 
+
+const MANAGED_FORGE_COMMAND = "../../node_modules/.bin/forge";
+const MANAGED_TEXT_EXTENSIONS = new Set([".md", ".mdx", ".txt", ".yaml", ".yml", ".sh"]);
+
+async function rewriteManagedForgeInstructions(root: string): Promise<void> {
+  async function walk(dir: string): Promise<void> {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "dist") continue;
+      const absolute = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(absolute);
+        continue;
+      }
+      if (!entry.isFile() || !MANAGED_TEXT_EXTENSIONS.has(path.extname(entry.name))) continue;
+      const before = await readFile(absolute, "utf8");
+      const after = before.replaceAll("pnpm exec forge", MANAGED_FORGE_COMMAND);
+      if (after !== before) await writeFile(absolute, after, "utf8");
+    }
+  }
+  await walk(root);
+}
+
+async function removeManagedScaffoldCi(root: string): Promise<void> {
+  // Managed products cannot execute scaffold CI lawfully until the external
+  // verifier workflow is configured. Omit the generated CI surface entirely
+  // rather than committing a workflow that invokes a deliberately absent
+  // product-local Forge binary.
+  await rm(path.join(root, ".github"), { recursive: true, force: true });
+}
+
+function managedNextSteps(name: string): string {
+  return `# Next Steps
+
+This repository is a Forge managed product. It does not host the authoritative Forge runtime.
+
+Open the business control-plane checkout and start a managed-product session for \`${name}\`. Product work is governed from that root; do not install \`@warpgogol/forge\` in this repository, do not run a product-local Forge binary, and do not treat product-local hooks or shell strings as governance authority.
+
+The scaffold intentionally omits generated CI policy workflows. External verifier CI must be configured deliberately against an operator-approved npm runtime closure before it is enabled.
+`;
+}
+
 export async function runCreate(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
@@ -227,9 +269,10 @@ export async function runCreate(
 
   const errors: string[] = [];
 
-  const passNextSteps: ForgeNextStep[] = [
-    { action: "Run /forge-bootstrap immediately to configure language, register, and stack bindings", kind: "required" },
-  ];
+  const managedProduct = options.omitForgeRuntimeDependency === true;
+  const passNextSteps: ForgeNextStep[] = managedProduct
+    ? [{ action: "Open the business control plane and start a managed-product session", kind: "required" }]
+    : [{ action: "Run /forge-bootstrap immediately to configure language, register, and stack bindings", kind: "required" }];
   const failNextSteps: ForgeNextStep[] = [
     { action: "Fix the errors above and re-run forge.create", kind: "required" },
   ];
@@ -626,7 +669,7 @@ export async function runCreate(
     argv: [],
     flags: {},
   };
-  const initResult: InitResult = runInit(initInput, childContext, initDomainFields);
+  const initResult: InitResult = runInit(initInput, childContext, initDomainFields, { scaffoldTrustBoundary: !managedProduct });
 
   if (outputFormat === "pretty") {
     logger.info(`Init: ${initResult.status} — ${initResult.created.length} created, ${initResult.skipped.length} skipped, ${initResult.errors.length} errors`);
@@ -789,13 +832,18 @@ export async function runCreate(
     }
   }
 
+  if (managedProduct) {
+    await removeManagedScaffoldCi(targetDir);
+    await rewriteManagedForgeInstructions(targetDir);
+  }
+
   // 13. Write NEXT_STEPS.md (RFC-0550); RFC-1125: profile may override via nextSteps field
   const nextStepsPath = path.join(targetDir, "NEXT_STEPS.md");
   // RFC-1500 step 5: every written NEXT_STEPS.md links the consumer guide.
   const flowDocFooter = `
 The fixed branch model is described in \`packages/forge/docs/branch-model.md\` in the Forge package — branches, sessions, integration, releases, and outbound rules.
 `;
-  const nextStepsContent = initDomainFields.nextSteps ?? `# Next Steps
+  const nextStepsContent = managedProduct ? managedNextSteps(name) : initDomainFields.nextSteps ?? `# Next Steps
 
 Your Forge project is ready. The next step is mandatory: run \`/forge-bootstrap\` to configure your project interactively.
 
@@ -844,6 +892,10 @@ pnpm exec forge flow.install
 `;
 
   const appendManualFlowEntry = async (): Promise<void> => {
+    if (managedProduct) {
+      await fio.writeFile(nextStepsPath, nextStepsContent);
+      return;
+    }
     await fio.writeFile(nextStepsPath, `${nextStepsContent}${flowDocFooter}${manualFlowEntry}`);
   };
 
@@ -909,7 +961,7 @@ pnpm exec forge flow.install
     ...(initResult.created ?? []),
     ...memoryScaffoldResult.created,
     "NEXT_STEPS.md",
-  ];
+  ].filter((file) => !managedProduct || !file.startsWith(".github/"));
 
   if (outputFormat === "pretty") {
     logger.success(`Created project "${name}" in ${targetDir}`);

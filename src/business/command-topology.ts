@@ -51,6 +51,7 @@ const ALLOW = [
   "exploration.list",
   "exploration.show",
   "forge.command.registry.export",
+  "forge.ci.validate",
   "forge.plugin.discover",
   "forge.plugin.validate",
   "forge.profile.validate",

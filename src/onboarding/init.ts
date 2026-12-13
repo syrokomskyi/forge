@@ -71,6 +71,7 @@ export function runInit(
   input: { flags: { aiLanguage?: string; documentationLanguage?: string; from?: string } },
   context: unknown,
   domainFields?: InitDomainFields,
+  options: { scaffoldTrustBoundary?: boolean } = {},
 ): InitResult {
   const ctx = context as {
     workspaceRoot?: string;
@@ -553,13 +554,15 @@ export function runInit(
 
   // 6. RFC-1616 (O-3): scaffold the external trust boundary — protected-CI
   // workflow + CODEOWNERS — write-when-absent; operator files never touched.
-  const trustBoundary = scaffoldTrustBoundary(workspaceRoot, config.project.owner);
-  created.push(...trustBoundary.created);
-  skipped.push(...trustBoundary.skipped);
-  // A boundary path that could not be installed (a planted symlink escape)
-  // leaves the workspace's external boundary unestablished — init reports it
-  // as an error, not a benign skip (CX-83).
-  errors.push(...trustBoundary.conflicts);
+  if (options.scaffoldTrustBoundary !== false) {
+    const trustBoundary = scaffoldTrustBoundary(workspaceRoot, config.project.owner);
+    created.push(...trustBoundary.created);
+    skipped.push(...trustBoundary.skipped);
+    // A boundary path that could not be installed (a planted symlink escape)
+    // leaves the workspace's external boundary unestablished — init reports it
+    // as an error, not a benign skip (CX-83).
+    errors.push(...trustBoundary.conflicts);
+  }
 
   return {
     command: "forge.init",

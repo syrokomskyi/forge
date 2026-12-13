@@ -120,11 +120,38 @@ export interface LoadResult {
  * Resolve a plugin entry — npm package name or project-local path — to its
  * directory. One code path for both species: locality is discovery, never capability.
  */
-export function resolvePluginDir(entry: string, consumerRoot: string): string {
+export interface PluginResolutionOptions {
+  /** Explicit npm-resolution roots for non-authoritative verifier execution.
+      When supplied, project-local plugin entries are refused and business
+      authority discovery is not consulted: the caller owns the closure. */
+  resolutionRoots?: string[];
+}
+
+function resolveEntryInRoots(entry: string, resolutionRoots: string[]): string | null {
+  for (const root of resolutionRoots) {
+    const nm = join(root, "node_modules", entry);
+    if (existsSync(nm)) return nm;
+    const scopedNm = join(root, "node_modules", "@warpgogol", entry);
+    if (existsSync(scopedNm)) return scopedNm;
+  }
+  return null;
+}
+
+export function resolvePluginDir(entry: string, consumerRoot: string, options: PluginResolutionOptions = {}): string {
+  const localEntry = entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/");
+  if (options.resolutionRoots !== undefined) {
+    if (localEntry) {
+      throw new PluginLoadError("manifest-invalid", `project-local plugin entries are not valid in an explicit verifier closure: ${entry}`, entry);
+    }
+    const explicit = resolveEntryInRoots(entry, options.resolutionRoots);
+    if (explicit !== null) return explicit;
+    throw new PluginLoadError("manifest-invalid", `plugin entry unresolvable in verifier closure: ${entry}`, entry);
+  }
+
   // Discovery gates every species, local paths included — on unproven ground
   // the plugin entries are themselves unproven, so nothing resolves.
   const discoveryEarly = businessDiscoverySync(consumerRoot);
-  if (!discoveryEarly.uncertain && (entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/"))) {
+  if (!discoveryEarly.uncertain && localEntry) {
     const p = resolve(consumerRoot, entry);
     if (existsSync(join(p, "forge.plugin.yaml")) || existsSync(join(p, "package.json"))) return p;
   }
@@ -143,17 +170,13 @@ export function resolvePluginDir(entry: string, consumerRoot: string): string {
     : businessRoot !== null && businessRoot !== physicalPath(consumerRoot)
       ? [businessRoot]
       : [consumerRoot];
-  for (const root of resolutionRoots) {
-    const nm = join(root, "node_modules", entry);
-    if (existsSync(nm)) return nm;
-    const scopedNm = join(root, "node_modules", "@warpgogol", entry);
-    if (existsSync(scopedNm)) return scopedNm;
-  }
+  const resolved = resolveEntryInRoots(entry, resolutionRoots);
+  if (resolved !== null) return resolved;
   throw new PluginLoadError("manifest-invalid", `plugin entry unresolvable: ${entry}`, entry);
 }
 
-export async function loadPlugin(entry: string, consumerRoot: string, host: ContextHostServices): Promise<LoadedPlugin> {
-  const dir = resolvePluginDir(entry, consumerRoot);
+export async function loadPlugin(entry: string, consumerRoot: string, host: ContextHostServices, options: PluginResolutionOptions = {}): Promise<LoadedPlugin> {
+  const dir = resolvePluginDir(entry, consumerRoot, options);
   const manifestPath = join(dir, "forge.plugin.yaml");
   if (!existsSync(manifestPath)) {
     throw new PluginLoadError("manifest-invalid", `forge.plugin.yaml missing in ${dir}`, entry);
