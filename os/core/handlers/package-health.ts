@@ -488,10 +488,13 @@ export function deriveModulePackageMap(workspaceRoot: string): {
 export function loadCommandInventory(
   workspaceRoot: string,
   commandRegistry?: {
-    listCommands(): Array<{ name: string; module?: string; siteScope?: boolean }>;
+    listCommands(): Array<{ name: string; module?: string; siteScope?: boolean; plugin?: string }>;
   },
-): Array<{ name: string; module?: string; siteScope?: boolean }> {
-  const byName = new Map<string, { name: string; module?: string; siteScope?: boolean }>();
+): Array<{ name: string; module?: string; siteScope?: boolean; plugin?: string }> {
+  const byName = new Map<
+    string,
+    { name: string; module?: string; siteScope?: boolean; plugin?: string }
+  >();
   const manifestPath = path.join(workspaceRoot, "docs", "command-manifest.generated.yaml");
   try {
     const raw = fs.readFileSync(manifestPath, "utf8");
@@ -501,6 +504,7 @@ export function loadCommandInventory(
         module?: unknown;
         siteScope?: unknown;
         providers?: unknown;
+        plugin?: unknown;
       }>;
     } | null;
     for (const c of parsed?.commands ?? []) {
@@ -514,6 +518,7 @@ export function loadCommandInventory(
               : Array.isArray(c.providers) && c.providers.includes("site-module")
                 ? true
                 : undefined,
+          plugin: typeof c.plugin === "string" ? c.plugin : undefined,
         });
       }
     }
@@ -528,6 +533,7 @@ export function loadCommandInventory(
       name: c.name,
       module: c.module ?? prev?.module,
       siteScope: c.siteScope ?? prev?.siteScope,
+      plugin: c.plugin ?? prev?.plugin,
     });
   }
   return [...byName.values()];
@@ -819,13 +825,30 @@ export async function runPackageHealth(
   const allNamespaces = new Set(commandInfos.map((c) => c.name.split(".", 1)[0]!));
   const moduleToPkg = deriveModulePackageMap(workspaceRoot);
   const pkgCommands = new Map<string, string[]>();
+  const forgePkgDir = path.join(workspaceRoot, "packages", "forge");
+  const forgePkg = readJsonFile(path.join(forgePkgDir, "package.json"));
+  const hasAuthoringForgePackage = forgePkg?.["name"] === "@warpgogol/forge";
   let attributed = 0;
   for (const c of commandInfos) {
     // Provider-aware attribution: a module name can exist in both the workshop
     // and site buckets (deploy does), so siteScope commands resolve via the
     // site map only — a last-write-wins flat map silently misattributes.
     const map = c.siteScope === true ? moduleToPkg.site : moduleToPkg.workshop;
-    const pkg = c.module !== undefined ? map.get(c.module) : undefined;
+    let pkg = c.module !== undefined ? map.get(c.module) : undefined;
+    if (pkg === undefined && c.module === undefined) {
+      // Standalone CLI provenance: the CLI registry intentionally carries no
+      // legacy kernel module name. In this authoring repository every
+      // unpluginified command is owned by packages/forge, while plugin
+      // commands carry their manifest id. Keep this fallback below explicit
+      // module-map attribution and never guess when a stale/unknown module
+      // name is present.
+      if (typeof c.plugin === "string") {
+        const pluginRel = `packages/${c.plugin}`;
+        if (fs.existsSync(path.join(workspaceRoot, pluginRel, "package.json"))) pkg = pluginRel;
+      } else if (hasAuthoringForgePackage) {
+        pkg = "packages/forge";
+      }
+    }
     if (pkg === undefined) continue;
     attributed++;
     (pkgCommands.get(pkg) ?? pkgCommands.set(pkg, []).get(pkg)!).push(c.name);

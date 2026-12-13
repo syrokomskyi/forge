@@ -298,4 +298,12 @@ forge note.orphan.detect
 
 Canonical registry names not covered in the usage sections above (the live list is generated from the command registry — run `forge --help` for what your installed build exposes):
 
-`audit.archive`, `file.size.lint`, `flow.publication.retire`, `flow.status`, `flow.version`, `forge.assets.check`, `forge.assets.list`, `forge.build`, `forge.conformance.run`, `forge.conformance.validate`, `forge.determinism.check`, `forge.dev`, `forge.doctor`, `forge.port.scaffold`, `forge.port.validate`, `forge.profile.validate`, `forge.public-surface.validate`, `forge.release.prepare`, `forge.release.publish`, `forge.scaffold`, `forge.skill.doc-sync`, `forge.skill.knowledge.compact`, `forge.skill.list`, `forge.skill.validate`, `forge.validate`, `gate.run.status`, `memory.compact`, `mission.archive`, `outbox.validate`, `plan.archive`, `spec.live.rebuild`, `system.map.validate`, `system.outbox.scan`, `system.friction.scan`, `system.task.collect`, `system.task.create`, `system.task.dispatch`, `system.task.move`, `system.task.status`, `system.versionset.record`.
+`audit.archive`, `business.decision.create`, `business.decision.list`, `business.decision.resolve`, `command.tools.generate`, `compass.audit.baseline`, `compass.audit.plan`, `compass.audit.record`,
+`compass.audit.validate`, `compass.summary.record`, `file.size.lint`, `flow.publication.retire`, `flow.status`, `flow.swept.gc`, `flow.swept.list`, `flow.version`,
+`forge.assets.check`, `forge.assets.list`, `forge.batch.run`, `forge.build`, `forge.conformance.run`, `forge.conformance.validate`, `forge.determinism.check`, `forge.dev`,
+`forge.doctor`, `forge.port.scaffold`, `forge.port.validate`, `forge.profile.validate`, `forge.public-surface.validate`, `forge.release.prepare`, `forge.release.publish`, `forge.scaffold`,
+`forge.skill.doc-sync`, `forge.skill.knowledge.compact`, `forge.skill.list`, `forge.skill.validate`, `forge.validate`, `friction.add`, `friction.migrate`, `gate.run.status`,
+`memory.compact`, `mission.archive`, `outbox.validate`, `plan.archive`, `queue.decision`, `rfc.dna.trace.generate`, `rfc.dna.trace.validate`, `rfc.index.generate`,
+`rfc.index.validate`, `rfc.review.dispatch`, `rfc.verification.refresh`, `spec.live.rebuild`, `system.friction.scan`, `system.map.validate`, `system.outbox.scan`, `system.task.collect`,
+`system.task.create`, `system.task.dispatch`, `system.task.move`, `system.task.status`, `system.versionset.record`, `telemetry.export`, `telemetry.ingest`, `telemetry.migrate`,
+`telemetry.report`, `telemetry.rotate`, `telemetry.validate`.

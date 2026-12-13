@@ -992,6 +992,50 @@ test("unregistered-namespace and TLD-tail property tokens stay silent (r2, D-002
   expect(msgs).toContain("deploy.smoke.run");
 });
 
+test("standalone authoring-repo core and plugin provenance attribute without legacy modules", async () => {
+  const forgeDir = join(tmpDir, "packages", "forge");
+  mkdirSync(join(forgeDir, "docs", "reference"), { recursive: true });
+  writePkgJson(forgeDir, { name: "@warpgogol/forge", version: "1.0.0" });
+  writeFileSync(join(forgeDir, "docs", "reference", "cli.md"), "# CLI\n");
+  const pluginDir = join(tmpDir, "packages", "libplug");
+  mkdirSync(join(pluginDir, "docs", "reference"), { recursive: true });
+  writePkgJson(pluginDir, { name: "@warpgogol/libplug", version: "1.0.0" });
+  writeFileSync(join(pluginDir, "docs", "reference", "cli.md"), "# Plugin CLI\n");
+  const ctx: ForgeRuntimeContext = {
+    ...makeContext(tmpDir),
+    commandRegistry: {
+      listCommandNames: () => ["rfc.archive", "libplug.check"],
+      listCommands: () => [
+        {
+          name: "rfc.archive",
+          provider: "workspace" as const,
+          description: "",
+          scope: "workspace" as const,
+        },
+        {
+          name: "libplug.check",
+          provider: "workspace" as const,
+          description: "",
+          scope: "workspace" as const,
+          plugin: "libplug",
+        },
+      ],
+      getCommand: () => undefined,
+    },
+  };
+  const result = await runPackageHealth(makeInput(), ctx, () => ({ ok: true, detail: "" }));
+  const v11 = result.data?.violations.filter((v) => v.ruleId === "PKG-HEALTH-11") ?? [];
+  expect(
+    v11.some((v) => v.packageName === "@warpgogol/forge" && v.message.includes("rfc.archive")),
+  ).toBe(true);
+  expect(
+    v11.some((v) => v.packageName === "@warpgogol/libplug" && v.message.includes("libplug.check")),
+  ).toBe(true);
+  expect(result.data?.violations.some((v) => v.message.includes("resolved to no package"))).toBe(
+    false,
+  );
+});
+
 test("zero attribution warns that PKG-HEALTH-11 is inert (r2)", async () => {
   seedDocsPkg({ docs: {} });
   // Commands exist but their modules map to nothing (no module-map, empty
