@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.4.3] — 2026-12-13
+
+### Fixed
+
+- Command declarations of Forge's own commands now pass the declaration hygiene that hosting kernels apply to the artifact (RFC-0078). `rfc.work.verify` names its evidence writes under `.git/forge/work-evidence/**` instead of declaring a mutating command with no writes. `rfc.work.complete` and `rfc.review.dispatch` declare `generates: []`, and the `forge.ci.validate` validator declares its contract and rules. A declaration-hygiene test over the whole command list guards against new defects, and its shrink-only debt list names the remaining pre-existing exceptions.
+- Page acceptance probes run their `outcomeBuild` and `outcomeServe` children on the governing forge (RFC-0078). The outcome session writes a temporary `forge` launcher that forwards to the CLI resolved in the RFC-0077 order, sets `FORGE_BIN` to it, and puts it first on `PATH`. A binding or a child that calls `forge` therefore no longer falls through to a stale global install that cannot load the control plane's plugins. The launcher is removed when the session ends.
+
+### Scope
+
+- This release does not change how probes select a build target. Mission or site selection stays with the product's `outcomeBuild` binding.
+
 ## [11.4.2] — 2026-12-13
 
 ### Added
