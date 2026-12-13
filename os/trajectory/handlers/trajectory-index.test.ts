@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { runTrajectoryIndex } from "./trajectory-index.ts";
 import { runTrajectoryRecall } from "./trajectory-recall.ts";
 import { runOutcomeRecord } from "./outcome-record.ts";
+import { eventOutcomeFlags, seedWitnessArtifact } from "./outcome-record.test-utils.ts";
 
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 
@@ -101,11 +102,12 @@ describe("trajectory.index (RFC-1472)", () => {
     await runTrajectoryRecall(flags({ task: "reconcile" }), ctx());
     // Record helped on the unit, rebuild, assert the stat survived.
     const recall = await runTrajectoryRecall(flags({ task: "reconcile" }), ctx());
+    const unit = recall.data?.units[0]?.id ?? "";
     const rec = await runOutcomeRecord(
-      flags({ recall: recall.data?.recallId, helped: true }),
+      eventOutcomeFlags(recall.data?.recallId ?? "", unit, seedWitnessArtifact(root), "helped"),
       ctx(),
     );
-    expect(rec.data?.unitUpdates).toBe(2);
+    expect(rec.data?.unitUpdates).toBe(1);
     await runTrajectoryIndex(flags({}), ctx());
     const index = await readFile(join(root, "docs", ".index", "trajectory", "units.yaml"), "utf8");
     expect(index).toContain("helped: 1");
@@ -133,7 +135,7 @@ describe("RFC-1475 — sourceWatermark + JSONL replay", () => {
   test("JSONL journals feed the replay — usedBy/utilityScore survive rebuilds (AC-8)", async () => {
     await runTrajectoryIndex(flags({}), ctx());
     const recall = await runTrajectoryRecall(flags({ task: "reconcile" }), ctx());
-    await runOutcomeRecord(flags({ recall: recall.data?.recallId, helped: true }), ctx());
+    await runOutcomeRecord(eventOutcomeFlags(recall.data?.recallId ?? "", recall.data?.units[0]?.id ?? "", seedWitnessArtifact(root), "helped"), ctx());
     // Journals are JSONL now — one record per line, no YAML rewrite.
     const outcomes = await readFile(
       join(root, "docs", ".index", "trajectory", "outcomes.jsonl"),
@@ -194,8 +196,9 @@ describe("RFC-1475 — sourceWatermark + JSONL replay", () => {
     );
     await runTrajectoryIndex(flags({ import: shard }), ctx());
     const recall = await runTrajectoryRecall(flags({ task: "reconcile" }), ctx());
-    // Label the recall — the vendored unit is among the returned units.
-    await runOutcomeRecord(flags({ recall: recall.data?.recallId, helped: true }), ctx());
+    // Label the vendored unit through event-level attribution.
+    expect(recall.data?.units.some((u) => u.id === "trajectory:vendored")).toBe(true);
+    await runOutcomeRecord(eventOutcomeFlags(recall.data?.recallId ?? "", "trajectory:vendored", seedWitnessArtifact(root), "helped"), ctx());
     await runTrajectoryIndex(flags({ import: shard }), ctx());
     const index = await readFile(join(root, "docs", ".index", "trajectory", "units.yaml"), "utf8");
     const vendoredBlock = index.split("id: trajectory:vendored")[1] ?? "";
@@ -268,7 +271,7 @@ body
     const index = await readFile(join(root, "docs", ".index", "trajectory", "units.yaml"), "utf8");
     // deduped distinct-id count — the string record iterates no chars, R-3 counts once.
     expect(index).toContain("recalled: 1");
-    expect(index).toContain("helped: 1");
+    expect(index).toContain("helped: 0");
   });
 
   test("shard export rewrites artifact-path verdictRefs to portable verdict:<value>", async () => {

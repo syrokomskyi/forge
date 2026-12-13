@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { runTrajectoryIndex } from "./trajectory-index.ts";
 import { runTrajectoryRecall } from "./trajectory-recall.ts";
 import { runOutcomeRecord } from "./outcome-record.ts";
+import { eventOutcomeFlags, seedWitnessArtifact } from "./outcome-record.test-utils.ts";
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 
 let root: string;
@@ -101,7 +102,7 @@ describe("trajectory.outcome.record (RFC-1472)", () => {
     await runTrajectoryIndex(flags({}), ctx());
     const recall = await runTrajectoryRecall(flags({ task: "reconcile" }), ctx());
     const rec = await runOutcomeRecord(
-      flags({ recall: recall.data?.recallId, helped: true }),
+      eventOutcomeFlags(recall.data?.recallId ?? "", recall.data?.units[0]?.id ?? "", seedWitnessArtifact(root), "helped"),
       ctx(),
     );
     expect(rec.data?.unitUpdates).toBe(1);

@@ -31,6 +31,8 @@ import {
 } from "./journal-io.ts";
 import type { ProcedureUnit } from "./trajectory-index.ts";
 import { isShardUnit } from "./trajectory-index.ts";
+import { createEvidenceStore } from "../../../src/contract/evidence-store.ts";
+import { resolveGitCommonDir } from "../../../src/sdk/context.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -164,19 +166,23 @@ export async function runOutcomeRecord(
     // of this repository's work-evidence product stores. The artifact itself
     // must bind the same RFC, packet, and resulting commit as the action id.
     const [rfcPart, packetPart, , commitPart] = action.split("/");
-    const evidenceRoot = path.join(root, ".git", "forge", "work-evidence");
+    const commonGitDir = await resolveGitCommonDir(root);
+    const evidenceRoot = commonGitDir ? path.join(commonGitDir, "forge", "work-evidence") : null;
     let evidenceValid = false;
     try {
-      const { readdirSync, readFileSync, existsSync } = await import("node:fs");
-      if (existsSync(evidenceRoot)) {
+      const { readdirSync, existsSync } = await import("node:fs");
+      if (evidenceRoot && existsSync(evidenceRoot)) {
         for (const product of readdirSync(evidenceRoot, { withFileTypes: true })) {
           if (!product.isDirectory()) continue;
           const artifactKey = evidence.replace(/^sha256:/, "");
-          const blob = path.join(evidenceRoot, product.name, "artifacts", artifactKey.slice(0, 2), artifactKey);
+          if (!/^[0-9a-f]{64}$/.test(artifactKey)) continue;
+          const store = createEvidenceStore(path.join(evidenceRoot, product.name));
+          const bytes = store.readArtifact(artifactKey);
+          if (!bytes) continue;
           try {
-            const parsed = JSON.parse(readFileSync(blob, "utf8")) as Record<string, unknown>;
+            const parsed = JSON.parse(bytes.toString("utf8")) as Record<string, unknown>;
             if (parsed["schema"] === "forge/work-witness@1" && parsed["rfc"] === rfcPart && parsed["packet"] === packetPart && parsed["candidate"] === commitPart) evidenceValid = true;
-          } catch { /* try next product */ }
+          } catch { /* malformed artifacts are not evidence */ }
         }
       }
     } catch { /* validation stays false */ }
@@ -247,15 +253,20 @@ export async function runOutcomeRecord(
   // second label for the same recallId must not double-count until rebuild.
   const firstLabel = !outcomesRead.records.some((o) => o.recallId === recallId);
   let updated = 0;
-  const targetUnitIds = tupleCount === 3 ? [unit] : journalUnitIds(recall);
-  for (const uid of targetUnitIds) {
-    const u = units.find((x) => x.id === uid);
-    if (!u) continue;
-    if (firstLabel) u.usedBy.recalled++;
-    // W01: only event-level attribution carries per-unit utility weight.
-    // Backward-compatible recall-level rows remain exposure history, not
-    // evidence that any particular returned unit helped or hurt.
-    if (tupleCount === 3) {
+  // Exposure belongs to the recall itself: every returned unit is exposed at
+  // most once, whether or not the actor found that particular unit useful.
+  if (firstLabel) {
+    for (const uid of journalUnitIds(recall)) {
+      const u = units.find((x) => x.id === uid);
+      if (u) u.usedBy.recalled++;
+    }
+  }
+  // W01: only event-level attribution carries per-unit utility weight.
+  // Backward-compatible recall-level rows remain exposure history, not
+  // evidence that any particular returned unit helped or hurt.
+  if (tupleCount === 3) {
+    const u = units.find((x) => x.id === unit);
+    if (u) {
       if (helped) u.usedBy.helped++;
       if (hurt) u.usedBy.hurt++;
       u.utilityScore = u.usedBy.helped - u.usedBy.hurt;
@@ -277,6 +288,7 @@ export async function runOutcomeRecord(
     indexRel,
     yamlStringify({
       schema: "forge/trajectory-index@1",
+      indexVersion: 2,
       sourceWatermark: parsed?.sourceWatermark,
       units,
     }) + "\n",

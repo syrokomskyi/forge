@@ -18,6 +18,7 @@ import { runTrajectoryIndex } from "./trajectory-index.ts";
 import { runTrajectoryRecall } from "./trajectory-recall.ts";
 import { runOutcomeRecord } from "./outcome-record.ts";
 import { readOutcomesJournal, readRecallsJournal } from "./journal-io.ts";
+import { EVENT_ACTION, eventOutcomeFlags, seedWitnessArtifact } from "./outcome-record.test-utils.ts";
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 
 let root: string;
@@ -149,7 +150,7 @@ describe("recalls.jsonl shared reader", () => {
     const recallId = await seedIndexAndRecall();
     const res = await runOutcomeRecord(flags({ recall: recallId, helped: true }), ctx());
     expect(res.exitCode).toBe(0);
-    expect(res.data?.unitUpdates).toBeGreaterThan(0);
+    expect(res.data?.unitUpdates).toBe(0);
     const recalls = await readRecallsJournal(root);
     expect(recalls.records.some((r) => r.id === recallId)).toBe(true);
   });
@@ -163,8 +164,8 @@ describe("journal hardening edges (review round-1)", () => {
     const index = await readFile(join(TRAJ_DIR(), "units.yaml"), "utf8");
     // replay semantics — one `recalled` per recall record, not per label.
     expect(index).toContain("recalled: 1");
-    expect(index).toContain("helped: 1");
-    expect(index).toContain("hurt: 1");
+    expect(index).toContain("helped: 0");
+    expect(index).toContain("hurt: 0");
   });
 
   test("wrong-shape YAML journal warns and migrates nothing", async () => {
@@ -214,5 +215,61 @@ describe("journal hardening edges (review round-1)", () => {
     expect(read.records.length).toBe(2);
     // The last line is a valid object — mid-file non-objects are skipped, not truncation.
     expect(read.truncated).toBe(false);
+  });
+});
+
+describe("W01 event-level attribution", () => {
+  test("U2 alone gains weight once; exposures count once; duplicate is idempotent and conflicts refuse", async () => {
+    const recallId = await seedIndexAndRecall();
+    const evidence = seedWitnessArtifact(root);
+    const recallRead = await readRecallsJournal(root);
+    const recall = recallRead.records.find((r) => r.id === recallId)!;
+    const unit = (recall.unitsReturned ?? [])[0]!;
+    const args = eventOutcomeFlags(recallId, unit, evidence, "helped");
+    const first = await runOutcomeRecord(args, ctx());
+    expect(first.exitCode).toBe(0);
+    expect(first.data?.unitUpdates).toBe(1);
+    const second = await runOutcomeRecord(args, ctx());
+    expect(second.exitCode).toBe(0);
+    expect(second.data?.unitUpdates).toBe(0);
+    const conflict = await runOutcomeRecord(eventOutcomeFlags(recallId, unit, evidence, "hurt"), ctx());
+    expect(conflict.exitCode).toBe(1);
+    expect(conflict.data?.diagnostics?.[0]?.ruleId).toBe("TRAJ-10");
+    const lines = (await readFile(OUTCOMES_JSONL(), "utf8")).trim().split("\n");
+    expect(lines.length).toBe(1);
+    const index = await readFile(join(TRAJ_DIR(), "units.yaml"), "utf8");
+    expect(index).toContain("recalled: 1");
+    expect(index).toContain("helped: 1");
+  });
+
+  test("unreturned units, partial tuples, malformed actions, and unresolved evidence append nothing", async () => {
+    const recallId = await seedIndexAndRecall();
+    const evidence = seedWitnessArtifact(root);
+    for (const args of [
+      flags({ recall: recallId, unit: "trajectory:not-returned", action: EVENT_ACTION, evidence, helped: true }),
+      flags({ recall: recallId, unit: "trajectory:s-green", helped: true }),
+      flags({ recall: recallId, unit: "trajectory:s-green", action: "bad-action", evidence, helped: true }),
+      flags({ recall: recallId, unit: "trajectory:s-green", action: EVENT_ACTION, evidence: "0".repeat(64), helped: true }),
+    ]) {
+      const res = await runOutcomeRecord(args, ctx());
+      expect(res.exitCode).toBe(1);
+    }
+    expect((await readFile(OUTCOMES_JSONL(), "utf8").catch(() => "")).trim()).toBe("");
+  });
+
+  test("recall-level legacy rows remain exposure-only in live and rebuilt indexes", async () => {
+    const recallId = await seedIndexAndRecall();
+    const res = await runOutcomeRecord(flags({ recall: recallId, helped: true }), ctx());
+    expect(res.exitCode).toBe(0);
+    expect(res.data?.unitUpdates).toBe(0);
+    const live = await readFile(join(TRAJ_DIR(), "units.yaml"), "utf8");
+    expect(live).toContain("recalled: 1");
+    expect(live).toContain("helped: 0");
+    await runTrajectoryIndex(flags({}), ctx());
+    const rebuilt = await readFile(join(TRAJ_DIR(), "units.yaml"), "utf8");
+    expect(rebuilt).toContain("indexVersion: 2");
+    expect(rebuilt).toContain("recalled: 1");
+    expect(rebuilt).toContain("helped: 0");
+    expect(rebuilt).toContain("utilityScore: 0");
   });
 });

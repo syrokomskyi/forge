@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { runTrajectoryIndex } from "./trajectory-index.ts";
 import { runTrajectoryRecall } from "./trajectory-recall.ts";
 import { runOutcomeRecord } from "./outcome-record.ts";
+import { eventOutcomeFlags, seedWitnessArtifact } from "./outcome-record.test-utils.ts";
 import type { ProcedureUnit } from "./trajectory-index.ts";
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 
@@ -106,8 +107,8 @@ date: 2026-10-28`,
     const recall = await runTrajectoryRecall(flags({ task: "reconcile", k: 20 }), ctx());
     const adhoc = recall.data?.units.filter((u) => u.producer.sessionId.startsWith("s-adhoc"));
     expect(adhoc?.length).toBe(2);
-    // Label the recall — helped lands on the returned adhoc units.
-    await runOutcomeRecord(flags({ recall: recall.data?.recallId, helped: true }), ctx());
+    // Attribute help to one returned adhoc unit; the bucket aggregates it.
+    await runOutcomeRecord(eventOutcomeFlags(recall.data?.recallId ?? "", adhoc?.[0]?.id ?? "", seedWitnessArtifact(root), "helped"), ctx());
     const re = await runTrajectoryRecall(flags({ task: "reconcile", k: 20 }), ctx());
     const trustReasons = re.data?.units
       .filter((u) => u.producer.sessionClass === "adhoc")
@@ -123,7 +124,7 @@ date: 2026-10-28`,
     // the winner depends on recency vs wall clock and ages out otherwise.
     const recall = await runTrajectoryRecall(flags({ task: "reconcile", k: 1 }), ctx());
     const labeled = recall.data?.units[0]?.producer.sessionClass ?? "adhoc";
-    await runOutcomeRecord(flags({ recall: recall.data?.recallId, hurt: true }), ctx());
+    await runOutcomeRecord(eventOutcomeFlags(recall.data?.recallId ?? "", recall.data?.units[0]?.id ?? "", seedWitnessArtifact(root), "hurt"), ctx());
     const re = await runTrajectoryRecall(flags({ task: "reconcile", k: 20 }), ctx());
     const labeledUnits = re.data?.units.filter((u) => u.producer.sessionClass === labeled) ?? [];
     const otherUnits = re.data?.units.filter((u) => u.producer.sessionClass !== labeled) ?? [];
@@ -153,7 +154,7 @@ date: 2026-10-28`,
     // the hurt label lands only on the returned werkstatt unit.
     const recall = await runTrajectoryRecall(flags({ task: "reconcile", k: 1 }), ctx());
     expect(recall.data?.units[0]?.producer.workshopId).toBe(basename(root));
-    await runOutcomeRecord(flags({ recall: recall.data?.recallId, hurt: true }), ctx());
+    await runOutcomeRecord(eventOutcomeFlags(recall.data?.recallId ?? "", recall.data?.units[0]?.id ?? "", seedWitnessArtifact(root), "hurt"), ctx());
     const re = await runTrajectoryRecall(flags({ task: "reconcile", k: 20 }), ctx());
     const vendored = re.data?.units.find((u) => u.id === "trajectory:vendored");
     const vendoredTrust = vendored?.reasons.find((r) => r.startsWith("trust:"));

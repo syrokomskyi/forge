@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { runTrajectoryIndex } from "./trajectory-index.ts";
 import { runTrajectoryRecall } from "./trajectory-recall.ts";
 import { runOutcomeRecord } from "./outcome-record.ts";
+import { eventOutcomeFlags, seedWitnessArtifact } from "./outcome-record.test-utils.ts";
 
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 
@@ -241,7 +242,7 @@ describe("recalls.jsonl append-only journal (RFC-1475 AC-10)", () => {
       join(root, "docs", ".index", "trajectory", "recalls.yaml"),
       'schema: forge/trajectory-recalls@1\nrecalls:\n  - {id: R-legacy-1, task: reconcile, unitsReturned: ["trajectory:s-green"], at: "2026-10-01T00:00:00Z"}\n',
     );
-    const res = await runOutcomeRecord(flags({ recall: "R-legacy-1", helped: true }), ctx());
+    const res = await runOutcomeRecord(eventOutcomeFlags("R-legacy-1", "trajectory:s-green", seedWitnessArtifact(root), "helped"), ctx());
     expect(res.exitCode).toBe(0);
     expect(res.data?.unitUpdates).toBe(1);
     const lines = (
