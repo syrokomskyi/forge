@@ -36,7 +36,7 @@ Before starting, read `PREFERENCES.md` at the repository root. If the file is mi
 
 ## Process
 
-This skill implements the divergent-convergent exploration cycle (RFC-0065). One mechanism, two invocation points — pre-spec exploration and spec amplification inside `fo-spec-ingest`. Both produce the identical artifact shape.
+This skill implements the divergent-convergent exploration cycle. One mechanism, two invocation points — pre-spec exploration and spec amplification inside `fo-spec-ingest`. Both produce the identical artifact shape.
 
 ### The cycle
 

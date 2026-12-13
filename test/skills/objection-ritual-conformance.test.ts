@@ -54,7 +54,13 @@ describe("objection ritual conformance (RFC-0068 AC-5)", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("negative control: fork detection works", () => {
-    expect(NORMATIVE_PHRASES[0].length).toBeGreaterThan(20);
+  it("negative control: fork detection genuinely fires on a synthetic fork", () => {
+    // Simulate what the scan does: a file containing a normative phrase must be flagged.
+    const syntheticFork = `some skill text\n${NORMATIVE_PHRASES[0]}\nmore text`;
+    const detected = NORMATIVE_PHRASES.some((phrase) => syntheticFork.includes(phrase));
+    expect(detected).toBe(true);
+    // And a paraphrase (genuine reference, not a fork) must NOT be flagged.
+    const paraphrase = "execution starts after objections are resolved";
+    expect(NORMATIVE_PHRASES.some((phrase) => paraphrase.includes(phrase))).toBe(false);
   });
 });

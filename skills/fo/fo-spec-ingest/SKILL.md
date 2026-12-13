@@ -101,7 +101,7 @@ If `ref(forge.yaml bindings.paths.invariantsFile)` is `null` or the file is abse
 
 Findings that require spec changes are recorded as **pre-acceptance amendments** in `amendments/` (RFC-XXXX format). The snapshot stays immutable even before acceptance.
 
-#### Amplification (RFC-0066)
+#### Amplification
 
 Inside spec-level grilling, before acceptance, amplify the spec — expand its open spaces rather than only stress-testing what exists:
 
@@ -111,7 +111,7 @@ Inside spec-level grilling, before acceptance, amplify the spec — expand its o
 
 Amplification findings follow the same rule as grilling findings: pre-acceptance amendments in `amendments/`, snapshot immutable.
 
-#### Objection ritual at handoffs (RFC-0068)
+#### Objection ritual at handoffs
 
 This skill's handoff points — amplification completion and materialize-readiness — follow the unified objection ritual whose normative wording lives in `packages/forge/docs/reference/spec-driven-frame.md`: the receiver performs a cold-read critique and declares objections in writing before execution. Reference the frame document; never copy its phrasing here.
 
