@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.4.2] — 2026-12-13
+
+### Added
+
+- `forge ci.validate` provides the first managed-product external verifier runner. It executes explicitly selected plugin validators through an npm closure provisioned outside the product checkout, loads only npm plugin entries declared in that closure's dependency manifest, refuses project-local plugin entries in verifier mode, and admits only commands declared as non-mutating offline validators. The result is branch-protection evidence only: the runner performs no policy attestation, lifecycle decision, signing, integration, or push authority.
+- The managed-product verifier CI reference documents the public-npm workflow shape, including exact-version closure provisioning and the boundary between verifier evidence and control-plane authority.
+
+### Fixed
+
+- Managed-product scaffolding no longer emits the standalone authority shape it deliberately cannot execute: generated trust-boundary/policy workflows are omitted, contradictory generated CI is not retained, `NEXT_STEPS.md` describes managed-product entry through the business control plane instead of product-local bootstrap or `flow.install`, and generated documentation instructions no longer invoke a dangling product-local `pnpm exec forge`.
+- Plugin resolution now supports an explicit verifier-closure resolution root without weakening normal business-authority discovery; the default resolution path is unchanged.
+
+### Scope
+
+- This release establishes the verifier primitive and scaffold correction. It does not by itself migrate existing managed-product workflows, publish a product-specific verifier workflow, or make CI output a governance attestation; those remain deliberate rollout and control-plane operations.
+
 ## [11.4.1] — 2026-12-13
 
 ### Fixed
