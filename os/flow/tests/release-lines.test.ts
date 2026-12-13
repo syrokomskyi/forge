@@ -173,11 +173,13 @@ describe("discoverReleaseLines", () => {
     // v10 authoring monorepo (RFC-1649): a directory joins the release-line set
     // when it carries extract.config.yaml — the publishability fact. WP-5 made
     // the astro/system plugin lines publishable (both shipped 1.2.0 through
-    // the pipeline), so the set is the four package lines plus the repo line;
-    // forge-motion and forge-repo-extract join when they gain extract configs.
+    // the pipeline) and the motion standalone extraction fix added its config,
+    // so the set is the five package lines plus the repo line;
+    // forge-repo-extract joins when it gains an extract config.
     expect(lines.map((l) => l.id).sort()).toEqual([
       "forge",
       "forge-astro",
+      "forge-motion",
       "forge-system",
       "forge-typescript",
       "repo",
