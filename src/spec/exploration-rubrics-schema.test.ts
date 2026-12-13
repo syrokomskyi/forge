@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explorationRubricsSchema, EXPLORATION_RUBRICS_SCHEMA_ID } from "./exploration-rubrics-schema";
+import { explorationRubricsSchema, EXPLORATION_RUBRICS_SCHEMA_ID } from "./exploration-rubrics-schema.js";
 
 const valid = {
   schema: EXPLORATION_RUBRICS_SCHEMA_ID,
