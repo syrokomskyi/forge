@@ -433,6 +433,56 @@ ${entry}`;
     }
   }, 60000);
 
+  it("moved candidate invalidates the prior witness and demands re-verification before completion", async () => {
+    const root = mkdtempSync(join(tmpdir(), "forge-w01-consumer-"));
+    try {
+      const fixture = await seedConsumer(root);
+      write(root, "packages/forge-astro/src/commands/modernize-scan.ts", fixture.scanSource);
+      const candidateB = await commit(root, "feat: implement RFC-0001 stable scan keys");
+
+      const verifyB = await runCli(root, ["rfc.work.verify", "--id", "RFC-0001", "--branch", "main", "--candidate", candidateB]);
+      expect(verifyB.code).toBe(0);
+      const keyB = String((verifyB.json?.["obligations"] as Array<Record<string, unknown>>)?.[0]?.["evidenceKey"]);
+      expect(keyB).toMatch(/^[0-9a-f]{64}$/);
+
+      // B is fully proven — completion is the projected next step.
+      let view = await work(root);
+      expect(view["action"]).toBe("complete-packet");
+
+      // The candidate moves with a further in-scope edit before completion:
+      // B's witness binds B's exact tree and cannot speak for C.
+      write(root, "packages/forge-astro/src/commands/modernize-scan.ts", `${fixture.scanSource}// moved-candidate amendment\n`);
+      const candidateC = await commit(root, "feat: amend the scan implementation");
+      expect(candidateC).not.toBe(candidateB);
+
+      view = await work(root);
+      expect(view["action"]).toBe("verify");
+      expect(view["subject"]).toMatchObject({ candidate: candidateC });
+      // Evidence keys are candidate-scoped: nothing was ever proven about C,
+      // so the honest projection is a missing witness (stale is the reseal
+      // semantic — same candidate, moved seal authority).
+      const obligation = (view["obligations"] as Array<Record<string, unknown>>)[0]!;
+      expect(obligation["state"]).toBe("missing");
+
+      // CONTRACT: verifying the moved-away target is refused as CANDIDATE_MOVED.
+      const movedProbe = await runCli(root, ["rfc.work.verify", "--id", "RFC-0001", "--branch", "main", "--candidate", candidateB]);
+    expect(movedProbe.code + " " + JSON.stringify(movedProbe.json)).toContain("CANDIDATE_MOVED");
+
+      // Re-verifying the moved candidate publishes a fresh binding under a
+      // different evidence key, and completion becomes available again.
+      const verifyC = await runCli(root, ["rfc.work.verify", "--id", "RFC-0001", "--branch", "main", "--candidate", candidateC]);
+      expect(verifyC.code).toBe(0);
+      const keyC = String((verifyC.json?.["obligations"] as Array<Record<string, unknown>>)?.[0]?.["evidenceKey"]);
+      expect(keyC).toMatch(/^[0-9a-f]{64}$/);
+      expect(keyC).not.toBe(keyB);
+
+      view = await work(root);
+      expect(view["action"]).toBe("complete-packet");
+    } finally {
+      if (process.env.KEEP_W01_FIXTURE !== "1") rmSync(root, { recursive: true, force: true });
+    }
+  }, 120000);
+
   it("keeps a sealed behavior question routed to the expert", async () => {
     const root = mkdtempSync(join(tmpdir(), "forge-w01-consumer-"));
     try {
