@@ -304,7 +304,7 @@ export function createBaseAuthorityGitPort(repoRoot: string): BaseAuthorityGitPo
   };
 }
 
-async function readCommittedFileBytes(
+export async function readCommittedFileBytes(
   git: BaseAuthorityGitPort,
   baseSha: string,
   path: string,

@@ -73,6 +73,7 @@ import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { businessDiscoverySync } from "../../../src/business/runtime.ts";
 import { resolveProductTarget } from "../../../src/business/targeting.ts";
 import { emitFlowSessionLifecycle } from "../../../src/telemetry/lifecycle.ts";
+import { authoringSessionOpenProjection, type AuthoringSessionOpenProjection } from "../session-topology.ts";
 
 const OPEN_MAX_ATTEMPTS = 3;
 
@@ -136,6 +137,9 @@ export interface FlowOpenData {
     stale: number;
     missing: number;
   } | null;
+  /** RFC-0076: additive authoring-runtime projection; absent for ordinary managed products. */
+  sessionLane?: AuthoringSessionOpenProjection["sessionLane"];
+  authoritySeed?: AuthoringSessionOpenProjection["authoritySeed"];
   diagnostics: Diagnostic[];
 }
 
@@ -256,6 +260,7 @@ export async function openFlowBranchCore(
 
   const primary = await primaryWorktree(io, repoRoot);
   const common = await commonGitDir(io, repoRoot);
+  const authoringProjection = await authoringSessionOpenProjection(repoRoot, baseSha);
 
   // RFC-1599: only the flow.open surface sweeps — internal opens keep the
   // RFC-1536 warn-only contract (FLOW-OPEN-01 warning, no mutation).
@@ -445,6 +450,7 @@ export async function openFlowBranchCore(
         baseSha,
         opened: false,
         setup: { status: "skipped", exitCode: null, stderrTail: "", stdout: "" },
+        ...(authoringProjection ?? {}),
         primaryMutations,
         sweep: null,
         pending: pending.pending,
@@ -590,6 +596,7 @@ export async function openFlowBranchCore(
       baseSha,
       opened: true,
       setup,
+      ...(authoringProjection ?? {}),
       primaryMutations,
       sweep,
       pending: pending.pending,

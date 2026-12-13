@@ -59,6 +59,11 @@ import {
 import { computeForeignDirt, type ForeignDirtEntry } from "../primary-dirt.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import { resolveFlowCommandTarget } from "../business-targeting.ts";
+import { inspectAuthorityCache } from "../authority-cache.ts";
+import { createBaseAuthorityGitPort, readCommittedFileBytes } from "../base-authority.ts";
+import { parseAuthoritySurfaceManifest, classifySessionLane, sha256Text } from "../authority-surfaces.ts";
+import { detectAuthoringRuntime } from "../session-topology.ts";
+import type { SessionLane, SessionTopologyState } from "../session-lanes.ts";
 
 export interface FlowBranchStatus {
   name: string;
@@ -89,6 +94,12 @@ export interface FlowBranchStatus {
   orphaned: boolean;
 }
 
+export interface FlowAuthoringSessionTopology {
+  state: SessionTopologyState;
+  sessions: Array<{ branch: string; lane: SessionLane; provisional: boolean }>;
+  authorityCache: Array<{ cacheKey: string; state: string; referencedBySessions: string[] }>;
+}
+
 export interface FlowStatusData {
   primary: {
     path: string;
@@ -101,6 +112,8 @@ export interface FlowStatusData {
     foreignDirt: ForeignDirtEntry[];
   };
   branches: FlowBranchStatus[];
+  /** RFC-0076: additive authoring-runtime topology projection; absent in ordinary managed products. */
+  authoringSessionTopology?: FlowAuthoringSessionTopology;
 }
 
 export interface FlowStatusOutcome {
@@ -261,8 +274,59 @@ export async function collectFlowStatus(
     });
   }
 
+  let authoringSessionTopology: FlowAuthoringSessionTopology | undefined;
+  if (detectAuthoringRuntime(primary).active) {
+    const developTip = await git(repoRoot, io, ["rev-parse", "--verify", "-q", "refs/heads/develop"]);
+    const currentBaseSha = developTip.exitCode === 0 ? developTip.stdout.trim() : undefined;
+    const activeSessions = entries
+      .filter((entry) => entry.held === null)
+      .map((entry) => ({ name: entry.name, baseSha: entry.baseSha }));
+    const cache = await inspectAuthorityCache(io, common, {
+      activeSessions,
+      ...(currentBaseSha !== undefined ? { currentBaseSha } : {}),
+    });
+    const gitPort = createBaseAuthorityGitPort(repoRoot);
+    const sessions: Array<{ branch: string; lane: SessionLane; provisional: boolean }> = [];
+    for (const entry of entries.filter((item) => item.held === null).sort((a, b) => a.name.localeCompare(b.name))) {
+      const tip = await git(repoRoot, io, ["rev-parse", "--verify", "-q", `refs/heads/${entry.name}`]);
+      if (tip.exitCode !== 0 || tip.stdout.trim() === "") continue;
+      const candidateSha = tip.stdout.trim();
+      const manifestBytes = await readCommittedFileBytes(gitPort, entry.baseSha, "forge/authority-surfaces.yaml");
+      const diff = await git(repoRoot, io, ["diff", "--name-only", "--diff-filter=ACMRDT", `${entry.baseSha}..${candidateSha}`]);
+      if (manifestBytes === null || diff.exitCode !== 0) {
+        sessions.push({ branch: entry.name, lane: "authority-transition", provisional: false });
+        continue;
+      }
+      try {
+        const rawManifest = manifestBytes.toString("utf8");
+        const classification = classifySessionLane(parseAuthoritySurfaceManifest(rawManifest), {
+          changedPaths: diff.stdout.split("\n").map((line) => line.trim()).filter((line) => line.length > 0),
+          provisional: false,
+          manifestSha256: sha256Text(rawManifest),
+          baseSha: entry.baseSha,
+          candidateSha,
+        });
+        sessions.push({ branch: entry.name, lane: classification.machineLane, provisional: false });
+      } catch {
+        sessions.push({ branch: entry.name, lane: "authority-transition", provisional: false });
+      }
+    }
+    authoringSessionTopology = {
+      state: "ordinary-lane-active",
+      sessions,
+      authorityCache: cache.entries
+        .filter((entry) => entry.cacheKey !== null && entry.kind === "entry")
+        .map((entry) => ({
+          cacheKey: entry.cacheKey!,
+          state: entry.state,
+          referencedBySessions: entry.referencedBySessions,
+        })),
+    };
+  }
+
   return {
     data: {
+      ...(authoringSessionTopology !== undefined ? { authoringSessionTopology } : {}),
       primary: {
         path: primary,
         branch: primaryBranch,
