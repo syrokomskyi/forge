@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.4.1] — 2026-12-13
+
+### Fixed
+
+- Removed three never-used imports carried by W01-era files (`os/rfc/handlers/work-verify.ts`, `src/work-step.test.ts`, `os/program/handlers/complete-work-evidence.test.ts`). Neither the vitest suite nor pre-tag extraction verification runs eslint, so the dead imports reached the public mirror of 11.4.0, where the mirror CI lint gate correctly failed closed and skipped the npm publish — 11.4.0 never reached npm and this patch is the first published 11.4.x.
+
 ## [11.4.0] — 2026-12-13
 
 ### Added
