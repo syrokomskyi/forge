@@ -15,6 +15,7 @@
 </CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
@@ -30,6 +31,41 @@ interface TreeEntry {
   sha: string;
   size: number;
   path: string;
+}
+
+/**
+ * Parse `git cat-file --batch` output back into per-spec entries. Each record
+ * is `<sha> <type> <size>\n<raw bytes>\n` or `<spec> missing\n`. Any framing
+ * anomaly resolves the whole call to null; a `missing` record maps only its
+ * own entry to null. Object payloads are re-hashed against the object name
+ * git resolved, because a loose file written at a real sha's path is served
+ * verbatim without the name itself proving the bytes.
+ */
+export function parseCatFileBatchBytes(specs: string[], out: Buffer): (Buffer | null)[] | null {
+  const results: (Buffer | null)[] = [];
+  let off = 0;
+  for (const spec of specs) {
+    const nl = out.indexOf(0x0a, off);
+    if (nl === -1) return null;
+    const header = out.subarray(off, nl).toString("utf8");
+    off = nl + 1;
+    if (header === `${spec} missing`) {
+      results.push(null);
+      continue;
+    }
+    const meta = /^([0-9a-f]+) (\S+) (\d+)$/.exec(header);
+    if (!meta) return null;
+    const size = Number(meta[3]);
+    if (off + size + 1 > out.length || out[off + size] !== 0x0a) return null;
+    const payload = out.subarray(off, off + size);
+    const hashed = createHash(meta[1]!.length === 64 ? "sha256" : "sha1")
+      .update(`${meta[2]} ${meta[3]}\0`)
+      .update(payload)
+      .digest("hex");
+    results.push(hashed === meta[1] ? payload : null);
+    off += size + 1;
+  }
+  return results;
 }
 
 /**

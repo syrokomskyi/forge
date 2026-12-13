@@ -30,9 +30,9 @@ the expectation instead of trusting the declared expectationSource.
 </CHANGE_SUMMARY>
 */
 
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { parse as yamlParse } from "yaml";
+import { parseCatFileBatchBytes } from "../../src/utils/committed-tree-export.ts";
 import { readFileSync } from "../../src/utils/sync-fs.ts";
 import {
   armEvidenceWindowWatch,
@@ -105,44 +105,6 @@ export interface OriginGit {
  */
 export function gitEnvForCwd(): NodeJS.ProcessEnv {
   return verifierGitEnv();
-}
-
-/**
- * Parse `git cat-file --batch` output back into per-spec entries. Each record
- * is `<sha> <type> <size>\n<raw bytes>\n` or `<spec> missing\n`. Any framing
- * anomaly resolves the whole call to null (wholesale failure → caller falls
- * back); a `missing` record maps only its own entry to null.
- */
-function parseCatFileBatchBytes(specs: string[], out: Buffer): (Buffer | null)[] | null {
-  const results: (Buffer | null)[] = [];
-  let off = 0;
-  for (const spec of specs) {
-    const nl = out.indexOf(0x0a, off);
-    if (nl === -1) return null;
-    const header = out.subarray(off, nl).toString("utf8");
-    off = nl + 1;
-    if (header === `${spec} missing`) {
-      results.push(null);
-      continue;
-    }
-    const meta = /^([0-9a-f]+) (\S+) (\d+)$/.exec(header);
-    if (!meta) return null;
-    const size = Number(meta[3]);
-    if (off + size + 1 > out.length || out[off + size] !== 0x0a) return null;
-    const payload = out.subarray(off, off + size);
-    // Re-hash the served bytes against the object name git resolved — a
-    // loose file written at a real sha's path is served verbatim without
-    // re-hashing (loose shadows packed), so the name alone proves
-    // nothing (CX-104). A mismatch maps to `null` — unreadable, never a
-    // forged answer — for that entry only.
-    const hashed = createHash(meta[1]!.length === 64 ? "sha256" : "sha1")
-      .update(`${meta[2]} ${meta[3]}\0`)
-      .update(payload)
-      .digest("hex");
-    results.push(hashed === meta[1] ? payload : null);
-    off += size + 1;
-  }
-  return results;
 }
 
 export function createOriginGit(workspaceRoot: string): OriginGit {
