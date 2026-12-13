@@ -352,6 +352,9 @@ export function scanDocsSurface(
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]!;
       const tokens = [...line.matchAll(DOC_TOKEN_RE)]
+        // Namespace-family wildcards (`forge.assets.*`) are documentation of a
+        // command family, not references to a literal `forge.assets` command.
+        .filter((m) => !line.slice((m.index ?? 0) + m[1]!.length).startsWith(".*"))
         .map((m) => m[1]!)
         .filter((t) => !DOC_REF_EXT_RE.test(t))
         .filter((t) => {

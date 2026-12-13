@@ -762,7 +762,7 @@ test("PKG-HEALTH-12: a doc token resolving to no registered command errors at do
   seedDocsPkg({
     docs: {
       "guide.md":
-        "# Guide\n\nRun `lib.retired` first, then check `9.1.0` and `extract.config.yaml`.\n",
+        "# Guide\n\nRun `lib.retired` first, use the `lib.family.*` family, then check `9.1.0` and `extract.config.yaml`.\n",
     },
   });
   const ctx = makeRegistryContext(tmpDir, [{ name: "lib.alpha", module: "lib-mod" }]);
@@ -771,6 +771,7 @@ test("PKG-HEALTH-12: a doc token resolving to no registered command errors at do
   expect(v12).toHaveLength(1);
   expect(v12[0]?.message).toContain("docs/guide.md:3");
   expect(v12[0]?.message).toContain("lib.retired");
+  expect(v12.some((v) => v.message.includes("lib.family"))).toBe(false);
 });
 
 test("pkg-health-11/pkg-health-12 markers skip the line and journal the suppression (AC-4)", async () => {
