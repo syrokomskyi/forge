@@ -38,7 +38,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import {
-  branchExists,
+  branchTip,
   ensureRerere,
   git,
   listLocalBranchTips,
@@ -246,7 +246,10 @@ export async function openFlowBranchCore(
     );
   }
 
-  if (!(await branchExists(repoRoot, io, baseRef))) {
+  // Existence and tip are one verdict input: probing them separately would
+  // pay a second serialized evidence window and could observe a moved ref.
+  const baseSha = await branchTip(repoRoot, io, baseRef);
+  if (baseSha === null || baseSha === "") {
     return refuse(
       "FLOW-OPEN-11",
       `local branch ${baseRef} does not exist`,
@@ -255,10 +258,12 @@ export async function openFlowBranchCore(
         : "cut a release first — flow.fix opens from the main tip",
     );
   }
-  const baseShaResult = await git(repoRoot, io, ["rev-parse", `refs/heads/${baseRef}`]);
-  const baseSha = baseShaResult.stdout.trim();
 
-  const primary = await primaryWorktree(io, repoRoot);
+  // Primary-checkout topology is path resolution, not a verdict input
+  // (RFC-0077). The destination is re-proven operationally by the worktree
+  // mutation itself; using a judged consult here only serializes another
+  // evidence window into every ordinary open.
+  const primary = await primaryWorktree(io, repoRoot, { mode: "bestEffort" });
   const common = await commonGitDir(io, repoRoot);
   const authoringProjection = await authoringSessionOpenProjection(repoRoot, baseSha);
 

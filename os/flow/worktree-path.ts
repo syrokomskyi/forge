@@ -39,7 +39,7 @@ import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
 
 import { EVIDENCE_REFUSED_PREFIX, repoShaped } from "../../src/utils/verifier-git.ts";
 
-import { gitEvidence, parseWorktreeListPorcelain, worktreeList } from "./git.ts";
+import { gitEvidence, parseWorktreeListPorcelain, worktreeList, type EvidenceMode } from "./git.ts";
 
 /**
  * Absolute path of the repository's primary worktree — the first entry of
@@ -47,8 +47,12 @@ import { gitEvidence, parseWorktreeListPorcelain, worktreeList } from "./git.ts"
  * when the output lists no worktree; when every entry is bare it falls back
  * to the first entry.
  */
-export async function primaryWorktree(io: WorkspaceIO, anyWorktree: string): Promise<string> {
-  const worktrees = await worktreeList(anyWorktree, io);
+export async function primaryWorktree(
+  io: WorkspaceIO,
+  anyWorktree: string,
+  opts?: { mode?: EvidenceMode },
+): Promise<string> {
+  const worktrees = await worktreeList(anyWorktree, io, opts);
   const primary = worktrees.find((w) => !w.bare) ?? worktrees[0];
   if (!primary) {
     throw new Error("git worktree list returned no worktree — bare repository?");

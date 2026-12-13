@@ -1031,6 +1031,28 @@ export async function branchExists(
   return result.exitCode === 0;
 }
 
+
+/**
+ * Tip object id of a local branch in ONE judged consult; null when absent.
+ * This is the evidence-grade replacement for a branchExists probe followed
+ * by a separate rev-parse — both facts come from the same stable surface.
+ */
+export async function branchTip(
+  repoRoot: string,
+  io: WorkspaceIO,
+  name: string,
+): Promise<string | null> {
+  void io;
+  const result = await gitEvidence(repoRoot, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]);
+  if (result.exitCode === -1) {
+    if (!repoShaped(repoRoot)) return null;
+    throw new Error(
+      `git rev-parse --verify -q refs/heads/${name} produced no answer — the branch tip is unverifiable: ${result.stderr.trim()}`,
+    );
+  }
+  return result.exitCode === 0 ? result.stdout.trim() : null;
+}
+
 /** Commit count in a rev range, e.g. "develop..main". */
 export async function revListCount(
   repoRoot: string,
