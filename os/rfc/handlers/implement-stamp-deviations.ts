@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>W01: admit schema-valid program-packet completion reports bound to the RFC under review and completion-only manifest state advances as process evidence on the implementation surface</item>
 <item>RFC-0048: dispatch receipt truth for OpenCode and no-primitive fallback evidence</item>
 <item>RFC-0046: forge/review-findings@1 — declared-schema object-entry validation and verdict consistency in persistedReviewContractFailures; count-based verdict rules superseded by status-aware rules for schema reports only, pre-contract reports unchanged</item>
 <item>RFC-0029: bind review freshness to candidate state while exempting stamp certification metadata</item>
@@ -40,6 +41,7 @@ import type { OriginGit } from "../verification-origin.ts";
 import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface, reviewDispatchReceiptSurface, validReviewDispatchReceipt, provenReviewDispatchReceiptBlob } from "../implementation-surface.ts";
 import { parseRfcFile } from "../frontmatter-io.ts";
 import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
+import { programManifestSchema, programPacketCompletionSchema } from "../../program/schemas.ts";
 
 export interface ReviewDeviation {
   id?: string;
@@ -572,6 +574,49 @@ function parseNameStatus(raw: string): NameStatusEntry[] {
   });
 }
 
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((entry) => stableJson(entry)).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function programCompletionReportPath(path: string): boolean {
+  return /^docs\/plans\/[^/]+\/completions\/[^/]+\.json$/.test(path);
+}
+
+function programManifestPath(path: string): boolean {
+  return /^docs\/plans\/[^/]+\/program\.yaml$/.test(path);
+}
+
+function provenProgramCompletionBlob(path: string, content: string, allowedRfcIds: ReadonlySet<string>): boolean {
+  if (!programCompletionReportPath(path)) return false;
+  try {
+    const parsed = programPacketCompletionSchema.parse(JSON.parse(content));
+    return allowedRfcIds.has(parsed.program) && /^[0-9a-f]{40}$/.test(parsed.implementationHead);
+  } catch {
+    return false;
+  }
+}
+
+function programCompletionOnlyManifestMutation(before: string, after: string): boolean {
+  try {
+    const a = programManifestSchema.parse(yamlParse(before));
+    const b = programManifestSchema.parse(yamlParse(after));
+    const strip = (manifest: typeof a): unknown => ({
+      ...manifest,
+      state: undefined,
+      currentPacket: undefined,
+      packets: manifest.packets.map((packet) => ({ ...packet, state: undefined, completion: undefined })),
+    });
+    return stableJson(strip(a)) === stableJson(strip(b));
+  } catch {
+    return false;
+  }
+}
+
 async function blockingImplementationEntries(
   git: OriginGit,
   beforeSpec: string,
@@ -591,6 +636,21 @@ async function blockingImplementationEntries(
     if (entry.status !== "A" || !reviewDispatchReceiptSurface(entry.path, reviewsDir)) continue;
     const after = await git.run(["show", `${afterSpec}:${entry.path}`]);
     if (after !== null && provenReviewDispatchReceiptBlob(entry.path, after, reviewsDir)) consumed.add(index);
+  }
+  // Program-packet completion bookkeeping is process evidence only in its
+  // narrow native shape: an added schema-valid completion report bound to the
+  // RFC under review, plus manifest fields that advance packet/program state
+  // without rewriting packet ordering, ownership, dependencies, or scope.
+  for (const [index, entry] of entries.entries()) {
+    if (consumed.has(index)) continue;
+    if (entry.status === "A" && programCompletionReportPath(entry.path)) {
+      const after = await git.run(["show", `${afterSpec}:${entry.path}`]);
+      if (after !== null && provenProgramCompletionBlob(entry.path, after, allowedRfcIds)) consumed.add(index);
+    } else if (entry.status === "M" && programManifestPath(entry.path)) {
+      const before = await git.run(["show", `${beforeSpec}:${entry.path}`]);
+      const after = await git.run(["show", `${afterSpec}:${entry.path}`]);
+      if (before !== null && after !== null && programCompletionOnlyManifestMutation(before, after)) consumed.add(index);
+    }
   }
   for (const [index, entry] of entries.entries()) {
     if (consumed.has(index) || !generatedEvidenceSurface(entry.path)) continue;

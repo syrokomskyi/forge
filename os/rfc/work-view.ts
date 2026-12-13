@@ -4,7 +4,7 @@
 first-match resolver and renders the bounded forge/work-step@1 object.</purpose>
 <non-goals><item>No validation execution, approval, mutation, or transcript state.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>W01: initial work-view projection.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>W01: initial work-view projection.</item><item>W01: project the terminal disposition onto done so a fresh process reads the implemented outcome from durable state</item></CHANGE_SUMMARY>
 */
 
 import { createHash } from "node:crypto";
@@ -199,6 +199,7 @@ export async function buildWorkView(
     action: transition.action,
     actor: transition.actor,
     tools: transition.capabilities,
+    ...(transition.disposition ? { disposition: transition.disposition } : {}),
     allowedFiles: [...target.packet.allowedFiles].sort(),
     forbiddenFiles: [...target.packet.forbiddenFiles].sort(),
     read,

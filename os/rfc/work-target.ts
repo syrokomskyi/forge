@@ -5,7 +5,7 @@ program/packet extraction, evidence-store location, witness projection, and the
 shared subject tuple used by status, verify, completion, and attribution.</purpose>
 <non-goals><item>No checkout fallback and no packet-command execution.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>W01: initial targeted work adapter.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>W01: initial targeted work adapter.</item><item>W01: pin the post-completion subject to the verified implementation head retained in the manifest so process-only continuations do not invalidate the proof subject</item></CHANGE_SUMMARY>
 */
 
 import { execFile } from "node:child_process";
@@ -21,7 +21,7 @@ import type { ContractNode } from "../../src/contract/types.ts";
 import type { WitnessState } from "../../src/work-step.ts";
 import { parseFrontmatter } from "../../src/pipeline-status.ts";
 import { resolveGitCommonDir } from "../../src/sdk/context.ts";
-import { programManifestSchema, programPacketSchema, programPacketLeaseSchema, type ProgramManifest, type ProgramPacket } from "../program/schemas.ts";
+import { programManifestSchema, programPacketSchema, programPacketLeaseSchema, programPacketCompletionSchema, type ProgramManifest, type ProgramPacket } from "../program/schemas.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -153,13 +153,37 @@ export async function resolveWorkTarget(workspaceRoot: string, rfcIdRaw: string,
   }
   if (!/^[0-9a-f]{40}$/.test(seal)) return { ok: false, reason: "SEAL_MISSING", message: "current packet has no full seal/base commit" };
 
+  // After native packet completion, the subject is the verified implementation
+  // head retained in the manifest, not the moving branch tip: steward commits
+  // for completion metadata, review evidence, and stamp certification are
+  // process-only continuations and must not invalidate the proof subject.
+  let candidate = resolved.commit;
+  let tree = resolved.tree;
+  if (entry.completion && /^[0-9a-f]{40}$/.test(entry.completion)) {
+    const completed = await resolveRef(workspaceRoot, entry.completion);
+    if (!completed) return { ok: false, reason: "COMPLETION_UNRESOLVABLE", message: `completion ${entry.completion} is not a resolvable commit` };
+    const completionRaw = await readRefFile(workspaceRoot, branch, `${programDir}/completions/${packet.packetId}.json`);
+    if (completionRaw !== null) {
+      try {
+        const completion = programPacketCompletionSchema.parse(JSON.parse(completionRaw));
+        if (completion.program === rfcId && completion.packetId === packet.packetId && completion.implementationHead === entry.completion) {
+          seal = completion.sealCommit;
+        }
+      } catch {
+        return { ok: false, reason: "COMPLETION_MALFORMED", message: `completion report for ${packet.packetId} is unreadable or schema-invalid` };
+      }
+    }
+    candidate = completed.commit;
+    tree = completed.tree;
+  }
+
   return {
     ok: true,
     target: {
       product: workspaceRoot.split("/").filter(Boolean).pop() ?? "workspace",
       branch,
-      candidate: resolved.commit,
-      tree: resolved.tree,
+      candidate,
+      tree,
       seal,
       program: manifest.program,
       packetId: packet.packetId,
