@@ -2713,6 +2713,15 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
     return true;
   };
   let total = 0;
+  // RFC-0076: omit the real authority-cache payload root from the overlay.
+  // The cache is deliberately opaque machine-local build output, and copying
+  // its symlinked pnpm workspace would both fail the overlay's no-symlink
+  // invariant and re-admit a pseudo-ref surface no judged consult needs.
+  // A symlink/non-directory at the cache path is not skipped here: it stays
+  // on the ordinary fail-closed overlay path.
+  const authorityCacheRoots = opaqueAuthorityCacheRoots(fp.gitDir, fp.commonDir);
+  const isOpaqueAuthorityCacheDir = (candidate: string): boolean =>
+    authorityCacheRoots.some((root) => candidate === root);
   // Sibling `worktrees/<other-id>` metadirs are a foreign session's
   // write surface — never consulted for OUR verdicts — so only the own
   // metadir (when this cwd is a linked worktree) is overlaid.
@@ -2738,7 +2747,7 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
       const sp = path.join(src, e.name);
       const dp = path.join(dst, e.name);
       if (e.isDirectory()) {
-        if (OVERLAY_SKIP_DIRS.has(e.name)) continue;
+        if (OVERLAY_SKIP_DIRS.has(e.name) || isOpaqueAuthorityCacheDir(sp)) continue;
         // A foreign metadir's consultable set is flat — {HEAD, gitdir,
         // commondir, locked} and nothing deeper (CX-r28/r29-D:
         // `worktrees/<id>/rebase-merge/rewritten/evil` dwims as a ref).
@@ -2829,6 +2838,7 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         filter: (s) => {
           if (s === src) return true;
           if (!lstatSync(s).isDirectory()) return false;
+          if (isOpaqueAuthorityCacheDir(s)) return false;
           // Every `worktrees/<id>` metadir dir passes — the walk below
           // narrows foreign metadirs to the consultable member set
           // (CX-r36-B1), so the skeleton must exist for the mint.
@@ -3915,7 +3925,10 @@ function surfaceNodeKind(st: {
  * opens any node a child can `open()`, so a FIFO must read as a
  * fingerprinted leaf, never an absence (CX-r26-A/B).
  */
-function enumerateTreeFiles(root: string): Map<string, EvidenceSurfaceFile> {
+function enumerateTreeFiles(
+  root: string,
+  pruneDir?: (abs: string) => boolean,
+): Map<string, EvidenceSurfaceFile> {
   const files = new Map<string, EvidenceSurfaceFile>();
   for (let i = 0, stack = [""]; i < stack.length; i++) {
     const rel = stack[i]!;
@@ -3928,7 +3941,8 @@ function enumerateTreeFiles(root: string): Map<string, EvidenceSurfaceFile> {
     for (const e of entries) {
       const er = rel === "" ? e.name : `${rel}/${e.name}`;
       if (e.isDirectory()) {
-        stack.push(er);
+        const ap = path.join(root, er);
+        if (pruneDir?.(ap) !== true) stack.push(er);
         continue;
       }
       const ap = path.join(root, er);
@@ -4409,6 +4423,38 @@ function auditWriteChannels(targets: Map<string, { abs: string; ctimeNs: bigint 
   return { armed: [...scan.armed].map((k) => unproven.get(k) ?? k), complete: true };
 }
 
+/**
+ * RFC-0076 authority-cache payload root. The cache is a machine-local,
+ * reproducible workspace stored under the forge-owned metadata namespace.
+ * Its pnpm node_modules necessarily contain symlinked directories; treating
+ * those payload bytes as git evidence would make every governed read refuse
+ * without improving the stated cache threat model (accidental/agent misuse,
+ * not a malicious same-user process). The opaque exclusion is deliberately
+ * narrow: only a REAL `<common-gitdir>/forge/authority` directory is opaque.
+ * A symlink or non-directory at that name remains visible to the ordinary
+ * nested-surface judge, as does every other path under `.git/forge`.
+ */
+function opaqueAuthorityCacheRoots(gitDir: string | null, commonDir: string | null): string[] {
+  const roots: string[] = [];
+  for (const dir of [gitDir, commonDir]) {
+    if (dir === null) continue;
+    const candidate = path.join(dir, "forge", "authority");
+    if (roots.includes(candidate)) continue;
+    try {
+      // lstat is deliberate: a symlinked authority root must stay evidence,
+      // because following it would hide an arbitrary foreign tree.
+      if (lstatSync(candidate).isDirectory()) roots.push(candidate);
+    } catch {
+      /* absent — nothing to exclude */
+    }
+  }
+  return roots;
+}
+
+function pathWithin(root: string, candidate: string): boolean {
+  return candidate === root || candidate.startsWith(root + path.sep);
+}
+
 export async function captureEvidenceSurface(
   repoRoot: string,
   runGit: EvidenceGitRunner,
@@ -4747,10 +4793,15 @@ export async function captureEvidenceSurface(
     enumerateTopFiles(commonDir, rootFilesMap, rootDirSet);
   }
   const nestedFilesMap = new Map<string, EvidenceSurfaceFile>();
+  const authorityCacheRoots = opaqueAuthorityCacheRoots(gitDir, commonDir);
   for (const d of rootDirSet) {
     if (coveredByMember(d)) continue;
-    for (const [rel, st] of enumerateTreeFiles(d)) {
-      nestedFilesMap.set(path.join(d, rel), st);
+    const pruneAuthorityCache = (abs: string): boolean =>
+      authorityCacheRoots.some((root) => pathWithin(root, abs));
+    for (const [rel, st] of enumerateTreeFiles(d, pruneAuthorityCache)) {
+      const abs = path.join(d, rel);
+      if (authorityCacheRoots.some((root) => pathWithin(root, abs))) continue;
+      nestedFilesMap.set(abs, st);
     }
   }
   const objectFilesMap = objectsAbs === null ? new Map() : enumerateTreeFiles(objectsAbs);
@@ -5035,7 +5086,12 @@ const METADIR_CONSULT_FILES: ReadonlySet<string> = new Set([
   "locked",
 ]);
 
-function collectTreeDirs(root: string, out: string[], bound: number): boolean {
+function collectTreeDirs(
+  root: string,
+  out: string[],
+  bound: number,
+  pruneDir?: (abs: string) => boolean,
+): boolean {
   const stack = [root];
   while (stack.length > 0) {
     if (out.length >= bound) return false;
@@ -5049,7 +5105,8 @@ function collectTreeDirs(root: string, out: string[], bound: number): boolean {
     }
     for (const e of entries) {
       if (e.isDirectory()) {
-        stack.push(path.join(dir, e.name));
+        const ap = path.join(dir, e.name);
+        if (pruneDir?.(ap) !== true) stack.push(ap);
         continue;
       }
       // A symlink resolving to a directory is a consultable dir shape
@@ -5059,7 +5116,7 @@ function collectTreeDirs(root: string, out: string[], bound: number): boolean {
       if (e.isSymbolicLink()) {
         const ap = path.join(dir, e.name);
         try {
-          if (statSync(ap).isDirectory()) stack.push(ap);
+          if (statSync(ap).isDirectory() && pruneDir?.(ap) !== true) stack.push(ap);
         } catch {
           /* dangling — no dir to watch */
         }
@@ -5082,9 +5139,19 @@ function evidenceWindowDirs(repoRoot: string, fp: EvidenceFingerprint): string[]
   const roots = new Set<string>();
   if (fp.gitDir !== null) roots.add(fp.gitDir);
   if (fp.commonDir !== null) roots.add(fp.commonDir);
+  // RFC-0076: the real authority-cache payload root is opaque machine-local
+  // cache state, not a rev-bearing git surface. Prune it before recursion:
+  // a populated pnpm workspace otherwise exceeds the recursive watch bound
+  // even though its members were never admitted to the judged fingerprint.
+  const authorityCacheRoots = opaqueAuthorityCacheRoots(fp.gitDir, fp.commonDir);
+  const pruneAuthorityCache = (abs: string): boolean =>
+    authorityCacheRoots.some((root) => pathWithin(root, abs));
   for (const r of roots) {
-    if (!collectTreeDirs(r, dirs, EVIDENCE_WATCH_DIR_BOUND)) return null;
+    if (!collectTreeDirs(r, dirs, EVIDENCE_WATCH_DIR_BOUND, pruneAuthorityCache)) return null;
   }
+  const watched = dirs.filter(
+    (d) => !authorityCacheRoots.some((root) => pathWithin(root, d)),
+  );
   // Sibling `worktrees/<other-id>` subtrees are a concurrent session's
   // write surface — a foreign rebase/index-refresh/reflog append inside
   // them fires events on surfaces no consult of ours resolves, turning
@@ -5098,11 +5165,11 @@ function evidenceWindowDirs(repoRoot: string, fp: EvidenceFingerprint): string[]
   if (fp.worktreesDir !== null) {
     const wtRoot = `${fp.worktreesDir}${path.sep}`;
     const ownId = fp.worktreeMetadir === null ? null : path.basename(fp.worktreeMetadir);
-    return dirs.filter(
+    return watched.filter(
       (d) => !d.startsWith(wtRoot) || d.slice(wtRoot.length).split(path.sep)[0] === ownId,
     );
   }
-  return dirs;
+  return watched;
 }
 
 /**
@@ -5115,6 +5182,14 @@ function evidenceWindowDirs(repoRoot: string, fp: EvidenceFingerprint): string[]
  * mid-read refusals the caller-side ride-out absorbs; a sustained
  * journal churn is an honestly unverifiable window, never a forged
  * answer.
+ *
+ * The sole exception is the RFC-0076 authority-cache payload root
+ * (`forge/authority` when it is a REAL directory): that subtree is
+ * machine-local reproducible build output whose pnpm workspace layout is
+ * inherently symlinked and oversized. It is opaque to fingerprint/reprove/
+ * watch coverage under the RFC's local misuse threat model. The exception
+ * never applies to a symlinked/non-directory root nor to any other path
+ * under `forge/`; those remain ordinary nested evidence.
  */
 
 /**
@@ -6512,6 +6587,7 @@ export function reproveEvidenceSurface(
       ),
     );
     const nested = new Map<string, EvidenceSurfaceFile>();
+    const authorityCacheRoots = opaqueAuthorityCacheRoots(fp.gitDir, fp.commonDir);
     for (const d of curDirs) {
       let covered = false;
       for (const m of memberRoots) {
@@ -6521,8 +6597,12 @@ export function reproveEvidenceSurface(
         }
       }
       if (covered) continue;
-      for (const [rel, st] of enumerateTreeFiles(d)) {
-        nested.set(path.join(d, rel), st);
+      const pruneAuthorityCache = (abs: string): boolean =>
+        authorityCacheRoots.some((root) => pathWithin(root, abs));
+      for (const [rel, st] of enumerateTreeFiles(d, pruneAuthorityCache)) {
+        const abs = path.join(d, rel);
+        if (authorityCacheRoots.some((root) => pathWithin(root, abs))) continue;
+        nested.set(abs, st);
       }
     }
     if (nested.size !== fp.nestedFiles.size) return false;
