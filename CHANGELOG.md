@@ -19,6 +19,7 @@ For the full commit history, see the [GitHub releases page](https://github.com/s
 
 ### Fixed
 
+- Runtime-owned git exclude tolerance and governing-CLI resolution for run probes (RFC-0077): the evidence judge accepts an `info/exclude` whose every rule hides only allow-listed runtime state (`.claude/`), closing the silent single-root degradation in which the runtime's own exclude block made judged evidence calls refuse and the primary checkout — including its `.env` — unreachable with nothing reported. Topology probes fall back to the best-effort channel on evidence refusal and warn loudly, naming the refused surface, instead of degrading silently. Run acceptance probes resolve the governing forge CLI through `FORGE_BIN`, the running forge (argv, then package root) and ancestor `node_modules/.bin`; spawn failures report a named cause instead of `exitCode=null`.
 - Frame zone exclusions are root-anchored deliberately rather than name-matched at any depth, and prototype evidence cross-checking fails closed for frameless specs instead of passing vacuously.
 - Package health attribution: the standalone command inventory is attributed correctly, namespace wildcards no longer count as undocumented references in the docs-health scan, and the package docs health drift is closed.
 - Empty git contamination husks are ignored rather than reported as contamination.
