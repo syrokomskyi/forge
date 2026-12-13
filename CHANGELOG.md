@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.4.0] — 2026-12-13
+
+### Added
+
+- Targeted RFC work verification (the forge-agent-work packet): RFC work packets carry typed work units — outcome, permitted change scope, proof oracle and decision authority — projected through a work view that a fresh process can resume without chat reconstruction. The new commands `rfc.work.verify` and `rfc.work.complete` execute a unit's oracle inside the materialized candidate tree, bind witness artifacts to the exact lease boundary and candidate bytes, and complete evidence-backed units through a compare-and-publish critical section serialized over the common git dir. Byte-identical completion retries finish an interrupted advance without a second logical completion, review state is projected as missing, stale, finding or passing evidence, and the terminal disposition projects onto the done state.
+- The first domain oracle is executable end to end: the Astro stable-key oracle runs in two passes against the public `astro.modernize.scan` implementation inside the candidate tree, binds evidence to the exact subject and preserves verifier failure diagnostics. The implementation skill's stamp step now sits behind independent-review evidence — premature stamping is refused — and the post-completion work subject is pinned to the verified implementation head retained in the program manifest, so steward, review and stamp commits no longer invalidate the proof subject. Schema-valid packet completion reports and completion-only manifest advances are admitted as process evidence on the implementation surface, and the end-to-end demonstration drives verification failure, repair, idempotent re-verification, evidence-backed completion, independent review, native stamping, restart reconstruction and durable trajectory attribution through the normal command registry against a disposable consumer.
+- Per-unit trajectory attribution: helped and hurt weighting is restricted to units with a verified recall, action and evidence tuple, while recall-level rows are preserved as exposure history; journals rebuild under index version 2 with the same no-guessing rule so upgraded journals converge. Legacy pre-packet completion evidence reads without crashing or guessing — proof bindings resolve through one shared fallback (the explicit proof block when present, namespaced legacy validation labels otherwise, unknown labels refusing before any evidence lookup), and digest-less completion rows are classified as legacy-unverified rather than unreadable.
+- Spec-driven product development frame (RFC-0064 through RFC-0068): the frame reference `docs/reference/spec-driven-frame.md` fixes the vocabulary, the authority rule (the spec is the authority, the prototype is a sensing organ), the light/standard/program lanes with calibration-pending thresholds, the artifact classes and the negative requirements, enforced by a vocabulary conformance test. `fo-explore` is generalized into the divergent-convergent exploration cycle — machine-readable rubrics before variants under the closed `forge/exploration-rubrics@1` schema, no premature collapse, operator-only collapse authority. Spec validation admits the post-ingest mutable frame zones `mockups/` and `evidence/`, and `fo-spec-ingest` carries the amplification phase. The sensing-prototype phase validates `forge/proto-report@1` reports and rejects orphan evidence naming seams absent from the spec's frame block. The unified objection ritual harnesses an executor's clean-context first read as a structured objection pass at artifact handoffs.
+- Scoped verification helper for direct-mode development (`scripts/verify-scoped.mjs`): impact-aware test selection scans reverse imports and distinctive content references across test files, so central shared modules mechanically select their dependent trust-boundary contours. The forge-as-upstream direct-mode exception and the dependent-contour requirement for shared modules are codified in the package agent guide.
+- RFC validation codifies the open-option problem structure in the template and the validation rules.
+
+### Fixed
+
+- Frame zone exclusions are root-anchored deliberately rather than name-matched at any depth, and prototype evidence cross-checking fails closed for frameless specs instead of passing vacuously.
+- Package health attribution: the standalone command inventory is attributed correctly, namespace wildcards no longer count as undocumented references in the docs-health scan, and the package docs health drift is closed.
+- Empty git contamination husks are ignored rather than reported as contamination.
+- The release-lines discovery golden admits forge-motion, matching the workspace's actual plugin set.
+- Test repairs with no production behavior change: a stale fails-closed assertion in the business-context-targeting test now matches the structured-JSON diagnostic contract (the fails-closed behavior itself was never broken), the rubrics schema test import uses an explicit extension, the objection-ritual negative control exercises the real mechanism, and RFC id references moved out of skill instruction prose into change-summary metadata per the skill authorship rules.
+
+### Scope
+
+- This release section describes delivered behavior verified in the authoring workspace. It does not assert live execution of the forge-agent-work pilot comparison — hidden-variant evaluation, pinned model pricing and the dollar ceiling remain a separate operator-authorized program — nor calibrated lane thresholds (the lane table ships calibration-pending by design), nor retroactive application of the spec-driven frame to in-flight specifications, which complete under their own governance.
+
 ## [11.3.1] — 2026-12-12
 
 ### Fixed
