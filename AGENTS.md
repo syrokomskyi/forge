@@ -2,7 +2,7 @@
 
 Portable governance skills and command modules extracted from the engine (RFC-0374).
 
-> **Budget rule (RFC-1522):** topic detail lives in `docs/agent-guides/forge-*.md` — this file keeps architecture and the skill packaging contract within the injection budget.
+> **Budget rule (RFC-1522):** detailed topic guidance currently lives in `docs/guides/`, `docs/reference/`, and `docs/maintainers/` — this file keeps architecture and the skill packaging contract within the injection budget. The planned `docs/agent-guides/` extraction has not landed in this standalone package.
 
 ## Architecture
 
@@ -52,13 +52,16 @@ Skills live in `skills/` (canonical source). This managed product deliberately h
 - Adding/removing a skill breaks `agents-generate` golden fixtures — regenerate them in the same commit.
 - Twin sync behavior is validated by init/upgrade fixture tests; do not create a twin in this managed product to satisfy the gate.
 - New pipeline-phase `fo-*` skills must be wired into implementation-document skills (`fo-idea-implement`, …) — an uncalled skill is dead tooling.
-- `concerns` taxonomy: `read-only` / `document-only` / `content-mutation` / `code-mutation` (SKILL-12). Skill packs (RFC-0539) come from `forge.yaml skillPacks`; packs may depend on forge skills, never the reverse (SKILL-07). Skill-model detail: `docs/agent-guides/forge-architecture.md`.
+- `concerns` taxonomy: `read-only` / `document-only` / `content-mutation` / `code-mutation` (SKILL-12). Skill packs (RFC-0539) come from `forge.yaml skillPacks`; packs may depend on forge skills, never the reverse (SKILL-07). Skill-model detail: `docs/guides/skills.md`.
 
 ## Topic guides
 
 | Guide | Covers |
 | --- | --- |
-| `docs/agent-guides/forge-architecture.md` | OS modules, import rules, stack profiles, bindings/output contracts, skill packs, spec vendoring |
-| `docs/agent-guides/forge-rfc-lifecycle.md` | RFC/ADR lifecycle rules, frontmatter, acceptance probes, evidence gates, stamping |
-| `docs/agent-guides/forge-commit-config.md` | Commit & config loading rules, prettier/skill markers, pinned files, CLI fixtures |
-| `docs/agent-guides/forge-flow-release.md` | Fixed branch model, archive convention, NPM publish workflow |
+| `docs/reference/cli.md` | Business/managed topology, command invocation, product targeting |
+| `docs/reference/forge-yaml.md` | Config schema, bindings, paths, skill packs |
+| `docs/guides/skills.md` | Skill packaging contract, runtime twins, skill inventory markers |
+| `docs/guides/rfc-adr.md` | RFC/ADR lifecycle rules and status transitions |
+| `docs/guides/verification-and-evidence.md` | Acceptance probes, verification evidence, audit surfaces |
+| `docs/branch-model.md` | Fixed branch model and flow authority boundaries |
+| `docs/maintainers/publishing.md` | Release, extraction, and NPM publication workflow |
