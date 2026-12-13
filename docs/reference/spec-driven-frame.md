@@ -19,7 +19,9 @@ Nothing a sensing probe produces is product input: probe code never merges into 
 | cold-read critique | the receiver's written objection round performed on artifact-only input before any execution |
 | collapse | the operator's explicit selection among held-open variants or dispositions |
 
-**the qualified term sensing probe is mandatory** — outcome probes (RFC-0041) verify deployed behavior; sensing probes sense behavioral spec deviations before materialize. The two artifact classes never share the bare word. ### Sensing-prototype phase (RFC-0067)
+**the qualified term sensing probe is mandatory** — outcome probes (RFC-0041) verify deployed behavior; sensing probes sense behavioral spec deviations before materialize. The two artifact classes never share the bare word.
+
+### Sensing-prototype phase (RFC-0067)
 
 Phase placement: spec acceptance → amplification → operator-approved seam list → per seam: minimal bespoke probe → proto-report → findings enter the spec as amendments → operator re-acceptance → probe code deleted → `spec.materialize`. Every seam carries a terminal status (`probed`/`resolved`/`dropped` with reason) before materialize proceeds.
 

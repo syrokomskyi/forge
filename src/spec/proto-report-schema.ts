@@ -15,7 +15,7 @@ import { z } from "zod";
 export const PROTO_REPORT_SCHEMA_ID = "forge/proto-report@1";
 
 const kebabId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "id must be kebab-case");
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}/, "must be ISO date");
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be ISO date (YYYY-MM-DD)");
 
 const findingSchema = z
   .object({
