@@ -16,12 +16,12 @@ import { promisify } from "node:util";
 import { parse as parseYaml } from "yaml";
 
 import { createEvidenceStore, type EvidenceStore } from "../../src/contract/evidence-store.ts";
-import { evidenceKey } from "../../src/contract/fingerprint.ts";
+import { canonicalJson, evidenceKey, sha256Hex } from "../../src/contract/fingerprint.ts";
 import type { ContractNode } from "../../src/contract/types.ts";
 import type { WitnessState } from "../../src/work-step.ts";
 import { parseFrontmatter } from "../../src/pipeline-status.ts";
 import { resolveGitCommonDir } from "../../src/sdk/context.ts";
-import { programManifestSchema, programPacketSchema, type ProgramManifest, type ProgramPacket } from "../program/schemas.ts";
+import { programManifestSchema, programPacketSchema, programPacketLeaseSchema, type ProgramManifest, type ProgramPacket } from "../program/schemas.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -135,9 +135,22 @@ export async function resolveWorkTarget(workspaceRoot: string, rfcIdRaw: string,
   if (rfcRaw === null) return { ok: false, reason: "RFC_MISSING", message: `${rfcFile} is unreadable at ${branch}` };
   const parsedRfc = parseFrontmatter(rfcRaw);
 
-  // The seal authority is the packet entry's seal commit when present, otherwise
-  // the packet base commit. It is a subject fact, not a mutable checkout lookup.
-  const seal = entry.sealCommit ?? packet.baseCommit ?? entry.baseCommit ?? "";
+  // The implementation seal authority is the active packet lease boundary
+  // when one exists: native completion validates ancestry and evidence against
+  // exactly that lease fact. Before lease start, fall back to the sealed packet
+  // boundary recorded in Git. The lease is local execution state, never a
+  // substitute for packet authority, and a malformed/mismatched one is ignored
+  // here rather than widening scope.
+  let seal = entry.sealCommit ?? packet.baseCommit ?? entry.baseCommit ?? "";
+  try {
+    const leasePath = join(workspaceRoot, ".forge", "program-leases", rfcId, `${packet.packetId}.json`);
+    const leaseParsed = programPacketLeaseSchema.safeParse(JSON.parse(readFileSync(leasePath, "utf8")));
+    if (leaseParsed.success && leaseParsed.data.program === rfcId && leaseParsed.data.packetId === packet.packetId) {
+      seal = leaseParsed.data.sealCommit ?? leaseParsed.data.baseCommit;
+    }
+  } catch {
+    // No active readable lease — the sealed packet boundary is the subject fact.
+  }
   if (!/^[0-9a-f]{40}$/.test(seal)) return { ok: false, reason: "SEAL_MISSING", message: "current packet has no full seal/base commit" };
 
   return {
@@ -158,6 +171,55 @@ export async function resolveWorkTarget(workspaceRoot: string, rfcIdRaw: string,
       rfcBody: parsedRfc.body,
     },
   };
+}
+
+
+export const PILOT_ORACLE_FIXTURE_DIGEST = "a132ce0d04c32201bf9af690ab03d67c4aea8cf03ca12fdae68367af14e81225";
+
+/** Exact environment subject string supplied to verifier fingerprinting. */
+export function workSubjectEnv(target: Pick<WorkTarget, "candidate" | "tree" | "seal" | "program" | "packetId" | "packet">): string {
+  return JSON.stringify({
+    candidate: target.candidate,
+    tree: target.tree,
+    seal: target.seal,
+    program: target.program,
+    packet: target.packetId,
+    allowedFiles: target.packet.allowedFiles,
+    forbiddenFiles: target.packet.forbiddenFiles,
+    oracleFixtureDigest: PILOT_ORACLE_FIXTURE_DIGEST,
+  });
+}
+
+/**
+ * Recompute the pilot evidence key from durable Git objects and the trusted
+ * binding, without materializing the candidate or trusting the work index.
+ * Unsupported input kinds make the node ineligible rather than silently bound.
+ */
+export async function recomputeWorkEvidenceKey(workspaceRoot: string, node: ContractNode, target: WorkTarget): Promise<string | null> {
+  try {
+    const perInput: Record<string, string> = {};
+    for (const [index, input] of node.inputs.entries()) {
+      if (input.kind === "git-ref") {
+        const frozen = input.ref === "candidate" ? target.candidate : undefined;
+        if (!frozen) return null;
+        perInput[String(index)] = sha256Hex(canonicalJson({ kind: "git-ref", ref: input.ref, value: frozen }));
+      } else if (input.kind === "environment") {
+        const env: Record<string, string> = { FORGE_WORK_SUBJECT: workSubjectEnv(target) };
+        const values = input.keys.map((key) => ({ key, value: env[key] ?? null }));
+        perInput[String(index)] = sha256Hex(canonicalJson({ kind: "environment", values }));
+      } else if (input.kind === "file-content") {
+        const content = await readRefFile(workspaceRoot, target.candidate, input.path);
+        if (content === null) return null;
+        perInput[String(index)] = sha256Hex(canonicalJson({ kind: "file-content", path: input.path, digest: sha256Hex(content) }));
+      } else {
+        return null;
+      }
+    }
+    const digest = sha256Hex(canonicalJson({ nodeId: node.id, inputs: perInput }));
+    return evidenceKey(node.id, digest, node.executorVersion);
+  } catch {
+    return null;
+  }
 }
 
 export async function workEvidenceRoot(workspaceRoot: string, product: string): Promise<string | null> {
@@ -278,6 +340,12 @@ export async function projectWitnesses(workspaceRoot: string, target: WorkTarget
     }
     if (entry.tree !== target.tree || entry.seal !== target.seal) {
       projections.push({ nodeId: binding.nodeId, state: "stale", evidenceKey: entry.evidenceKey, observed: null, reason: "SUBJECT_CHANGED" });
+      continue;
+    }
+    const node = nodes.find((candidateNode) => candidateNode.id === binding.nodeId);
+    const expectedKey = node ? await recomputeWorkEvidenceKey(workspaceRoot, node, target) : null;
+    if (!node || expectedKey === null || entry.evidenceKey !== expectedKey) {
+      projections.push({ nodeId: binding.nodeId, state: "stale", evidenceKey: entry.evidenceKey, observed: null, reason: "BINDING_MISMATCH" });
       continue;
     }
     const record = store.read(entry.evidenceKey);

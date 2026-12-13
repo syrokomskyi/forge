@@ -37,6 +37,9 @@ import { validateCompleteTransition, type PacketViolation } from "../state.ts";
 import type { ProgramManifest, ProgramPacket, ProgramPacketCompletion } from "../schemas.ts";
 import { openWorkEvidenceStore, projectWitnesses, readWorkIndex } from "../../rfc/work-target.ts";
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
+import { resolveGitCommonDir } from "../../../src/sdk/context.ts";
+import { withFlowLock } from "../../flow/locks.ts";
+import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
 
 
 const LEGACY_WORK_BINDINGS: Record<string, string> = {
@@ -54,6 +57,7 @@ async function resolveCompletionEvidence(
   packet: ProgramPacket,
   candidate: string,
   seal: string,
+  nodes: readonly import("../../../src/contract/types.ts").ContractNode[] = [],
 ): Promise<{ bindings?: CompletionEvidenceBinding[]; violation?: PacketViolation }> {
   if (packet.requiredValidations.length === 0) return { bindings: [] };
   const product = workspaceRoot.split("/").filter(Boolean).pop() ?? "workspace";
@@ -83,7 +87,7 @@ async function resolveCompletionEvidence(
     rfcFrontmatter: {},
     rfcBody: "",
   };
-  const witnesses = await projectWitnesses(workspaceRoot, target, []);
+  const witnesses = await projectWitnesses(workspaceRoot, target, nodes);
   const bindings: CompletionEvidenceBinding[] = [];
   for (const binding of proof) {
     if (!binding.nodeId) {
@@ -113,7 +117,7 @@ export interface CompleteResultData {
   violations: PacketViolation[];
 }
 
-export async function runComplete(
+async function runCompleteUnlocked(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<CompleteResultData>> {
@@ -233,7 +237,8 @@ export async function runComplete(
     ]);
   }
 
-  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, implementationHead, sealCommit);
+  const registeredNodes = context.commandRegistry?.listContractRegistrations?.().map((registration) => registration.node) ?? [];
+  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, implementationHead, sealCommit, registeredNodes);
   if (evidence.violation) return completeFail(program, packetId, [evidence.violation]);
 
   // W01 resumable publish: an interrupted or retried completion may already
@@ -371,6 +376,35 @@ export async function runComplete(
   };
 }
 
+
+export async function runComplete(
+  input: ForgeCommandInput,
+  context: ForgeRuntimeContext,
+): Promise<ForgeCommandResult<CompleteResultData>> {
+  const program = typeof input.flags.program === "string" ? input.flags.program : "<missing>";
+  const packetId = typeof input.flags.packet === "string" ? input.flags.packet : "<missing>";
+  const common = await resolveGitCommonDir(context.workspaceRoot);
+  if (!common) {
+    return completeFail(program, packetId, [
+      { rule: "PROGRAM-PACKET-13", message: "common git dir unavailable — completion compare-and-publish cannot be serialized" },
+    ]);
+  }
+  const io = resolveIo(context.io ?? ambientIo);
+  try {
+    fs.mkdirSync(path.join(common, "forge"), { recursive: true });
+    return await withFlowLock(
+      path.join(common, "forge", `program-complete-${program.replace(/[^A-Za-z0-9._-]/g, "_")}.lock`),
+      { waitMs: 10_000, staleMs: 300_000, extraContent: { command: "program.packet.complete", program, packetId } },
+      async () => await runCompleteUnlocked(input, context),
+      { readFile: async (file) => await io.readFile(file) },
+    );
+  } catch (error) {
+    return completeFail(program, packetId, [
+      { rule: "PROGRAM-PACKET-13", message: `completion lock or publish failure: ${error instanceof Error ? error.message : String(error)}` },
+    ]);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Bootstrap completion (packet 000 only)
 // ---------------------------------------------------------------------------
@@ -472,7 +506,7 @@ async function bootstrapComplete(
     }
   }
 
-  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, head, sealCommit);
+  const evidence = await resolveCompletionEvidence(workspaceRoot, packet, head, sealCommit, context.commandRegistry?.listContractRegistrations?.().map((registration) => registration.node) ?? []);
   if (evidence.violation) return completeFail(program, packetId, [evidence.violation]);
 
   // Write completion report

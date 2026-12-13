@@ -13,7 +13,7 @@ import { createEvidenceStore } from "../../../src/contract/evidence-store.ts";
 import { evaluateGraph } from "../../../src/contract/evaluator.ts";
 import { loadContractGraph, subgraphForNodes } from "../../../src/contract/graph.ts";
 import { materializeTree } from "../../../src/integration/materialize.ts";
-import { clearRunnerDiagnostic, openWorkEvidenceStore, resolveRef, resolveWorkTarget, writeRunnerDiagnostic, writeWorkIndexEntry } from "../work-target.ts";
+import { clearRunnerDiagnostic, openWorkEvidenceStore, PILOT_ORACLE_FIXTURE_DIGEST, resolveRef, resolveWorkTarget, workSubjectEnv, writeRunnerDiagnostic, writeWorkIndexEntry } from "../work-target.ts";
 
 export interface WorkVerifyResult {
   command: "rfc.work.verify";
@@ -94,7 +94,7 @@ export async function runRfcWorkVerify(
       baseRef: target.branch,
       createdAt: new Date().toISOString(),
       frozenRefs: { candidate: target.candidate },
-      metadata: { program: target.program, packet: target.packetId, seal: target.seal, product: target.product, oracleFixtureDigest: "a132ce0d04c32201bf9af690ab03d67c4aea8cf03ca12fdae68367af14e81225" },
+      metadata: { program: target.program, packet: target.packetId, seal: target.seal, product: target.product, oracleFixtureDigest: PILOT_ORACLE_FIXTURE_DIGEST },
     };
     const report = await evaluateGraph({
       graph,
@@ -102,7 +102,7 @@ export async function runRfcWorkVerify(
       changeUnit,
       executors,
       treeRoot: materialized.root,
-      env: { FORGE_WORK_SUBJECT: JSON.stringify({ candidate: target.candidate, tree: target.tree, seal: target.seal, program: target.program, packet: target.packetId, allowedFiles: target.packet.allowedFiles, forbiddenFiles: target.packet.forbiddenFiles, oracleFixtureDigest: "a132ce0d04c32201bf9af690ab03d67c4aea8cf03ca12fdae68367af14e81225" }) },
+      env: { FORGE_WORK_SUBJECT: workSubjectEnv(target) },
       executorTimeoutMs: 8000,
     });
     // Re-resolve the mutable branch before linking results into the work projection.

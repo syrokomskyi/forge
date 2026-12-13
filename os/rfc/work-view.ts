@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 
 import { resolveWorkTransition, type QuestionState, type WitnessState } from "../../src/work-step.ts";
 import type { ForgeRuntimeContext } from "../../src/types.ts";
-import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
+import { collectCommittedReviews, evaluateIndependentReviewGate, type CommittedReview } from "./handlers/implement-stamp-deviations.ts";
 import { createOriginGit } from "./verification-origin.ts";
 import { listRefFiles, projectWitnesses, readRefFile, readRunnerDiagnostic, resolveWorkTarget, type WorkTarget } from "./work-target.ts";
 
@@ -47,7 +47,27 @@ async function questionState(workspaceRoot: string, target: WorkTarget): Promise
   return "behavior";
 }
 
-async function reviewState(workspaceRoot: string, target: WorkTarget): Promise<"missing" | "pass"> {
+function newestBoundReview(reviews: CommittedReview[], rfcId: string): CommittedReview | null {
+  const bound = reviews.filter((review) =>
+    review.legacy !== true && (review.rfcId === rfcId || review.rfcIds?.includes(rfcId)),
+  );
+  if (bound.length === 0) return null;
+  const orderKey = (path: string): string => {
+    const name = path.split("/").pop() ?? path;
+    const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})-.+\.md$/.exec(name);
+    return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}` : "0000";
+  };
+  return bound.sort((a, b) => {
+    const byName = orderKey(b.path).localeCompare(orderKey(a.path));
+    if (byName !== 0) return byName;
+    if (a.commitOrder !== undefined && b.commitOrder !== undefined && a.commitOrder !== b.commitOrder) {
+      return a.commitOrder - b.commitOrder;
+    }
+    return b.path.localeCompare(a.path);
+  })[0] ?? null;
+}
+
+async function reviewState(workspaceRoot: string, target: WorkTarget): Promise<"missing" | "stale" | "findings" | "pass"> {
   let reviewsDir = "docs/reviews";
   try {
     const { loadForgeConfig } = await import("../../src/config/forge-config.ts");
@@ -55,12 +75,15 @@ async function reviewState(workspaceRoot: string, target: WorkTarget): Promise<"
   } catch {
     // default evidence root
   }
-  const gate = await evaluateIndependentReviewGate({
-    rfcId: target.program,
-    git: createOriginGit(workspaceRoot),
-    reviewsDir,
-  });
-  return gate.errors.length === 0 ? "pass" : "missing";
+  const git = createOriginGit(workspaceRoot);
+  const gate = await evaluateIndependentReviewGate({ rfcId: target.program, git, reviewsDir });
+  if (gate.errors.length === 0) return "pass";
+  const latest = newestBoundReview(await collectCommittedReviews(git, reviewsDir), target.program);
+  if (!latest) return "missing";
+  if (latest.blockLevel === "hard-block" || latest.blockLevel === "soft-block") return "findings";
+  const text = gate.errors.map((error) => error.message).join("\n");
+  if (text.includes("implementation surface changed") || text.includes("cannot verify whether implementation changed")) return "stale";
+  return "missing";
 }
 
 function firstMissingPipelineFact(target: WorkTarget, refFiles: string[]): boolean {
