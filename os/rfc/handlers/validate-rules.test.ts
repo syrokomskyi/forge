@@ -153,6 +153,35 @@ function filterRule(
   return violations.filter((v) => v.rule === rule);
 }
 
+describe("V-13: draft open option space", () => {
+  const openOptionsBody = BASE_BODY.replace(
+    "## Alternatives considered\n\nTest alternatives.",
+    "## Open option space\n\nUnresolved options.",
+  );
+
+  test("a draft may use Open option space instead of Alternatives considered", async () => {
+    const violations = await runValidate(makeParsed("draft", openOptionsBody));
+    const v13 = filterRule(violations, "V-13");
+    expect(v13.some((v) => v.message.includes("Alternatives considered"))).toBe(false);
+  });
+
+  test("a draft missing both alternatives sections still reports V-13", async () => {
+    const body = openOptionsBody.replace("## Open option space\n\nUnresolved options.", "");
+    const violations = await runValidate(makeParsed("draft", body));
+    const v13 = filterRule(violations, "V-13");
+    expect(v13.some((v) => v.message.includes("Alternatives considered"))).toBe(true);
+    expect(v13.some((v) => v.message.includes("Open option space"))).toBe(true);
+  });
+
+  test("the structural substitute remains valid outside draft status", async () => {
+    for (const status of ["reviewing", "accepted", "superseded"]) {
+      const violations = await runValidate(makeParsed(status, openOptionsBody));
+      const v13 = filterRule(violations, "V-13");
+      expect(v13.some((v) => v.message.includes("Alternatives considered"))).toBe(false);
+    }
+  });
+});
+
 describe("V-26: implemented RFCs must have all acceptance criteria checked", () => {
   test("error when implemented with unchecked criteria", async () => {
     const body = BASE_BODY.replace(

@@ -220,7 +220,12 @@ interface ExampleResult {
 ## Alternatives considered
 
 <!-- What else was considered and why was it rejected?
-     Be brief but honest — this section prevents re-litigating old decisions. -->
+     Be brief but honest — this section prevents re-litigating old decisions.
+     Ordinary decision RFCs keep this heading. A problem-statement draft whose
+     design decision is deliberately deferred must replace it with
+     `## Open option space` and list unresolved options without invented
+     rejection reasons. The decision log treats a non-empty
+     `Alternatives considered` section as rejected-alternative evidence. -->
 
 ## Risks
 

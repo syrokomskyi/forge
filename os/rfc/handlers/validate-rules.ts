@@ -909,9 +909,16 @@ export async function validateSingleRfc(
   for (const section of requiredSections) {
     if (!headings.includes(section)) {
       const severity = status === "draft" ? "warning" : "error";
+      if (section === "Alternatives considered" && headings.includes("Open option space")) {
+        continue;
+      }
       // Skip error-severity V-13 for archived RFCs — template requirements evolved after archival
       if (severity === "error" && isArchived) continue;
-      addViolation(rfcId, relFile, "V-13", `Missing required section "## ${section}"`, severity);
+      const message =
+        section === "Alternatives considered"
+          ? 'Missing required section "## Alternatives considered" or "## Open option space"'
+          : `Missing required section "## ${section}"`;
+      addViolation(rfcId, relFile, "V-13", message, severity);
     }
   }
 
