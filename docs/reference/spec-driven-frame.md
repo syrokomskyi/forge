@@ -31,7 +31,7 @@ Ephemeral discipline and scoping — negative requirements:
 - Probes are scoped to **1–3 probes per spec by risk seams** — the seam list is operator-approved; probing everything is forbidden.
 - Probes are minimal bespoke throwaway code — no scaffolding, templates, or generators are built for them.
 
-Durable evidence: proto-reports live at `docs/specs/<id>/evidence/prototypes/<seam>-proto-report.yaml` (schema `forge/proto-report@1`), carrying a SHA-256 manifest of the exact code tree that produced the readings — evidence bound to revision even though the tree itself is gone. `spec.validate` validates every report against the schema and rejects orphan evidence naming seams absent from the frame block.
+Durable evidence: proto-reports live at `docs/specs/<id>/evidence/prototypes/<seam>-proto-report.yaml` (schema `forge/proto-report@1`), carrying a SHA-256 manifest of the exact code tree that produced the readings — evidence bound to revision even though the tree itself is gone. `spec.validate` validates every report against the schema and rejects orphan evidence naming seams absent from the frame block. The prototype-report zone without a frame block fails validation closed with SPEC-21 because there is no approved seam list to bind the evidence to.
 
 
 

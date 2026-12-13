@@ -121,6 +121,53 @@ describe("spec.validate proto-reports (RFC-0067)", () => {
     expect(result.status).toBe("pass");
   });
 
+  it("RFC-0071 AC-2: frameless non-prototype evidence does not trigger SPEC-21", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spec-proto-"));
+    roots.push(workspaceRoot);
+    const specDir = await writeSpec(workspaceRoot);
+    const dir = path.join(specDir, "evidence", "critiques");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, "cold-read.md"), "critique record");
+    const result = await run(workspaceRoot);
+    expect((result.specs[0]?.violations ?? []).filter((v) => v.rule === "SPEC-21")).toEqual([]);
+    expect(result.status).toBe("pass");
+  });
+
+  it("RFC-0071 AC-1: empty prototypes zone without a frame fails closed with SPEC-21", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spec-proto-"));
+    roots.push(workspaceRoot);
+    const specDir = await writeSpec(workspaceRoot);
+    await fs.mkdir(path.join(specDir, "evidence", "prototypes"), { recursive: true });
+    const result = await run(workspaceRoot);
+    const spec21 = (result.specs[0]?.violations ?? []).filter((v) => v.rule === "SPEC-21");
+    expect(spec21.length).toBe(1);
+    expect(spec21[0]!.message).toContain("no frame block");
+    expect(result.status).toBe("fail");
+  });
+
+  it("RFC-0071 AC-1/AC-3: malformed report without a frame keeps SPEC-19 and adds SPEC-21", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spec-proto-"));
+    roots.push(workspaceRoot);
+    const specDir = await writeSpec(workspaceRoot);
+    const dir = path.join(specDir, "evidence", "prototypes");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, "broken-proto-report.yaml"), "schema: forge/proto-report@1\nseam: ghost\n");
+    const result = await run(workspaceRoot);
+    const rules = (result.specs[0]?.violations ?? []).map((v) => v.rule);
+    expect(rules).toContain("SPEC-21");
+    expect(rules).toContain("SPEC-19");
+  });
+
+  it("RFC-0071: prototypes zone with a frame does not trigger SPEC-21", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spec-proto-"));
+    roots.push(workspaceRoot);
+    const specDir = await writeSpec(workspaceRoot, FRAME);
+    await fs.mkdir(path.join(specDir, "evidence", "prototypes"), { recursive: true });
+    const result = await run(workspaceRoot);
+    expect((result.specs[0]?.violations ?? []).filter((v) => v.rule === "SPEC-21")).toEqual([]);
+    expect(result.status).toBe("pass");
+  });
+
   it("AC-7: spec with no frame zones at all passes exactly as before", async () => {
     const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "spec-proto-"));
     roots.push(workspaceRoot);

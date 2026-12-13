@@ -36,7 +36,7 @@ const { runSpecValidate } = await import("./spec-validate.ts");
       name: "spec.validate",
       mutatesState: false,
       contract: "spec",
-      rules: [{ id: "SPEC-01", severity: "error" }, { id: "SPEC-02", severity: "error" }, { id: "SPEC-03", severity: "error" }, { id: "SPEC-04", severity: "error" }, { id: "SPEC-05", severity: "error" }, { id: "SPEC-06", severity: "error" }, { id: "SPEC-07", severity: "error" }, { id: "SPEC-08", severity: "error" }, { id: "SPEC-09", severity: "error" }, { id: "SPEC-10", severity: "error" }, { id: "SPEC-11", severity: "error" }, { id: "SPEC-12", severity: "error" }, { id: "SPEC-13", severity: "error" }, { id: "SPEC-14", severity: "error" }, { id: "SPEC-15", severity: "warning" }, { id: "SPEC-16", severity: "error" }, { id: "SPEC-17", severity: "error" }, { id: "SPEC-18", severity: "error" }],
+      rules: [{ id: "SPEC-01", severity: "error" }, { id: "SPEC-02", severity: "error" }, { id: "SPEC-03", severity: "error" }, { id: "SPEC-04", severity: "error" }, { id: "SPEC-05", severity: "error" }, { id: "SPEC-06", severity: "error" }, { id: "SPEC-07", severity: "error" }, { id: "SPEC-08", severity: "error" }, { id: "SPEC-09", severity: "error" }, { id: "SPEC-10", severity: "error" }, { id: "SPEC-11", severity: "error" }, { id: "SPEC-12", severity: "error" }, { id: "SPEC-13", severity: "error" }, { id: "SPEC-14", severity: "error" }, { id: "SPEC-15", severity: "warning" }, { id: "SPEC-16", severity: "error" }, { id: "SPEC-17", severity: "error" }, { id: "SPEC-18", severity: "error" }, { id: "SPEC-21", severity: "error" }],
       description:
         "Validate vendored spec packages under docs/specs/. " +
         "Checks integrity (SHA-256), schema, dependency graph (acyclic), " +
@@ -51,7 +51,7 @@ const { runSpecValidate } = await import("./spec-validate.ts");
         "validated from the installed package as <id>-v<version> under the same rules " +
         "(amendment rules skipped); SPEC-15 vendored copy of a declared spec (warning), " +
         "SPEC-16 declared package not installed, SPEC-17 not an exact-pinned root " +
-        "dependency, SPEC-18 duplicate specPackages id.",
+        "dependency, SPEC-18 duplicate specPackages id. RFC-0071: SPEC-21 fails closed when evidence/prototypes exists without a frame block.",
       scope: "workspace",
       flags: {
         spec: {

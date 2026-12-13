@@ -144,6 +144,12 @@ async function checkProtoReports(
 ): Promise<void> {
   const prototypesDir = path.join(specDir, "evidence", "prototypes");
   if (!existsSync(prototypesDir)) return;
+  if (!spec.frame) {
+    violations.push({
+      rule: "SPEC-21",
+      message: "evidence/prototypes is present but the spec has no frame block — prototype evidence is unbound",
+    });
+  }
   const seamIds = new Set((spec.frame?.seams ?? []).map((s) => s.id));
   const files = await collectFiles(prototypesDir);
   for (const fullPath of files) {
