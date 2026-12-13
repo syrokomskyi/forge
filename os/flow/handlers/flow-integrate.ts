@@ -89,6 +89,7 @@ import {
   type FlowRegistryEntry,
 } from "../registry.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
+import { resolveIntegrationAuthority, type IntegrationAuthorityBinding, type IntegrationAuthorityResolver, type IntegrationAuthorityEvidence } from "../integration-authority.ts";
 import {
   deltaChangedPaths,
   gateReportSteps,
@@ -166,6 +167,8 @@ export interface FlowIntegrateData {
   gateEngine?: "session" | "primary";
   /** RFC-1580: the primary install's correctness.gate verdict for this integration. */
   correctnessGate?: { status: string; bundlePath: string | null; acceptedWeakening: string | null };
+  /** RFC-0076: base-built trusted-seed evidence when the repository activates authoring runtime topology. */
+  authorityEvidence?: IntegrationAuthorityEvidence;
   /** RFC-1531: worktree path --reattach created this run. */
   reattachedTo?: string;
   /** RFC-1531: reattach target a --dry-run reports without mutating. */
@@ -652,6 +655,8 @@ interface IntegrateAttemptOpts {
   preLock?: boolean;
   /** RFC-1589 test seam — replace the develop-delta step selection. */
   deltaGateSelector?: (deltaPaths: string[]) => Promise<{ selected: string[]; total: number }>;
+  /** RFC-0076 test seam — replace immutable base-authority resolution. */
+  authorityResolver?: IntegrationAuthorityResolver;
 }
 
 /** Everything the unlocked gate phase produced that the locked tail or a
@@ -688,6 +693,8 @@ interface IntegrateGateState {
     bundlePath: string | null;
     acceptedWeakening: string | null;
   };
+  /** RFC-0076: binding-time authority facts reused by locked verification reruns. */
+  authorityBinding?: IntegrationAuthorityBinding;
 }
 
 /** The gate phase either produced a complete (refused/done) integrate data
@@ -1771,6 +1778,22 @@ async function integrateFlowBranchAttempt(
           "run pnpm install inside the session worktree to have its own build judged; the F-0137 self-referential escape is a backport worktree",
       });
     }
+    const authorityResult = await resolveIntegrationAuthority(io, {
+      primary,
+      baseSha: rebaseBase,
+      candidateSha: frozenTip,
+      ...(opts.authorityResolver !== undefined ? { resolver: opts.authorityResolver } : {}),
+    });
+    if (authorityResult.kind === "refusal") {
+      return refuse(
+        authorityResult.diagnostic.ruleId,
+        authorityResult.diagnostic.message,
+        authorityResult.diagnostic.fixHint ?? "repair the authoring authority surface and re-run flow.integrate",
+        { branch, developBefore, rebased: entry.port === null },
+      );
+    }
+    const authorityBinding = authorityResult.kind === "ready" ? authorityResult.binding : undefined;
+
     opts.onProgress?.(`gate engine: ${engine.source} (${engine.root})`);
     const gate = await measure(
       "repository-gate",
@@ -1783,6 +1806,7 @@ async function integrateFlowBranchAttempt(
             FLOW_BRANCH: branch,
             FLOW_BASE_SHA: rebaseBase,
             FORGE_FLOW_TARGET: opts.target ?? "develop",
+            ...(authorityBinding !== undefined ? authorityBinding.hookEnv : {}),
             ...(gateModeEnv !== undefined ? { FORGE_GATE_MODE: gateModeEnv } : {}),
           },
         }),
@@ -1810,6 +1834,7 @@ async function integrateFlowBranchAttempt(
           primary,
           worktree: branchWorktree,
           base: rebaseBase,
+          ...(authorityBinding !== undefined ? { authorityCliPath: authorityBinding.correctnessCliPath } : {}),
           ...(opts.acceptWeakening ? { acceptWeakening: opts.acceptWeakening } : {}),
         }),
       (result) => Boolean(result.refusal),
@@ -1864,6 +1889,7 @@ async function integrateFlowBranchAttempt(
         bundlePath: correctness.bundlePath,
         acceptedWeakening: correctness.acceptedWeakening,
       },
+      ...(authorityBinding !== undefined ? { authorityBinding } : {}),
     };
     return { kind: "ready", state };
   };
@@ -2112,6 +2138,7 @@ async function integrateFlowBranchAttempt(
         bundlePath: correctness.bundlePath,
         acceptedWeakening: correctness.acceptedWeakening,
       },
+      ...(s.authorityBinding !== undefined ? { authorityEvidence: s.authorityBinding.evidence } : {}),
       ...(extras?.gateMode !== undefined ? { gateMode: extras.gateMode } : {}),
       ...(extras?.lockHeldMs !== undefined ? { lockHeldMs: extras.lockHeldMs } : {}),
       ...(extras?.preLockAttempts !== undefined ? { preLockAttempts: extras.preLockAttempts } : {}),
@@ -2362,6 +2389,7 @@ async function integrateFlowBranchAttempt(
               FLOW_BRANCH: branch,
               FLOW_BASE_SHA: s.rebaseBase,
               FORGE_FLOW_TARGET: opts.target ?? "develop",
+              ...(s.authorityBinding !== undefined ? s.authorityBinding.hookEnv : {}),
               FORGE_GATE_MODE: mode,
               ...(mode === "locked-full" ? { FLOW_GATE_FULL: "1" } : {}),
             },
@@ -2389,6 +2417,7 @@ async function integrateFlowBranchAttempt(
             primary,
             worktree: s.branchWorktree,
             base: b1,
+            ...(s.authorityBinding !== undefined ? { authorityCliPath: s.authorityBinding.correctnessCliPath } : {}),
             ...(opts.acceptWeakening ? { acceptWeakening: opts.acceptWeakening } : {}),
           }),
         (result) => Boolean(result.refusal),

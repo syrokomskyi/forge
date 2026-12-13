@@ -131,18 +131,19 @@ async function baseAdoptedGate(
 
 export async function runCorrectnessStep(
   io: WorkspaceIO,
-  opts: { primary: string; worktree: string; base: string; acceptWeakening?: string },
+  opts: { primary: string; worktree: string; base: string; acceptWeakening?: string; authorityCliPath?: string },
 ): Promise<CorrectnessStepResult> {
+  const authorityCli = opts.authorityCliPath;
   const resolution = authorityRootResolutionForSync(opts.primary);
   const authorityRoot = resolution.root;
-  const bin = join(authorityRoot, "node_modules", ".bin", "forge");
+  const bin = authorityCli ?? join(authorityRoot, "node_modules", ".bin", "forge");
   const notRun = (message: string, fixHint: string): CorrectnessStepResult => ({
     status: "not-run",
     bundlePath: null,
     acceptedWeakening: null,
     refusal: { message, fixHint },
   });
-  if (!resolution.containmentProven) {
+  if (authorityCli === undefined && !resolution.containmentProven) {
     return notRun(
       "business-territory discovery is uncertain (a forge.yaml on the path walk is unparseable or carries a malformed business declaration), so this checkout cannot prove it is its own authority — the correctness gate refuses rather than trusting a product-local binary",
       "repair the malformed forge.yaml business declaration or the enclosing control plane, then re-run; containment fail-closed per RFC-0045",
@@ -154,7 +155,8 @@ export async function runCorrectnessStep(
       `run pnpm install in ${authorityRoot}; the gate always runs from the authority-bearing root checkout`,
     );
   }
-  const args = ["correctness.gate", "--base", opts.base, "--json"];
+  const baseArgs = ["correctness.gate", "--base", opts.base, "--json"];
+  const args = authorityCli === undefined ? baseArgs : [authorityCli, ...baseArgs];
   if (opts.acceptWeakening) args.push("--accept-weakening", opts.acceptWeakening);
   let result: { exitCode: number | null; stdout: string; stderr: string };
   try {
@@ -162,7 +164,7 @@ export async function runCorrectnessStep(
     // over process.env and could never remove a session NODE_OPTIONS/--require
     // preload or a PATH dir carrying a `git` shim that would fabricate the
     // gate's evidence reads (CX-52).
-    result = await verifierSpawn(bin, args, { cwd: opts.worktree });
+    result = await verifierSpawn(authorityCli === undefined ? bin : process.execPath, args, { cwd: opts.worktree });
     if (result.exitCode === -1) {
       return notRun(
         `could not start ${bin}: ${result.stderr.trim() || "spawn failed"}`,

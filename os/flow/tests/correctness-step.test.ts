@@ -74,4 +74,20 @@ describe("runCorrectnessStep — containment (RFC-0045)", () => {
     // if any, is about the gate outcome, never about unproven authority.
     expect(result.refusal?.message ?? "").not.toContain("cannot prove it is its own authority");
   });
+
+  it("runs an explicitly supplied base-authority CLI through node instead of the primary install", async () => {
+    const primary = await dir();
+    const authority = join(primary, "authority-cli.js");
+    await writeFile(authority, "console.log(JSON.stringify({status:'pass',bundlePath:null,acceptedWeakening:null}));\n");
+    const worktree = await dir();
+
+    const result = await runCorrectnessStep(ambientIo, {
+      primary,
+      worktree,
+      base: "develop",
+      authorityCliPath: authority,
+    });
+    expect(result.status).toBe("pass");
+    expect(result.refusal).toBeUndefined();
+  });
 });
