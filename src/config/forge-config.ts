@@ -415,6 +415,13 @@ export const forgeConfigSchema = z
         syncedVersion: z.string().nullable().default(null),
       })
       .optional(),
+    /** RFC-0076: explicit authoring-runtime session topology activation. */
+    sessionTopology: z
+      .object({
+        role: z.enum(["authoring-runtime"]),
+      })
+      .strict()
+      .optional(),
     /** RFC-0643: profile id — when present, loadForgeConfig loads the corresponding profiles/<id>.yaml */
     // RFC-1118: accept the corrupted object form (whole StackProfile written by a
     // previous buggy serialize) so loadForgeConfig can recover the declared id —
@@ -529,6 +536,8 @@ export interface ForgeConfig {
   formal?: { tools: Record<string, FormalToolEntry> };
   /** Forge sync metadata (RFC-0543). Optional — absent means never synced. */
   forge?: { syncedVersion: string | null };
+  /** RFC-0076: explicit authoring-runtime session topology activation. */
+  sessionTopology?: { role: "authoring-runtime" };
   /** RFC-0643: loaded stack profile — present when forge.yaml has a `profile` field */
   profile?: StackProfile;
   /** RFC-1118: raw `profile:` id string from forge.yaml — preserved verbatim even when unresolvable */
