@@ -439,7 +439,9 @@ test("CLI fails closed for a product plugin command without context topology", a
 
   const result = await runCli(tempDir, ["local.unchecked", "--product", "alpha", "--json"]);
   expect(result.code).toBe(1);
-  expect(result.stderr).toContain("Unknown command: local.unchecked");
+  expect(result.stderr).toBe("");
+  const output = JSON.parse(result.stdout) as { diagnostics?: Array<{ message?: string }> };
+  expect(output.diagnostics?.[0]?.message).toContain("Unknown command: local.unchecked");
   expect(existsSync(path.join(productRoot, "unchecked-executed"))).toBe(false);
 }, 30000);
 
