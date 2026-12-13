@@ -9,7 +9,6 @@ import { parse as parseYaml } from "yaml";
 
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
 import type { ContractNode, EvidenceRecord } from "../../../src/contract/types.ts";
-import { createEvidenceStore } from "../../../src/contract/evidence-store.ts";
 import { runComplete } from "./complete.ts";
 import { writeLease, hashLeaseToken, readLease } from "../lease.ts";
 import { completionEvidenceClass, programPacketCompletionSchema } from "../schemas.ts";

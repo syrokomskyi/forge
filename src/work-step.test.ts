@@ -1,6 +1,5 @@
 /* W01 acceptance-vector proof for the portable work-transition resolver. */
 import { describe, expect, it } from "vitest";
-import { parse as parseYaml } from "yaml";
 
 import { resolveWorkTransition, type WorkTransitionFacts } from "./work-step.ts";
 

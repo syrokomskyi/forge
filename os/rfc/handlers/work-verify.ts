@@ -9,7 +9,6 @@ publish/index their immutable verifier evidence for the exact subject.</purpose>
 */
 
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../../src/types.ts";
-import { createEvidenceStore } from "../../../src/contract/evidence-store.ts";
 import { evaluateGraph } from "../../../src/contract/evaluator.ts";
 import { loadContractGraph, subgraphForNodes } from "../../../src/contract/graph.ts";
 import { materializeTree } from "../../../src/integration/materialize.ts";
