@@ -172,7 +172,10 @@ function makeScopedPort(
     async readlink(p: string) {
       if (grant() === "none")
         onDeny(capability, `readlink requires a ${capability} grant (plugin holds ${capability}:none)`);
-      return readlink(scopedTo(p));
+      const target = await readlink(scopedTo(p));
+      // Plugin paths use the portable slash form on every host; native
+      // junction/readlink answers on win32 must not leak separator shape.
+      return target.replaceAll(sep, "/");
     },
     async symlink(target: string, linkPath: string) {
       if (grant() !== "readwrite")

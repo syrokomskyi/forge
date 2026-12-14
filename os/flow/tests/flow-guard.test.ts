@@ -158,7 +158,7 @@ describe("flow-guard.sh via core.hooksPath", () => {
       join(repo, "forge.generated.yaml"),
       'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n',
     );
-    await gitExec(repo, ["add", "forge.generated.yaml"]);
+    await gitExec(repo, ["-c", "core.autocrlf=false", "add", "forge.generated.yaml"]);
     await gitExec(repo, ["-c", `core.hooksPath=${await emptyHooksPath(repo)}`, "commit", "-m", "marker"]);
     const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
     expect(result.exitCode).toBe(0);
@@ -202,7 +202,7 @@ describe("flow-guard.sh via core.hooksPath", () => {
       const repo = await repoWithGuard();
       await gitExec(repo, ["switch", "-c", "develop"]);
       await writeFile(join(repo, "forge.generated.yaml"), content);
-      await gitExec(repo, ["add", "forge.generated.yaml"]);
+      await gitExec(repo, ["-c", "core.autocrlf=false", "add", "forge.generated.yaml"]);
       await gitExec(repo, ["-c", `core.hooksPath=${await emptyHooksPath(repo)}`, "commit", "-m", `marker ${name}`]);
       const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
       expect(result.exitCode, `variant ${name} must not exempt`).not.toBe(0);

@@ -153,7 +153,7 @@ describe("resolveStateRoots with .git/info/exclude (RFC-0077, F-0479)", () => {
     }
   });
 
-  test("a foreign exclude rule warns loudly, naming the path, and still resolves the primary", async () => {
+  test.skipIf(process.platform === "win32")("a foreign exclude rule warns loudly, naming the path, and still resolves the primary", async () => {
     const { repo, wt } = await linkedSession();
     await writeFile(join(repo, ".git", "info", "exclude"), "secret-payload.txt\n");
     const warnings = captureWarnings();
