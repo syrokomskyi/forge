@@ -52,8 +52,8 @@ interface PackumentVersion {
 
 /**
  * Minimal exact semver — caret ranges (with correct 0.x semantics), >= ranges,
- * exact pins. Unsupported range grammar (compound ranges, wildcards, tildes,
- * prereleases) fails CLOSED — an unevaluable compatibility claim is never a
+ * exact pins, and disjunctions of those supported atoms. Unsupported range
+ * grammar (intersections, wildcards, tildes, prereleases) fails CLOSED — an unevaluable compatibility claim is never a
  * compatibility admission (REVIEW-RFC-0026 F-5).
  */
 export function semverSatisfies(version: string, range: string): boolean {
@@ -63,36 +63,56 @@ export function semverSatisfies(version: string, range: string): boolean {
     const [maj, min, pat] = core.split(".").map((x) => Number.parseInt(x ?? "0", 10) || 0);
     return [maj, min, pat];
   };
-  const vParsed = parse(version);
-  if (!vParsed) return false;
-  const [maj, min, pat] = vParsed;
-  const r = range.trim();
   const cmp = (a: [number, number, number], b: [number, number, number]): number => {
     for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
     return 0;
   };
-  if (r.startsWith("^")) {
-    const rp = parse(r.slice(1));
-    if (!rp) return false;
-    // npm caret semantics: ^x.y.z admits <(x+1).0.0 for x>0; ^0.y.z admits
-    // <0.(y+1).0 for y>0; ^0.0.z admits exactly 0.0.z.
-    if (cmp([maj, min, pat], rp) < 0) return false;
-    if (rp[0] > 0) return maj === rp[0];
-    if (rp[1] > 0) return maj === 0 && min === rp[1];
-    return maj === 0 && min === 0 && pat === rp[2];
+  const atomSatisfies = (
+    versionParts: [number, number, number],
+    atom: string,
+  ): boolean | null => {
+    const [maj, min, pat] = versionParts;
+    if (atom.startsWith("^")) {
+      const rp = parse(atom.slice(1));
+      if (!rp) return null;
+      // npm caret semantics: ^x.y.z admits <(x+1).0.0 for x>0; ^0.y.z admits
+      // <0.(y+1).0 for y>0; ^0.0.z admits exactly 0.0.z.
+      if (cmp([maj, min, pat], rp) < 0) return false;
+      if (rp[0] > 0) return maj === rp[0];
+      if (rp[1] > 0) return maj === 0 && min === rp[1];
+      return maj === 0 && min === 0 && pat === rp[2];
+    }
+    if (/^>=\d+\.\d+\.\d+$/.test(atom)) {
+      const rp = parse(atom.slice(2));
+      if (!rp) return null;
+      return cmp([maj, min, pat], rp) >= 0;
+    }
+    if (/^\d+\.\d+\.\d+$/.test(atom)) {
+      const ep = parse(atom);
+      if (!ep) return null;
+      return cmp([maj, min, pat], ep) === 0;
+    }
+    return null;
+  };
+  const vParsed = parse(version);
+  if (!vParsed) return false;
+  const r = range.trim();
+  // npm peer ranges in the first-party plugin line use a simple disjunction
+  // across supported atoms (`^10.1.0 || ^11.0.0`). Admit exactly that shape:
+  // every alternative must independently parse through the supported grammar;
+  // intersections, wildcards, tildes, and prerelease grammar still fail closed.
+  if (r.includes("||")) {
+    const alternatives = r.split("||").map((part) => part.trim());
+    if (alternatives.length < 2 || alternatives.some((part) => part.length === 0)) return false;
+    let admitted = false;
+    for (const alternative of alternatives) {
+      const result = atomSatisfies(vParsed, alternative);
+      if (result === null) return false;
+      admitted ||= result;
+    }
+    return admitted;
   }
-  if (/^>=\d+\.\d+\.\d+$/.test(r)) {
-    const rp = parse(r.slice(2));
-    if (!rp) return false;
-    return cmp([maj, min, pat], rp) >= 0;
-  }
-  if (/^\d+\.\d+\.\d+$/.test(r)) {
-    const ep = parse(r);
-    if (!ep) return false;
-    return cmp([maj, min, pat], ep) === 0;
-  }
-  // Compound ranges, wildcards, tilde, prerelease grammar — unsupported: fail closed.
-  return false;
+  return atomSatisfies(vParsed, r) ?? false;
 }
 
 function compareSemver(a: string, b: string): number {

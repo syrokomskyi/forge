@@ -46,6 +46,10 @@ describe("fetchPluginProfiles (RFC-0026)", () => {
     expect(semverSatisfies("10.3.0", ">=10.1.0")).toBe(true);
     expect(semverSatisfies("10.1.0", "10.1.0")).toBe(true);
     expect(semverSatisfies("10.1.1", "10.1.0")).toBe(false);
+    expect(semverSatisfies("11.4.3", "^10.1.0 || ^11.0.0")).toBe(true);
+    expect(semverSatisfies("10.5.0", "^10.1.0 || ^11.0.0")).toBe(true);
+    expect(semverSatisfies("12.0.0", "^10.1.0 || ^11.0.0")).toBe(false);
+    expect(semverSatisfies("11.4.3", "^10.1.0 || >=11.0.0 <12.0.0")).toBe(false);
   });
 
   it("selects the highest version whose peer range admits the running CLI", async () => {
