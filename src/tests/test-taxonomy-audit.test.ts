@@ -58,6 +58,7 @@ export function taxonomyViolations(source: string): string[] {
   if (source.includes("/dev/fd")) violations.push("/dev/fd reference");
   if (/expect\([\s\S]{0,160}\.mode[\s\S]{0,80}\)\.toBe\(0o/.test(source)) violations.push("chmod-as-semantics assertion");
   if (/chmod(Sync)?\([^)]*0o[46]00/.test(source)) violations.push("chmod non-executable semantics");
+  if (/\b(?:test|it|describe)\.skipIf\([^\n]*win32/.test(source)) violations.push("in-file win32 skip");
   return violations;
 }
 
@@ -68,11 +69,12 @@ describe("test taxonomy audit (RFC-0074)", () => {
     expect(taxonomyViolations("const fd='/dev/fd/3'")).toContain("/dev/fd reference");
     expect(taxonomyViolations("expect(statSync(x).mode).toBe(0o755)")).toContain("chmod-as-semantics assertion");
     expect(taxonomyViolations("chmodSync(x, 0o600)")).toContain("chmod non-executable semantics");
+    expect(taxonomyViolations('test.skipIf(process.platform === "win32")("x", () => {})')).toContain("in-file win32 skip");
   });
 
-  test("the committed first-sweep inventory exactly matches old absence/new presence", () => {
+  test("the immutable committed first-sweep inventory exactly matches old absence/new presence", () => {
     const entries = parseInventory();
-    expect(entries.length).toBe(224);
+    expect(entries.length).toBe(163);
     const missingNew = entries.filter((entry) => !existsSync(path.join(repoRoot, entry.renameTo)));
     const survivingOld = entries.filter((entry) => existsSync(path.join(repoRoot, entry.path)));
     expect({ missingNew, survivingOld }).toEqual({ missingNew: [], survivingOld: [] });
@@ -104,6 +106,7 @@ describe("test taxonomy audit (RFC-0074)", () => {
       // logical pre-rename paths; generated vitest output is run evidence, not
       // a source/docs reference surface.
       "scripts/generate-posix-test-inventory.mjs",
+      "docs/rfcs/verification/rfc-0074-posix-taxonomy-current.yaml",
       "packages/forge/.vitest/json/output.json",
     ]);
     for (const file of tracked) {

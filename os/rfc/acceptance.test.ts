@@ -16,7 +16,7 @@ Unit tests for acceptance covering validateAcceptanceShape — RFC-1271 optional
 */
 
 import { test, expect, describe } from "vitest";
-import { join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { runRfcAcceptanceRun, validateAcceptanceShape } from "./acceptance.ts";
@@ -323,21 +323,26 @@ describe("RFC-1453 outcome session — page probes execute or report unverified"
 });
 
 describe("RFC-0078 outcome children run the governing forge", () => {
-  test.skipIf(process.platform === "win32")(
+  test(
     "outcomeBuild calling a bare `forge` reaches the resolved runtime, not PATH's",
     async () => {
       const dir = await makeWorkspace(FORGE_YAML("forge outcome.build --site {target}", "node serve-fixture.mjs"));
       // A decoy `forge` earlier on PATH stands in for a stale global install.
       const decoyDir = join(dir, "decoy-bin");
       await mkdir(decoyDir);
-      await writeFile(join(decoyDir, "forge"), "#!/bin/sh\necho decoy >&2\nexit 7\n", { mode: 0o755 });
+      const windows = process.platform === "win32";
+      await writeFile(
+        join(decoyDir, windows ? "forge.cmd" : "forge"),
+        windows ? "@echo off\r\necho decoy>&2\r\nexit /b 7\r\n" : "#!/bin/sh\necho decoy >&2\nexit 7\n",
+        { mode: 0o755 },
+      );
       const governing = join(dir, "governing-cli.mjs");
       await writeFile(
         governing,
         `import { writeFileSync } from "node:fs";\nwriteFileSync("build-argv.json", JSON.stringify({ argv: process.argv.slice(2), forgeBin: process.env.FORGE_BIN ?? null }));\n`,
       );
       const savedPath = process.env["PATH"];
-      process.env["PATH"] = `${decoyDir}:${savedPath ?? ""}`;
+      process.env["PATH"] = `${decoyDir}${delimiter}${savedPath ?? ""}`;
       const session = createOutcomeSession({
         workspaceRoot: dir,
         forgeInvocation: { command: process.execPath, prefixArgs: [governing], source: "argv" },
@@ -351,7 +356,9 @@ describe("RFC-0078 outcome children run the governing forge", () => {
           forgeBin: string | null;
         };
         expect(recorded.argv).toEqual(["outcome.build", "--site", "fixture"]);
-        expect(recorded.forgeBin).toMatch(/forge-child-bin-[^/]+\/forge$/);
+        expect(recorded.forgeBin).not.toBeNull();
+        expect(recorded.forgeBin).toContain("forge-child-bin-");
+        expect(basename(recorded.forgeBin!)).toBe(process.platform === "win32" ? "forge.cmd" : "forge");
       } finally {
         process.env["PATH"] = savedPath;
         await session.dispose();

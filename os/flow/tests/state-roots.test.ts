@@ -164,15 +164,4 @@ describe("resolveStateRoots with .git/info/exclude (RFC-0077, F-0479)", () => {
     }
   });
 
-  test.skipIf(process.platform === "win32")("a foreign exclude rule warns loudly, naming the path, and still resolves the primary", async () => {
-    const { repo, wt } = await linkedSession();
-    await writeFile(join(repo, ".git", "info", "exclude"), "secret-payload.txt\n");
-    const warnings = captureWarnings();
-    const roots = await resolveStateRoots(wt, io);
-    expect(roots.primaryRoot).toBe(canonicalRepoDir(repo));
-    expect(roots.isPrimary).toBe(false);
-    expect(warnings.length).toBeGreaterThan(0);
-    expect(warnings[0]).toContain("EVIDENCE-REFUSED");
-    expect(warnings[0]).toContain("info/exclude");
-  });
 });

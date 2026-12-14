@@ -72,7 +72,7 @@ describe("createForgeChildEnv (RFC-0078)", () => {
     return cli;
   }
 
-  test.skipIf(process.platform === "win32")("a bare `forge` in a shell child runs the resolved invocation", () => {
+  test("a bare `forge` in a shell child runs the resolved invocation", () => {
     const cli = fakeCli();
     const cwd = mkdtempSync(join(tmpdir(), "forge-child-cwd-"));
     const child = createForgeChildEnv({
@@ -81,13 +81,15 @@ describe("createForgeChildEnv (RFC-0078)", () => {
       invocation: { command: process.execPath, prefixArgs: [cli], source: "argv" },
     });
     try {
-      expect(child.env["FORGE_BIN"]).toBe(join(dirname(child.env["FORGE_BIN"]!), "forge"));
+      const expectedShim = process.platform === "win32" ? "forge.cmd" : "forge";
+      expect(child.env["FORGE_BIN"]).toBe(join(dirname(child.env["FORGE_BIN"]!), expectedShim));
       expect(child.env["PATH"]!.split(delimiter)[0]).toBe(dirname(child.env["FORGE_BIN"]!));
       const r = spawnSync("forge mission.validate --mission m-1", { cwd, env: child.env, shell: true });
       expect(r.status).toBe(0);
       expect(JSON.parse(readFileSync(join(cwd, "argv.json"), "utf8"))).toEqual(["mission.validate", "--mission", "m-1"]);
-      // FORGE_BIN is itself directly executable (resolvers that honour it spawn it without a shell).
-      const direct = spawnSync(child.env["FORGE_BIN"]!, ["x.y"], { cwd, env: child.env });
+      // On POSIX FORGE_BIN is itself directly executable. Windows batch shims
+      // require the platform shell; portable callers route through the spawn seam.
+      const direct = spawnSync(child.env["FORGE_BIN"]!, ["x.y"], { cwd, env: child.env, shell: process.platform === "win32" });
       expect(direct.status).toBe(0);
       expect(JSON.parse(readFileSync(join(cwd, "argv.json"), "utf8"))).toEqual(["x.y"]);
     } finally {

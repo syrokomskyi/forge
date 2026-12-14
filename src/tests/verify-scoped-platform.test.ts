@@ -53,4 +53,18 @@ describe("verify-scoped platform reporting (RFC-0074 AC-8)", () => {
     expect(result.stderr).toContain("Explicitly requested test file(s) do not exist");
     expect(result.stderr).toContain(missing);
   });
+
+
+  test("actual execution reaches vitest through the Node entry rather than an npx shim", () => {
+    const portable = "packages/forge/src/tests/windows-authoring-workflow.test.ts";
+    const result = spawnSync(process.execPath, [script, portable], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env, FORGE_VERIFY_SCOPED_PLATFORM: process.platform },
+      timeout: 120_000,
+    });
+    expect(result.status, `${result.stdout}
+${result.stderr}`).toBe(0);
+    expect(result.stdout).toContain("1 passed");
+  }, 130_000);
 });
