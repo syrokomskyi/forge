@@ -72,7 +72,7 @@ describe("test taxonomy audit (RFC-0074)", () => {
 
   test("the committed first-sweep inventory exactly matches old absence/new presence", () => {
     const entries = parseInventory();
-    expect(entries.length).toBe(220);
+    expect(entries.length).toBe(222);
     const missingNew = entries.filter((entry) => !existsSync(path.join(repoRoot, entry.renameTo)));
     const survivingOld = entries.filter((entry) => existsSync(path.join(repoRoot, entry.path)));
     expect({ missingNew, survivingOld }).toEqual({ missingNew: [], survivingOld: [] });
@@ -108,6 +108,10 @@ describe("test taxonomy audit (RFC-0074)", () => {
     ]);
     for (const file of tracked) {
       if (taxonomyAuthorities.has(file)) continue;
+      // Persisted review reports are immutable evidence after their reviewed
+      // candidate. Their historical file lists must not be rewritten for a
+      // later mechanical taxonomy rename.
+      if (file.startsWith("docs/reviews/")) continue;
       const abs = path.join(repoRoot, file);
       if (!existsSync(abs) || !statSync(abs).isFile()) continue;
       let text: string;
