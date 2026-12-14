@@ -174,11 +174,14 @@ families:
   - family: env
     commands: []
     tier: Tier-U
-    status: refuses
-    refuses: WIN32-CERTIFICATION-PENDING
-    certified-by: null
-    evidence: null
-    remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
+    status: certified
+    certified-by: RFC-0073
+    evidence:
+      kind: windows-smoke
+      workflow: .github/workflows/windows-smoke.yml
+      run-id: "49205241670"
+      commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
+    remediation: null
   - family: exploration
     commands: []
     tier: Tier-U
@@ -206,11 +209,14 @@ families:
   - family: forge
     commands: []
     tier: Tier-U
-    status: refuses
-    refuses: WIN32-CERTIFICATION-PENDING
-    certified-by: null
-    evidence: null
-    remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
+    status: certified
+    certified-by: RFC-0073
+    evidence:
+      kind: windows-smoke
+      workflow: .github/workflows/windows-smoke.yml
+      run-id: "49205241670"
+      commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
+    remediation: null
   - family: friction
     commands: []
     tier: Tier-U
@@ -310,11 +316,14 @@ families:
   - family: project
     commands: []
     tier: Tier-U
-    status: refuses
-    refuses: WIN32-CERTIFICATION-PENDING
-    certified-by: null
-    evidence: null
-    remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
+    status: certified
+    certified-by: RFC-0073
+    evidence:
+      kind: windows-smoke
+      workflow: .github/workflows/windows-smoke.yml
+      run-id: "49205241670"
+      commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
+    remediation: null
   - family: proof
     commands: []
     tier: Tier-G
