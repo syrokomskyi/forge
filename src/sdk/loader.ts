@@ -13,7 +13,7 @@ Public npm and project-local plugins are the same species — one code path.
 */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { parse as parseYaml } from "yaml";
@@ -138,7 +138,7 @@ function resolveEntryInRoots(entry: string, resolutionRoots: string[]): string |
 }
 
 export function resolvePluginDir(entry: string, consumerRoot: string, options: PluginResolutionOptions = {}): string {
-  const localEntry = entry.startsWith("./") || entry.startsWith("packages/") || entry.startsWith("/");
+  const localEntry = entry.startsWith("./") || entry.startsWith("packages/") || isAbsolute(entry);
   if (options.resolutionRoots !== undefined) {
     if (localEntry) {
       throw new PluginLoadError("manifest-invalid", `project-local plugin entries are not valid in an explicit verifier closure: ${entry}`, entry);

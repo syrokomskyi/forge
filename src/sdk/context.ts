@@ -78,10 +78,13 @@ export async function resolveGitCommonDir(workspaceRoot: string): Promise<string
     const m = content.match(/^gitdir:\s*(.+)$/m);
     if (!m) return null;
     const gitdirPath = pathResolve(workspaceRoot, m[1].trim());
-    // <common>/worktrees/<name> — strip the two trailing segments.
-    const parts = gitdirPath.split("/").filter((p) => p.length > 0);
-    if (parts.length < 3) return null;
-    return "/" + parts.slice(0, -2).join("/");
+    // <common>/worktrees/<name> — strip the two trailing segments with the
+    // platform's own separator semantics. Splitting on "/" loses the drive
+    // letter root of a win32 path and cannot represent UNC roots at all.
+    const worktreesDir = dirname(gitdirPath);
+    const commonDir = dirname(worktreesDir);
+    if (commonDir === worktreesDir || worktreesDir === gitdirPath) return null;
+    return commonDir;
   } catch {
     return null;
   }
