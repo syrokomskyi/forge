@@ -1302,12 +1302,16 @@ function porcelainLines(stdout: string): string[] {
  * RFC-1515: a vanished worktree reports `vanished: true` instead of a raw
  * git exit-128 — callers classify the lifecycle state, not a crash.
  */
-export async function statusTracked(worktree: string, io: WorkspaceIO): Promise<DirtyStatus> {
+export async function statusTracked(
+  worktree: string,
+  io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<DirtyStatus> {
   if (!(await io.exists(worktree))) {
     return { entries: [], toleratedState: [], vanished: true };
   }
   const result = throwOnFailure(
-    await gitEvidence(worktree, ["status", "--porcelain", "--untracked-files=no"]),
+    await gitEvidence(worktree, ["status", "--porcelain", "--untracked-files=no"], { mode: opts?.mode }),
     "git status --porcelain",
   );
   // `!!` entries never count: ignored files are not tracked

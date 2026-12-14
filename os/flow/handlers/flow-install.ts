@@ -83,6 +83,7 @@ import {
   type RejectedOriginKind,
 } from "../markers.ts";
 import { detectRepoKind } from "../repo-kind.ts";
+import { currentVerifierPlatform } from "../../../src/utils/verifier-git.ts";
 import { discoverReleaseLines, readLineVersionFile } from "../release-lines.ts";
 import {
   listLegacyTags,
@@ -240,9 +241,10 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   }
 
   // 2. primary — the primary worktree must have no tracked modifications.
-  const worktrees = await worktreeList(repoRoot, io);
+  const topologyMode = currentVerifierPlatform() === "win32" ? { mode: "bestEffort" as const } : undefined;
+  const worktrees = await worktreeList(repoRoot, io, topologyMode);
   const primary = worktrees[0]?.path ?? repoRoot;
-  const dirty = (await statusTracked(primary, io)).entries;
+  const dirty = (await statusTracked(primary, io, topologyMode)).entries;
   if (dirty.length > 0) {
     return refuse(
       "primary",
