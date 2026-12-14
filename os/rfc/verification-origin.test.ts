@@ -31,7 +31,7 @@ const TEST_PATH = "src/foo.test.ts";
 let root: string;
 
 function git(...args: string[]): string {
-  return execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+  return execFileSync("git", ["-c", `core.hooksPath=${path.join(root, ".git", "empty-hooks")}`, ...args], {
     cwd: root,
     encoding: "utf8",
     env: {

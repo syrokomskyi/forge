@@ -21,7 +21,7 @@ let root: string;
 const git = (...a: string[]) =>
   execFileSync(
     "git",
-    ["-c", "core.hooksPath=/dev/null", "-c", "user.email=t@t", "-c", "user.name=T", ...a],
+    ["-c", `core.hooksPath=${path.join(root, ".git", "empty-hooks")}`, "-c", "user.email=t@t", "-c", "user.name=T", ...a],
     {
       cwd: root,
       encoding: "utf8",

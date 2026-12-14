@@ -25,7 +25,7 @@ let out: string;
 function git(...args: string[]): string {
   return execFileSync(
     "git",
-    ["-c", "core.hooksPath=/dev/null", "-c", "user.email=t@t", "-c", "user.name=T", ...args],
+    ["-c", `core.hooksPath=${path.join(root, ".git", "empty-hooks")}`, "-c", "user.email=t@t", "-c", "user.name=T", ...args],
     { cwd: root, encoding: "utf8" },
   );
 }
