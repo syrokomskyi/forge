@@ -39,7 +39,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true });
-});
+}, 120_000);
 
 test("extraction moves the product out, unregisters it, and restores standalone metadata/runtime dependency", async () => {
   const result = await runBusinessProjectExtract(

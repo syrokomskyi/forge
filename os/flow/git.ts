@@ -884,7 +884,11 @@ export async function topLevel(cwd: string, _io: WorkspaceIO): Promise<string | 
 }
 
 export async function isBare(repoRoot: string, _io: WorkspaceIO): Promise<boolean> {
-  const result = await gitEvidence(repoRoot, ["rev-parse", "--is-bare-repository"]);
+  const result = await gitEvidence(
+    repoRoot,
+    ["rev-parse", "--is-bare-repository"],
+    currentVerifierPlatform() === "win32" ? { mode: "bestEffort" } : undefined,
+  );
   // A refused/failed read on a REPO-SHAPED dir is "unverifiable", never
   // "not bare" — the r19 polarity bug let an unproven surface walk past
   // the bare-repository gates in flow.install/flow.check/repo-kind
