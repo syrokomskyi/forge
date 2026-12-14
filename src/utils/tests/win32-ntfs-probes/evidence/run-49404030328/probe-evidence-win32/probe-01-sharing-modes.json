@@ -1,0 +1,144 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-01-sharing-modes",
+  "meta": {
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.20348",
+    "arch": "x64",
+    "nodeVersion": "v24.23.0",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:03:11.362Z"
+  },
+  "findings": {
+    "held-r": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": false,
+        "code": "EPERM",
+        "message": "EPERM: operation not permitted, rename 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe1-IHgI2u\\parent' -> 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe1-IHgI2u\\parent-moved'"
+      }
+    },
+    "held-r+": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": false,
+        "code": "EPERM",
+        "message": "EPERM: operation not permitted, rename 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe1-Z8bcLx\\parent' -> 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe1-Z8bcLx\\parent-moved'"
+      }
+    },
+    "held-w": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": false,
+        "code": "EPERM",
+        "message": "EPERM: operation not permitted, rename 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe1-i7G5KF\\parent' -> 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe1-i7G5KF\\parent-moved'"
+      }
+    },
+    "control-not-held": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": true,
+        "code": null,
+        "message": null
+      }
+    }
+  },
+  "inconclusive": []
+}

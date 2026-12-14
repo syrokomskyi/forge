@@ -1,0 +1,47 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-03-timestamp-drift",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:03:06.787Z"
+  },
+  "findings": {
+    "afterContentRewrite": {
+      "ctimeChanged": true,
+      "mtimeChanged": true,
+      "birthtimeChanged": false,
+      "atimeChanged": false
+    },
+    "afterChmod": {
+      "ctimeChanged": true,
+      "mtimeChanged": true,
+      "birthtimeChanged": false,
+      "atimeChanged": false
+    },
+    "utimesAnalysis": {
+      "mtimeRevertedToPast": true,
+      "ctimeFollowedMtime": false,
+      "ctimeStayedRecent": true,
+      "birthtimeMs": 1797285786536.2654,
+      "birthtimeUnchanged": true
+    },
+    "afterRename": {
+      "ctimeChanged": true,
+      "mtimeChanged": false,
+      "birthtimeChanged": false,
+      "atimeChanged": false
+    },
+    "granularity": {
+      "samples": 200,
+      "minPositiveDeltaMs": 0.000732421875,
+      "writesWithNoObservedMtimeAdvance": 0
+    },
+    "note": "pure Node cannot mmap — foreign-process mmap writes remain a non-Node attack surface; posix ctime is kernel-owned, Windows has no change-time equivalent in libuv"
+  },
+  "inconclusive": []
+}

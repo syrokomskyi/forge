@@ -1,0 +1,80 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-04-directory-rename-locking",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:03:06.874Z"
+  },
+  "findings": {
+    "held-file-renameChildDir": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "held-file-renameParentDir": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "held-file-deleteTree": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "watch-armed-renameChildDir": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "watch-armed-renameParentDir": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "watch-armed-deleteTree": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "control-renameChildDir": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "control-deleteTree": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "rename-exchange-held-true": {
+      "moveAside": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "substituteForeign": {
+        "ok": true,
+        "code": null,
+        "message": null
+      }
+    },
+    "rename-exchange-held-false": {
+      "moveAside": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "substituteForeign": {
+        "ok": true,
+        "code": null,
+        "message": null
+      }
+    }
+  },
+  "inconclusive": []
+}

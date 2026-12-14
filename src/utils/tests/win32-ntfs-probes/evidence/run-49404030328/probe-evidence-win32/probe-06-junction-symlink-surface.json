@@ -1,0 +1,68 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-06-junction-symlink-surface",
+  "meta": {
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.20348",
+    "arch": "x64",
+    "nodeVersion": "v24.23.0",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:03:11.942Z"
+  },
+  "findings": {
+    "createFileSymlink": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "createDirSymlink": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "createJunction": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "junctionRealpath": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "junctionLstatIsSymlink": true,
+    "junctionReadlink": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "innerThroughJunction": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "dirSymlinkRealpath": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "dirSymlinkLstatIsSymlink": true,
+    "fileSymlinkRealpath": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "relativeEscapeJunction": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "relativeEscapeDirSymlink": {
+      "ok": true,
+      "code": null,
+      "message": null
+    }
+  },
+  "inconclusive": []
+}

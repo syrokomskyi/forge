@@ -1,0 +1,17 @@
+schema: forge/win32-ntfs-probe-evidence@1
+run:
+  id: 49404030328
+  url: https://github.com/syrokomskyi/forge-workshop/actions/runs/49404030328
+  commit: 6dcd8f43
+  concludedAt: "2026-12-14T22:03:41Z"
+  windowsRunner: windows-2022 (osRelease 10.0.20348 per probe meta)
+  posixRunner: ubuntu-latest
+immutability: >-
+  Evidence files in this directory are immutable once committed — never
+  regenerated in place. A fresh run produces a new run-<id> directory.
+  Probe versions are recorded inside each JSON document (probeVersion).
+legs:
+  probe-evidence-win32: nine probes on the windows-2022 certification baseline
+  probe-evidence-posix: nine POSIX reference probes plus reference-consult-timing
+    (warm judged gitEvidence consults through the built verifier, p50 82.9ms
+    p95 94.1ms, zero failures — the performance budget anchor)

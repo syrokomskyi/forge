@@ -1,0 +1,50 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-08-authority-cache-facts",
+  "meta": {
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.20348",
+    "arch": "x64",
+    "nodeVersion": "v24.23.0",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:03:19.224Z"
+  },
+  "findings": {
+    "hardlinkCreate": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "hardlinkInoMatches": true,
+    "hardlinkMaterializationTimingMs": {
+      "iterations": 100,
+      "p50Ms": 0.21829999999999927,
+      "p95Ms": 1.6931000000000012,
+      "meanMs": 0.3419209999999998,
+      "minMs": 0.19480000000000075,
+      "maxMs": 3.4242000000000132
+    },
+    "junctionToStore": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "junctionReadback": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "dirSymlinkToStore": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "dirHardlinkExpectedRefusal": {
+      "ok": false,
+      "code": "EPERM",
+      "message": "EPERM: operation not permitted, link 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe-dlWMPg\\store' -> 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\wprobe-dlWMPg\\proj\\dirhard'"
+    }
+  },
+  "inconclusive": []
+}

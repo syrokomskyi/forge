@@ -1,0 +1,50 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-08-authority-cache-facts",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:03:07.677Z"
+  },
+  "findings": {
+    "hardlinkCreate": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "hardlinkInoMatches": true,
+    "hardlinkMaterializationTimingMs": {
+      "iterations": 100,
+      "p50Ms": 0.021591000000000804,
+      "p95Ms": 0.05076799999999082,
+      "meanMs": 0.032332540000000166,
+      "minMs": 0.014759000000012179,
+      "maxMs": 0.7831130000000002
+    },
+    "junctionToStore": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "junctionReadback": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "dirSymlinkToStore": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "dirHardlinkExpectedRefusal": {
+      "ok": false,
+      "code": "EPERM",
+      "message": "EPERM: operation not permitted, link '/tmp/wprobe-9OLk5N/store' -> '/tmp/wprobe-9OLk5N/proj/dirhard'"
+    }
+  },
+  "inconclusive": []
+}
