@@ -16,6 +16,7 @@ import {
   verifierGit,
   verifierScratchGit,
 } from "../../../src/utils/verifier-git.ts";
+import { runCorrectnessGateCommand } from "../../correctness/handlers/gate.ts";
 
 afterEach(() => setVerifierPlatformForTests(undefined));
 
@@ -40,6 +41,27 @@ describe("win32 verifier refusal (RFC-0073)", () => {
     const result = await verifierScratchGit("/definitely/not/a/repo", ["status", "--porcelain"]);
     expect(result.exitCode).toBe(-1);
     expect(result.stderr).toContain("WIN32-VERIFIER-POSIX-ONLY");
+  });
+
+  test("correctness.gate refuses at the command entry point on win32", async () => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      const result = await runCorrectnessGateCommand(
+        { argv: [], flags: { base: "0".repeat(40) } },
+        {
+          workspaceRoot: "/definitely/not/a/repo",
+          dryRun: false,
+          outputFormat: "json",
+          logger: { section() {}, info() {}, warn() {}, error() {}, success() {} },
+        },
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.summary).toContain("WIN32-VERIFIER-POSIX-ONLY");
+      expect(result.summary).toContain("correctness.gate");
+    } finally {
+      Object.defineProperty(process, "platform", original);
+    }
   });
 
   test("the POSIX path is not refusal-shaped", async () => {

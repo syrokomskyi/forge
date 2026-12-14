@@ -26,6 +26,7 @@ import type {
   ForgeCommandResult,
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
+import { formatPlatformRefusal, verifierPosixOnlyRefusal } from "../../../src/platform/platform.ts";
 import { runCorrectnessGate } from "../gate/run.ts";
 import type { CorrectnessGateResult } from "../gate/types.ts";
 
@@ -47,6 +48,12 @@ export async function runCorrectnessGateCommand(
   const base = typeof input.flags["base"] === "string" ? (input.flags["base"] as string) : "";
   if (!base)
     return { exitCode: 2, summary: "[correctness.gate] usage error: --base <sha> is required" };
+  if (process.platform === "win32") {
+    return {
+      exitCode: 1,
+      summary: formatPlatformRefusal(verifierPosixOnlyRefusal("correctness.gate")),
+    };
+  }
   const accept =
     typeof input.flags["accept-weakening"] === "string"
       ? (input.flags["accept-weakening"] as string)
