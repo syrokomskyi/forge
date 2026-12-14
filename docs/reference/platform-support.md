@@ -171,6 +171,14 @@ families:
     certified-by: null
     evidence: null
     remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
+  - family: env
+    commands: []
+    tier: Tier-U
+    status: refuses
+    refuses: WIN32-CERTIFICATION-PENDING
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
   - family: exploration
     commands: []
     tier: Tier-U

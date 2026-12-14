@@ -72,6 +72,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
   const { runPortValidate } =
     await import("../../src/validators/port-validate.ts");
   const { runDoctor } = await import("../../src/onboarding/doctor.ts");
+  const { runEnvProbe } = await import("./handlers/env-probe.ts");
+  const { runEnvSetup } = await import("./handlers/env-setup.ts");
   const { runAgentsGenerate } =
     await import("../../src/onboarding/agents-generate.ts");
   const { runMemoryCompact } =
@@ -372,6 +374,41 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           },
         },
         execute: runBatch,
+      },
+      {
+        name: "env.probe",
+        mutatesState: false,
+        execOnReadOnly: true,
+        cacheable: false,
+        description:
+          "Probe machine capabilities required, recommended, or optional for the standalone CLI; emits forge/env-probe@1 and exits non-zero only for required gaps.",
+        scope: "workspace",
+        acceptsAllFlag: false,
+        flags: {},
+        reads: [],
+        execute: runEnvProbe,
+      },
+      {
+        name: "env.setup",
+        mutatesState: true,
+        writes: ["**"],
+        generates: [],
+        cacheable: false,
+        description:
+          "Apply consented machine-environment remediation items one by one; --dry-run prints exact commands and --consent names item ids for automation.",
+        scope: "workspace",
+        acceptsAllFlag: false,
+        flags: {
+          consent: {
+            kind: "string",
+            description: "Comma-separated env.setup item ids explicitly consented for non-interactive application.",
+          },
+          "dry-run": {
+            kind: "boolean",
+            description: "Print the exact remediation commands without executing them.",
+          },
+        },
+        execute: runEnvSetup,
       },
       {
         name: "forge.doctor",
