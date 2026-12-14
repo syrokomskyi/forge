@@ -28,7 +28,7 @@ import { ambientIo } from "../../../src/utils/io.ts";
 import { canonicalRepoDir } from "../../../src/utils/repo-path.ts";
 import { setVerifierPlatformForTests } from "../../../src/utils/verifier-git.ts";
 
-import { resolveStateRoots, topologyWarn } from "../worktree-path.ts";
+import { primaryWorktree, resolveStateRoots, topologyWarn } from "../worktree-path.ts";
 import { gitExec, initRepo } from "./helpers.ts";
 import { topLevel } from "../git.ts";
 
@@ -134,6 +134,17 @@ describe("resolveStateRoots with .git/info/exclude (RFC-0077, F-0479)", () => {
     setVerifierPlatformForTests("win32");
     try {
       await expect(topLevel(repo, io)).resolves.toBe(canonicalRepoDir(repo));
+    } finally {
+      setVerifierPlatformForTests(undefined);
+    }
+  });
+
+  test("win32 primary-worktree resolution uses the advisory topology channel", async () => {
+    const repo = await initRepo({ prefix: "state-roots-primary-" });
+    dirs.push(repo);
+    setVerifierPlatformForTests("win32");
+    try {
+      await expect(primaryWorktree(io, repo)).resolves.toBe(canonicalRepoDir(repo));
     } finally {
       setVerifierPlatformForTests(undefined);
     }

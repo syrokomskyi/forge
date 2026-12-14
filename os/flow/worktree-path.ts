@@ -52,7 +52,12 @@ export async function primaryWorktree(
   anyWorktree: string,
   opts?: { mode?: EvidenceMode },
 ): Promise<string> {
-  const worktrees = await worktreeList(anyWorktree, io, opts);
+  // Primary-checkout resolution is topology, not verdict evidence. On win32
+  // there is no judged channel yet, so use the same advisory topology mode as
+  // resolveStateRoots instead of failing closed before the caller can even
+  // decide which repository root it is operating on.
+  const mode = opts?.mode ?? (currentVerifierPlatform() === "win32" ? "bestEffort" : undefined);
+  const worktrees = await worktreeList(anyWorktree, io, { mode });
   const primary = worktrees.find((w) => !w.bare) ?? worktrees[0];
   if (!primary) {
     throw new Error("git worktree list returned no worktree — bare repository?");
