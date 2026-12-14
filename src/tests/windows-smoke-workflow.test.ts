@@ -1,0 +1,81 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0073 AC-7: static conformance of the native-Windows consumer smoke workflow against the certified scaffold/install/project-create/validate/hook-backed-commit/upgrade/negative-verifier sequence.</purpose>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>RFC-0073: initial windows smoke workflow contract test.</item>
+</CHANGE_SUMMARY>
+*/
+
+// @vitest-environment node
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
+import { describe, expect, test } from "vitest";
+
+function findWorkflowPath(): string {
+  let dir = fileURLToPath(new URL(".", import.meta.url));
+  for (;;) {
+    const candidate = path.join(dir, ".github", "workflows", "windows-smoke.yml");
+    if (existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error("windows-smoke.yml not found above the test file");
+    dir = parent;
+  }
+}
+
+const workflowPath = findWorkflowPath();
+
+describe("windows smoke workflow (RFC-0073 AC-7)", () => {
+  const text = readFileSync(workflowPath, "utf8");
+  const parsed = parseYaml(text) as {
+    jobs?: { ["consumer-smoke"]?: { ["runs-on"]?: string; steps?: Array<Record<string, unknown>> } };
+  };
+  const job = parsed.jobs?.["consumer-smoke"];
+  const steps = job?.steps ?? [];
+  const names = steps.map((step) => String(step["name"] ?? step["uses"] ?? ""));
+
+  test("runs on windows-2022 with long paths configured before checkout", () => {
+    expect(job?.["runs-on"]).toBe("windows-2022");
+    expect(text).toContain("core.longpaths");
+    expect(text.indexOf("Enable git long paths before checkout")).toBeLessThan(text.indexOf("actions/checkout"));
+  });
+
+  test("statically demonstrates the required consumer sequence including hook-backed-commit", () => {
+    const sequence = [
+      "Install and build the monorepo",
+      "Pack the standalone forge tarball",
+      "Scaffold a consumer repository in a path containing spaces",
+      "project-create validate and doctor",
+      "hook-backed-commit through installed shell hooks",
+      "forge.upgrade idempotency re-run",
+      "negative verifier refusal probe",
+    ];
+    let cursor = -1;
+    for (const wanted of sequence) {
+      const found = names.findIndex((name, index) => index > cursor && name === wanted);
+      expect(found, `missing or out-of-order step ${wanted}`).toBeGreaterThan(cursor);
+      cursor = found;
+    }
+    expect(sequence.length).toBeGreaterThanOrEqual(6);
+    expect(sequence).toContain("hook-backed-commit through installed shell hooks");
+  });
+
+  test("uses a sibling consumer path with spaces, installs the tarball, and probes typed verifier refusal", () => {
+    expect(text).toContain("forge consumer smoke");
+    expect(text).toContain("pnpm add -D $tarball");
+    expect(text).toContain("git commit -m 'test: windows consumer hook-backed-commit'");
+    expect(text).toContain("WIN32-VERIFIER-POSIX-ONLY");
+    expect(text).toContain("if ($code -eq 0)");
+  });
+
+  test("emits runner and toolchain diagnostics on failure", () => {
+    const diagnostics = steps.find((step) => step["name"] === "failure diagnostics");
+    expect(diagnostics).toMatchObject({ if: "failure()" });
+    const run = String(diagnostics?.["run"] ?? "");
+    for (const required of ["ImageOS", "git --version", "node --version", "pnpm --version", "git config --list", "long-path probe"]) {
+      expect(run).toContain(required);
+    }
+  });
+});
