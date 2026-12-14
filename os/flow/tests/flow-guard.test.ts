@@ -18,7 +18,7 @@ the closed FORGE_FLOW_OP vocabulary and the unborn develop — proven by real
 */
 
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -41,6 +41,13 @@ async function repoWithGuard(opts?: { branch?: string; seedCommit?: boolean }): 
   return dir;
 }
 
+
+async function emptyHooksPath(repo: string): Promise<string> {
+  const empty = join(repo, ".git", "empty-hooks");
+  await mkdir(empty, { recursive: true });
+  return empty;
+}
+
 function expectRefusal(result: { exitCode: number | null; stderr: string }, rule: string) {
   expect(result.exitCode).toBe(1);
   expect(result.stderr).toContain(`${rule}:`);
@@ -59,11 +66,11 @@ describe("flow-guard.sh via core.hooksPath", () => {
     const repo = await repoWithGuard();
     await gitExec(repo, ["switch", "-c", "develop"]);
     // Seed develop so the worktree branch can be created from it.
-    await gitExec(repo, ["config", "core.hooksPath", "/dev/null"]);
+    await gitExec(repo, ["config", "core.hooksPath", await emptyHooksPath(repo)]);
     await gitExec(repo, ["commit", "--allow-empty", "-m", "seed"]);
     await gitExec(repo, ["config", "core.hooksPath", join(repo, "hooks")]);
     // Open a linked worktree on a conforming auto branch.
-    const wt = join(repo, "..", `${repo.split("/").pop()}-wt-pin`);
+    const wt = join(repo, "..", `${basename(repo)}-wt-pin`);
     dirs.push(wt);
     const add = await gitExec(repo, ["worktree", "add", wt, "-b", "auto/session-261209-03-pin"]);
     expect(add.exitCode).toBe(0);
@@ -152,7 +159,7 @@ describe("flow-guard.sh via core.hooksPath", () => {
       'schema: forge/generated@1\ngenerator: "extract"\nsource: "werkstatt"\n',
     );
     await gitExec(repo, ["add", "forge.generated.yaml"]);
-    await gitExec(repo, ["-c", "core.hooksPath=/dev/null", "commit", "-m", "marker"]);
+    await gitExec(repo, ["-c", `core.hooksPath=${await emptyHooksPath(repo)}`, "commit", "-m", "marker"]);
     const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
     expect(result.exitCode).toBe(0);
   });
@@ -196,7 +203,7 @@ describe("flow-guard.sh via core.hooksPath", () => {
       await gitExec(repo, ["switch", "-c", "develop"]);
       await writeFile(join(repo, "forge.generated.yaml"), content);
       await gitExec(repo, ["add", "forge.generated.yaml"]);
-      await gitExec(repo, ["-c", "core.hooksPath=/dev/null", "commit", "-m", `marker ${name}`]);
+      await gitExec(repo, ["-c", `core.hooksPath=${await emptyHooksPath(repo)}`, "commit", "-m", `marker ${name}`]);
       const result = await tryCommit(repo, { FORGE_FLOW_OP: "" });
       expect(result.exitCode, `variant ${name} must not exempt`).not.toBe(0);
     }
