@@ -615,6 +615,16 @@ export async function runCreate(
         logger.warn("Failed to initialize git repository — run 'git init --initial-branch=main' manually");
       }
     }
+  } else {
+    // A consumer may run plain `git init` before project.create; older git
+    // still defaults that empty repository to master. Creation owns the
+    // initial scaffold commit, so retarget only an unborn HEAD to main. A
+    // repository with existing commits is never rewritten.
+    const head = await fio.exec("git", ["rev-parse", "--verify", "HEAD"], { cwd: targetDir });
+    if (head.exitCode !== 0) {
+      const retarget = await fio.exec("git", ["symbolic-ref", "HEAD", "refs/heads/main"], { cwd: targetDir });
+      if (retarget.exitCode !== 0) gitInitialized = false;
+    }
   }
 
   // 7. Resolve forge root

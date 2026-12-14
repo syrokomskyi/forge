@@ -84,6 +84,19 @@ describe("RFC-1500: forge.create adopts the fixed branch model", () => {
     expect(git(tempDir, ["show", "main:NEXT_STEPS.md"])).toContain("branch-model.md");
   }, 120000);
 
+  test("AC-1 regression: a pre-initialized empty master repository is retargeted to main before adoption", async () => {
+    // Replace the fixture's main initialization with the ambient consumer shape.
+    git(tempDir, ["symbolic-ref", "HEAD", "refs/heads/master"]);
+    const result = await runCreate(
+      { argv: [], flags: { "in-place": true, profile: "typescript", name: "my-project" } },
+      makeContext(tempDir),
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.data?.flow).toMatchObject({ status: "adopted" });
+    expect(git(tempDir, ["symbolic-ref", "--short", "-q", "HEAD"])).toBe("develop");
+    expect(git(tempDir, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])).toContain("main");
+  }, 120000);
+
   test("AC-2: create leaves an annotated v0.1.0 tag with the release-tag schema line", async () => {
     const result = await runCreate(
       { argv: [], flags: { "in-place": true, profile: "typescript", name: "my-project" } },
