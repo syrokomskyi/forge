@@ -27,7 +27,6 @@ import { discoverPluginEntries, loadConsumerPlugins } from "../sdk/cli-bridge.ts
 import { resolvePluginDir } from "../sdk/loader.ts";
 import { scanWorkspaceNamespaces } from "../profiles/resolve.ts";
 import {
-  makeBusinessContext,
   writeMinimalBusiness,
   forgePackageRoot,
 } from "./helpers/business-test.ts";

@@ -23,6 +23,22 @@ describe("ambientIo.writeFileExclusive", () => {
     await expect(readFile(foreign, "utf8")).resolves.toBe("foreign\n");
   });
 
+  it("does not report a non-directory parent as an exclusive-create collision", async () => {
+    const root = await mkdtemp(join(tmpdir(), "forge-io-parent-file-"));
+    const parent = join(root, "not-a-directory");
+    await writeFile(parent, "file\n");
+    let error: Error | null = null;
+    try {
+      await ambientIo.writeFileExclusive(join(parent, "payload.txt"), "payload\n");
+    } catch (e) {
+      error = e as Error;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect(error!.message).toContain("parent directory is unavailable");
+    expect(error!.message).not.toContain("refuses to overwrite");
+    expect(error!.message).not.toContain("temporary path collision");
+  });
+
   it("creates a valid file whose destination basename nearly fills the component limit", async () => {
     const root = await mkdtemp(join(tmpdir(), "forge-io-long-name-"));
     const file = join(root, "x".repeat(220));

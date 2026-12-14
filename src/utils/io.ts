@@ -153,7 +153,18 @@ export const ambientIo: WorkspaceIO = {
     await writeFileAtomic(path, content);
   },
   async writeFileExclusive(path, content) {
-    await fsMkdir(dirname(path), { recursive: true });
+    try {
+      await fsMkdir(dirname(path), { recursive: true });
+    } catch (error) {
+      // Parent creation failure is not an exclusive-create refusal. In
+      // particular, recursive mkdir can report raw EEXIST when the parent
+      // path exists as a file; callers must never confuse that filesystem
+      // failure with the destination payload already existing.
+      throw new Error(
+        `exclusive create parent directory is unavailable: ${dirname(path)}: ${(error as Error).message}`,
+        { cause: error },
+      );
+    }
     const temporary = join(dirname(path), `.workspace-io-${process.pid}.${randomUUID()}.tmp`);
     let writingTemporary = true;
     let temporaryCreated = false;

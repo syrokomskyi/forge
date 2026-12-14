@@ -13,10 +13,10 @@ records alone — decision windows are records, not conversation.</purpose>
 */
 
 import { afterEach, describe, expect, test } from "vitest";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 
 import { runBusinessDecisionCreate, runBusinessDecisionResolve, runBusinessDecisionList } from "../business/decisions.ts";
 import { createForgeBusinessModule } from "../../os/business/business.module.ts";
@@ -288,22 +288,18 @@ describe("AC-8: serializable operator decision records", () => {
       "resolution-path": "operator",
     };
     await runBusinessDecisionCreate({ flags } as never, context());
-    // The lock path's parent made read-only: mkdir fails EACCES, which must
+    // Make the decisions path itself a file. Lock acquisition then fails with
+    // ENOTDIR before record access on every supported filesystem; this must
     // surface as a filesystem failure (BIZ-DEC-15), never as concurrency.
-    execSync("chmod a-w system/decisions", { cwd: root, stdio: "pipe" });
-    try {
-      const resolved = await runBusinessDecisionResolve(
-        { flags: { id: "D-0001", choice: "a", by: "op" } } as never,
-        context(),
-      );
-      if (process.getuid && process.getuid() !== 0) {
-        expect(resolved.exitCode).toBe(1);
-        const diagnostics = (resolved.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
-        expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-15"), JSON.stringify(resolved.data)).toBe(true);
-      }
-    } finally {
-      execSync("chmod u+w system/decisions", { cwd: root, stdio: "pipe" });
-    }
+    await rename(join(root, "system", "decisions"), join(root, "system", "decisions-real"));
+    await writeFile(join(root, "system", "decisions"), "not a directory\n", "utf8");
+    const resolved = await runBusinessDecisionResolve(
+      { flags: { id: "D-0001", choice: "a", by: "op" } } as never,
+      context(),
+    );
+    expect(resolved.exitCode).toBe(1);
+    const diagnostics = (resolved.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
+    expect(diagnostics.some((d) => d.ruleId === "BIZ-DEC-15"), JSON.stringify(resolved.data)).toBe(true);
   });
 
   test("a symlink to a VALID external record is a phantom — recovery is committed content alone (round-5)", async () => {
