@@ -483,8 +483,14 @@ export async function runAgentsGenerate(
   try {
     const { isFlowAdopted } = await import("../../os/flow/index.ts");
     const { topLevel } = await import("../../os/flow/git.ts");
+    const { currentVerifierPlatform } = await import("../utils/verifier-git.ts");
     const repoRoot = (await topLevel(workspaceRoot, fio)) ?? workspaceRoot;
-    if (businessBlock?.role !== "business-control-plane" && await isFlowAdopted(repoRoot, fio)) {
+    // Generated agent instructions are authoring guidance, not a correctness
+    // verdict. On native win32 the adoption probe uses the same scrubbed
+    // channel in advisory mode rather than dropping the branch-model section
+    // from an adopted consumer repository.
+    const generationEvidenceMode = currentVerifierPlatform() === "win32" ? { mode: "bestEffort" as const } : undefined;
+    if (businessBlock?.role !== "business-control-plane" && await isFlowAdopted(repoRoot, fio, generationEvidenceMode)) {
       const prefix = resolveCommandPrefix(config);
       dynamicLines.push("## Branch model");
       dynamicLines.push("");

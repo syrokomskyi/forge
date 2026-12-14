@@ -187,9 +187,9 @@ describe("bestEffort call-site scan", () => {
     // inputs, never proof input; the scrubbed spawn still strips GIT_*.
     // RFC-0073 widens that advisory class for native win32 consumer lifecycle:
     // document id allocation (next-id), flow.install's repository adoption
-    // preconditions, and upgrade's informational flow-state report are not
-    // correctness verdicts. POSIX callers and every governed flow verdict
-    // keep the judged default.
+    // preconditions, upgrade's informational flow-state report, and generated
+    // agent instructions are not correctness verdicts. POSIX callers and every
+    // governed flow verdict keep the judged default.
     const ALLOWLIST = new Set([
       "digest.ts",
       "worktree-path.ts",
@@ -199,6 +199,7 @@ describe("bestEffort call-site scan", () => {
       "next-id.ts",
       "flow-install.ts",
       "upgrade.ts",
+      "agents-generate.ts",
     ]);
     const offenders: string[] = [];
     const scan = (dir: string) => {

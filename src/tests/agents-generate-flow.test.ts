@@ -23,6 +23,7 @@ import { describe, expect, test, beforeEach, afterEach } from "vitest";
 
 import { runAgentsGenerate } from "../onboarding/agents-generate.ts";
 import { runFlowInstall } from "../../os/flow/handlers/flow-install.ts";
+import { setVerifierPlatformForTests } from "../utils/verifier-git.ts";
 import type { ForgeRuntimeContext } from "../types.ts";
 
 const silentLogger = {
@@ -102,6 +103,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  setVerifierPlatformForTests(undefined);
   await rm(repoDir, { recursive: true, force: true });
 });
 
@@ -118,6 +120,19 @@ describe("RFC-1500: agents.generate branch-model section (AC-8)", () => {
     expect(agentsMd).toContain("## Branch model");
     expect(agentsMd).toContain("pnpm exec forge flow.open --kind session --slug <slug>");
     expect(agentsMd).toContain("flow.open");
+  }, 60000);
+
+  test("adopted repository keeps the Branch model section under the win32 verifier boundary", async () => {
+    await initRepo(repoDir);
+    setVerifierPlatformForTests("win32");
+    const install = await runFlowInstall({ argv: [], flags: {} }, makeContext(repoDir));
+    expect(install.exitCode).toBe(0);
+
+    const result = await runAgentsGenerate({ argv: [], flags: {} }, makeContext(repoDir));
+    expect(result.exitCode).toBe(0);
+
+    const agentsMd = await readFile(join(repoDir, "AGENTS.md"), "utf8");
+    expect(agentsMd).toContain("## Branch model");
   }, 60000);
 
   test("unadopted repository gets no Branch model section", async () => {
