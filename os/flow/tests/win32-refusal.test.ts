@@ -24,7 +24,7 @@ import {
 } from "../../../src/utils/verifier-git.ts";
 import { runCorrectnessGateCommand } from "../../correctness/handlers/gate.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
-import { planInstall } from "../handlers/flow-install.ts";
+import { executeInstall, planInstall } from "../handlers/flow-install.ts";
 import { isFlowAdopted } from "../index.ts";
 import { gitEvidence, requireGit } from "../git.ts";
 import { runRfcCreate } from "../../rfc/handlers/list-create.ts";
@@ -168,6 +168,11 @@ satisfies: []
       const plan = await planInstall(root, ambientIo);
       expect(plan.refusal).toBeNull();
       expect(plan.steps.some((step) => step.step === "develop")).toBe(true);
+      await executeInstall(plan, ambientIo);
+      expect(plan.steps.filter((step) => step.status === "failed")).toEqual([]);
+      const report = plan.steps.find((step) => step.step === "report");
+      expect(report?.status).toBe("skipped");
+      expect(report?.detail).toContain("native win32");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

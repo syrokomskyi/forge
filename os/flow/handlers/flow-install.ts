@@ -1204,13 +1204,28 @@ export async function executeInstall(
     setStep(plan, "legacy-tags", "done", planned?.detail ?? "none");
   }
 
-  // 9. report — the flow.check rule set, embedded.
+  // 9. report — the flow.check rule set, embedded. That rule set is a
+  // governed verdict reader and remains POSIX-only on native win32. Adoption
+  // itself is consumer lifecycle work, so the unavailable verdict report is
+  // an explicit skipped step there rather than a false success or a failed
+  // install; flow.check invoked directly still refuses through the verdict
+  // boundary.
   try {
     const outcome = await collectFlowCheck(repoRoot, io);
     setStep(plan, "report", "done", `${outcome.diagnostics.length} diagnostic(s) embedded`);
     return { check: outcome.data, checkDiagnostics: outcome.diagnostics };
   } catch (err) {
-    return failStep("report", `flow.check failed: ${(err as Error).message}`);
+    const message = (err as Error).message;
+    if (currentVerifierPlatform() === "win32" && message.includes("WIN32-VERIFIER-POSIX-ONLY")) {
+      setStep(
+        plan,
+        "report",
+        "skipped",
+        "flow.check verdict evidence is unavailable on native win32 until RFC-0075",
+      );
+      return { check: null, checkDiagnostics: [] };
+    }
+    return failStep("report", `flow.check failed: ${message}`);
   }
 }
 
