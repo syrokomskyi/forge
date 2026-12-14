@@ -12,6 +12,7 @@ portability-justification: this file is the explicit win32 typed-refusal contrac
 import { afterEach, describe, expect, test } from "vitest";
 
 import {
+  execEvidenceGit,
   setVerifierPlatformForTests,
   verifierGit,
   verifierScratchGit,
@@ -59,9 +60,28 @@ describe("win32 verifier refusal (RFC-0073)", () => {
       expect(result.exitCode).toBe(1);
       expect(result.summary).toContain("WIN32-VERIFIER-POSIX-ONLY");
       expect(result.summary).toContain("correctness.gate");
+      expect(result.data).toMatchObject({
+        error: {
+          id: "WIN32-VERIFIER-POSIX-ONLY",
+          surface: "correctness.gate",
+          blocking: true,
+        },
+      });
     } finally {
       Object.defineProperty(process, "platform", original);
     }
+  });
+
+  test("the raw trusted evidence export refuses on win32 as well", async () => {
+    setVerifierPlatformForTests("win32");
+    const result = await execEvidenceGit("/definitely/not/a/repo", ["status", "--porcelain"]);
+    expect(result.exitCode).toBe(-1);
+    const parsed = JSON.parse(result.stderr) as { error: Record<string, unknown> };
+    expect(parsed.error).toMatchObject({
+      id: "WIN32-VERIFIER-POSIX-ONLY",
+      surface: "evidence-verifier",
+      blocking: true,
+    });
   });
 
   test("the POSIX path is not refusal-shaped", async () => {

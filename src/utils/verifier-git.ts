@@ -1723,6 +1723,17 @@ export async function execEvidenceGit(
     input?: string | Buffer;
   },
 ): Promise<VerifierGitResult> {
+  // This is the raw trusted-evidence channel itself: every caller, including
+  // preflight/internal machinery, must cross the same platform refusal as
+  // verifierGit. Advisory best-effort reads deliberately use their own
+  // untrusted spawn path instead of this export.
+  if (verifierPlatform() === "win32") {
+    return {
+      exitCode: -1,
+      stdout: "",
+      stderr: platformRefusalJson(verifierPosixOnlyRefusal("evidence-verifier")),
+    };
+  }
   // `spawn` not `execFile`: Node's execFile silently drops `stdio[3+]`,
   // so an inherited claims-index fd requires spawn outright (CX-129).
   const r = await spawnCaptured(resolveGitBin(), ["-C", cwd, ...evidenceSpawnArgs(args)], {

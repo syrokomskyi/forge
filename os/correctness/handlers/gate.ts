@@ -26,7 +26,11 @@ import type {
   ForgeCommandResult,
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
-import { formatPlatformRefusal, verifierPosixOnlyRefusal } from "../../../src/platform/platform.ts";
+import {
+  formatPlatformRefusal,
+  verifierPosixOnlyRefusal,
+  type PlatformRefusal,
+} from "../../../src/platform/platform.ts";
 import { runCorrectnessGate } from "../gate/run.ts";
 import type { CorrectnessGateResult } from "../gate/types.ts";
 
@@ -44,14 +48,16 @@ function forgeVersion(): string {
 export async function runCorrectnessGateCommand(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
-): Promise<ForgeCommandResult<CorrectnessGateResult>> {
+): Promise<ForgeCommandResult<CorrectnessGateResult | { error: PlatformRefusal }>> {
   const base = typeof input.flags["base"] === "string" ? (input.flags["base"] as string) : "";
   if (!base)
     return { exitCode: 2, summary: "[correctness.gate] usage error: --base <sha> is required" };
   if (process.platform === "win32") {
+    const refusal = verifierPosixOnlyRefusal("correctness.gate");
     return {
+      data: { error: refusal },
       exitCode: 1,
-      summary: formatPlatformRefusal(verifierPosixOnlyRefusal("correctness.gate")),
+      summary: formatPlatformRefusal(refusal),
     };
   }
   const accept =

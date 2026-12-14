@@ -21,6 +21,8 @@
 
 import { spawn } from "node:child_process";
 
+import { resolveSpawnPlan } from "../../src/utils/spawn.ts";
+
 import type { AgentToolInputSchema, AgentToolDefinition, AgentToolsFile } from "./types.ts";
 import { toolNameFor } from "./types.ts";
 
@@ -227,10 +229,12 @@ export function createDefaultRunner(prefix?: string[]): CommandRunner {
   return (argv, cwd) =>
     new Promise<CommandRunOutcome>((resolveRun) => {
       const [cmd, ...rest] = prefix ?? resolveRunnerPrefix(cwd);
-      const child = spawn(cmd ?? "pnpm", [...rest, ...argv], {
+      const plan = resolveSpawnPlan(cmd ?? "pnpm", [...rest, ...argv]);
+      const child = spawn(plan.command, plan.args, {
         cwd,
         env: process.env,
         stdio: ["ignore", "pipe", "pipe"],
+        windowsVerbatimArguments: plan.verbatim,
       });
       let stdout = "";
       let stderr = "";

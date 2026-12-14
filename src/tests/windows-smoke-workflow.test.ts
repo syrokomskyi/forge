@@ -76,6 +76,11 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
     expect(text).toContain("pnpm add -D $tarball");
     expect(text).toContain("git commit -m 'test: windows consumer hook-backed-commit'");
     expect(text).toContain("WIN32-VERIFIER-POSIX-ONLY");
+    expect(text).toContain("ConvertFrom-Json");
+    expect(text).toContain("$refusal.error.id");
+    expect(text).toContain("$refusal.error.surface");
+    expect(text).toContain("$refusal.error.blocking");
+    expect(text).toContain("$refusal.error.remediation");
     expect(text).toContain("if ($code -eq 0)");
     expect(text).toContain("exit 0");
   });
