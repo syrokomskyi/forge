@@ -77,6 +77,7 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
     expect(text).toContain("git commit -m 'test: windows consumer hook-backed-commit'");
     expect(text).toContain("WIN32-VERIFIER-POSIX-ONLY");
     expect(text).toContain("if ($code -eq 0)");
+    expect(text).toContain("exit 0");
   });
 
   test("emits runner and toolchain diagnostics on failure", () => {
