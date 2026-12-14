@@ -66,6 +66,14 @@ function installValidator(opts: { conformanceValidator?: boolean; bin?: boolean 
     `#!/bin/sh\nexec "${NODE}" -e 'const f=require("node:path").join(process.argv.at(-1),"bundle.txt");process.exit(require("node:fs").existsSync(f)?0:4)' -- "$2"\n`,
   );
   chmodSync(bin, 0o755);
+  if (process.platform === "win32") {
+    // npm's real .bin surface on Windows is a .cmd shim. Writing only the
+    // POSIX shim would test a package shape Windows npm never produces.
+    writeFileSync(
+      `${bin}.cmd`,
+      `@echo off\r\n"${NODE}" -e "const f=require('node:path').join(process.argv.at(-1),'bundle.txt');process.exit(require('node:fs').existsSync(f)?0:4)" -- %*\r\n`,
+    );
+  }
 }
 
 function rootManifest(devDependencies: Record<string, string>): void {
