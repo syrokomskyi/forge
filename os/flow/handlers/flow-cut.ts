@@ -1038,6 +1038,7 @@ export async function runOrdinaryCut(
             target: "develop",
             invoke: opts.invoke,
             commandRegistry: opts.commandRegistry,
+            releaseAutomation: { expectedTip: releaseSha },
           });
           if (!integrated.integrated || integrated.diagnostics.length > 0) {
             const d = integrated.diagnostics[0];

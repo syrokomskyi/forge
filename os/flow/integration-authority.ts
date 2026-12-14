@@ -25,6 +25,8 @@ import type { SessionLane } from "./session-lanes.ts";
 
 export interface IntegrationAuthorityEvidence {
   lane: SessionLane;
+  /** Internal release automation subject — present only for the machine-generated flow.cut branch. */
+  automation?: "flow.cut-release";
   candidateSha: string;
   authorityBaseSha: string;
   authorityBuildHash: string;
@@ -80,6 +82,8 @@ export async function resolveIntegrationAuthority(
     baseSha: string;
     candidateSha: string;
     resolver?: IntegrationAuthorityResolver;
+    /** Internal flow.cut only: the candidate is the machine-generated release commit, not an authoring-session delta. */
+    releaseAutomation?: "flow.cut";
   },
 ): Promise<IntegrationAuthorityResult> {
   if (!detectAuthoringRuntime(opts.primary).active) return { kind: "inactive" };
@@ -117,7 +121,7 @@ export async function resolveIntegrationAuthority(
       "repair the committed authority-surface manifest before running governed integration",
     );
   }
-  if (machineLane !== "ordinary") {
+  if (machineLane !== "ordinary" && opts.releaseAutomation !== "flow.cut") {
     return refusal(
       "FLOW-AUTH-05",
       `session lane is ${machineLane}; wave-1 governed integration admits only the ordinary lane and authority-transition review evidence is not yet implemented`,
@@ -130,6 +134,7 @@ export async function resolveIntegrationAuthority(
     const resolution = await resolver(io, { repoRoot: opts.primary, baseSha: opts.baseSha });
     const evidence: IntegrationAuthorityEvidence = {
       lane: machineLane,
+      ...(opts.releaseAutomation === "flow.cut" ? { automation: "flow.cut-release" as const } : {}),
       candidateSha: opts.candidateSha,
       authorityBaseSha: opts.baseSha,
       authorityBuildHash: resolution.provenance.buildArtifactSha256,

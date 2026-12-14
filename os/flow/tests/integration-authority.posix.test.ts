@@ -48,6 +48,7 @@ async function writeAuthoringTopology(repo: string): Promise<void> {
       "schema: forge/authority-surfaces@1",
       "paths:",
       "  authority:",
+      "    - forge.yaml",
       "    - packages/forge/os/flow/**",
       "commandClasses:",
       "  verdictBearing:",
@@ -239,6 +240,68 @@ describe("integration authority binding", () => {
     expect(hookEnv).toContain("required=1\n");
     expect(seedCli).not.toBe(join(repo, "packages", "forge", "dist", "bin", "cli.js"));
   }, 30_000);
+
+
+  it("admits only the pinned machine-generated flow.cut subject as release automation", async () => {
+    const repo = await initRepo({ branch: "develop", prefix: "integration-authority-release-" });
+    dirs.push(repo);
+    await writeAuthoringTopology(repo);
+    const base = await sha(repo);
+    await mkdir(join(repo, "packages", "forge", "os", "flow"), { recursive: true });
+    await writeFile(join(repo, "packages", "forge", "os", "flow", "authority.ts"), "export {};\n");
+    await gitExec(repo, ["add", "packages/forge/os/flow/authority.ts"]);
+    await gitExec(repo, ["commit", "-m", "machine-generated release-shaped authority change"]);
+    const candidate = await sha(repo);
+
+    const refused = await resolveIntegrationAuthority(ambientIo, {
+      primary: repo,
+      baseSha: base,
+      candidateSha: candidate,
+      resolver: async () => fakeResolution(base),
+    });
+    expect(refused.kind).toBe("refusal");
+
+    const admitted = await resolveIntegrationAuthority(ambientIo, {
+      primary: repo,
+      baseSha: base,
+      candidateSha: candidate,
+      releaseAutomation: "flow.cut",
+      resolver: async () => fakeResolution(base),
+    });
+    expect(admitted.kind).toBe("ready");
+    if (admitted.kind === "ready") {
+      expect(admitted.binding.evidence.lane).toBe("authority-transition");
+      expect(admitted.binding.evidence.automation).toBe("flow.cut-release");
+    }
+  });
+
+  it("refuses release automation when the branch tip no longer is the machine-generated commit", async () => {
+    const repo = await initRepo({ branch: "develop", prefix: "integration-authority-release-tip-" });
+    dirs.push(repo);
+    await writeAuthoringTopology(repo);
+    const base = await sha(repo);
+    const opened = await openFlowBranch(repo, ambientIo, {
+      kind: "session",
+      slug: "release-tip-proof",
+      brief: null,
+      owner: null,
+      dryRun: false,
+    });
+    expect(opened.opened).toBe(true);
+    dirs.push(opened.worktree!);
+    await writeFile(join(opened.worktree!, "ordinary.txt"), "ordinary consumer change\n");
+    await gitExec(opened.worktree!, ["add", "ordinary.txt"]);
+    await gitExec(opened.worktree!, ["commit", "-m", "ordinary consumer change"]);
+
+    const result = await integrateFlowBranch(repo, ambientIo, {
+      branch: opened.branch!,
+      dryRun: false,
+      releaseAutomation: { expectedTip: base },
+      authorityResolver: async () => fakeResolution(base),
+    });
+    expect(result.integrated).toBe(false);
+    expect(result.diagnostics[0]?.ruleId).toBe("FLOW-INT-29");
+  });
 
   it("is inactive without the exact authoring-runtime role", async () => {
     const repo = await initRepo({ branch: "develop", prefix: "integration-authority-inactive-" });

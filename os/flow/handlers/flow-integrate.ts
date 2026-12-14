@@ -657,6 +657,8 @@ interface IntegrateAttemptOpts {
   deltaGateSelector?: (deltaPaths: string[]) => Promise<{ selected: string[]; total: number }>;
   /** RFC-0076 test seam — replace immutable base-authority resolution. */
   authorityResolver?: IntegrationAuthorityResolver;
+  /** Internal flow.cut releases only: expectedTip pins the machine-generated release commit. */
+  releaseAutomation?: { expectedTip: string };
 }
 
 /** Everything the unlocked gate phase produced that the locked tail or a
@@ -1182,6 +1184,15 @@ async function integrateFlowBranchAttempt(
         cleanedUp: false,
         diagnostics: [],
       };
+    }
+
+    if (opts.releaseAutomation !== undefined && branchTip !== opts.releaseAutomation.expectedTip) {
+      return refuse(
+        "FLOW-INT-29",
+        `release automation expected the machine-generated commit ${opts.releaseAutomation.expectedTip}, but ${branch} entered integration at ${branchTip ?? "an unreadable tip"}`,
+        "discard the mutated release branch and re-run flow.cut; never hand-edit a release automation branch before integration",
+        { branch, developBefore, rebased: false },
+      );
     }
 
     // RFC-1538: post-lock revalidation — the registry observed pre-lock can
@@ -1783,6 +1794,7 @@ async function integrateFlowBranchAttempt(
       baseSha: rebaseBase,
       candidateSha: frozenTip,
       ...(opts.authorityResolver !== undefined ? { resolver: opts.authorityResolver } : {}),
+      ...(opts.releaseAutomation !== undefined ? { releaseAutomation: "flow.cut" as const } : {}),
     });
     if (authorityResult.kind === "refusal") {
       return refuse(
