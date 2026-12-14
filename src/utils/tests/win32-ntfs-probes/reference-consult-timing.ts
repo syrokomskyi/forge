@@ -132,7 +132,7 @@ async function main(): Promise<void> {
           p95: percentile(judged, 0.95) - percentile(bestEffort, 0.95),
         },
         judgedFailures,
-      }),
+      }, []),
     );
   } finally {
     try {
