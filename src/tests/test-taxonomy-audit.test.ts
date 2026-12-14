@@ -72,7 +72,7 @@ describe("test taxonomy audit (RFC-0074)", () => {
 
   test("the committed first-sweep inventory exactly matches old absence/new presence", () => {
     const entries = parseInventory();
-    expect(entries.length).toBe(223);
+    expect(entries.length).toBe(224);
     const missingNew = entries.filter((entry) => !existsSync(path.join(repoRoot, entry.renameTo)));
     const survivingOld = entries.filter((entry) => existsSync(path.join(repoRoot, entry.path)));
     expect({ missingNew, survivingOld }).toEqual({ missingNew: [], survivingOld: [] });
