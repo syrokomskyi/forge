@@ -127,7 +127,7 @@ A consumer can recognize the same finding on a second modernization scan.
 
 ## Acceptance criteria
 
-- [x] AC-1: The scan implementation SHALL exist (evidence: test: packages/forge/test/work-end-to-end.test.ts)
+- [x] AC-1: The scan implementation SHALL exist (evidence: test: packages/forge/test/work-end-to-end.posix.test.ts)
 `;
   write(root, "docs/rfcs/rfc-0001-stable-scan-keys.md", rfc);
   write(root, "docs/audits/audit-rfc-0001.md", "# audit\n");

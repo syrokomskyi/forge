@@ -115,7 +115,7 @@ afterEach(() => {
 // fixtures
 // ---------------------------------------------------------------------------
 
-/** Minimal git repo the adversarial scenarios clone (mirrors catalog.test.ts). */
+/** Minimal git repo the adversarial scenarios clone (mirrors catalog.posix.test.ts). */
 function fixtureRepo(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "cx1-adv-base-"));
   dirs.push(root);

@@ -72,7 +72,7 @@ describe("test taxonomy audit (RFC-0074)", () => {
 
   test("the committed first-sweep inventory exactly matches old absence/new presence", () => {
     const entries = parseInventory();
-    expect(entries.length).toBe(163);
+    expect(entries.length).toBe(206);
     const missingNew = entries.filter((entry) => !existsSync(path.join(repoRoot, entry.renameTo)));
     const survivingOld = entries.filter((entry) => existsSync(path.join(repoRoot, entry.path)));
     expect({ missingNew, survivingOld }).toEqual({ missingNew: [], survivingOld: [] });
@@ -98,14 +98,28 @@ describe("test taxonomy audit (RFC-0074)", () => {
     const entries = parseInventory();
     const tracked = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" }).trim().split("\n");
     const stale: string[] = [];
+    const taxonomyAuthorities = new Set([
+      "docs/rfcs/verification/rfc-0074-posix-inventory.yaml",
+      // The generator is the machine-readable source that intentionally names
+      // logical pre-rename paths; generated vitest output is run evidence, not
+      // a source/docs reference surface.
+      "scripts/generate-posix-test-inventory.mjs",
+      "packages/forge/.vitest/json/output.json",
+    ]);
     for (const file of tracked) {
-      if (file === "docs/rfcs/verification/rfc-0074-posix-inventory.yaml") continue;
+      if (taxonomyAuthorities.has(file)) continue;
       const abs = path.join(repoRoot, file);
       if (!existsSync(abs) || !statSync(abs).isFile()) continue;
       let text: string;
       try { text = readFileSync(abs, "utf8"); } catch { continue; }
       for (const entry of entries) {
-        if (text.includes(entry.path) || text.includes(path.basename(entry.path))) {
+        const basename = path.basename(entry.path).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        // A basename embedded in a longer filename (for example
+        // docs-index-validate.test.ts) is not a reference to the renamed file.
+        // Require a non-filename boundary while still catching prose/fixture
+        // mentions that use the basename alone.
+        const basenameReference = new RegExp(`(^|[^A-Za-z0-9_.-])${basename}([^A-Za-z0-9_.-]|$)`, "m");
+        if (text.includes(entry.path) || basenameReference.test(text)) {
           stale.push(`${file}: ${entry.path}`);
           break;
         }

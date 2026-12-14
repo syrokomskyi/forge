@@ -5,7 +5,7 @@ export keeps the manifest, requirements, anchored code, and oracles, strips
 narrative directories, and lists every oracle with the sha256 a
 forge/oracle-review@1 record must name.</purpose>
 <non-goals>
-  <item>Not an RFC-1333 acceptance-export test — verify-workspace.test.ts owns that mode.</item>
+  <item>Not an RFC-1333 acceptance-export test — verify-workspace.posix.test.ts owns that mode.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

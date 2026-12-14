@@ -65,7 +65,7 @@ excludePathSegments:
   # monorepo-bound: they resolve the werkstatt root four levels up and read
   # docs/command-manifest.generated.yaml — outside the package root (RFC-1517)
   - src/tests/skill-agents-sync.test.ts
-  - src/tests/rfc-evidence-sync.test.ts
+  - src/tests/rfc-evidence-sync.posix.test.ts
   - src/tests/pkg-health-self-scan.test.ts
   - src/tests/test-taxonomy-audit.test.ts
   - src/tests/verify-scoped-platform.test.ts
