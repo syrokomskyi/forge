@@ -25,7 +25,7 @@ export interface CommittedTreeGitPort {
   showManyBytes?(specs: string[]): Promise<(Buffer | null)[] | null>;
 }
 
-interface TreeEntry {
+export interface CommittedTreeEntry {
   mode: string;
   type: string;
   sha: string;
@@ -68,6 +68,27 @@ export function parseCatFileBatchBytes(specs: string[], out: Buffer): (Buffer | 
   return results;
 }
 
+/** Parse `git ls-tree -r -z -l` bytes, or return the rejection detail. */
+export function parseLsTreeEntries(bytes: Buffer): CommittedTreeEntry[] | string {
+  const entries: CommittedTreeEntry[] = [];
+  for (const rec of bytes.toString("utf8").split("\0")) {
+    if (!rec) continue;
+    const tab = rec.indexOf("\t");
+    const meta = tab === -1 ? rec : rec.slice(0, tab);
+    const p = tab === -1 ? "" : rec.slice(tab + 1);
+    const m = /^(\d+) (\S+) ([0-9a-f]{40,64})\s+(-|\d+)$/.exec(meta);
+    if (!m || !p) return `ls-tree record unparsed: ${JSON.stringify(rec.slice(0, 80))}`;
+    entries.push({
+      mode: m[1]!,
+      type: m[2]!,
+      sha: m[3]!,
+      size: m[4] === "-" ? 0 : Number(m[4]),
+      path: p,
+    });
+  }
+  return entries;
+}
+
 /**
  * Materialize a committed tree as plain files — no `git archive`, no tar
  * (CX-116: `tar` resolved through ambient PATH could be a session shim;
@@ -89,22 +110,9 @@ export async function exportCommittedTree(
   if (listed === null || listed.code !== 0 || !listed.bytes) {
     return "ls-tree failed — committed tree unreadable";
   }
-  const entries: TreeEntry[] = [];
-  for (const rec of listed.bytes.toString("utf8").split("\0")) {
-    if (!rec) continue;
-    const tab = rec.indexOf("\t");
-    const meta = tab === -1 ? rec : rec.slice(0, tab);
-    const p = tab === -1 ? "" : rec.slice(tab + 1);
-    const m = /^(\d+) (\S+) ([0-9a-f]{40,64})\s+(-|\d+)$/.exec(meta);
-    if (!m || !p) return `ls-tree record unparsed: ${JSON.stringify(rec.slice(0, 80))}`;
-    entries.push({
-      mode: m[1]!,
-      type: m[2]!,
-      sha: m[3]!,
-      size: m[4] === "-" ? 0 : Number(m[4]),
-      path: p,
-    });
-  }
+  const parsed = parseLsTreeEntries(listed.bytes);
+  if (typeof parsed === "string") return parsed;
+  const entries = parsed;
   // A committed path must never write outside the export root.
   for (const e of entries) {
     if (e.path.startsWith("/") || e.path.split("/").includes("..") || /^[a-zA-Z]:/.test(e.path)) {
@@ -122,7 +130,7 @@ export async function exportCommittedTree(
     }
   }
   for (let i = 0; i < blobs.length;) {
-    const chunk: TreeEntry[] = [];
+    const chunk: CommittedTreeEntry[] = [];
     let acc = 0;
     while (i < blobs.length && (chunk.length === 0 || acc + blobs[i]!.size <= BLOB_CHUNK_BYTES)) {
       acc += blobs[i]!.size;
