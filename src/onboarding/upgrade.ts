@@ -160,6 +160,7 @@ async function detectFlowReport(
   const { detectRepoKind } = await import("../../os/flow/repo-kind.ts");
   const { isFlowAdopted } = await import("../../os/flow/index.ts");
   const { git, topLevel } = await import("../../os/flow/git.ts");
+  const { currentVerifierPlatform } = await import("../utils/verifier-git.ts");
   const {
     mergeManagedBlockForMode,
     readGuardAsset,
@@ -176,7 +177,8 @@ async function detectFlowReport(
     return { state: "exempt", nextSteps: [] };
   if (detection.repoKind.kind === "ungoverned") return null;
 
-  if (!(await isFlowAdopted(repoRoot, io))) {
+  const reportEvidenceMode = currentVerifierPlatform() === "win32" ? { mode: "bestEffort" as const } : undefined;
+  if (!(await isFlowAdopted(repoRoot, io, reportEvidenceMode))) {
     return {
       state: "not-adopted",
       nextSteps: [

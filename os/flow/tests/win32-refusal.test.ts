@@ -23,6 +23,9 @@ import {
   verifierScratchGit,
 } from "../../../src/utils/verifier-git.ts";
 import { runCorrectnessGateCommand } from "../../correctness/handlers/gate.ts";
+import { ambientIo } from "../../../src/utils/io.ts";
+import { planInstall } from "../handlers/flow-install.ts";
+import { isFlowAdopted } from "../index.ts";
 import { gitEvidence, requireGit } from "../git.ts";
 import { runRfcCreate } from "../../rfc/handlers/list-create.ts";
 import type { ForgeRuntimeContext } from "../../../src/types.ts";
@@ -143,6 +146,28 @@ satisfies: []
         } as ForgeRuntimeContext,
       );
       expect((result.data as { id?: string } | undefined)?.id).toBe("RFC-0001");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("repository adoption planning uses advisory lifecycle evidence on win32", async () => {
+    const root = await mkdtemp(join(tmpdir(), "forge-win32-flow-install-"));
+    try {
+      execFileSync("git", ["init", "-b", "main"], { cwd: root, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
+      await writeFile(join(root, "forge.yaml"), "schema: forge/config@1\n", "utf8");
+      await writeFile(join(root, "package.json"), '{"name":"fixture","version":"0.1.0"}\n', "utf8");
+      execFileSync("git", ["add", "-A"], { cwd: root, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "seed"], { cwd: root, stdio: "ignore" });
+      execFileSync("git", ["branch", "develop"], { cwd: root, stdio: "ignore" });
+
+      setVerifierPlatformForTests("win32");
+      await expect(isFlowAdopted(root, ambientIo, { mode: "bestEffort" })).resolves.toBe(false);
+      const plan = await planInstall(root, ambientIo);
+      expect(plan.refusal).toBeNull();
+      expect(plan.steps.some((step) => step.step === "develop")).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

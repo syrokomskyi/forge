@@ -29,7 +29,7 @@ Lightweight tags are invisible to release lines by design.</purpose>
 
 import type { WorkspaceIO } from "../../src/types.ts";
 import { repoShaped } from "../../src/utils/verifier-git.ts";
-import { git, gitEvidence } from "./git.ts";
+import { git, gitEvidence, type EvidenceMode } from "./git.ts";
 import type { ReleaseLine } from "./release-lines.ts";
 import { compareVersions, parseVersion, type SemVer } from "./semver.ts";
 
@@ -60,8 +60,10 @@ async function listAnnotated(
   line: ReleaseLine,
   io: WorkspaceIO,
   ref: string,
+  opts?: { mode?: EvidenceMode },
 ): Promise<TagRow[]> {
-  const head = await gitEvidence(repoRoot, ["rev-parse", "--verify", "-q", ref]);
+  void io;
+  const head = await gitEvidence(repoRoot, ["rev-parse", "--verify", "-q", ref], { mode: opts?.mode });
   // exit -1 is "no git answer" (refusal/timeout) — the tag list feeds
   // version derivation, so `[]` would fabricate "never tagged" (CX-r23-B).
   // The repoShaped discriminator (CX-151) separates a plain non-repo —
@@ -75,14 +77,18 @@ async function listAnnotated(
   // %(refname) (full form) — %(refname:short) would hide a tag sharing its
   // name with a branch (shortening is ambiguous by design).
   const format = `%(refname)${sep}%(objecttype)${sep}%(*objectname)${sep}%(creatordate:iso-strict)`;
-  const result = await gitEvidence(repoRoot, [
-    "for-each-ref",
-    `refs/tags/${line.tagPrefix}*`,
-    `--format=${format}`,
-    "--sort=-creatordate",
-    "--merged",
-    ref,
-  ]);
+  const result = await gitEvidence(
+    repoRoot,
+    [
+      "for-each-ref",
+      `refs/tags/${line.tagPrefix}*`,
+      `--format=${format}`,
+      "--sort=-creatordate",
+      "--merged",
+      ref,
+    ],
+    { mode: opts?.mode },
+  );
   // Reached only when `ref` resolved — a nonzero enumeration on a
   // resolving repo is a failed read, not an empty tag set (CX-r23-B).
   if (result.exitCode !== 0) {
@@ -116,8 +122,9 @@ export async function listLineTags(
   line: ReleaseLine,
   io: WorkspaceIO,
   ref = "HEAD",
+  opts?: { mode?: EvidenceMode },
 ): Promise<LineTags> {
-  const rows = await listAnnotated(repoRoot, line, io, ref);
+  const rows = await listAnnotated(repoRoot, line, io, ref, opts);
   let lastTag: LineTags["lastTag"] = null;
   for (const row of rows) {
     const version = parseVersion(row.name.slice(line.tagPrefix.length));
@@ -155,10 +162,13 @@ export async function listLegacyTags(
   repoRoot: string,
   lines: ReleaseLine[],
   _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
 ): Promise<LegacyTag[]> {
   const sep = "\x1f";
   const format = `%(refname)${sep}%(objecttype)${sep}%(contents)%00`;
-  const result = await gitEvidence(repoRoot, ["for-each-ref", "refs/tags", `--format=${format}`]);
+  const result = await gitEvidence(repoRoot, ["for-each-ref", "refs/tags", `--format=${format}`], {
+    mode: opts?.mode,
+  });
   // exit -1 is a refused read; a nonzero exit on a repo-shaped surface
   // is a failed enumeration — `[]` would fabricate "no legacy tags"
   // (CX-r23-B). On a true non-repo the empty report stays honest.

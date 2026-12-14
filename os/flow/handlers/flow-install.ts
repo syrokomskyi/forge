@@ -241,10 +241,13 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   }
 
   // 2. primary — the primary worktree must have no tracked modifications.
-  const topologyMode = currentVerifierPlatform() === "win32" ? { mode: "bestEffort" as const } : undefined;
-  const worktrees = await worktreeList(repoRoot, io, topologyMode);
+  // Repository adoption is consumer lifecycle work, not a correctness verdict.
+  // On native win32 its topology and history preconditions therefore use the
+  // same scrubbed channel in advisory mode; verdict evidence remains refused.
+  const installEvidenceMode = currentVerifierPlatform() === "win32" ? { mode: "bestEffort" as const } : undefined;
+  const worktrees = await worktreeList(repoRoot, io, installEvidenceMode);
   const primary = worktrees[0]?.path ?? repoRoot;
-  const dirty = (await statusTracked(primary, io, topologyMode)).entries;
+  const dirty = (await statusTracked(primary, io, installEvidenceMode)).entries;
   if (dirty.length > 0) {
     return refuse(
       "primary",
@@ -273,16 +276,16 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // content instead. `primary` is absolute (worktreeList/git evidence), so
   // the join is absolute without further resolution.
   const expectedHooksPath = join(primary, "hooks");
-  const earlyHooksPath = await configGet(repoRoot, io, "core.hooksPath");
+  const earlyHooksPath = await configGet(repoRoot, io, "core.hooksPath", installEvidenceMode);
 
   // 3. develop — resolve its shape relative to main (or an unborn HEAD).
-  const developExists = await branchExists(repoRoot, io, "develop");
-  const mainExists = await branchExists(repoRoot, io, "main");
+  const developExists = await branchExists(repoRoot, io, "develop", installEvidenceMode);
+  const mainExists = await branchExists(repoRoot, io, "main", installEvidenceMode);
   // The committed adoption subject is the only committed-evidence signal;
   // the machine-local config value alone never authenticates prior forge
   // ownership (round-0 F6) — a coincidental or foreign pin proves nothing.
   const adoptionSubjectPresent =
-    developExists && (await revListHasSubject(repoRoot, io, "develop", ADOPTION_COMMIT_SUBJECT));
+    developExists && (await revListHasSubject(repoRoot, io, "develop", ADOPTION_COMMIT_SUBJECT, installEvidenceMode));
   // The config value NEVER participates in the adoption decision (round-1):
   // a coincidental, hand-set, or half-finished pin in an unadopted repo must
   // not unlock the FLOW-ADOPT-01 exemption — only committed evidence does.
@@ -290,7 +293,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   let developAction: DevelopAction | undefined;
   {
     if (!mainExists && !developExists) {
-      if (!(await isUnborn(repoRoot, io))) {
+      if (!(await isUnborn(repoRoot, io, installEvidenceMode))) {
         return refuse(
           "develop",
           refusalDiagnostic(
@@ -315,7 +318,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
       developAction = { kind: "create-at-main" };
       steps.push({ step: "develop", status: "planned", detail: "create develop at main" });
     } else {
-      const devAhead = await revListCount(repoRoot, io, "main..develop");
+      const devAhead = await revListCount(repoRoot, io, "main..develop", installEvidenceMode);
       if (devAhead > 0) {
         if (adoptedBefore) {
           developAction = { kind: "already-equal" };
@@ -325,7 +328,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
             detail: `already adopted — develop is ${devAhead} commit(s) ahead of main (normal state)`,
           });
         } else {
-          const mainAhead = await revListCount(repoRoot, io, "develop..main");
+          const mainAhead = await revListCount(repoRoot, io, "develop..main", installEvidenceMode);
           return refuse(
             "develop",
             refusalDiagnostic(
@@ -336,14 +339,14 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
           );
         }
       } else {
-        const mainAhead = await revListCount(repoRoot, io, "develop..main");
+        const mainAhead = await revListCount(repoRoot, io, "develop..main", installEvidenceMode);
         if (mainAhead === 0) {
           developAction = { kind: "already-equal" };
           steps.push({ step: "develop", status: "planned", detail: "develop already equals main" });
         } else {
           const devWorktree = worktrees.find((w) => w.branch === "develop");
           if (devWorktree) {
-            const devDirty = (await statusTracked(devWorktree.path, io)).entries;
+            const devDirty = (await statusTracked(devWorktree.path, io, installEvidenceMode)).entries;
             if (devDirty.length > 0) {
               return refuse(
                 "develop",
@@ -411,8 +414,8 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   }
 
   // 4b. rerere — ADR-0124: shared repository config, never --worktree.
-  const rerereEnabled = await configGet(repoRoot, io, "rerere.enabled");
-  const rerereAutoupdate = await configGet(repoRoot, io, "rerere.autoupdate");
+  const rerereEnabled = await configGet(repoRoot, io, "rerere.enabled", installEvidenceMode);
+  const rerereAutoupdate = await configGet(repoRoot, io, "rerere.autoupdate", installEvidenceMode);
   let rerereAction: InstallPlan["rerereAction"];
   if (rerereEnabled === "true" && rerereAutoupdate === "true") {
     rerereAction = "already";
@@ -431,7 +434,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   }
 
   // 5. checkout — the primary must be on main or develop.
-  const primaryBranch = await currentBranch(primary, io);
+  const primaryBranch = await currentBranch(primary, io, installEvidenceMode);
   let checkoutAction: InstallPlan["checkoutAction"];
   if (primaryBranch === "develop" || developAction.kind === "adopt-unborn") {
     checkoutAction = "already";
@@ -485,7 +488,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
     (await io.exists(join(primary, GUARD_FILE))) ? io.readFile(join(primary, GUARD_FILE)) : null,
   );
   const guardCommitted =
-    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, GUARD_FILE));
+    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, GUARD_FILE, installEvidenceMode));
   const guardChange: InstallPlan["guardChange"] =
     guardIdentical && guardCommitted ? "identical" : "write";
   steps.push({
@@ -503,7 +506,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
     ? await io.readFile(preCommitPath)
     : null;
   const preCommitCommitted =
-    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, PRECOMMIT_FILE));
+    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, PRECOMMIT_FILE, installEvidenceMode));
   let preCommitChange: PreCommitChange;
   if (preCommitExisting === null) {
     preCommitChange = "create";
@@ -530,7 +533,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   const preMergePath = join(primary, PREMERGE_FILE);
   const preMergeExisting = (await io.exists(preMergePath)) ? await io.readFile(preMergePath) : null;
   const preMergeCommitted =
-    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, PREMERGE_FILE));
+    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, PREMERGE_FILE, installEvidenceMode));
   let preMergeChange: PreCommitChange;
   if (preMergeExisting === null) {
     preMergeChange = "create";
@@ -555,7 +558,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   const prePushPath = join(primary, PREPUSH_FILE);
   const prePushExisting = (await io.exists(prePushPath)) ? await io.readFile(prePushPath) : null;
   const prePushCommitted =
-    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, PREPUSH_FILE));
+    hookBaseRef !== null && (await fileInTree(repoRoot, io, hookBaseRef, PREPUSH_FILE, installEvidenceMode));
   let prePushChange: PreCommitChange;
   if (prePushExisting === null) {
     prePushChange = "create";
@@ -581,7 +584,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
   // extract copies into its repository; the repo line never carries one.
   // RFC-1498: the source is resolved at plan time so the step can warn when
   // origin is not a network URL — the warning names the kind, never the path.
-  const marker = await markerSource(repoRoot, io);
+  const marker = await markerSource(repoRoot, io, installEvidenceMode);
   const { markers: markerPlans } = await missingLineMarkers(repoRoot, io);
   steps.push({
     step: "markers",
@@ -646,7 +649,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
           ),
         );
       }
-      const tags = await listLineTags(repoRoot, line, io);
+      const tags = await listLineTags(repoRoot, line, io, "HEAD", installEvidenceMode);
       const T = tags.lastTag;
       const cmp = T === null ? 1 : compareVersions(V, T.version);
       if (cmp === 0) continue; // tag already matches the version file
@@ -698,7 +701,7 @@ export async function planInstall(repoRoot: string, io: WorkspaceIO): Promise<In
           ? `baseline tag(s): ${tagPlans.map((t) => `${t.tag}@${t.commit.slice(0, 9)}`).join(", ")}`
           : "no baseline tags needed",
     });
-    legacyTags = await listLegacyTags(repoRoot, lines, io);
+    legacyTags = await listLegacyTags(repoRoot, lines, io, installEvidenceMode);
   }
   // RFC-1498 — pre-program tags stay, but the operator sees them: every
   // tag matching a line grammar that the release-line reader ignores

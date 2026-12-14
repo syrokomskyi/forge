@@ -185,7 +185,21 @@ describe("bestEffort call-site scan", () => {
     // git.ts' topLevel and registry.ts' commonGitDir are the same
     // non-verdict topology class as worktree-path: paths are resolution
     // inputs, never proof input; the scrubbed spawn still strips GIT_*.
-    const ALLOWLIST = new Set(["digest.ts", "worktree-path.ts", "flow-open.ts", "git.ts", "registry.ts"]);
+    // RFC-0073 widens that advisory class for native win32 consumer lifecycle:
+    // document id allocation (next-id), flow.install's repository adoption
+    // preconditions, and upgrade's informational flow-state report are not
+    // correctness verdicts. POSIX callers and every governed flow verdict
+    // keep the judged default.
+    const ALLOWLIST = new Set([
+      "digest.ts",
+      "worktree-path.ts",
+      "flow-open.ts",
+      "git.ts",
+      "registry.ts",
+      "next-id.ts",
+      "flow-install.ts",
+      "upgrade.ts",
+    ]);
     const offenders: string[] = [];
     const scan = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {

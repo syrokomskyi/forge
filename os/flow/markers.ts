@@ -29,7 +29,7 @@ import { parse as yamlParse } from "yaml";
 
 import type { WorkspaceIO } from "../../src/types.ts";
 
-import { gitEvidence } from "./git.ts";
+import { gitEvidence, type EvidenceMode } from "./git.ts";
 import { discoverReleaseLines, type ReleaseLine } from "./release-lines.ts";
 
 export const MARKER_FILE = "forge.generated.yaml";
@@ -89,8 +89,9 @@ export function isNetworkOriginUrl(url: string): boolean {
 export async function markerSource(
   repoRoot: string,
   _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
 ): Promise<{ source: string; rejectedOrigin: RejectedOriginKind | null }> {
-  const url = await gitEvidence(repoRoot, ["remote", "get-url", "origin"]);
+  const url = await gitEvidence(repoRoot, ["remote", "get-url", "origin"], { mode: opts?.mode });
   // exit -1 is "no git answer" — the basename fallback would then write a
   // fabricated `source` into the marker while the real origin was simply
   // unverifiable (CX-174). git's own nonzero (no origin configured) stays

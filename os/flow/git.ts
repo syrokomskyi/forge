@@ -907,8 +907,12 @@ export async function isBare(repoRoot: string, _io: WorkspaceIO): Promise<boolea
 }
 
 /** Current branch short name; null on detached HEAD (symbolic-ref fails). */
-export async function currentBranch(repoRoot: string, _io: WorkspaceIO): Promise<string | null> {
-  const result = await gitEvidence(repoRoot, ["symbolic-ref", "--short", "-q", "HEAD"]);
+export async function currentBranch(
+  repoRoot: string,
+  _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<string | null> {
+  const result = await gitEvidence(repoRoot, ["symbolic-ref", "--short", "-q", "HEAD"], { mode: opts?.mode });
   // exit -1 is "no git answer" — null would misread an unverifiable repo
   // as detached HEAD (CX-174). On a plain non-repo the channel refuses
   // the same way, and "no branch" is the honest answer there — the
@@ -923,8 +927,12 @@ export async function currentBranch(repoRoot: string, _io: WorkspaceIO): Promise
 }
 
 /** True when HEAD has no commit yet (unborn branch). */
-export async function isUnborn(repoRoot: string, _io: WorkspaceIO): Promise<boolean> {
-  const result = await gitEvidence(repoRoot, ["rev-parse", "--verify", "-q", "HEAD"]);
+export async function isUnborn(
+  repoRoot: string,
+  _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<boolean> {
+  const result = await gitEvidence(repoRoot, ["rev-parse", "--verify", "-q", "HEAD"], { mode: opts?.mode });
   // exit -1 is "no git answer" — `true` would present an unverifiable
   // repo as historyless (CX-174). A non-repo honestly has no history —
   // repoShaped separates it (isBare's pattern). git's own nonzero
@@ -1052,8 +1060,10 @@ export async function branchExists(
   repoRoot: string,
   io: WorkspaceIO,
   name: string,
+  opts?: { mode?: EvidenceMode },
 ): Promise<boolean> {
-  const result = await gitEvidence(repoRoot, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]);
+  void io;
+  const result = await gitEvidence(repoRoot, ["rev-parse", "--verify", "-q", `refs/heads/${name}`], { mode: opts?.mode });
   // exit -1 is "no git answer" — `false` would present an unverifiable
   // ref as absent (CX-174). On a non-repo "absent" is honest — repoShaped
   // separates it. --verify -q exits 1 on a missing branch — that stays
@@ -1094,9 +1104,11 @@ export async function revListCount(
   repoRoot: string,
   io: WorkspaceIO,
   range: string,
+  opts?: { mode?: EvidenceMode },
 ): Promise<number> {
+  void io;
   const result = throwOnFailure(
-    await gitEvidence(repoRoot, ["rev-list", "--count", range]),
+    await gitEvidence(repoRoot, ["rev-list", "--count", range], { mode: opts?.mode }),
     `git rev-list --count ${range}`,
   );
   return Number(result.stdout.trim());
@@ -1112,8 +1124,10 @@ export async function revListHasSubject(
   io: WorkspaceIO,
   ref: string,
   grep: string,
+  opts?: { mode?: EvidenceMode },
 ): Promise<boolean> {
-  const result = await gitEvidence(repoRoot, ["rev-list", "-1", `--grep=${grep}`, ref]);
+  void io;
+  const result = await gitEvidence(repoRoot, ["rev-list", "-1", `--grep=${grep}`, ref], { mode: opts?.mode });
   if (result.exitCode !== 0) return false;
   return result.stdout.trim().length > 0;
 }
@@ -1128,8 +1142,10 @@ export async function fileInTree(
   io: WorkspaceIO,
   ref: string,
   path: string,
+  opts?: { mode?: EvidenceMode },
 ): Promise<boolean> {
-  const result = await gitEvidence(repoRoot, ["cat-file", "-e", `${ref}:${path}`]);
+  void io;
+  const result = await gitEvidence(repoRoot, ["cat-file", "-e", `${ref}:${path}`], { mode: opts?.mode });
   return result.exitCode === 0;
 }
 
@@ -1228,8 +1244,10 @@ export async function configGet(
   repoRoot: string,
   io: WorkspaceIO,
   key: string,
+  opts?: { mode?: EvidenceMode },
 ): Promise<string | null> {
-  const result = await gitEvidence(repoRoot, ["config", "--get", key]);
+  void io;
+  const result = await gitEvidence(repoRoot, ["config", "--get", key], { mode: opts?.mode });
   if (result.exitCode === 0) return result.stdout.trim();
   if (result.exitCode === 1) return null;
   throw new Error(

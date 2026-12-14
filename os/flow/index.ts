@@ -27,7 +27,7 @@ commitWerkstattSideEffects skips git add+commit when classifyBranch() yields non
 */
 
 import type { WorkspaceIO } from "../../src/types.ts";
-import { branchExists, gitEvidence, worktreeList } from "./git.ts";
+import { branchExists, gitEvidence, worktreeList, type EvidenceMode } from "./git.ts";
 import { hasManagedBlock, PRECOMMIT_FILE } from "./guard-files.ts";
 import { deriveLineVersion } from "./line-version.ts";
 import { detectRepoKind } from "./repo-kind.ts";
@@ -100,10 +100,14 @@ export async function resolveRepositoryLineVersion(
  * content; a working-tree-only block would not reach a release worktree).
  * RFC-1494: the same test backs leitstand's platform precondition.
  */
-export async function isFlowAdopted(repoRoot: string, io: WorkspaceIO): Promise<boolean> {
+export async function isFlowAdopted(
+  repoRoot: string,
+  io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<boolean> {
   const detection = await detectRepoKind(repoRoot, io);
   if (!detection.ok || detection.repoKind.kind !== "governed") return false;
-  if (!(await branchExists(repoRoot, io, "develop"))) return false;
+  if (!(await branchExists(repoRoot, io, "develop", opts))) return false;
   try {
     if ((await loadManagedProductManifest(repoRoot)) !== null && (await findBusinessRoot(repoRoot)) !== null) {
       return true;
@@ -111,7 +115,7 @@ export async function isFlowAdopted(repoRoot: string, io: WorkspaceIO): Promise<
   } catch {
     // Fall through to the repository-local adoption signal.
   }
-  const committed = await gitEvidence(repoRoot, ["show", `develop:${PRECOMMIT_FILE}`]);
+  const committed = await gitEvidence(repoRoot, ["show", `develop:${PRECOMMIT_FILE}`], { mode: opts?.mode });
   if (committed.exitCode !== 0) return false;
   return hasManagedBlock(committed.stdout);
 }
