@@ -14,7 +14,6 @@ generates CI workflow. Idempotent: re-running merges defaults with existing entr
 */
 
 import { ambientIo as fs } from "../../../src/utils/io.ts";
-import { chmodSync } from "../../../src/utils/sync-fs.ts";
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import type {
@@ -25,6 +24,7 @@ import type {
 import { writeFileIfChanged } from "../../../src/utils/fs-idempotent.ts";
 import { PINNED_MANIFEST_PATH, loadPinnedManifest } from "./pinned-check.ts";
 import type { PinnedEntry, PinnedManifest } from "./pinned-types.ts";
+import { chmodExecutable } from "../../../src/platform/fs-portable.ts";
 
 const PRE_COMMIT_HOOK_MARKER = "# forge:pinned-check";
 const AUDIT_LOG_REL_PATH = ".forge/pinned-audit.log";
@@ -190,7 +190,7 @@ async function installPreCommitHook(
     // No existing hook — create new
     await fs.mkdir(path.dirname(hookPath));
     await writeFileIfChanged(hookPath, PRE_COMMIT_HOOK_SCRIPT);
-    chmodSync(hookPath, 0o755);
+    await chmodExecutable(hookPath);
     return "created";
   }
 
@@ -202,7 +202,7 @@ async function installPreCommitHook(
   // Append forge hook to existing hook
   const mergedContent = existingContent + "\n" + PRE_COMMIT_HOOK_SCRIPT;
   await writeFileIfChanged(hookPath, mergedContent);
-  chmodSync(hookPath, 0o755);
+  await chmodExecutable(hookPath);
   return "updated";
 }
 

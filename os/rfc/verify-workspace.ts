@@ -68,6 +68,7 @@ follow-up port commit.</item>
 */
 
 import { existsSync } from "node:fs";
+import { createPortableLink } from "../../src/platform/fs-portable.ts";
 import {
   lstat,
   mkdir,
@@ -158,11 +159,9 @@ export function extractBundleSections(body: string): string {
     .trim();
 }
 
-/** Directory links use junctions on Windows (no Developer Mode needed). */
+/** Directory links use junctions on Windows; file links in exported immutable snapshots may fall back to byte copies. */
 async function linkPath(target: string, dst: string): Promise<void> {
-  const isDir = (await lstat(target).catch(() => null))?.isDirectory() ?? true;
-  const type = isDir ? (process.platform === "win32" ? "junction" : "dir") : "file";
-  await symlink(target, dst, type);
+  await createPortableLink(target, dst, { copyFallback: true, surface: "verify-workspace export link" });
 }
 
 /**

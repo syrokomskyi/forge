@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 
 import { CapabilityViolation, type PluginContext, type PluginManifest } from "./types.ts";
 import { resolveSpawnPlan } from "../utils/spawn.ts";
+import { createPortableLink } from "../platform/fs-portable.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -176,7 +177,8 @@ function makeScopedPort(
           capability,
           `symlink requires ${capability}:readwrite (plugin holds ${capability}:${grant()})`,
         );
-      await symlink(target, scopedTo(linkPath));
+      const scopedLink = scopedTo(linkPath);
+      await createPortableLink(target, scopedLink, { surface: `plugin symlink ${linkPath}` });
     },
     async unlink(p: string) {
       if (grant() !== "readwrite")
