@@ -32,6 +32,8 @@ describe("windows authoring workflow (RFC-0074 AC-4)", () => {
       "core.longpaths true",
       "uses: actions/checkout@v4",
       "pnpm install --frozen-lockfile",
+      "Install self-host harness",
+      "pnpm -C .forge-selfhost install --frozen-lockfile",
       "pnpm run build",
       "pnpm run lint",
       "pnpm run typecheck",
