@@ -82,6 +82,7 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
     expect(text).toContain("forge consumer smoke");
     expect(text).toContain("npm pack --ignore-scripts");
     expect(text).toContain("tar -xzf $tarball -C $packed");
+    expect(text).toContain("npm install --omit=dev --ignore-scripts");
     expect(text).toContain("node (Join-Path $packed 'package\\dist\\bin\\cli.js') project.create");
     expect(text).toContain("pnpm add -D $tarball");
     expect(text).toContain("git commit -m 'test: windows consumer hook-backed-commit'");
