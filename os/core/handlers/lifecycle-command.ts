@@ -35,7 +35,15 @@ export function resolveLifecycleCommand(
   try {
     const config = loadForgeConfig(workspaceRoot, context.forgeRoot);
     const resolved = resolveBinding(config, bindingKey, placeholders);
-    if (typeof resolved === "string" && resolved.length > 0) return { command: resolved };
+    // A binding whose value is itself ref(...) is not an executable command.
+    // In particular, profile-derived semantic defaults can copy the artifact's
+    // own exact reference into forge.yaml; treating that string as resolved
+    // would shell out to a literal `ref` executable instead of reporting the
+    // missing product binding. Indirection is not part of the binding contract,
+    // so every ref-shaped value fails closed as unresolved.
+    if (typeof resolved === "string" && resolved.length > 0 && !/^ref\(/.test(resolved.trim())) {
+      return { command: resolved };
+    }
     return { command: null, bindingKey };
   } catch {
     return { command: null, bindingKey };

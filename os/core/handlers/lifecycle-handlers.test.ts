@@ -676,6 +676,32 @@ test("lifecycle dry-runs resolve exact binding references in the target workspac
   }
 });
 
+test("lifecycle commands fail closed when a binding is a self-referential ref", async () => {
+  const dir = makeTempWorkspace(`profile: ref-profile
+bindings:
+  schema: forge/bindings@1
+  commands:
+    validate: ref(bindings.commands.validate)
+    produce: ref(bindings.commands.produce)
+    preview: ref(bindings.commands.preview)
+`);
+  try {
+    const validate = await runValidate(input({ "dry-run": true }), makeContext(dir));
+    expect(validate.exitCode).toBe(1);
+    expect(validate.summary).toContain("requires unresolved binding commands.validate");
+
+    const build = await runBuild(input({ "dry-run": true }), makeContext(dir));
+    expect(build.exitCode).toBe(1);
+    expect(build.summary).toContain("requires unresolved binding commands.produce");
+
+    const dev = await runDev(input({ "dry-run": true }), makeContext(dir));
+    expect(dev.exitCode).toBe(1);
+    expect(dev.summary).toContain("requires unresolved binding commands.preview");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("lifecycle commands fail closed when a declared binding reference is null", async () => {
   const dir = makeTempWorkspace(`profile: ref-profile
 `);
