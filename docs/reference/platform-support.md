@@ -180,8 +180,8 @@ families:
     evidence:
       kind: windows-smoke
       workflow: .github/workflows/windows-smoke.yml
-      run-id: "49286467772"
-      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
+      run-id: "49364413135"
+      commit: 6dd948750ab64eb878ab80f64c961692b2ec88f0
     remediation: null
   - family: env
     commands:
@@ -227,8 +227,8 @@ families:
     evidence:
       kind: windows-smoke
       workflow: .github/workflows/windows-smoke.yml
-      run-id: "49286467772"
-      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
+      run-id: "49364413135"
+      commit: 6dd948750ab64eb878ab80f64c961692b2ec88f0
     remediation: null
   - family: forge
     commands:
@@ -239,8 +239,8 @@ families:
     evidence:
       kind: windows-authoring
       workflow: .github/workflows/ci.yml
-      run-id: "49286467588"
-      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
+      run-id: "49364412830"
+      commit: 6dd948750ab64eb878ab80f64c961692b2ec88f0
     remediation: null
   - family: forge
     commands:
@@ -380,8 +380,8 @@ families:
     evidence:
       kind: windows-smoke
       workflow: .github/workflows/windows-smoke.yml
-      run-id: "49286467772"
-      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
+      run-id: "49364413135"
+      commit: 6dd948750ab64eb878ab80f64c961692b2ec88f0
     remediation: null
   - family: proof
     commands: []
