@@ -40,4 +40,17 @@ describe("verify-scoped platform reporting (RFC-0074 AC-8)", () => {
     expect(result.stdout).not.toContain("posix-only excluded");
     expect(result.stdout).toContain(`  - ${posixTest}`);
   });
+
+
+  test("an explicitly requested missing test file fails instead of becoming a silent no-op", () => {
+    const missing = "packages/forge/src/tests/definitely-missing-scoped-test.test.ts";
+    const result = spawnSync(process.execPath, [script, "--select-only", missing], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env, FORGE_VERIFY_SCOPED_PLATFORM: "linux" },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Explicitly requested test file(s) do not exist");
+    expect(result.stderr).toContain(missing);
+  });
 });
