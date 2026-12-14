@@ -70,11 +70,27 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
     expect(sequence).toContain("hook-backed-commit through installed shell hooks");
   });
 
+  test("configures identity before project.create and asserts adoption before relying on hooks", () => {
+    const scaffold = String(steps.find((step) => step["name"] === "Scaffold a consumer repository in a path containing spaces")?.["run"] ?? "");
+    expect(scaffold.indexOf("git config user.name")).toBeGreaterThanOrEqual(0);
+    expect(scaffold.indexOf("git config user.name")).toBeLessThan(scaffold.indexOf("project.create"));
+    expect(scaffold.indexOf("project.create")).toBeLessThan(scaffold.indexOf("git branch --show-current"));
+    expect(scaffold).toContain("project.create did not leave the adopted consumer on develop");
+  });
+
   test("uses a sibling consumer path with spaces, installs the tarball, and probes typed verifier refusal", () => {
     expect(text).toContain("forge consumer smoke");
     expect(text).toContain("npm pack --ignore-scripts");
+    expect(text).toContain("tar -xzf $tarball -C $packed");
+    expect(text).toContain("node (Join-Path $packed 'package\\dist\\bin\\cli.js') project.create");
     expect(text).toContain("pnpm add -D $tarball");
     expect(text).toContain("git commit -m 'test: windows consumer hook-backed-commit'");
+    expect(text).toContain("git config user.name 'Windows Smoke'");
+    expect(text).toContain("git config --get core.hooksPath");
+    expect(text).toContain("hooks/pre-commit");
+    expect(text).toContain("hooks/flow-guard.sh");
+    expect(text).toContain("FLOW-GUARD-01");
+    expect(text).toContain("git checkout -b $flowBranch");
     expect(text).toContain("WIN32-VERIFIER-POSIX-ONLY");
     expect(text).toContain("ConvertFrom-Json");
     expect(text).toContain("$refusal.error.id");

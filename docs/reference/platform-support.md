@@ -233,7 +233,6 @@ families:
   - family: forge
     commands:
       - forge.build
-      - forge.ci.validate
     tier: Tier-D
     status: certified
     certified-by: RFC-0074
@@ -249,6 +248,7 @@ families:
       - forge.assets.check
       - forge.assets.list
       - forge.batch.run
+      - forge.ci.validate
       - forge.command.registry.export
       - forge.conformance.run
       - forge.conformance.validate
