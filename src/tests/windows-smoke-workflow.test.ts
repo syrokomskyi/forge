@@ -30,7 +30,13 @@ const workflowPath = findWorkflowPath();
 describe("windows smoke workflow (RFC-0073 AC-7)", () => {
   const text = readFileSync(workflowPath, "utf8");
   const parsed = parseYaml(text) as {
-    jobs?: { ["consumer-smoke"]?: { ["runs-on"]?: string; steps?: Array<Record<string, unknown>> } };
+    jobs?: {
+      ["consumer-smoke"]?: {
+        ["runs-on"]?: string;
+        ["timeout-minutes"]?: number;
+        steps?: Array<Record<string, unknown>>;
+      };
+    };
   };
   const job = parsed.jobs?.["consumer-smoke"];
   const steps = job?.steps ?? [];
@@ -38,6 +44,7 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
 
   test("runs on windows-2022 with long paths configured before checkout", () => {
     expect(job?.["runs-on"]).toBe("windows-2022");
+    expect(job?.["timeout-minutes"]).toBe(45);
     expect(text).toContain("core.longpaths");
     expect(text.indexOf("Enable git long paths before checkout")).toBeLessThan(text.indexOf("actions/checkout"));
   });
@@ -65,6 +72,7 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
 
   test("uses a sibling consumer path with spaces, installs the tarball, and probes typed verifier refusal", () => {
     expect(text).toContain("forge consumer smoke");
+    expect(text).toContain("npm pack --ignore-scripts");
     expect(text).toContain("pnpm add -D $tarball");
     expect(text).toContain("git commit -m 'test: windows consumer hook-backed-commit'");
     expect(text).toContain("WIN32-VERIFIER-POSIX-ONLY");
