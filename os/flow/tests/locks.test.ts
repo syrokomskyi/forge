@@ -54,6 +54,24 @@ function heartbeatFileFor(lockPath: string, token: string): string {
   return `${lockPath}.heartbeat.${createHash("sha256").update(token).digest("hex")}`;
 }
 
+async function waitForHeartbeatAt(
+  file: string,
+  predicate: (at: string) => boolean,
+  timeoutMs = 2000,
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const at = (JSON.parse(await readFile(file, "utf8")) as { at: string }).at;
+      if (predicate(at)) return at;
+    } catch {
+      // The first heartbeat may not have been published yet; keep polling.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`timed out waiting for heartbeat freshness in ${file}`);
+}
+
 const io = { readFile: (p: string) => readFile(p, "utf8") };
 
 async function lockDir(): Promise<string> {
@@ -608,10 +626,8 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
         const held = JSON.parse(await readFile(lockPath, "utf8")) as { at: string; token: string };
         lockAt = held.at;
         const heartbeatFile = heartbeatFileFor(lockPath, held.token);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        initialAt = (JSON.parse(await readFile(heartbeatFile, "utf8")) as { at: string }).at;
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        renewedAt = (JSON.parse(await readFile(heartbeatFile, "utf8")) as { at: string }).at;
+        initialAt = await waitForHeartbeatAt(heartbeatFile, (at) => at !== "");
+        renewedAt = await waitForHeartbeatAt(heartbeatFile, (at) => Date.parse(at) > Date.parse(initialAt));
         expect((JSON.parse(await readFile(lockPath, "utf8")) as { at: string }).at).toBe(lockAt);
       },
       io,
