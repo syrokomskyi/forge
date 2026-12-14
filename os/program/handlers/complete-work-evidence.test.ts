@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -155,7 +155,7 @@ work:
 }
 
 async function seedEvidence(fixture: Fixture, verdict: "pass" | "fail" | "uncacheable-pass" = "pass", artifactOverride?: string): Promise<{ artifact: string; evidenceKey: string }> {
-  const product = root.split("/").filter(Boolean).pop()!;
+  const product = basename(root);
   const store = await openWorkEvidenceStore(root, product);
   if (!store) throw new Error("store unavailable");
   const target = {

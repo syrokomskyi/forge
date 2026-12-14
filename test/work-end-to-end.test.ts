@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -269,7 +269,7 @@ describe("W01 disposable consumer end-to-end", () => {
       expect(observedB["actual"]).toBe("41e4f918e3e9a4ff10ea");
       expect(observedB["repeated"]).toBe("41e4f918e3e9a4ff10ea");
       expect(observedB["returnedPath"]).toBe("src/a.astro");
-      const witnessArtifact = rows1[0]?.["evidenceKey"] ? readFileSync(join(root, ".git", "forge", "work-evidence", root.split("/").pop()!, "work-index.json"), "utf8") : "";
+      const witnessArtifact = rows1[0]?.["evidenceKey"] ? readFileSync(join(root, ".git", "forge", "work-evidence", basename(root), "work-index.json"), "utf8") : "";
       expect(witnessArtifact).toContain(String(rows1[0]?.["evidenceKey"]));
 
       const complete = await runCli(root, ["rfc.work.complete", "--id", "RFC-0001", "--branch", "main", "--candidate", candidateB, "--steward", "human:owner", "--lease-token", fixture.token]);
@@ -281,7 +281,7 @@ describe("W01 disposable consumer end-to-end", () => {
       // content-addressed artifact whose bytes hash to the same digest and
       // whose binding names candidate B.
       const witnessDigest = completion.validations[0]!.evidenceDigest.replace(/^sha256:/, "");
-      const artifactPath = join(root, ".git", "forge", "work-evidence", root.split("/").pop()!, "artifacts", witnessDigest.slice(0, 2), witnessDigest);
+      const artifactPath = join(root, ".git", "forge", "work-evidence", basename(root), "artifacts", witnessDigest.slice(0, 2), witnessDigest);
       const artifactBytes = readFileSync(artifactPath);
       expect(createHash("sha256").update(artifactBytes).digest("hex")).toBe(witnessDigest);
       expect(artifactBytes.toString("utf8")).toContain(candidateB);
