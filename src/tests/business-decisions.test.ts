@@ -13,7 +13,7 @@ records alone — decision windows are records, not conversation.</purpose>
 */
 
 import { afterEach, describe, expect, test } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync, execSync } from "node:child_process";
@@ -228,10 +228,12 @@ describe("AC-8: serializable operator decision records", () => {
     await runBusinessDecisionCreate({ flags } as never, context());
     // AC-8 speaks of committed records — commit the record, then prove
     // recovery reads the committed state (the working tree is irrelevant).
-    execSync("git add -A && git commit -qm 'record D-0001'", { cwd: root, stdio: "pipe" });
+    execFileSync("git", ["add", "-A"], { cwd: root, stdio: "pipe" });
+    execFileSync("git", ["commit", "-qm", "record D-0001"], { cwd: root, stdio: "pipe" });
     // Simulate interruption: the working-tree copy is destroyed; recovery
     // restores it from the COMMIT alone — the committed record is the state.
-    execSync("rm system/decisions/D-0001.yaml && git checkout HEAD -- system/decisions/D-0001.yaml", { cwd: root, stdio: "pipe" });
+    await rm(join(root, "system", "decisions", "D-0001.yaml"));
+    execFileSync("git", ["checkout", "HEAD", "--", "system/decisions/D-0001.yaml"], { cwd: root, stdio: "pipe" });
     const listed = await runBusinessDecisionList({ flags: {} } as never, context());
     const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean }> })?.records ?? [];
     expect(records.some((r) => r.id === "D-0001" && r.resolved === false), JSON.stringify(listed.data)).toBe(true);
@@ -269,7 +271,7 @@ describe("AC-8: serializable operator decision records", () => {
     await mkdir(join(root, "system", "decisions"), { recursive: true });
     // A dangling symlink: readdir lists the name, but reading ENOENTs. Hiding
     // it would report clean recovery while blocking state is uninterpretable.
-    execSync("ln -s nonexistent-target.yaml system/decisions/D-0011.yaml", { cwd: root, stdio: "pipe" });
+    await symlink("nonexistent-target.yaml", join(root, "system", "decisions", "D-0011.yaml"), "file");
     const listed = await runBusinessDecisionList({ flags: {} } as never, context());
     const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean }> })?.records ?? [];
     const phantom = records.find((r) => r.id === "D-0011");
@@ -315,7 +317,7 @@ describe("AC-8: serializable operator decision records", () => {
       "schema: forge/decision-record@1\nid: D-0012\nquestion: q\noptions:\n  - label: a\n    consequence: x\nresolutionPath: operator\ncreatedAt: '2026-12-09T00:00:00Z'\n",
       "utf8",
     );
-    execSync("ln -s ../../external-record.yaml system/decisions/D-0012.yaml", { cwd: root, stdio: "pipe" });
+    await symlink("../../external-record.yaml", join(root, "system", "decisions", "D-0012.yaml"), "file");
     const listed = await runBusinessDecisionList({ flags: {} } as never, context());
     const records = (listed.data as { records?: Array<{ id?: string; resolved?: boolean; question?: string }> })?.records ?? [];
     const entry = records.find((r) => r.id === "D-0012");
@@ -328,7 +330,8 @@ describe("AC-8: serializable operator decision records", () => {
     await seed();
     // system exists as a symlink to nowhere: realpath cannot resolve it, so
     // containment of anything beneath it is unprovable — fail-closed refusal.
-    execSync("rm -rf system && ln -s /nonexistent-warpgogol-nowhere system", { cwd: root, stdio: "pipe" });
+    await rm(join(root, "system"), { recursive: true, force: true });
+    await symlink(join(root, "nonexistent-warpgogol-nowhere"), join(root, "system"), "junction");
     const listed = await runBusinessDecisionList({ flags: {} } as never, context());
     expect(listed.exitCode).toBe(1);
     const diagnostics = (listed.data as { diagnostics?: Array<{ ruleId?: string }> })?.diagnostics ?? [];
