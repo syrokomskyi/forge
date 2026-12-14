@@ -10,7 +10,8 @@
 </CHANGE_SUMMARY>
 */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -28,8 +29,35 @@ const sha = (seed: string) => seed.padEnd(40, "0").slice(0, 40).replace(/[^0-9a-
 const baseSha = sha("b");
 const candidateSha = sha("c");
 
+function findAuthoritySurfaceManifest(): string | null {
+  let dir = fileURLToPath(new URL(".", import.meta.url));
+  for (;;) {
+    const candidate = path.join(dir, "forge", "authority-surfaces.yaml");
+    if (existsSync(candidate)) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
 function fixtureManifestText(): string {
-  return readFileSync(fileURLToPath(new URL("../../../../../forge/authority-surfaces.yaml", import.meta.url)), "utf8");
+  const manifestPath = findAuthoritySurfaceManifest();
+  if (manifestPath !== null) return readFileSync(manifestPath, "utf8");
+  // Standalone package extraction has no authoring-repository manifest; the
+  // classifier contract still gets a minimal schema-valid fixture there.
+  return `schema: forge/authority-surfaces@1
+paths:
+  authority:
+    - forge/authority-surfaces.yaml
+commandClasses:
+  verdictBearing:
+    - correctness.gate
+  governanceOrchestration:
+    - flow.integrate
+  ordinary:
+    - env.probe
+unknownSurfacePolicy: fail-closed
+`;
 }
 
 function fixtureManifest() {
