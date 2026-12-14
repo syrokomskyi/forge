@@ -47,6 +47,7 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
       "Install and build the monorepo",
       "Pack the standalone forge tarball",
       "Scaffold a consumer repository in a path containing spaces",
+      "Configure consumer validation bindings",
       "project-create validate and doctor",
       "hook-backed-commit through installed shell hooks",
       "forge.upgrade idempotency re-run",
