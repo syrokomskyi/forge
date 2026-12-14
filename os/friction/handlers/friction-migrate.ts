@@ -85,7 +85,7 @@ async function listQaLogFiles(root: string): Promise<string[]> {
   for (const entry of await fs.readdir(skillsDir)) {
     if (!entry.isDirectory) continue;
     const candidate = join(QA_LOG_GLOB_ROOT, entry.name, "qa-log.md");
-    if (await fs.exists(join(root, candidate))) found.push(candidate);
+    if (await fs.exists(join(root, candidate))) found.push(candidate.replaceAll(path.sep, "/"));
   }
   return found;
 }

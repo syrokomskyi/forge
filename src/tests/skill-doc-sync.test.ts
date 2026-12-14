@@ -150,7 +150,7 @@ describe("surface + command runner (requirement AC-4)", () => {
     sfs.writeFileSync(path.join(root, "docs", "rfcs", "rfc-1.md"), "x");
     sfs.writeFileSync(path.join(root, "CHANGELOG.md"), "x");
     const rel = collectSkillDocFiles(root)
-      .map((f) => path.relative(root, f))
+      .map((f) => path.relative(root, f).replaceAll(path.sep, "/"))
       .sort();
     expect(rel).toEqual(["AGENTS.md", "README.md", "README.uk.md", "docs/guides/a.md"]);
   });

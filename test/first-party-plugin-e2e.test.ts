@@ -8,10 +8,11 @@ any consumer plugin takes. Zero core special-casing.
 <CHANGE_SUMMARY><item>WP-5: first-party e2e proof.</item></CHANGE_SUMMARY>
 */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
 import { loadPlugin } from "../src/sdk/loader.ts";
 import { resolveSpawnPlan } from "../src/utils/spawn.ts";
@@ -26,6 +27,13 @@ function execPnpm(args: string[], cwd: string): void {
 
 const MONOREPO_ROOT = join(__dirname, "..", "..", "..");
 const PLUGIN_ENTRY = "packages/forge-typescript";
+const PLUGIN_ENTRY_ABS = join(MONOREPO_ROOT, PLUGIN_ENTRY);
+// Resolution runs from a neutral consumer root: the authoring repository's
+// managed-product declaration points at the operator machine's control plane,
+// which CI runners do not carry. The e2e subject is plugin loading/execution,
+// while project-local discovery semantics have their own focused suites.
+const NEUTRAL_CONSUMER_ROOT = mkdtempSync(join(tmpdir(), "forge-first-party-consumer-"));
+afterAll(() => rmSync(NEUTRAL_CONSUMER_ROOT, { recursive: true, force: true }));
 // Monorepo-context suite: the assertions address sibling packages or
 // monorepo-root state that does not exist in the extracted standalone layout.
 // The discriminating property is the pnpm workspace root marker — positional
@@ -37,7 +45,7 @@ describe.skipIf(!isMonorepoLayout)("first-party plugin end-to-end (WP-5 proof-of
     // Ensure dist is current — the plugin ships compiled output per RFC-1648.
     execPnpm(["exec", "tsc", "-p", "tsconfig.build.json"], join(MONOREPO_ROOT, PLUGIN_ENTRY));
 
-    const loaded = await loadPlugin(PLUGIN_ENTRY, MONOREPO_ROOT, { workspaceRoot: MONOREPO_ROOT });
+    const loaded = await loadPlugin(PLUGIN_ENTRY_ABS, NEUTRAL_CONSUMER_ROOT, { workspaceRoot: MONOREPO_ROOT });
     expect(loaded.manifest.id).toBe("forge-typescript");
     expect(loaded.commands.length).toBeGreaterThanOrEqual(4);
 
@@ -56,7 +64,7 @@ describe.skipIf(!isMonorepoLayout)("first-party plugin end-to-end (WP-5 proof-of
   });
 
   it("capability enforcement binds first-party plugins identically — no special-casing", async () => {
-    const loaded = await loadPlugin(PLUGIN_ENTRY, MONOREPO_ROOT, { workspaceRoot: MONOREPO_ROOT });
+    const loaded = await loadPlugin(PLUGIN_ENTRY_ABS, NEUTRAL_CONSUMER_ROOT, { workspaceRoot: MONOREPO_ROOT });
     // network not declared in the manifest — refused at the port.
     await expect(loaded.ctx.network.fetch("https://example.com")).rejects.toThrow(/capability violation/);
     // gitMutation not granted — mutating ops refused.
@@ -68,7 +76,7 @@ describe.skipIf(!isMonorepoLayout)("first-party plugin end-to-end (WP-5 proof-of
   it("all four first-party plugins load through the standard loader", async () => {
     for (const entry of ["packages/forge-typescript", "packages/forge-astro", "packages/forge-system", "packages/forge-repo-extract"]) {
       execPnpm(["exec", "tsc", "-p", "tsconfig.build.json"], join(MONOREPO_ROOT, entry));
-      const loaded = await loadPlugin(entry, MONOREPO_ROOT, { workspaceRoot: MONOREPO_ROOT });
+      const loaded = await loadPlugin(join(MONOREPO_ROOT, entry), NEUTRAL_CONSUMER_ROOT, { workspaceRoot: MONOREPO_ROOT });
       expect(loaded.commands.length).toBeGreaterThanOrEqual(2);
       expect(loaded.manifest.forgeRange).toBeTruthy();
       // every command honors the CommandModule contract shape

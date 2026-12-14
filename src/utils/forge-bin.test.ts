@@ -2,12 +2,13 @@ import { describe, expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 
 import { createForgeChildEnv, forgePackageRoot, resolveForgeInvocation } from "./forge-bin.ts";
 
 describe("resolveForgeInvocation (RFC-0077)", () => {
-  const base = { workspaceRoot: "/biz/products/app", execPath: "/usr/bin/node" };
+  const rooted = (p: string) => resolve(p);
+  const base = { workspaceRoot: rooted("/biz/products/app"), execPath: "/usr/bin/node" };
 
   test("FORGE_BIN wins", () => {
     const r = resolveForgeInvocation({ ...base, env: { FORGE_BIN: "/x/forge" }, argv: [], exists: () => true });
@@ -25,11 +26,11 @@ describe("resolveForgeInvocation (RFC-0077)", () => {
       ...base,
       env: {},
       argv: ["/usr/bin/node", "/somewhere/vitest.mjs"],
-      moduleDir: "/pkg/dist/src/utils",
-      packageRoot: () => "/pkg",
-      exists: (p) => p === "/pkg/bin/cli.js",
+      moduleDir: rooted("/pkg/dist/src/utils"),
+      packageRoot: () => rooted("/pkg"),
+      exists: (p) => p === rooted("/pkg/bin/cli.js"),
     });
-    expect(r).toEqual({ command: "/usr/bin/node", prefixArgs: ["/pkg/bin/cli.js"], source: "package" });
+    expect(r).toEqual({ command: "/usr/bin/node", prefixArgs: [rooted("/pkg/bin/cli.js")], source: "package" });
   });
 
   test("ancestor node_modules/.bin/forge — never a product-local path", () => {
@@ -38,15 +39,15 @@ describe("resolveForgeInvocation (RFC-0077)", () => {
       env: {},
       argv: [],
       moduleDir: null,
-      exists: (p) => p === "/biz/node_modules/.bin/forge",
+      exists: (p) => p === rooted("/biz/node_modules/.bin/forge"),
     });
-    expect(r).toEqual({ command: "/biz/node_modules/.bin/forge", prefixArgs: [], source: "ancestor" });
+    expect(r).toEqual({ command: rooted("/biz/node_modules/.bin/forge"), prefixArgs: [], source: "ancestor" });
   });
 
   test("falls back to the workspace path when nothing resolves", () => {
     const r = resolveForgeInvocation({ ...base, env: {}, argv: [], moduleDir: null, exists: () => false });
     expect(r.source).toBe("workspace");
-    expect(r.command).toBe("/biz/products/app/node_modules/.bin/forge");
+    expect(r.command).toBe(rooted("/biz/products/app/node_modules/.bin/forge"));
   });
 
   test("forgePackageRoot finds this package from a nested dir", () => {

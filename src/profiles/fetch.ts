@@ -320,7 +320,7 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
     // entry that is not a regular file or directory, or whose name escapes
     // the extraction root (absolute, drive-letter, .. traversal). GNU tar
     // reports entry types in its verbose listing.
-    const listing = execFileSync("tar", ["-tzvf", path.join(tmp, "plugin.tgz")], { stdio: "pipe", encoding: "utf8" }) as string;
+    const listing = execFileSync("tar", ["--force-local", "-tzvf", path.join(tmp, "plugin.tgz")], { stdio: "pipe", encoding: "utf8" }) as string;
     for (const line of listing.split("\n")) {
       if (!line.trim()) continue;
       const typeChar = line[0];
@@ -333,7 +333,7 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
         return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball entry escapes the extraction root: ${name}`, pluginId } };
       }
     }
-    execFileSync("tar", ["-xzf", path.join(tmp, "plugin.tgz"), "-C", tmp], { stdio: "pipe" });
+    execFileSync("tar", ["--force-local", "-xzf", path.join(tmp, "plugin.tgz"), "-C", tmp], { stdio: "pipe" });
     // REVIEW-RFC-0026 round-1 F-3: the verbose-listing scan is defense-in-depth
     // only — archive-controlled metadata can desynchronize it. The reliable
     // check is post-extraction: lstat every node and refuse any non-regular,
