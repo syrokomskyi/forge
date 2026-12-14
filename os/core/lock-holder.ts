@@ -539,9 +539,16 @@ export async function claimLockBreak(
   let breakCompleted = false;
   let observedGenerationReplaced = false;
   try {
-    if (!(await matchesExpected())) return null;
+    if (!(await matchesExpected())) {
+      if (!(await sameAcquisition())) await rm(electionDir, { recursive: true, force: true }).catch(() => undefined);
+      return null;
+    }
     election = await enterBreakElection(lockPath, expected, hooks);
-    if (!election.won) return null;
+    if (!election.won) {
+      const expectedStillMatches = await matchesExpected().catch(() => true);
+      if (!expectedStillMatches) observedGenerationReplaced = !(await sameAcquisition());
+      return null;
+    }
     if (expected !== null && !isMalformedLockIdentity(expected) && expected.token !== undefined) {
       // Heartbeat publication is ordered against this token-scoped invalidation
       // marker. Once the elected winner creates it, a heartbeat that has not
