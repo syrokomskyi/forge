@@ -1,0 +1,39 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "reference-consult-timing",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:12:32.093Z"
+  },
+  "findings": {
+    "fixtureShape": {
+      "files": 21,
+      "commits": 4
+    },
+    "consultArgv": "status --porcelain -z",
+    "iterations": 50,
+    "warmJudgedConsultMs": {
+      "p50": 101.51133600000048,
+      "p95": 112.99543999999969,
+      "mean": 102.35362934000003,
+      "min": 90.64318800000001,
+      "max": 127.71639199999936
+    },
+    "bestEffortConsultMs": {
+      "p50": 3.849162000000433,
+      "p95": 4.477930000000015,
+      "mean": 3.9503375399999823
+    },
+    "judgmentMachineryOverheadMs": {
+      "p50": 97.66217400000005,
+      "p95": 108.51750999999967
+    },
+    "judgedFailures": 0
+  },
+  "inconclusive": []
+}

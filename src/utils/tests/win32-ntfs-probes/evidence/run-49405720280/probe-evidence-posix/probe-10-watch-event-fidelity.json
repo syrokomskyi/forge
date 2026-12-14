@@ -1,0 +1,799 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-10-watch-event-fidelity",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:11:55.128Z"
+  },
+  "findings": {
+    "summary": {
+      "plant-then-unlink": {
+        "totalEvents": 3,
+        "byType": {
+          "rename": 2,
+          "change": 1
+        },
+        "distinctFilenames": [
+          "plant.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.021250000000009095
+      },
+      "plant-persistent": {
+        "totalEvents": 2,
+        "byType": {
+          "rename": 1,
+          "change": 1
+        },
+        "distinctFilenames": [
+          "staying.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.007604000000014821
+      },
+      "rename-into-and-within": {
+        "totalEvents": 3,
+        "byType": {
+          "rename": 3
+        },
+        "distinctFilenames": [
+          "arrived.txt",
+          "renamed.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.045935999999983324
+      },
+      "burst-40-cycles": {
+        "totalEvents": 120,
+        "byType": {
+          "rename": 80,
+          "change": 40
+        },
+        "distinctFilenames": [
+          "burst-0.txt",
+          "burst-1.txt",
+          "burst-2.txt",
+          "burst-3.txt",
+          "burst-4.txt",
+          "burst-5.txt",
+          "burst-6.txt",
+          "burst-7.txt",
+          "burst-8.txt",
+          "burst-9.txt",
+          "burst-10.txt",
+          "burst-11.txt",
+          "burst-12.txt",
+          "burst-13.txt",
+          "burst-14.txt",
+          "burst-15.txt",
+          "burst-16.txt",
+          "burst-17.txt",
+          "burst-18.txt",
+          "burst-19.txt",
+          "burst-20.txt",
+          "burst-21.txt",
+          "burst-22.txt",
+          "burst-23.txt",
+          "burst-24.txt",
+          "burst-25.txt",
+          "burst-26.txt",
+          "burst-27.txt",
+          "burst-28.txt",
+          "burst-29.txt",
+          "burst-30.txt",
+          "burst-31.txt",
+          "burst-32.txt",
+          "burst-33.txt",
+          "burst-34.txt",
+          "burst-35.txt",
+          "burst-36.txt",
+          "burst-37.txt",
+          "burst-38.txt",
+          "burst-39.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.23084300000004987
+      },
+      "subdirectory-plant": {
+        "totalEvents": 0,
+        "byType": {},
+        "distinctFilenames": [],
+        "watchError": null,
+        "eventSpreadMs": 0
+      },
+      "content-rewrite": {
+        "totalEvents": 1,
+        "byType": {
+          "change": 1
+        },
+        "distinctFilenames": [
+          "rewrite-me.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0
+      }
+    },
+    "raw": {
+      "plant-then-unlink": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "plant.txt",
+            "atMs": 151.537814
+          },
+          {
+            "eventType": "change",
+            "filename": "plant.txt",
+            "atMs": 151.554566
+          },
+          {
+            "eventType": "rename",
+            "filename": "plant.txt",
+            "atMs": 151.559064
+          }
+        ],
+        "error": null
+      },
+      "plant-persistent": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "staying.txt",
+            "atMs": 150.71432100000004
+          },
+          {
+            "eventType": "change",
+            "filename": "staying.txt",
+            "atMs": 150.72192500000006
+          }
+        ],
+        "error": null
+      },
+      "rename-into-and-within": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "arrived.txt",
+            "atMs": 151.00338299999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "arrived.txt",
+            "atMs": 151.04136399999993
+          },
+          {
+            "eventType": "rename",
+            "filename": "renamed.txt",
+            "atMs": 151.04931899999997
+          }
+        ],
+        "error": null
+      },
+      "burst-40-cycles": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "burst-0.txt",
+            "atMs": 153.26741700000002
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-0.txt",
+            "atMs": 153.32241
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-0.txt",
+            "atMs": 153.33157800000004
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-1.txt",
+            "atMs": 153.3339719999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-1.txt",
+            "atMs": 153.33610599999997
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-1.txt",
+            "atMs": 153.33826
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-2.txt",
+            "atMs": 153.34070500000007
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-2.txt",
+            "atMs": 153.343169
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-2.txt",
+            "atMs": 153.34538299999986
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-3.txt",
+            "atMs": 153.34763799999996
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-3.txt",
+            "atMs": 153.35016199999995
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-3.txt",
+            "atMs": 153.35547199999996
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-4.txt",
+            "atMs": 153.35787699999992
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-4.txt",
+            "atMs": 153.36339699999985
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-4.txt",
+            "atMs": 153.36575100000005
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-5.txt",
+            "atMs": 153.3678749999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-5.txt",
+            "atMs": 153.37024999999994
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-5.txt",
+            "atMs": 153.374728
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-6.txt",
+            "atMs": 153.3769729999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-6.txt",
+            "atMs": 153.37920699999995
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-6.txt",
+            "atMs": 153.3811599999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-7.txt",
+            "atMs": 153.38304399999993
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-7.txt",
+            "atMs": 153.38507800000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-7.txt",
+            "atMs": 153.38722200000007
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-8.txt",
+            "atMs": 153.3927819999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-8.txt",
+            "atMs": 153.3959379999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-8.txt",
+            "atMs": 153.3982719999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-9.txt",
+            "atMs": 153.40475500000002
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-9.txt",
+            "atMs": 153.40628700000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-9.txt",
+            "atMs": 153.40742999999998
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-10.txt",
+            "atMs": 153.40835100000004
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-10.txt",
+            "atMs": 153.40925300000004
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-10.txt",
+            "atMs": 153.41012499999988
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-11.txt",
+            "atMs": 153.41099600000007
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-11.txt",
+            "atMs": 153.4118679999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-11.txt",
+            "atMs": 153.41272000000004
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-12.txt",
+            "atMs": 153.41362099999992
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-12.txt",
+            "atMs": 153.41450299999997
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-12.txt",
+            "atMs": 153.4153349999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-13.txt",
+            "atMs": 153.41621599999985
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-13.txt",
+            "atMs": 153.41707799999995
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-13.txt",
+            "atMs": 153.41997300000003
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-14.txt",
+            "atMs": 153.42107499999997
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-14.txt",
+            "atMs": 153.42197699999997
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-14.txt",
+            "atMs": 153.42302900000004
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-15.txt",
+            "atMs": 153.4238909999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-15.txt",
+            "atMs": 153.4247519999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-15.txt",
+            "atMs": 153.42560400000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-16.txt",
+            "atMs": 153.426465
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-16.txt",
+            "atMs": 153.42730699999993
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-16.txt",
+            "atMs": 153.42815900000005
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-17.txt",
+            "atMs": 153.42903
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-17.txt",
+            "atMs": 153.42989199999988
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-17.txt",
+            "atMs": 153.43260699999996
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-18.txt",
+            "atMs": 153.43374900000003
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-18.txt",
+            "atMs": 153.43463099999985
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-18.txt",
+            "atMs": 153.4354719999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-19.txt",
+            "atMs": 153.43635399999994
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-19.txt",
+            "atMs": 153.43720499999995
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-19.txt",
+            "atMs": 153.43805700000007
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-20.txt",
+            "atMs": 153.4389389999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-20.txt",
+            "atMs": 153.43986100000006
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-20.txt",
+            "atMs": 153.44072200000005
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-21.txt",
+            "atMs": 153.44163400000002
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-21.txt",
+            "atMs": 153.442495
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-21.txt",
+            "atMs": 153.44335699999988
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-22.txt",
+            "atMs": 153.44419900000003
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-22.txt",
+            "atMs": 153.44505000000004
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-22.txt",
+            "atMs": 153.44774499999994
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-23.txt",
+            "atMs": 153.44882699999994
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-23.txt",
+            "atMs": 153.44968900000003
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-23.txt",
+            "atMs": 153.45055000000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-24.txt",
+            "atMs": 153.451462
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-24.txt",
+            "atMs": 153.4523039999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-24.txt",
+            "atMs": 153.45314600000006
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-25.txt",
+            "atMs": 153.45399700000007
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-25.txt",
+            "atMs": 153.45486899999992
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-25.txt",
+            "atMs": 153.45569999999998
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-26.txt",
+            "atMs": 153.45655199999987
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-26.txt",
+            "atMs": 153.457443
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-26.txt",
+            "atMs": 153.45830499999988
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-27.txt",
+            "atMs": 153.4591969999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-27.txt",
+            "atMs": 153.4600989999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-27.txt",
+            "atMs": 153.46305400000006
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-28.txt",
+            "atMs": 153.46390599999995
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-28.txt",
+            "atMs": 153.4647869999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-28.txt",
+            "atMs": 153.46566899999993
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-29.txt",
+            "atMs": 153.46655099999998
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-29.txt",
+            "atMs": 153.46745199999987
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-29.txt",
+            "atMs": 153.46831399999996
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-30.txt",
+            "atMs": 153.46916499999998
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-30.txt",
+            "atMs": 153.47004700000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-30.txt",
+            "atMs": 153.47092900000007
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-31.txt",
+            "atMs": 153.47353399999997
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-31.txt",
+            "atMs": 153.474696
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-31.txt",
+            "atMs": 153.47556800000007
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-32.txt",
+            "atMs": 153.47642900000005
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-32.txt",
+            "atMs": 153.47729099999992
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-32.txt",
+            "atMs": 153.47817199999986
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-33.txt",
+            "atMs": 153.479014
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-33.txt",
+            "atMs": 153.47987599999988
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-33.txt",
+            "atMs": 153.48074700000006
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-34.txt",
+            "atMs": 153.48159899999996
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-34.txt",
+            "atMs": 153.48243000000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-34.txt",
+            "atMs": 153.4832919999999
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-35.txt",
+            "atMs": 153.48414400000001
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-35.txt",
+            "atMs": 153.48501499999998
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-35.txt",
+            "atMs": 153.48588700000005
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-36.txt",
+            "atMs": 153.48855200000003
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-36.txt",
+            "atMs": 153.48963400000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-36.txt",
+            "atMs": 153.49050499999998
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-37.txt",
+            "atMs": 153.491397
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-37.txt",
+            "atMs": 153.49225899999988
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-37.txt",
+            "atMs": 153.49311999999986
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-38.txt",
+            "atMs": 153.49397199999999
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-38.txt",
+            "atMs": 153.49484400000006
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-38.txt",
+            "atMs": 153.49569500000007
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-39.txt",
+            "atMs": 153.496537
+          },
+          {
+            "eventType": "change",
+            "filename": "burst-39.txt",
+            "atMs": 153.49739799999998
+          },
+          {
+            "eventType": "rename",
+            "filename": "burst-39.txt",
+            "atMs": 153.49826000000007
+          }
+        ],
+        "error": null
+      },
+      "subdirectory-plant": {
+        "events": [],
+        "error": null
+      },
+      "content-rewrite": {
+        "events": [
+          {
+            "eventType": "change",
+            "filename": "rewrite-me.txt",
+            "atMs": 150.7321750000001
+          }
+        ],
+        "error": null
+      }
+    }
+  },
+  "inconclusive": []
+}

@@ -1,0 +1,144 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-01-sharing-modes",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:11:49.539Z"
+  },
+  "findings": {
+    "held-r": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": true,
+        "code": null,
+        "message": null
+      }
+    },
+    "held-r+": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": true,
+        "code": null,
+        "message": null
+      }
+    },
+    "held-w": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": true,
+        "code": null,
+        "message": null
+      }
+    },
+    "control-not-held": {
+      "renameFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "unlinkFile": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "overwriteOpenW": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenRead": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "secondOpenWrite": {
+        "ok": true,
+        "code": null,
+        "message": null
+      },
+      "renameParentDir": {
+        "ok": true,
+        "code": null,
+        "message": null
+      }
+    }
+  },
+  "inconclusive": []
+}

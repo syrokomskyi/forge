@@ -1,0 +1,60 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-02-file-index-stability",
+  "meta": {
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.20348",
+    "arch": "x64",
+    "nodeVersion": "v24.23.0",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:11:53.016Z"
+  },
+  "findings": {
+    "before": {
+      "ino": 844424930813857,
+      "dev": 2695480082,
+      "inoBig": true,
+      "isFile": true
+    },
+    "afterSameDirRename": {
+      "ino": 844424930813857,
+      "dev": 2695480082,
+      "inoBig": true,
+      "isFile": true
+    },
+    "afterCrossDirRename": {
+      "ino": 844424930813857,
+      "dev": 2695480082,
+      "inoBig": true,
+      "isFile": true
+    },
+    "inoStableAcrossRenames": true,
+    "hardlinkCreate": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "hardlinkInoMatches": true,
+    "afterParentRename": {
+      "ino": 844424930813857,
+      "dev": 2695480082,
+      "inoBig": true,
+      "isFile": true
+    },
+    "inoStableAcrossParentRename": true,
+    "junctionCreate": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "throughJunction": {
+      "ino": 844424930813857,
+      "dev": 2695480082,
+      "inoBig": true,
+      "isFile": true
+    },
+    "throughJunctionInoMatches": true
+  },
+  "inconclusive": []
+}

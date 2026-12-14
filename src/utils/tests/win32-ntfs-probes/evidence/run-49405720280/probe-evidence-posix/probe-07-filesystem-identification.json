@@ -1,0 +1,38 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-07-filesystem-identification",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:11:50.466Z"
+  },
+  "findings": {
+    "statfsTmpdir": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "statfsCwd": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "tmpdirPath": "/tmp",
+    "cwdPath": "/home/runner/work/forge-workshop/forge-workshop",
+    "pathShape": {
+      "tmpdirIsDriveLetter": false,
+      "tmpdirIsUNC": false,
+      "platformSep": "/"
+    },
+    "channelNote": "node-api findings above are binding-grade; external-tool findings below are cross-check only",
+    "ext-stat-f": {
+      "available": true,
+      "output": "ext2/ext3\n"
+    }
+  },
+  "inconclusive": []
+}

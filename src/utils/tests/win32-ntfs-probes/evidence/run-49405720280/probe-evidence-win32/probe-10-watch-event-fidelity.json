@@ -1,0 +1,175 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-10-watch-event-fidelity",
+  "meta": {
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.20348",
+    "arch": "x64",
+    "nodeVersion": "v24.23.0",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:12:06.763Z"
+  },
+  "findings": {
+    "summary": {
+      "plant-then-unlink": {
+        "totalEvents": 3,
+        "byType": {
+          "rename": 2,
+          "change": 1
+        },
+        "distinctFilenames": [
+          "plant.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.04260000000002151
+      },
+      "plant-persistent": {
+        "totalEvents": 2,
+        "byType": {
+          "rename": 1,
+          "change": 1
+        },
+        "distinctFilenames": [
+          "staying.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.22749999999996362
+      },
+      "rename-into-and-within": {
+        "totalEvents": 3,
+        "byType": {
+          "rename": 3
+        },
+        "distinctFilenames": [
+          "arrived.txt",
+          "renamed.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.3567000000000462
+      },
+      "burst-40-cycles": {
+        "totalEvents": 2,
+        "byType": {
+          "rename": 1,
+          "change": 1
+        },
+        "distinctFilenames": [
+          "burst-0.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.06529999999997926
+      },
+      "subdirectory-plant": {
+        "totalEvents": 0,
+        "byType": {},
+        "distinctFilenames": [],
+        "watchError": null,
+        "eventSpreadMs": 0
+      },
+      "content-rewrite": {
+        "totalEvents": 2,
+        "byType": {
+          "change": 2
+        },
+        "distinctFilenames": [
+          "rewrite-me.txt"
+        ],
+        "watchError": null,
+        "eventSpreadMs": 0.18180000000029395
+      }
+    },
+    "raw": {
+      "plant-then-unlink": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "plant.txt",
+            "atMs": 161.5479
+          },
+          {
+            "eventType": "change",
+            "filename": "plant.txt",
+            "atMs": 161.5875
+          },
+          {
+            "eventType": "rename",
+            "filename": "plant.txt",
+            "atMs": 161.59050000000002
+          }
+        ],
+        "error": null
+      },
+      "plant-persistent": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "staying.txt",
+            "atMs": 157.16500000000008
+          },
+          {
+            "eventType": "change",
+            "filename": "staying.txt",
+            "atMs": 157.39250000000004
+          }
+        ],
+        "error": null
+      },
+      "rename-into-and-within": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "arrived.txt",
+            "atMs": 157.71460000000002
+          },
+          {
+            "eventType": "rename",
+            "filename": "arrived.txt",
+            "atMs": 157.76240000000007
+          },
+          {
+            "eventType": "rename",
+            "filename": "renamed.txt",
+            "atMs": 158.07130000000006
+          }
+        ],
+        "error": null
+      },
+      "burst-40-cycles": {
+        "events": [
+          {
+            "eventType": "rename",
+            "filename": "burst-0.txt",
+            "atMs": 177.58030000000008
+          },
+          {
+            "eventType": "change",
+            "filename": null,
+            "atMs": 177.64560000000006
+          }
+        ],
+        "error": null
+      },
+      "subdirectory-plant": {
+        "events": [],
+        "error": null
+      },
+      "content-rewrite": {
+        "events": [
+          {
+            "eventType": "change",
+            "filename": "rewrite-me.txt",
+            "atMs": 156.4327999999996
+          },
+          {
+            "eventType": "change",
+            "filename": "rewrite-me.txt",
+            "atMs": 156.61459999999988
+          }
+        ],
+        "error": null
+      }
+    }
+  },
+  "inconclusive": []
+}

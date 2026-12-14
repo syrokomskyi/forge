@@ -1,0 +1,60 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-02-file-index-stability",
+  "meta": {
+    "platform": "linux",
+    "osType": "Linux",
+    "osRelease": "7.0.0-1020-azure",
+    "arch": "x64",
+    "nodeVersion": "v24.22.3",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:11:49.640Z"
+  },
+  "findings": {
+    "before": {
+      "ino": 295363,
+      "dev": 2049,
+      "inoBig": false,
+      "isFile": true
+    },
+    "afterSameDirRename": {
+      "ino": 295363,
+      "dev": 2049,
+      "inoBig": false,
+      "isFile": true
+    },
+    "afterCrossDirRename": {
+      "ino": 295363,
+      "dev": 2049,
+      "inoBig": false,
+      "isFile": true
+    },
+    "inoStableAcrossRenames": true,
+    "hardlinkCreate": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "hardlinkInoMatches": true,
+    "afterParentRename": {
+      "ino": 295363,
+      "dev": 2049,
+      "inoBig": false,
+      "isFile": true
+    },
+    "inoStableAcrossParentRename": true,
+    "junctionCreate": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "throughJunction": {
+      "ino": 295363,
+      "dev": 2049,
+      "inoBig": false,
+      "isFile": true
+    },
+    "throughJunctionInoMatches": true
+  },
+  "inconclusive": []
+}

@@ -1,0 +1,17 @@
+schema: forge/win32-ntfs-probe-evidence@1
+run:
+  id: 49405720280
+  url: https://github.com/syrokomskyi/forge-workshop/actions/runs/49405720280
+  commit: 210034f9
+  windowsRunner: windows-2022
+  posixRunner: ubuntu-latest
+immutability: evidence files here are immutable once committed.
+legs:
+  probe-evidence-win32: ten probes incl. probe-10 watch-event fidelity
+  probe-evidence-posix: ten POSIX reference probes plus reference-consult-timing
+headline: >-
+  probe-10 decisive contrast: single plant+unlink events survive on win32
+  (same 2-rename+1-change record as POSIX) but burst loss is catastrophic —
+  2 of 120 events captured under a 40-cycle plant+unlink burst vs POSIX
+  120/120. fs.watch on win32 cannot be the primary transient-plant
+  detection primitive (matrix row R05).

@@ -1,0 +1,46 @@
+{
+  "schema": "forge/win32-ntfs-probe@1",
+  "probe": "probe-07-filesystem-identification",
+  "meta": {
+    "platform": "win32",
+    "osType": "Windows_NT",
+    "osRelease": "10.0.20348",
+    "arch": "x64",
+    "nodeVersion": "v24.23.0",
+    "probeVersion": 1,
+    "runAt": "2026-12-14T22:12:00.953Z"
+  },
+  "findings": {
+    "statfsTmpdir": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "statfsCwd": {
+      "ok": true,
+      "code": null,
+      "message": null
+    },
+    "tmpdirPath": "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp",
+    "cwdPath": "D:\\a\\forge-workshop\\forge-workshop",
+    "pathShape": {
+      "tmpdirIsDriveLetter": true,
+      "tmpdirIsUNC": false,
+      "platformSep": "\\"
+    },
+    "channelNote": "node-api findings above are binding-grade; external-tool findings below are cross-check only",
+    "ext-fsutil-volumeinfo": {
+      "available": true,
+      "output": "Volume Name : Windows\r\nVolume Serial Number : 0xa0a9c312\r\nMax Component Length : 255\r\nFile System Name : NTFS\r\nIs ReadWrite\r\nNot Thinly-Provisioned\r\nSupports Case-sensitive filenames\r\nPreserves Case of filenames\r\nSupports Unicode in filenames\r\nPreserves & Enforces ACL's\r\nSupports file-based Compression\r\nSupports Disk Quotas\r\nSupports Sparse files\r\nSupports Reparse Points\r\nReturns Handle Close Result Information\r\nSupports POSIX-style Unlink and Rename\r\nSupports Object Identifiers\r\nSupports Encrypted File System\r\nSupports Named Streams\r\nSupports Transactions\r\nSupports Hard Links\r\nSupports Extended Attributes\r\nSupports Open By FileID\r\nSupports USN Journal\r\n"
+    },
+    "ext-fsinfo-ntfsinfo": {
+      "available": true,
+      "output": "NTFS Volume Serial Number :        0x04a0a9caa0a9c312\r\nNTFS Version      :                3.1\r\nLFS Version       :                2.0\r\nTotal Sectors     :                535,711,710  (255.4 GB)\r\nTotal Clusters    :                 66,963,963  (255.4 GB)\r\nFree Clusters     :                 20,315,781  ( 77.5 GB)\r\nTotal Reserved Clusters :                4,509  ( 17.6 MB)\r\nReserved For Storage Reserve :               0  (  0.0 KB)\r\nBytes Per Sector  :                512\r\nBytes Per Physical Sector :        4096\r\nBytes Per Cluster :                4096  (4 KB)\r\nBytes Per FileRecord Segment    :  1024\r\nClusters Per FileRecord Segment :  0\r\nMft Valid Data Length :            1.87 GB\r\nMft Start Lcn  :                   0x00000000000c0000\r\nMft2 Start Lcn :                   0x0000000000000002\r\nMft Zone Start :                   0x0000000002907ac0\r\nMft Zone End   :                   0x0000000002908000\r\nMFT Zone Size  :                   5.25 MB\r\nMax Device Trim Extent Count :     256\r\nMax Device Trim Byte Count :       0xffffffff\r\nMax Volume Trim Extent Count :     62\r\nMax Volume Trim Byte Count :       0x40000000\r\nResource Manager Identifier :      CF174D23-D05A-11F1-9B3C-3833C5D5F0F0\r\n"
+    },
+    "ext-getvolume": {
+      "available": true,
+      "output": "{\r\n    \"FileSystemType\":  \"NTFS\",\r\n    \"FileSystemLabel\":  \"Windows\",\r\n    \"DriveType\":  \"Fixed\"\r\n}\r\n"
+    }
+  },
+  "inconclusive": []
+}
