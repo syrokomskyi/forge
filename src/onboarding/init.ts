@@ -37,6 +37,7 @@ import { listStackProfiles, detectStack, type StackProfile } from "../profiles/s
 import { scanWorkspaceNamespaces } from "../profiles/resolve.ts";
 import { scaffoldTrustBoundary } from "./trust-boundary.ts";
 import { ensureGitignoreEntry } from "../utils/gitignore-entry.ts";
+import { ensureRootGitattributesSync } from "./gitattributes.ts";
 
 export interface SkippedSkill {
   name: string;
@@ -470,6 +471,16 @@ export function runInit(
       created.push(`${config.paths.skillsDir}/_shared/${rel}`);
     }
     writeSkillMarkerSync(sharedConvDestDir, sharedFiles);
+  }
+
+  // RFC-0073 AC-8: initialized consumer repositories carry the LF pinning contract.
+  try {
+    const gitattributes = ensureRootGitattributesSync(workspaceRoot);
+    if (gitattributes.status === "created") created.push(".gitattributes");
+    else if (gitattributes.status === "updated") created.push(".gitattributes (LF pinning reconciled)");
+    else skipped.push(".gitattributes (already LF-pinned)");
+  } catch (err) {
+    errors.push(`.gitattributes reconcile failed: ${(err as Error).message}`);
   }
 
   // RFC-1154: reconcile the forge-managed .prettierignore block (prettier

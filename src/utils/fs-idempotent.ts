@@ -30,6 +30,13 @@ Sweep batch 4: 73 Compass headers on headerless engine files (certification, com
 import type { WorkspaceIO } from "../types.ts";
 import { resolveIo } from "./io.ts";
 
+function normalizeTextForPath(filePath: string, content: string): string {
+  // Windows batch files are the explicit CRLF exception pinned by the
+  // canonical consumer .gitattributes; every other forge-authored text byte is LF-stable.
+  if (/\.(?:cmd|bat)$/i.test(filePath)) return content;
+  return content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 // Forge-autonomy boundary (ADR-0019 / FORGE-AUTONOMY-01): `io` is optional and
 // TYPE-ONLY — forge's standalone CLI has no kernel context, so `resolveIo`
 // falls back to the ambient adapter. Kernel callers pass context.io so the
@@ -40,21 +47,22 @@ export async function writeFileIfChanged(
   io?: WorkspaceIO,
 ): Promise<"written" | "unchanged"> {
   const fio = resolveIo(io);
+  const normalizedContent = typeof content === "string" ? normalizeTextForPath(filePath, content) : content;
   try {
-    if (typeof content === "string") {
+    if (typeof normalizedContent === "string") {
       const existing = await fio.readFile(filePath);
-      if (existing === content) {
+      if (existing === normalizedContent) {
         return "unchanged";
       }
     } else {
       const existing = await fio.readFileBytes(filePath);
-      if (Buffer.compare(Buffer.from(existing), Buffer.from(content)) === 0) {
+      if (Buffer.compare(Buffer.from(existing), Buffer.from(normalizedContent)) === 0) {
         return "unchanged";
       }
     }
   } catch {
     // File does not exist — proceed to write.
   }
-  await fio.writeFile(filePath, content);
+  await fio.writeFile(filePath, normalizedContent);
   return "written";
 }

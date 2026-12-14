@@ -43,6 +43,7 @@ import {
   hasTrackedFiles,
 } from "../utils/gitignore-entry.ts";
 import type { WorkspaceIO } from "../types.ts";
+import { ensureRootGitattributes, type GitattributesStatus } from "./gitattributes.ts";
 import { resolveIo } from "../utils/io.ts";
 import { hasGeneratedMarker, mergeEditableGenerated } from "../utils/index.ts";
 import path from "node:path";
@@ -133,6 +134,8 @@ export interface UpgradeResult {
   policyScaffolded?: boolean;
   /** RFC-1616: trust-boundary files scaffolded by this run (write-when-absent). */
   trustBoundaryScaffolded?: string[];
+  /** RFC-0073: root .gitattributes LF-pinning reconciliation state. */
+  gitattributes?: { status: GitattributesStatus; path: string };
   /** F-0004: command-registration parity between the pre-upgrade manifest and the current host registry. */
   commandParity?: {
     status: "pass" | "warning" | "unavailable";
@@ -1301,6 +1304,9 @@ export async function runUpgrade(
     flow = undefined;
   }
 
+  // RFC-0073 AC-8: upgrades carry LF pinning into existing consumer repositories.
+  const gitattributes = await ensureRootGitattributes(workspaceRoot, fio, { dryRun: isDryRun });
+
   if (fromVersion === toVersion) {
     // Noop version-wise — but the RFC-1154 reconcile (markers, stale-dir prune,
     // managed .prettierignore) still runs so a same-version upgrade fixes lint debt.
@@ -1364,6 +1370,7 @@ export async function runUpgrade(
         flow,
         policyScaffolded,
         trustBoundaryScaffolded: noopTrust.created,
+        gitattributes,
         commandParity,
       },
       nextSteps: [
@@ -1567,6 +1574,7 @@ export async function runUpgrade(
       knowledgeConflictsReport,
       flow,
       trustBoundaryScaffolded: trustBoundary.created,
+      gitattributes,
       commandParity,
     },
     nextSteps,

@@ -40,6 +40,7 @@ import { listStackProfiles, type StackProfile } from "../profiles/stack-profile.
 import { checkNpmToken, workshopNeedsWarpgogolToken } from "./npm-token-check.ts";
 import { resolveForgeRoot } from "../config/forge-config.ts";
 import { hydrateSkillDocMarkers } from "../validators/skill-doc-sync.ts";
+import { ensureRootGitattributes } from "./gitattributes.ts";
 import type {
   ForgeCommandInput,
   ForgeCommandResult,
@@ -343,6 +344,11 @@ export async function runScaffoldProject(
     await fio.mkdir(dirPath);
     created.push(`${dir}/`);
   }
+
+  // RFC-0073 AC-8: every scaffolded consumer repository starts with LF pinning
+  // before any generated hook/source bytes are committed.
+  const gitattributes = await ensureRootGitattributes(workspaceRoot, fio);
+  if (gitattributes.status === "created") created.push(".gitattributes");
 
   // Create workspace files (with __PROJECT_NAME__ placeholder replacement)
   for (const file of profile.workspace.files) {
