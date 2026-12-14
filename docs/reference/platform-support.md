@@ -180,8 +180,8 @@ families:
     evidence:
       kind: windows-smoke
       workflow: .github/workflows/windows-smoke.yml
-      run-id: "49205241670"
-      commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
+      run-id: "49286467772"
+      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
     remediation: null
   - family: env
     commands:
@@ -227,8 +227,21 @@ families:
     evidence:
       kind: windows-smoke
       workflow: .github/workflows/windows-smoke.yml
-      run-id: "49205241670"
-      commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
+      run-id: "49286467772"
+      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
+    remediation: null
+  - family: forge
+    commands:
+      - forge.build
+      - forge.ci.validate
+    tier: Tier-D
+    status: certified
+    certified-by: RFC-0074
+    evidence:
+      kind: windows-authoring
+      workflow: .github/workflows/ci.yml
+      run-id: "49286467588"
+      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
     remediation: null
   - family: forge
     commands:
@@ -236,8 +249,6 @@ families:
       - forge.assets.check
       - forge.assets.list
       - forge.batch.run
-      - forge.build
-      - forge.ci.validate
       - forge.command.registry.export
       - forge.conformance.run
       - forge.conformance.validate
@@ -369,8 +380,8 @@ families:
     evidence:
       kind: windows-smoke
       workflow: .github/workflows/windows-smoke.yml
-      run-id: "49205241670"
-      commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
+      run-id: "49286467772"
+      commit: eefd76f79cd50cac1515f62950ce285ca388b25f
     remediation: null
   - family: proof
     commands: []
