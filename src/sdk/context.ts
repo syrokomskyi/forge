@@ -13,7 +13,7 @@ spawn, no git mutation. This is auditability, not a sandbox.
 </CHANGE_SUMMARY>
 */
 
-import { access, lstat, mkdir, open, opendir, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, open, opendir, readFile, readdir, readlink, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, resolve as pathResolve, sep } from "node:path";
 import { promisify } from "node:util";
