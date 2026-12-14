@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.5.0] — 2026-12-14
+
+### Added
+
+- Risk-laned self-host-aware session mode for authoring repositories (RFC-0076): authoring lane contracts are explicit, session topology is projected, ordinary integration verdicts bind to an immutable base-authority cache, and cache entries can be inspected and collected. Ordinary open/integration evidence now shares judged base-tip reads and stays proportional to the session surface, with measured cost budgets pinned by tests.
+- Tiered native-Windows support (RFC-0072 through RFC-0074): the standalone consumer surface gains a portable platform execution seam with shell resolution, routing, line-ending hygiene, environment probing and consent setup, portable chmod/link primitives, and a Windows consumer smoke workflow. Windows-authoring enablement adds a POSIX/Windows test taxonomy, scoped platform reporting, native authoring CI, portable fixtures, and recorded certification evidence for the evidenced Tier-U families.
+- Trusted runtime-closure access for plugins (RFC-0059): plugin manifests may declare `runtimeClosure: read`, after which the SDK exposes a read-only filesystem port rooted at the `node_modules` closure that supplied the plugin. In managed products this is the business authority closure rather than the product checkout, allowing centrally installed plugins to evidence-bind their own pinned runtime bytes without copying runtime dependencies into the product or making the authority closure writable.
+
+### Fixed
+
+- Windows and cross-platform correctness hardening across the consumer and authoring surfaces: plugin peer ranges with disjunctive clauses are admitted on bootstrap, self-referential lifecycle bindings are refused, lifecycle shell execution routes through the platform seam, plugin and git-directory resolution is platform-portable, candidate trees materialize without shelling out to `tar`, topology reads that are only advisory on win32 stay advisory and byte-exact, and generated agent guidance remains available there.
+- Windows smoke and verifier evidence now fail honestly at their certified boundaries: correctness gates refuse at the Windows entry point, adoption reports remain explicitly unavailable where the evidence semantics are POSIX-only, consumer validation is configured in the smoke workflow, the self-host harness is installed in Windows authoring CI, and non-portable timing, path, npm-bin, symlink, null-device, lock-heartbeat and harness assumptions were removed from tests.
+- Release-scoped test selection no longer includes deleted scoped tests, and portable process-spawn allowlist coverage, flow guard fixtures, work evidence fixtures and decision-lock behavior now match the platform they run on.
+
+### Scope
+
+- Native-Windows support remains tiered and evidence-bound: only the families explicitly certified in the platform-support evidence are claimed. POSIX-only governed-flow, freeze, integration-review and archive/session evidence semantics still refuse or report unavailable rather than fabricating support. The runtime-closure port is read-only evidence access to trusted runtime assets; product workspaces remain the writable artifact surface.
+
 ## [11.4.3] — 2026-12-13
 
 ### Fixed
