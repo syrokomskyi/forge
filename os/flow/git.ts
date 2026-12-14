@@ -72,6 +72,8 @@ import {
   reportsRepoGeometry,
   repoShaped,
 } from "../../src/utils/verifier-git.ts";
+import { platformRefusalJson, verifierPosixOnlyRefusal } from "../../src/platform/platform.ts";
+
 import { isDisposableCachePath } from "./disposable-cache.ts";
 import { LockTimeoutError } from "./locks.ts";
 import {
@@ -224,6 +226,14 @@ export async function gitEvidence(
       stdout: r.stdout.toString(),
       stderr: r.stderr.toString(),
       trusted: false,
+    };
+  }
+  if (currentVerifierPlatform() === "win32") {
+    return {
+      exitCode: -1,
+      stdout: "",
+      stderr: platformRefusalJson(verifierPosixOnlyRefusal("evidence-verifier")),
+      trusted: true,
     };
   }
   // A mid-window refusal means the surface MOVED during the judged read —

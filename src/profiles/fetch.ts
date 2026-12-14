@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, existsSync, mkdirSync, renameSync, readFileSync, writeFileSync, rmSync, readdirSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { gunzipSync } from "node:zlib";
 import { parse as parseYaml } from "yaml";
 
 export type FetchRefusal =
@@ -131,6 +131,96 @@ export function defaultCacheRoot(): string {
 
 function integrityOf(buf: Buffer): string {
   return `sha512-${createHash("sha512").update(buf).digest("base64")}`;
+}
+
+type TarEntry = { name: string; type: string; data: Buffer | null };
+
+function tarCString(buf: Buffer, start: number, length: number): string {
+  const end = buf.indexOf(0, start);
+  return buf.toString("utf8", start, end === -1 || end >= start + length ? start + length : end);
+}
+
+function tarOctal(buf: Buffer, start: number, length: number): number {
+  const raw = tarCString(buf, start, length).trim();
+  return raw.length === 0 ? 0 : Number.parseInt(raw, 8);
+}
+
+function parsePaxPath(data: Buffer): string | null {
+  let offset = 0;
+  let value: string | null = null;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    if (space === -1) return null;
+    const length = Number.parseInt(data.toString("utf8", offset, space), 10);
+    if (!Number.isFinite(length) || length <= 0 || offset + length > data.length) return null;
+    const record = data.toString("utf8", space + 1, offset + length - 1);
+    if (record.startsWith("path=")) value = record.slice("path=".length);
+    offset += length;
+  }
+  return value;
+}
+
+/** Parse the npm-plugin tar subset without delegating path semantics to the host tar binary. */
+function parseTarballEntries(tgz: Buffer): TarEntry[] {
+  const buf = gunzipSync(tgz);
+  const entries: TarEntry[] = [];
+  let offset = 0;
+  let paxPath: string | null = null;
+  while (offset + 512 <= buf.length) {
+    const header = buf.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const size = tarOctal(header, 124, 12);
+    if (!Number.isFinite(size) || size < 0) throw new Error("tarball carries a malformed entry size");
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    if (dataEnd > buf.length) throw new Error("tarball entry extends past the archive end");
+    const expected = tarOctal(header, 148, 8);
+    let actual = 0;
+    for (let i = 0; i < 512; i++) actual += i >= 148 && i < 156 ? 0x20 : header[i]!;
+    if (actual !== expected) throw new Error("tarball checksum mismatch");
+    const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]!);
+    const data = buf.subarray(dataStart, dataEnd);
+    if (type === "x") {
+      paxPath = parsePaxPath(data);
+    } else if (type !== "g") {
+      const prefix = tarCString(header, 345, 155);
+      const shortName = tarCString(header, 0, 100);
+      const name = paxPath ?? (prefix ? `${prefix}/${shortName}` : shortName);
+      entries.push({ name, type, data: type === "0" || type === "7" ? Buffer.from(data) : null });
+      paxPath = null;
+    }
+    offset = dataStart + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
+function safeTarEntryPath(root: string, name: string): string | null {
+  const normalized = path.posix.normalize(name);
+  if (
+    name.length === 0 ||
+    path.posix.isAbsolute(name) ||
+    /^[A-Za-z]:/.test(name) ||
+    normalized.startsWith("..") ||
+    normalized.includes("/../") // pkg-health-10: detection literal — traversal is refused, not referenced as a repository path
+  ) return null;
+  const abs = path.join(root, normalized);
+  const rel = path.relative(root, abs);
+  return rel.startsWith("..") || path.isAbsolute(rel) ? null : abs;
+}
+
+function extractPluginTarball(tgz: Buffer, root: string): void {
+  for (const entry of parseTarballEntries(tgz)) {
+    if (entry.type !== "0" && entry.type !== "7" && entry.type !== "5") {
+      throw new Error(`tarball carries a non-file entry (type "${entry.type}") — symlink/link/device entries are refused`);
+    }
+    const abs = safeTarEntryPath(root, entry.name);
+    if (abs === null) throw new Error(`tarball entry escapes the extraction root: ${entry.name}`);
+    if (entry.type === "5") mkdirSync(abs, { recursive: true });
+    else {
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, entry.data ?? Buffer.alloc(0));
+    }
+  }
 }
 
 /**
@@ -316,24 +406,11 @@ export async function fetchPluginProfiles(pluginId: string, opts: FetchOptions):
   const tmp = mkdtempSync(path.join(cacheRoot, ".staging-"));
   try {
     writeFileSync(path.join(tmp, "plugin.tgz"), tarball);
-    // REVIEW-RFC-0026 F-3: inspect entries BEFORE extraction — reject any
-    // entry that is not a regular file or directory, or whose name escapes
-    // the extraction root (absolute, drive-letter, .. traversal). GNU tar
-    // reports entry types in its verbose listing.
-    const listing = execFileSync("tar", ["--force-local", "-tzvf", path.join(tmp, "plugin.tgz")], { stdio: "pipe", encoding: "utf8" }) as string;
-    for (const line of listing.split("\n")) {
-      if (!line.trim()) continue;
-      const typeChar = line[0];
-      if (typeChar !== "-" && typeChar !== "d") {
-        return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball carries a non-file entry (type "${typeChar}") — symlink/link/device entries are refused`, pluginId } };
-      }
-      const name = line.split(/\s+/).slice(5).join(" ");
-      const normalized = path.posix.normalize(name);
-      if (path.posix.isAbsolute(name) || /^[A-Za-z]:/.test(name) || normalized.startsWith("..") || normalized.includes("/../")) { // pkg-health-10: detection literal — the guard refuses traversal sequences, not a path reference
-        return { ok: false, refusal: { ruleId: "CREATE-PROFILE-04", kind: "fetch-failed", cause: `tarball entry escapes the extraction root: ${name}`, pluginId } };
-      }
-    }
-    execFileSync("tar", ["--force-local", "-xzf", path.join(tmp, "plugin.tgz"), "-C", tmp], { stdio: "pipe" });
+    // REVIEW-RFC-0026 F-3: validate entry type and extraction-root escape in
+    // one parser before any bytes are written. The parser is platform-neutral:
+    // Windows runners carry bsdtar while POSIX images carry GNU tar, and their
+    // drive-letter/verbose-listing semantics differ.
+    extractPluginTarball(tarball, tmp);
     // REVIEW-RFC-0026 round-1 F-3: the verbose-listing scan is defense-in-depth
     // only — archive-controlled metadata can desynchronize it. The reliable
     // check is post-extraction: lstat every node and refuse any non-regular,

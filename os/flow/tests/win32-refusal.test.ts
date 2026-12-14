@@ -18,6 +18,7 @@ import {
   verifierScratchGit,
 } from "../../../src/utils/verifier-git.ts";
 import { runCorrectnessGateCommand } from "../../correctness/handlers/gate.ts";
+import { gitEvidence } from "../git.ts";
 
 afterEach(() => setVerifierPlatformForTests(undefined));
 
@@ -70,6 +71,14 @@ describe("win32 verifier refusal (RFC-0073)", () => {
     } finally {
       Object.defineProperty(process, "platform", original);
     }
+  });
+
+  test("gitEvidence refuses before entering POSIX preflight machinery on win32", async () => {
+    setVerifierPlatformForTests("win32");
+    const result = await gitEvidence("/definitely/not/a/repo", ["status", "--porcelain"]);
+    expect(result.exitCode).toBe(-1);
+    expect(result.stderr).toContain("WIN32-VERIFIER-POSIX-ONLY");
+    expect(result.stderr).not.toContain("repository surface mutated");
   });
 
   test("the raw trusted evidence export refuses on win32 as well", async () => {
