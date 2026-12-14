@@ -1352,22 +1352,33 @@ describe("flow.integrate — RFC-1538 post-lock revalidation, session engine, au
     // The foreign op finishes mid-wait: the claim covers its write until
     // the commit lands — releasing first would leave the dirt genuinely
     // unattributed in the gap, an honest FLOW-INT-03, not the AC-4 wait.
-    const clearer = setTimeout(() => {
-      void (async () => {
-        await wf(join(repo, "claimed.txt"), "committed-away");
-        await gitExec(repo, ["add", "claimed.txt"]);
-        await gitExec(repo, ["commit", "-m", "foreign op lands its write"]);
-        await releaseOp(repo, ambientIo, "ship-002");
-      })();
-    }, 1200);
+    // Wall-clock arming is load-fragile: under full-suite scheduling it can
+    // fire before integration even reaches the foreign-dirt poll, mutating
+    // the primary during the approval evidence consult. Arm the completion
+    // from the wait's own progress signal so the test exercises AC-4 rather
+    // than an unrelated pre-preflight race.
+    let foreignWaitObserved!: () => void;
+    const foreignWait = new Promise<void>((resolve) => {
+      foreignWaitObserved = resolve;
+    });
+    const clearer = (async () => {
+      await foreignWait;
+      await wf(join(repo, "claimed.txt"), "committed-away");
+      await gitExec(repo, ["add", "claimed.txt"]);
+      await gitExec(repo, ["commit", "-m", "foreign op lands its write"]);
+      await releaseOp(repo, ambientIo, "ship-002");
+    })();
 
     const data = await integrateFlowBranch(repo, ambientIo, {
       branch: session.branch!,
       dryRun: false,
       now: NOW,
       waitForeignSeconds: 8,
+      onProgress: (message) => {
+        if (message.includes("primary held by foreign op(s)")) foreignWaitObserved();
+      },
     });
-    clearTimeout(clearer);
+    await clearer;
 
     expect(data.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     expect(data.integrated).toBe(true);
