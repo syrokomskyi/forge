@@ -92,6 +92,23 @@ The mmap-invisibility defense: stat pins and watches cannot observe `mmap(MAP_SH
 
 The allowlist child env. POSIX lever names dominate (LD_PRELOAD, DYLD_*, BASH_ENV, IFS…); the Windows lever surface (DLL search order, `PATH` resolution, PATHEXT, `COMSPEC`, console/codepage shaping, `USERPROFILE`-derived config resolution, `GIT_CONFIG_SYSTEM`/`GLOBAL` already NUL-pinned portably) must be enumerated on evidence, not assumed symmetric.
 
+## Probe matrix design
+
+Operator checkpoint review (2026-12-14): this design was approved before any CI cycles were spent — see the plan Step-2 checkpoint. Every probe is a self-contained single-file TypeScript script under `packages/forge/src/utils/tests/win32-ntfs-probes/` (node builtins only, erasable syntax only, executable by node 24 type stripping), emitting one JSON document including platform, OS release/build, Node version, and probe version. Each probe runs unmodified on Linux, producing the POSIX reference record. Facts are labeled by observation channel: `node-api` (binding decisions may rest on these) vs `external-tool` (cross-checks only). A facility that is unavailable yields an explicit `inconclusive` result — never a fabricated measurement. All filesystem mutation is confined to per-probe temp directories.
+
+| Probe | Research question | What it measures | Attack classes it informs |
+| --- | --- | --- | --- |
+| probe-01-sharing-modes | Q1 | Opens files with each Node mode (`r`/`r+`/`w`) and attempts rename, unlink, overwrite-open, second-open, and parent-dir rename while held — plus not-held controls. Reveals the effective sharing modes libuv opens with and which substitution primitives the OS itself blocks. | CX-129, CX-r38-W2, CX-r22 plant+unlink |
+| probe-02-file-index-stability | Q2 | `stat.ino`/`dev` across renames within a dir, across dirs, across a hardlink creation; raw bit-width of the values; behavior through junctions. Whether inode-style identity pinning is sound on NTFS. | CX-114, CX-r36 rename-replace detection |
+| probe-03-timestamp-drift | Q3 | Which of `ctimeMs`/`mtimeMs`/`birthtimeMs` move on content rewrite, chmod, utimes, rename; timestamp granularity; whether any tuple is kernel-unrestorable the way POSIX ctime is. Also records the pure-Node fact that mmap writes are unreachable from Node itself (foreign-process attack surface remains). | CX-114, CX-r36 silent-flip detection |
+| probe-04-directory-rename-locking | Q4 | Renames of a directory and its ancestors while a descendant file is held open, while a `fs.watch` is armed on it, and as not-held controls. Whether the OS structurally prevents part of the rename-exchange attack class the POSIX parent-dirent watch defends against. | CX-r38-W2, CX-r22 |
+| probe-05-handle-inheritance | Q5 | Spawning child processes with fds passed at stdio slots 3+ (a file fd and a dir fd), child reading the slot directly; records per-platform success/failure. Whether any inheritance channel exists from pure Node absent `/dev/fd`. | CX-129, CX-r38-W2 |
+| probe-06-junction-symlink-surface | Q6 | Symlink creation privilege reality (`file`/`dir`/`junction` types), realpath resolution through junctions, whether a junction can redirect a worktree-internal path without any privilege. | CX-145, R13 symlink retarget |
+| probe-07-filesystem-identification | Q7 | What pure Node can observe: `fs.statfsSync` fields per platform, path shape analysis (drive-letter/UNC/\?\-prefixed), plus `external-tool` cross-checks (`fsutil`, PowerShell `Get-Volume`) labeling the certification-baseline volumes. Supplies the detection facts the support/refusal policy will use. | support-policy enforcement |
+| probe-08-authority-cache-facts | Q8 | Hardlink creation across directories, junction viability for pnpm-style node_modules layouts, symlink privilege requirements (shared with probe-06) — the portable-mechanics facts for the RFC-0076 cache interaction. | RFC-0076 cache materialization |
+| probe-09-primitive-costs | Q9 | p50/p95 cost of open+fstat+close, statSync, readdirSync, rename, `git --version` spawn, node-child spawn, fs.watch arming — the primitive cost model input for the performance budget, measured identically on both platforms. | warmConsultP95Ms budget design |
+| reference-consult-timing | Q9 | (ubuntu leg only, requires the build) Times warm no-op judged `gitEvidence` consults through the built verifier — the measured POSIX reference the 2×-overhead budget anchors to. Not self-contained; never runs on Windows. | 2×-POSIX overhead budget |
+
 ## Matrix
 
 Exactly one machine-readable matrix block — the normative design content. Rows are being filled as probe evidence lands; see the Method section for admissibility.
