@@ -3,7 +3,9 @@
 <purpose>RFC-1500 step 4 / AC-8 — forge.agents.generate emits a "Branch
 model" section for repositories adopted into the fixed branch model, using
 the repository's command prefix from forge.yaml bindings. Unadopted
-repositories get no section.</purpose>
+repositories get no section. portability-justification: the portable win32
+regression imports the verifier seam only to simulate the documented platform
+boundary; it never constructs verdict-bearing evidence.</purpose>
 <non-goals>
   <item>Not a template/behavioral-layer test — those live in agents-generate.test.ts; this file pins only the flow section.</item>
 </non-goals>
