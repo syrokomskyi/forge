@@ -46,7 +46,7 @@ function extractInventoryBlock(markdown: string): string {
   return matches[0]![1]!;
 }
 
-function validateInventory(inv: Inventory, exportedFamilies: readonly string[]): string[] {
+function validateInventory(inv: Inventory, exportedCommands: readonly string[]): string[] {
   const errors: string[] = [];
   if (inv.schema !== "forge/platform-support@1") errors.push("schema must be forge/platform-support@1");
   if (!Array.isArray(inv.families)) {
@@ -54,25 +54,56 @@ function validateInventory(inv: Inventory, exportedFamilies: readonly string[]):
     return errors;
   }
 
-  const seen = new Set<string>();
+  const liveByFamily = new Map<string, string[]>();
+  for (const command of exportedCommands) {
+    const family = command.split(".")[0]!;
+    liveByFamily.set(family, [...(liveByFamily.get(family) ?? []), command]);
+  }
   const rows = inv.families as InventoryRow[];
+  const covered = new Map<string, number>();
+
   for (const [index, row] of rows.entries()) {
     const label = `row ${index} (${String(row.family ?? "<missing>")})`;
     if (typeof row.family !== "string" || row.family.length === 0) {
       errors.push(`${label}: family must be a non-empty string`);
       continue;
     }
-    if (seen.has(row.family) && (!Array.isArray(row.commands) || row.commands.length === 0)) {
-      errors.push(`${label}: duplicate whole-family row`);
+    const familyCommands = liveByFamily.get(row.family);
+    if (!familyCommands) {
+      errors.push(`${label}: inventory covers unknown command family: ${row.family}`);
+      continue;
     }
-    seen.add(row.family);
-    if (!Array.isArray(row.commands)) errors.push(`${label}: commands must be an array`);
+    if (!Array.isArray(row.commands)) {
+      errors.push(`${label}: commands must be an array`);
+      continue;
+    }
     if (!["Tier-U", "Tier-G", "Tier-D"].includes(String(row.tier))) {
       errors.push(`${label}: tier must be Tier-U, Tier-G, or Tier-D`);
     }
     if (!["certified", "refuses"].includes(String(row.status))) {
       errors.push(`${label}: status must be certified or refuses`);
     }
+
+    const rowCommands = row.commands.length === 0 ? familyCommands : row.commands;
+    for (const command of rowCommands) {
+      if (typeof command !== "string" || command.length === 0) {
+        errors.push(`${label}: explicit command entries must be non-empty strings`);
+        continue;
+      }
+      if (!command.startsWith(`${row.family}.`)) {
+        errors.push(`${label}: command ${command} does not belong to family ${row.family}`);
+        continue;
+      }
+      if (!familyCommands.includes(command)) {
+        errors.push(`${label}: command ${command} is not exported by the live standalone registry`);
+        continue;
+      }
+      const key = `${row.family}\u0000${command}`;
+      const prior = covered.get(key);
+      if (prior !== undefined) errors.push(`${label}: command ${command} is already covered by row ${prior}`);
+      else covered.set(key, index);
+    }
+
     const certifiedBy = row["certified-by"];
     const refuses = row.refuses;
     const hasCertifiedBy = typeof certifiedBy === "string" && /^RFC-\d{4}$/.test(certifiedBy);
@@ -101,30 +132,17 @@ function validateInventory(inv: Inventory, exportedFamilies: readonly string[]):
     }
   }
 
-  const wholeFamilies = new Set(
-    rows
-      .filter((row) => Array.isArray(row.commands) && row.commands.length === 0)
-      .map((row) => String(row.family)),
-  );
-  for (const family of exportedFamilies) {
-    if (!wholeFamilies.has(family)) errors.push(`exported command family is uncovered: ${family}`);
-  }
-  for (const family of wholeFamilies) {
-    if (!exportedFamilies.includes(family)) errors.push(`inventory covers unknown command family: ${family}`);
+  for (const [family, commands] of [...liveByFamily.entries()].sort()) {
+    const uncovered = commands.filter((command) => !covered.has(`${family}\u0000${command}`));
+    if (uncovered.length === commands.length) errors.push(`exported command family is uncovered: ${family}`);
+    else for (const command of uncovered) errors.push(`exported command is uncovered: ${command}`);
   }
   return errors;
 }
 
-async function liveFamilies(): Promise<string[]> {
+async function liveCommands(): Promise<string[]> {
   const modules = await loadForgeCommandModules();
-  return [
-    ...new Set(
-      modules
-        .flatMap((m) => m.commands.map((c) => c.name))
-        .map((name) => name.split(".")[0]!)
-        .sort(),
-    ),
-  ];
+  return [...new Set(modules.flatMap((m) => m.commands.map((c) => c.name)).sort())];
 }
 
 describe("platform-support reference document (RFC-0072)", () => {
@@ -147,12 +165,13 @@ describe("platform-support reference document (RFC-0072)", () => {
   test("real certification inventory parses and covers every live command family exactly once", async () => {
     const markdown = readFileSync(docPath, "utf8");
     const inv = parseYaml(extractInventoryBlock(markdown)) as Inventory;
-    const families = await liveFamilies();
-    expect(validateInventory(inv, families)).toEqual([]);
+    const commands = await liveCommands();
+    expect(validateInventory(inv, commands)).toEqual([]);
   });
 
   test("validator rejects a certified row without concrete Windows evidence", async () => {
-    const families = await liveFamilies();
+    const commands = await liveCommands();
+    const families = [...new Set(commands.map((command) => command.split(".")[0]!))];
     const inv: Inventory = {
       schema: "forge/platform-support@1",
       families: families.map((family, index) => ({
@@ -166,12 +185,13 @@ describe("platform-support reference document (RFC-0072)", () => {
         remediation: index === 0 ? null : "Use WSL or wait for certification.",
       })),
     };
-    const errors = validateInventory(inv, families);
+    const errors = validateInventory(inv, commands);
     expect(errors.some((e) => e.includes("certified row requires concrete evidence"))).toBe(true);
   });
 
   test("validator rejects an uncovered live command family", async () => {
-    const families = await liveFamilies();
+    const commands = await liveCommands();
+    const families = [...new Set(commands.map((command) => command.split(".")[0]!))];
     const omitted = families[0]!;
     const inv: Inventory = {
       schema: "forge/platform-support@1",
@@ -186,6 +206,6 @@ describe("platform-support reference document (RFC-0072)", () => {
         remediation: "Use WSL or wait for certification.",
       })),
     };
-    expect(validateInventory(inv, families)).toContain(`exported command family is uncovered: ${omitted}`);
+    expect(validateInventory(inv, commands)).toContain(`exported command family is uncovered: ${omitted}`);
   });
 });

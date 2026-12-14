@@ -55,6 +55,7 @@ export interface EnvProbeOptions {
   platform?: PlatformId;
   runner: EnvRunner;
   sh?: ResolveShOptions;
+  longPathProbe?: () => Promise<{ status: EnvCapabilityStatus; detail: string }>;
 }
 
 async function commandVersion(runner: EnvRunner, command: string, args = ["--version"]): Promise<{ present: boolean; detail: string }> {
@@ -81,6 +82,43 @@ async function gitConfig(runner: EnvRunner, key: string): Promise<string | null>
   }
 }
 
+
+async function probeWindowsLongPaths(runner: EnvRunner): Promise<{ status: EnvCapabilityStatus; detail: string }> {
+  if (process.platform !== "win32") {
+    return { status: "unknown", detail: "native Windows registry probe is unavailable on this host" };
+  }
+  const major = Number(process.versions.node.split(".")[0] ?? "0");
+  if (major < 22) {
+    return {
+      status: "misconfigured",
+      detail: `node ${process.versions.node} does not carry the longPathAware manifest required for effective Windows long paths`,
+    };
+  }
+  try {
+    const result = await runner("reg", [
+      "query",
+      "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem",
+      "/v",
+      "LongPathsEnabled",
+    ]);
+    const text = `${result.stdout}\n${result.stderr}`;
+    if (result.exitCode === 0 && /LongPathsEnabled\s+REG_DWORD\s+0x1/i.test(text)) {
+      return { status: "present", detail: "LongPathsEnabled=1 and node is longPathAware" };
+    }
+    return {
+      status: "misconfigured",
+      detail: "Windows LongPathsEnabled is unset or not 1; enable the policy or use a short local NTFS workspace root",
+    };
+  } catch (error) {
+    return { status: "unknown", detail: `could not query LongPathsEnabled: ${(error as Error).message}` };
+  }
+}
+
+function installRemediation(platform: PlatformId, tool: "git" | "node"): string {
+  if (platform === "win32") return tool === "git" ? "winget:Git.Git" : "winget:OpenJS.NodeJS.LTS";
+  return tool === "git" ? "manual:git" : "manual:node";
+}
+
 function cap(id: string, requirement: EnvRequirement, status: EnvCapabilityStatus, detail: string, remediationId?: string): EnvCapability {
   return remediationId ? { id, requirement, status, detail, remediationId } : { id, requirement, status, detail };
 }
@@ -91,15 +129,15 @@ export async function probeEnvironment(options: EnvProbeOptions): Promise<EnvPro
   const capabilities: EnvCapability[] = [];
 
   const git = await commandVersion(runner, "git");
-  capabilities.push(cap("git", "required", git.present ? "present" : "missing", git.detail, git.present ? undefined : "winget:Git.Git"));
+  capabilities.push(cap("git", "required", git.present ? "present" : "missing", git.detail, git.present ? undefined : installRemediation(platform, "git")));
 
   const node = await commandVersion(runner, "node");
-  capabilities.push(cap("node", "required", node.present ? "present" : "missing", node.detail, node.present ? undefined : "winget:OpenJS.NodeJS.LTS"));
+  capabilities.push(cap("node", "required", node.present ? "present" : "missing", node.detail, node.present ? undefined : installRemediation(platform, "node")));
 
   const sh = resolveSh({ ...(options.sh ?? {}), platform });
   capabilities.push(
     sh.resolved === null
-      ? cap("sh", "required", "missing", sh.refusal ? `${sh.refusal.id}: ${sh.refusal.reason}` : "sh is not resolvable", "winget:Git.Git")
+      ? cap("sh", "required", "missing", sh.refusal ? `${sh.refusal.id}: ${sh.refusal.reason}` : "sh is not resolvable", installRemediation(platform, "git"))
       : cap("sh", "required", "present", `${sh.source}: ${sh.resolved}`),
   );
 
@@ -110,8 +148,19 @@ export async function probeEnvironment(options: EnvProbeOptions): Promise<EnvPro
         ? cap("core.longpaths", "required", "present", "git core.longpaths=true")
         : cap("core.longpaths", "required", "misconfigured", `git core.longpaths is ${longpaths ?? "unset"}; Windows checkouts can hit path-length failures`, "gitconfig:core.longpaths"),
     );
+    const effective = await (options.longPathProbe ?? (() => probeWindowsLongPaths(runner)))();
+    capabilities.push(
+      cap(
+        "windows.long-paths",
+        "required",
+        effective.status,
+        effective.detail,
+        effective.status === "present" ? undefined : "manual:windows-longpaths",
+      ),
+    );
   } else {
     capabilities.push(cap("core.longpaths", "required", "not-applicable", "Windows-only capability"));
+    capabilities.push(cap("windows.long-paths", "required", "not-applicable", "Windows-only capability"));
   }
 
   const pnpm = await commandVersion(runner, "pnpm");
@@ -158,6 +207,27 @@ const ITEM_DEFS: Record<string, Omit<EnvSetupItem, "status">> = {
     argv: ["winget", "install", "-e", "--id", "OpenJS.NodeJS.LTS"],
     requiresAdmin: false,
   },
+  "manual:git": {
+    id: "manual:git",
+    title: "Install Git with the platform package manager",
+    command: "Install Git with your OS package manager, then re-run env.probe.",
+    argv: [],
+    requiresAdmin: false,
+  },
+  "manual:node": {
+    id: "manual:node",
+    title: "Install Node.js with the platform package manager",
+    command: "Install Node.js 24 or newer with your OS package manager, then re-run env.probe.",
+    argv: [],
+    requiresAdmin: false,
+  },
+  "manual:windows-longpaths": {
+    id: "manual:windows-longpaths",
+    title: "Enable effective Windows long-path support",
+    command: "Enable the Windows LongPathsEnabled policy and use a local fixed NTFS workspace root, then re-run env.probe.",
+    argv: [],
+    requiresAdmin: true,
+  },
   "gitconfig:core.longpaths": {
     id: "gitconfig:core.longpaths",
     title: "Enable git core.longpaths for this user",
@@ -192,7 +262,7 @@ export function planEnvSetup(report: EnvProbeReport): EnvSetupItem[] {
     const def = ITEM_DEFS[id];
     if (!def) continue;
     seen.add(id);
-    items.push({ ...def, argv: [...def.argv], status: "pending" });
+    items.push({ ...def, argv: [...def.argv], status: id.startsWith("manual:") ? "manual" : "pending" });
   }
   return items;
 }

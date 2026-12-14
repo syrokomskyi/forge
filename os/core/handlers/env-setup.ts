@@ -29,6 +29,11 @@ export async function runEnvSetup(
   const rl = process.stdin.isTTY && !dryRun ? readline.createInterface({ input: process.stdin, output: process.stdout }) : null;
   try {
     for (const item of items) {
+      if (item.status === "manual") {
+        item.detail = item.command;
+        continue;
+      }
+      if (item.argv.length === 0) continue;
       if (dryRun) {
         item.status = "pending";
         item.detail = `dry-run: ${item.command}`;

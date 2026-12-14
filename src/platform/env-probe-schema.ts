@@ -36,7 +36,7 @@ export const envSetupItemSchema = z
     id: z.string().min(1),
     title: z.string().min(1),
     command: z.string().min(1),
-    argv: z.array(z.string()).min(1),
+    argv: z.array(z.string()),
     requiresAdmin: z.boolean(),
     status: z.enum(["pending", "applied", "manual", "skipped", "failed"]),
     detail: z.string().optional(),

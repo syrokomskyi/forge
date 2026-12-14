@@ -172,7 +172,8 @@ families:
     evidence: null
     remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
   - family: env
-    commands: []
+    commands:
+      - env.probe
     tier: Tier-U
     status: certified
     certified-by: RFC-0073
@@ -182,6 +183,15 @@ families:
       run-id: "49205241670"
       commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
     remediation: null
+  - family: env
+    commands:
+      - env.setup
+    tier: Tier-U
+    status: refuses
+    refuses: WIN32-CERTIFICATION-PENDING
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
   - family: exploration
     commands: []
     tier: Tier-U
@@ -207,7 +217,10 @@ families:
     evidence: null
     remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: forge
-    commands: []
+    commands:
+      - forge.doctor
+      - forge.validate
+      - forge.upgrade
     tier: Tier-U
     status: certified
     certified-by: RFC-0073
@@ -217,6 +230,40 @@ families:
       run-id: "49205241670"
       commit: 127496b3597a3519f75b03158162a8c5b2cce9e7
     remediation: null
+  - family: forge
+    commands:
+      - forge.agents.generate
+      - forge.assets.check
+      - forge.assets.list
+      - forge.batch.run
+      - forge.build
+      - forge.ci.validate
+      - forge.command.registry.export
+      - forge.conformance.run
+      - forge.conformance.validate
+      - forge.determinism.check
+      - forge.dev
+      - forge.init
+      - forge.package.health
+      - forge.plugin.discover
+      - forge.plugin.validate
+      - forge.port.scaffold
+      - forge.port.validate
+      - forge.profile.validate
+      - forge.public-surface.validate
+      - forge.release.prepare
+      - forge.release.publish
+      - forge.scaffold
+      - forge.skill.doc-sync
+      - forge.skill.knowledge.compact
+      - forge.skill.list
+      - forge.skill.validate
+    tier: Tier-U
+    status: refuses
+    refuses: WIN32-CERTIFICATION-PENDING
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine, or wait for the owning child RFC certification."
   - family: friction
     commands: []
     tier: Tier-U
@@ -314,7 +361,8 @@ families:
     evidence: null
     remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: project
-    commands: []
+    commands:
+      - project.create
     tier: Tier-U
     status: certified
     certified-by: RFC-0073

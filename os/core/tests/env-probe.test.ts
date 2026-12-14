@@ -67,6 +67,33 @@ describe("env.probe (RFC-0073 AC-9)", () => {
       remediationId: "gitconfig:core.longpaths",
     });
   });
+
+  test("linux remediations are manual rather than Windows-only winget commands", async () => {
+    const report = await probeEnvironment({
+      platform: "linux",
+      runner: runner({ ...presentVersions, "git --version": { exitCode: 1, stderr: "git: not found" }, "git config --get core.autocrlf": { exitCode: 0, stdout: "false\n" } }),
+    });
+    expect(report.capabilities.find((c) => c.id === "git")).toMatchObject({ remediationId: "manual:git" });
+    const items = planEnvSetup(report);
+    expect(items.find((i) => i.id === "manual:git")).toMatchObject({ status: "manual", argv: [] });
+    expect(items.some((i) => i.id.startsWith("winget:"))).toBe(false);
+  });
+
+  test("win32 effective long-path probe is a separate required capability", async () => {
+    const report = await probeEnvironment({
+      platform: "win32",
+      runner: runner({ ...presentVersions, "git config --get core.longpaths": { exitCode: 0, stdout: "true\n" } }),
+      sh: { env: { PATH: "C:\\Tools" }, exists: (candidate) => candidate === "C:\\Tools\\sh.exe" },
+      longPathProbe: async () => ({ status: "misconfigured", detail: "probe failed" }),
+    });
+    expect(report.ok).toBe(false);
+    expect(report.capabilities.find((c) => c.id === "windows.long-paths")).toMatchObject({
+      requirement: "required",
+      status: "misconfigured",
+      detail: "probe failed",
+      remediationId: "manual:windows-longpaths",
+    });
+  });
 });
 
 describe("env.setup planning", () => {
