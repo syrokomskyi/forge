@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { existsSync, mkdtempSync, readdirSync, rmSync, spawn } from "../utils/sync-fs.ts";
 import type { ContractProducerEntry } from "../config/forge-config.ts";
+import { resolveSpawnPlan } from "../utils/spawn.ts";
 
 /** Captured leg output is tail-truncated to this many bytes (RFC-1365). */
 export const CONFORMANCE_OUTPUT_TAIL_BYTES = 64 * 1024;
@@ -89,10 +90,12 @@ function runLegProcess(
     let output = "";
     let truncated = false;
     let settled = false;
-    const child = spawn(argv[0], argv.slice(1), {
+    const plan = resolveSpawnPlan(argv[0]!, argv.slice(1));
+    const child = spawn(plan.command, plan.args, {
       cwd,
       env: { ...process.env, [CONFORMANCE_BUNDLE_DIR_ENV]: bundleDir },
       shell: false,
+      windowsVerbatimArguments: plan.verbatim,
     });
     const append = (chunk: Buffer | string) => {
       const combined = output + chunk.toString();

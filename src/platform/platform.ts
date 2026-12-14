@@ -31,6 +31,15 @@ export function platformRefusal(input: {
   return { ...input, blocking: true };
 }
 
+
+export function formatPlatformRefusal(refusal: PlatformRefusal): string {
+  return `${refusal.id}: ${refusal.surface} — ${refusal.reason}. Remediation: ${refusal.remediation}`;
+}
+
+export function platformRefusalJson(refusal: PlatformRefusal): string {
+  return JSON.stringify({ error: refusal });
+}
+
 export function verifierPosixOnlyRefusal(surface: string): PlatformRefusal {
   return platformRefusal({
     id: "WIN32-VERIFIER-POSIX-ONLY",

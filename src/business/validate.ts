@@ -20,6 +20,8 @@ execute — a declaration that cannot execute is itself a violation.</purpose>
 */
 
 import { spawn } from "node:child_process";
+import { formatPlatformRefusal } from "../platform/platform.ts";
+import { resolveShellForSpawn } from "../platform/resolve-sh.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext } from "../types.ts";
 import { controlPlaneEnforcementActive } from "./dispatch.ts";
 import { businessDiscoverySync } from "./runtime.ts";
@@ -86,9 +88,20 @@ interface SurfaceExecution {
 
 function execSurface(run: string, cwd: string, timeoutMs: number): Promise<SurfaceExecution> {
   return new Promise((resolveExec) => {
+    const shellResolution = resolveShellForSpawn();
+    if (shellResolution.shell === null) {
+      resolveExec({
+        code: null,
+        signal: null,
+        timedOut: false,
+        stderr: formatPlatformRefusal(shellResolution.refusal!),
+        spawnError: shellResolution.refusal!.id,
+      });
+      return;
+    }
     const child = spawn(run, {
       cwd,
-      shell: true,
+      shell: shellResolution.shell,
       env: { ...process.env },
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],

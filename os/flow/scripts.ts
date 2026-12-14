@@ -29,6 +29,8 @@ import { join } from "node:path";
 import type { WorkspaceIO } from "../../src/types.ts";
 import { verifierSpawn } from "../../src/utils/verifier-git.ts";
 import { authorityRootResolutionForSync } from "../../src/business/runtime.ts";
+import { formatPlatformRefusal } from "../../src/platform/platform.ts";
+import { resolveSh } from "../../src/platform/resolve-sh.ts";
 
 export type FlowScriptName =
   | "worktree-setup"
@@ -98,7 +100,16 @@ export async function runFlowScript(
     "release-prepare": 2_700_000,
     "extract-verify": 1_800_000,
   };
-  const result = await verifierSpawn("sh", [scriptPath], {
+  const sh = resolveSh();
+  if (sh.resolved === null) {
+    return {
+      status: "failed",
+      exitCode: null,
+      stderrTail: formatPlatformRefusal(sh.refusal!),
+      stdout: "",
+    };
+  }
+  const result = await verifierSpawn(sh.resolved, [scriptPath], {
     cwd: opts.cwd,
     timeoutMs: HOOK_CAPS[name] ?? 600_000,
     extraEnv: { FORGE_AUTHORITY_ROOT: authorityRoot, ...opts.env },

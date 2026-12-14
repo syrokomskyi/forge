@@ -19,6 +19,7 @@ import { dirname, resolve as pathResolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { CapabilityViolation, type PluginContext, type PluginManifest } from "./types.ts";
+import { resolveSpawnPlan } from "../utils/spawn.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -556,7 +557,11 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
             );
           }
         }
-        const { stdout } = await execFileAsync("git", args, { cwd: host.workspaceRoot });
+        const gitPlan = resolveSpawnPlan("git", args);
+        const { stdout } = await execFileAsync(gitPlan.command, gitPlan.args, {
+          cwd: host.workspaceRoot,
+          windowsVerbatimArguments: gitPlan.verbatim,
+        });
         return stdout;
       },
     },
@@ -578,10 +583,12 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
         }
         const timeoutMs = opts?.timeoutMs ?? 120_000; // mandatory timeouts — hanging commands die as executor error
         try {
-          const { stdout, stderr } = await execFileAsync(cmd, args, {
+          const processPlan = resolveSpawnPlan(cmd, args);
+          const { stdout, stderr } = await execFileAsync(processPlan.command, processPlan.args, {
             cwd: opts?.cwd ?? host.workspaceRoot,
             timeout: timeoutMs,
             maxBuffer: 16 * 1024 * 1024,
+            windowsVerbatimArguments: processPlan.verbatim,
             /* RFC-0059 (OBS-B-2): an explicit env REPLACES inheritance — privacy-
                hardened children receive only the constructed allowlist. */
             ...(opts?.env ? { env: opts.env } : {}),

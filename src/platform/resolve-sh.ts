@@ -96,3 +96,16 @@ export function resolveSh(options: ResolveShOptions = {}): ShResolution {
     }),
   };
 }
+
+export interface ShellSpawnResolution {
+  shell: true | string | null;
+  refusal: PlatformRefusal | null;
+}
+
+/** Shell value for Node's spawn `shell` option: true preserves the POSIX default; win32 uses Git-for-Windows sh. */
+export function resolveShellForSpawn(options: ResolveShOptions = {}): ShellSpawnResolution {
+  const platform = options.platform ?? currentPlatform();
+  if (platform !== "win32") return { shell: true, refusal: null };
+  const sh = resolveSh(options);
+  return { shell: sh.resolved, refusal: sh.refusal };
+}

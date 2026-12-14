@@ -66,6 +66,7 @@ import os from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { resolveSpawnPlan } from "./spawn.ts";
+import { platformRefusalJson, verifierPosixOnlyRefusal } from "../platform/platform.ts";
 
 const GIT_BIN_CANDIDATE_DIRS = [
   "/usr/bin",
@@ -84,6 +85,16 @@ const GIT_BIN_CANDIDATE_DIRS = [
 ] as const;
 
 let resolvedGitBin: string | undefined;
+let verifierPlatformForTests: NodeJS.Platform | undefined;
+
+/** Test-only platform seam for the win32 typed-refusal boundary; production reads process.platform. */
+export function setVerifierPlatformForTests(platform: NodeJS.Platform | undefined): void {
+  verifierPlatformForTests = platform;
+}
+
+function verifierPlatform(): NodeJS.Platform {
+  return verifierPlatformForTests ?? process.platform;
+}
 
 /**
  * Test-only seam — repoint the resolved git binary at a shim so failure-
@@ -7833,6 +7844,13 @@ async function verifierGitSpawn(
   table: string,
   useIndexEnv: boolean,
 ): Promise<VerifierGitResult> {
+  if (verifierPlatform() === "win32") {
+    return {
+      exitCode: -1,
+      stdout: "",
+      stderr: platformRefusalJson(verifierPosixOnlyRefusal("evidence-verifier")),
+    };
+  }
   // The session-writable repo surface is judged before the spawn — a
   // transport/exec lever, a topology file, or a loose object whose bytes
   // do not hash to its name makes any answer fabricable, so the call

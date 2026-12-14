@@ -27,6 +27,8 @@ import { parseHTML } from "linkedom";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
 import { createForgeChildEnv, type ForgeChildEnv, type ForgeInvocation } from "../../src/utils/forge-bin.ts";
 import type { AcceptanceProbe, ProbeResult } from "./types.ts";
+import { formatPlatformRefusal } from "../../src/platform/platform.ts";
+import { resolveShellForSpawn } from "../../src/platform/resolve-sh.ts";
 
 type PageProbe = Extract<AcceptanceProbe, { probe: "page" }>;
 
@@ -97,7 +99,12 @@ type ChildEnv = Record<string, string | undefined>;
 
 function runShell(command: string, cwd: string, timeoutMs: number, env: ChildEnv): Promise<{ exitCode: number | null; timedOut: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"] });
+    const shellResolution = resolveShellForSpawn();
+    if (shellResolution.shell === null) {
+      resolve({ exitCode: null, timedOut: false, output: formatPlatformRefusal(shellResolution.refusal!) });
+      return;
+    }
+    const child = spawn(command, { cwd, env, shell: shellResolution.shell, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout?.on("data", (d: Buffer) => {
       output += d.toString();
@@ -132,10 +139,15 @@ function runShell(command: string, cwd: string, timeoutMs: number, env: ChildEnv
  */
 function startServe(command: string, cwd: string, env: ChildEnv): Promise<{ serve?: ServeHandle; detail?: string }> {
   return new Promise((resolve) => {
+    const shellResolution = resolveShellForSpawn();
+    if (shellResolution.shell === null) {
+      resolve({ detail: formatPlatformRefusal(shellResolution.refusal!) });
+      return;
+    }
     const child = spawn(command, {
       cwd,
       env,
-      shell: true,
+      shell: shellResolution.shell,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
     });
