@@ -89,6 +89,9 @@ describe("createForgeChildEnv (RFC-0078)", () => {
       expect(JSON.parse(readFileSync(join(cwd, "argv.json"), "utf8"))).toEqual(["mission.validate", "--mission", "m-1"]);
       // On POSIX FORGE_BIN is itself directly executable. Windows batch shims
       // require the platform shell; portable callers route through the spawn seam.
+      if (process.platform === "win32") {
+        expect(existsSync(join(dirname(child.env["FORGE_BIN"]!), "forge"))).toBe(true);
+      }
       const direct = spawnSync(child.env["FORGE_BIN"]!, ["x.y"], { cwd, env: child.env, shell: process.platform === "win32" });
       expect(direct.status).toBe(0);
       expect(JSON.parse(readFileSync(join(cwd, "argv.json"), "utf8"))).toEqual(["x.y"]);

@@ -171,15 +171,30 @@ export function createForgeChildEnv(options: {
   const shimDir = mkdtempSync(join(tmpdir(), "forge-child-bin-"));
   const windows = platform === "win32";
   const shimPath = join(shimDir, windows ? "forge.cmd" : "forge");
-  const body = windows
-    ? `@echo off\r\n${[invocation.command, ...invocation.prefixArgs].map((a) => `"${a}"`).join(" ")} %*\r\n`
-    : `#!/bin/sh\nexec ${[invocation.command, ...invocation.prefixArgs].map(shQuote).join(" ")} "$@"\n`;
-  const fd = openSync(shimPath, "w");
-  try {
-    writeSync(fd, body);
-    if (!windows) fchmodSync(fd, 0o755);
-  } finally {
-    closeSync(fd);
+  const shellBody = `#!/bin/sh\nexec ${[invocation.command, ...invocation.prefixArgs].map(shQuote).join(" ")} "$@"\n`;
+  const shimPaths = [shimPath];
+  const writeShim = (file: string, body: string, executable: boolean) => {
+    const fd = openSync(file, "w");
+    try {
+      writeSync(fd, body);
+      if (executable) fchmodSync(fd, 0o755);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  if (windows) {
+    // Native Windows authoring executes shell bindings through Git-for-Windows
+    // sh, while cmd/PowerShell resolution needs a .cmd companion. Publish both
+    // forms from the same shim directory so a bare `forge` resolves to the
+    // governing runtime in either shell. FORGE_BIN remains the conventional
+    // .cmd executable name; direct-process callers still must use the platform
+    // spawn seam because Windows scripts are not CreateProcess executables.
+    writeShim(shimPath, `@echo off\r\n${[invocation.command, ...invocation.prefixArgs].map((a) => `"${a}"`).join(" ")} %*\r\n`, false);
+    const shellShimPath = join(shimDir, "forge");
+    writeShim(shellShimPath, shellBody, true);
+    shimPaths.push(shellShimPath);
+  } else {
+    writeShim(shimPath, shellBody, true);
   }
   const pathKey = pathKeyOf(baseEnv);
   const currentPath = baseEnv[pathKey];
@@ -196,7 +211,9 @@ export function createForgeChildEnv(options: {
       if (disposed) return;
       disposed = true;
       try {
-        unlinkSync(shimPath);
+        for (const file of shimPaths) {
+          try { unlinkSync(file); } catch { /* already removed */ }
+        }
         rmdirSync(shimDir);
       } catch {
         /* already removed */
