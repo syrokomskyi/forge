@@ -11,10 +11,10 @@
 */
 
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 
 export interface FixturePluginSpec {
   /** npm name, e.g. "@warpgogol/forge-astro". */
@@ -44,8 +44,31 @@ function buildTarball(files: Record<string, string>): { buf: Buffer; integrity: 
       mkdirSync(path.dirname(abs), { recursive: true });
       writeFileSync(abs, content);
     }
+    const blocks: Buffer[] = [];
+    for (const [rel, content] of Object.entries(files)) {
+      const name = `package/${rel.replace(/\\/g, "/")}`;
+      const body = Buffer.from(content, "utf8");
+      const header = Buffer.alloc(512);
+      header.write(name, 0, "utf8");
+      header.write("0000644\0", 100);
+      header.write("0000000\0", 108);
+      header.write("0000000\0", 116);
+      header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124);
+      header.write(`${"0".padStart(11, "0")}\0`, 136);
+      header.write("        ", 148);
+      header.write("0", 156);
+      header.write("ustar\0", 257);
+      header.write("00", 263);
+      let checksum = 0;
+      for (const byte of header) checksum += byte;
+      header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148);
+      blocks.push(header, body);
+      const remainder = body.length % 512;
+      if (remainder !== 0) blocks.push(Buffer.alloc(512 - remainder));
+    }
+    blocks.push(Buffer.alloc(1024));
     const out = path.join(tmp, "p.tgz");
-    execFileSync("tar", ["-czf", out, "-C", tmp, "package"], { stdio: "pipe" });
+    writeFileSync(out, gzipSync(Buffer.concat(blocks)));
     const buf = readFileSync(out);
     return { buf, integrity: `sha512-${createHash("sha512").update(buf).digest("base64")}` };
   } finally {

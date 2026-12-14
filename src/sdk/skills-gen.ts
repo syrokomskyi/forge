@@ -15,7 +15,7 @@ source, generated view — nothing to drift.
 
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 function hashTree(dir: string): string {
   const hash = createHash("sha256");
@@ -58,7 +58,7 @@ export function generateSkillsTree(targetDir: string, sources: Array<{ pluginId:
     if (!existsSync(skillsDir)) continue;
     // flatten: contents merge at the generated root; otherwise the directory
     // itself becomes a top-level entry (the _shared support contract).
-    const rootPrefix = (source as { flatten?: boolean }).flatten === false ? source.skillsDir.split("/").pop()! : "";
+    const rootPrefix = (source as { flatten?: boolean }).flatten === false ? basename(source.skillsDir) : "";
     const walk = (d: string, rel: string): void => {
       for (const entry of readdirSync(d)) {
         const p = join(d, entry);
@@ -66,7 +66,7 @@ export function generateSkillsTree(targetDir: string, sources: Array<{ pluginId:
         if (statSync(p).isDirectory()) walk(p, r);
         else {
           const target = join(targetDir, rootPrefix, r);
-          mkdirSync(join(target, ".."), { recursive: true });
+          mkdirSync(dirname(target), { recursive: true });
           copyFileSync(p, target);
           written += 1;
         }

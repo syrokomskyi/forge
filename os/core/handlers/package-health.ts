@@ -39,7 +39,10 @@ grammar/result/exclusions; command moved to commands.added.</item>
 </CHANGE_SUMMARY>
 */
 
+import { spawnSync } from "node:child_process";
+
 import * as fs from "../../../src/utils/sync-fs.ts";
+import { resolveSpawnPlan } from "../../../src/utils/spawn.ts";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { SkillDocDrift } from "../../../src/validators/skill-doc-sync.ts";
@@ -618,7 +621,14 @@ function defaultLintRunner(projectDir: string, hasLintScript: boolean): LintProb
     ? ["--dir", projectDir, "run", "lint"]
     : ["--dir", projectDir, "exec", "eslint", "src/**/*.ts"];
   try {
-    fs.execFileSync("pnpm", args, { stdio: "pipe" });
+    const plan = resolveSpawnPlan("pnpm", args);
+    const result = spawnSync(plan.command, plan.args, { stdio: "pipe", windowsVerbatimArguments: plan.verbatim });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      const error = new Error(`pnpm exited ${String(result.status)}`) as Error & { stderr?: unknown };
+      error.stderr = result.stderr;
+      throw error;
+    }
     return { ok: true, detail: "" };
   } catch (err) {
     const stderr =

@@ -7,11 +7,13 @@ the artifact's CLI executes against this monorepo.
 </purpose>
 <CHANGE_SUMMARY><item>WP-6 initial.</item></CHANGE_SUMMARY>
 */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+
+import { resolveSpawnPlan } from "../src/utils/spawn.ts";
 
 const MONOREPO_ROOT = join(__dirname, "..", "..", "..");
 const HARNESS = join(MONOREPO_ROOT, ".forge-selfhost");
@@ -31,7 +33,11 @@ describe.skipIf(!isMonorepoLayout)("self-host dogfooding (WP-6)", () => {
 
   it("the pin matches the latest published version — never stale", () => {
     const pin = (JSON.parse(readFileSync(join(HARNESS, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies["@warpgogol/forge"];
-    const latest = execFileSync("npm", ["view", "@warpgogol/forge", "version"], { encoding: "utf8", timeout: 60_000 }).trim();
+    const npmPlan = resolveSpawnPlan("npm", ["view", "@warpgogol/forge", "version"]);
+    const npmResult = spawnSync(npmPlan.command, npmPlan.args, { encoding: "utf8", timeout: 60_000, windowsVerbatimArguments: npmPlan.verbatim });
+    if (npmResult.error) throw npmResult.error;
+    if (npmResult.status !== 0) throw new Error(`npm view exited ${String(npmResult.status)}: ${npmResult.stderr}`);
+    const latest = npmResult.stdout.trim();
     expect(pin, `self-host pin ${pin} must match latest published ${latest} — bump after release`).toBe(latest);
   });
 

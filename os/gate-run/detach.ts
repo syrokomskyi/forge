@@ -95,9 +95,10 @@ export function detachPointerLines(
   commonGitDir: string,
   statusCommand: string,
 ): string[] {
-  const relLog = result.logPath.startsWith(commonGitDir)
+  const relLog = (result.logPath.startsWith(commonGitDir)
     ? `.git/${result.logPath.slice(commonGitDir.length + 1)}`
-    : result.logPath;
+    : result.logPath
+  ).replaceAll("\\", "/");
   return [
     `[gate-run] started ${result.runId} (pid ${result.pid})`,
     `  log:    ${relLog}`,

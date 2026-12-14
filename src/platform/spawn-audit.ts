@@ -24,7 +24,7 @@ export function scanSpawnHygiene(source: string, path: string): SpawnAuditViolat
   const violations: SpawnAuditViolation[] = [];
   const lines = source.split("\n");
   lines.forEach((line, index) => {
-    if (/\b(?:spawn|execFile|execFileAsync|exec)\(\s*["'](?:pnpm|npm|yarn|bun|sh)["']/.test(line)) {
+    if (/\b(?:spawnSync|spawn|execFileSync|execFile|execFileAsync|execSync|exec)\(\s*["'](?:pnpm|npm|yarn|bun|sh)["']/.test(line)) {
       violations.push({
         path,
         line: index + 1,

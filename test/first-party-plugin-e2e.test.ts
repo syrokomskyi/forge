@@ -7,13 +7,22 @@ any consumer plugin takes. Zero core special-casing.
 </purpose>
 <CHANGE_SUMMARY><item>WP-5: first-party e2e proof.</item></CHANGE_SUMMARY>
 */
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { loadPlugin } from "../src/sdk/loader.ts";
+import { resolveSpawnPlan } from "../src/utils/spawn.ts";
+
+
+function execPnpm(args: string[], cwd: string): void {
+  const plan = resolveSpawnPlan("pnpm", args);
+  const result = spawnSync(plan.command, plan.args, { cwd, stdio: "ignore", windowsVerbatimArguments: plan.verbatim });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`pnpm exited ${String(result.status)}`);
+}
 
 const MONOREPO_ROOT = join(__dirname, "..", "..", "..");
 const PLUGIN_ENTRY = "packages/forge-typescript";
@@ -26,10 +35,7 @@ const isMonorepoLayout = existsSync(join(MONOREPO_ROOT, "pnpm-workspace.yaml"));
 describe.skipIf(!isMonorepoLayout)("first-party plugin end-to-end (WP-5 proof-of-contract)", () => {
   it("forge-typescript loads through the standard loader and executes commands", async () => {
     // Ensure dist is current — the plugin ships compiled output per RFC-1648.
-    execFileSync("pnpm", ["exec", "tsc", "-p", "tsconfig.build.json"], {
-      cwd: join(MONOREPO_ROOT, PLUGIN_ENTRY),
-      stdio: "ignore",
-    });
+    execPnpm(["exec", "tsc", "-p", "tsconfig.build.json"], join(MONOREPO_ROOT, PLUGIN_ENTRY));
 
     const loaded = await loadPlugin(PLUGIN_ENTRY, MONOREPO_ROOT, { workspaceRoot: MONOREPO_ROOT });
     expect(loaded.manifest.id).toBe("forge-typescript");
@@ -61,10 +67,7 @@ describe.skipIf(!isMonorepoLayout)("first-party plugin end-to-end (WP-5 proof-of
 
   it("all four first-party plugins load through the standard loader", async () => {
     for (const entry of ["packages/forge-typescript", "packages/forge-astro", "packages/forge-system", "packages/forge-repo-extract"]) {
-      execFileSync("pnpm", ["exec", "tsc", "-p", "tsconfig.build.json"], {
-        cwd: join(MONOREPO_ROOT, entry),
-        stdio: "ignore",
-      });
+      execPnpm(["exec", "tsc", "-p", "tsconfig.build.json"], join(MONOREPO_ROOT, entry));
       const loaded = await loadPlugin(entry, MONOREPO_ROOT, { workspaceRoot: MONOREPO_ROOT });
       expect(loaded.commands.length).toBeGreaterThanOrEqual(2);
       expect(loaded.manifest.forgeRange).toBeTruthy();

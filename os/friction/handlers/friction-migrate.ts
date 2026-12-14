@@ -73,7 +73,7 @@ const QA_LOG_GLOB_ROOT = ".agents/skills";
  * to hyphens; `"legacy"` is the reserved shard migrate writes. */
 export function qaLogShardPath(skillRelDir: string, sessionId: string): string {
   const safe = sessionId.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "");
-  return join(skillRelDir, "qa-log", `${safe || "session"}.md`);
+  return join(skillRelDir, "qa-log", `${safe || "session"}.md`).replaceAll(path.sep, "/");
 }
 
 /** Every `.agents/skills/<skill>/qa-log.md` present — a readdir scan so

@@ -2,6 +2,7 @@
    Node strip-types imports them with no build step (erasable syntax only). */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -75,7 +76,7 @@ export default {
     const { execFileSync } = await import("node:child_process");
     let stderr = "";
     try {
-      execFileSync(process.execPath, ["-e", `await import("${join(pluginDir, "src", "broken.ts").replace(/\\/g, "/")}")`], {
+      execFileSync(process.execPath, ["-e", `await import(${JSON.stringify(pathToFileURL(join(pluginDir, "src", "broken.ts")).href)})`], {
         stdio: ["ignore", "ignore", "pipe"],
       });
       expect.unreachable("non-erasable syntax must refuse under strip-only execution");
