@@ -16,7 +16,7 @@ policy-file weakenings, the isolated-accept + mixed-weakening contract,
   <item>RFC-1615: port RFC-1615 round-24 independent verifier probes
 
 Port the clean-context verifier's 56-probe suite verbatim as
-policy-freeze-cx25.test.ts and persist its acceptance report
+policy-freeze-cx25.posix.test.ts and persist its acceptance report
 (verdict: pass, isolation: subagent, candidate e532ba63a).</item>
 </CHANGE_SUMMARY>
 */

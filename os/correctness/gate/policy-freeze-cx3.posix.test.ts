@@ -466,16 +466,16 @@ describe("freezeFiles glob edge cases", () => {
 // CX-F: the declared acceptance-probe file must exist
 //
 // RFC frontmatter: every AC-1..AC-8 probe is
-//   { probe: test, file: "packages/forge/os/correctness/gate/policy-freeze.test.ts" }
+//   { probe: test, file: "packages/forge/os/correctness/gate/policy-freeze.posix.test.ts" }
 // attributeProbeResult requires the file's own entry in the vitest report —
 // an absent file yields `unverified` for all eight criteria.
 // ===========================================================================
 
 describe("declared acceptance probes (RFC acceptance block)", () => {
-  it("packages/forge/os/correctness/gate/policy-freeze.test.ts exists", () => {
+  it("packages/forge/os/correctness/gate/policy-freeze.posix.test.ts exists", () => {
     const forgeRoot = path.resolve(new URL("../../..", import.meta.url).pathname);
     expect(
-      existsSync(path.join(forgeRoot, "os/correctness/gate/policy-freeze.test.ts")),
+      existsSync(path.join(forgeRoot, "os/correctness/gate/policy-freeze.posix.test.ts")),
       "the file named by all 8 acceptance probes is absent — every probe yields unverified",
     ).toBe(true);
   });

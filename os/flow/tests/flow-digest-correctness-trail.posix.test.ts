@@ -4,7 +4,7 @@
 and every verifier-trailer commit in the unpushed develop range, so the
 operator sees both at the flow.push hard stop.</purpose>
 <non-goals>
-  <item>Not a digest attribution test — flow-digest.test.ts owns items.</item>
+  <item>Not a digest attribution test — flow-digest.posix.test.ts owns items.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

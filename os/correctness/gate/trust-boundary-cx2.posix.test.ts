@@ -20,7 +20,7 @@ FAIL = live counterexample.
   <item>RFC-1616: port RFC-1616 round-2 independent verifier probes
 
 Port the clean-context verifier's 27-probe suite verbatim as
-trust-boundary-cx2.test.ts and persist its acceptance report
+trust-boundary-cx2.posix.test.ts and persist its acceptance report
 (verdict: refuted, isolation: subagent) - 13 counterexamples landed and
 were closed in 7c8049616.</item>
 </CHANGE_SUMMARY>

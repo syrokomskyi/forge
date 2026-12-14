@@ -1,7 +1,7 @@
 /*
 <MODULE_CONTRACT>
 <purpose>RFC-0031 real-git flow.integrate regression coverage for terminal RFC lifecycle sealing.</purpose>
-<non-goals><item>No generic flow.integrate topology coverage — flow-integrate.test.ts owns it.</item></non-goals>
+<non-goals><item>No generic flow.integrate topology coverage — flow-integrate.posix.test.ts owns it.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0031: initial terminal lifecycle integration regression tests</item>

@@ -6,7 +6,7 @@ matches the local tips; a stale id refuses FLOW-PUSH-02 naming the new id
 with origin untouched; a foreign push that diverged origin refuses
 FLOW-PUSH-03; a missing --digest refuses before anything moves.</purpose>
 <non-goals>
-  <item>No publication coverage — flow-push-publish.test.ts owns the extract path.</item>
+  <item>No publication coverage — flow-push-publish.posix.test.ts owns the extract path.</item>
   <item>Never touches the enclosing repository — all fixtures are mkdtemp repos.</item>
 </non-goals>
 </MODULE_CONTRACT>

@@ -4,7 +4,7 @@
 os/flow/index.ts — governed + develop exists + the pre-commit managed block
 committed on develop. A worktree-local or uncommitted block does not count.</purpose>
 <non-goals>
-  <item>No flow.cut behavior — flow-cut.test.ts owns the command.</item>
+  <item>No flow.cut behavior — flow-cut.posix.test.ts owns the command.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

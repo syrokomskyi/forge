@@ -55,7 +55,7 @@ excludePathSegments:
   # They read the werkstatt tree itself (packages/, docs/rfcs): the real
   # release-line set, the RFC corpus, monorepo probe paths. Operator-approved
   # 2026-11-03 after the forge@9.2.0 extract-verify failure.
-  - release-lines.test.ts
+  - release-lines.posix.test.ts
   - probe-batch.test.ts
   - validate-corpus.test.ts
   # Parity probe between forge's evidence allowlist mirror and the

@@ -4,7 +4,7 @@
 inputs — ignored output-only writes are inert, semantic worktree inputs are
 decisive, and ignored output scale no longer prevents persistence.</purpose>
 <non-goals>
-  <item>No push-side coverage — flow-push-attest.test.ts owns the consumer.</item>
+  <item>No push-side coverage — flow-push-attest.posix.test.ts owns the consumer.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

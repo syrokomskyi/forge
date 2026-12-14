@@ -6,7 +6,7 @@ line — reports FLOW-08 naming both values and pointing at flow.install when
 the file is higher; an extract.config.yaml declaring versionBump reports
 the FLOW-09 warning.</purpose>
 <non-goals>
-  <item>No FLOW-01..05 coverage — flow-check.test.ts owns the branch-model rules.</item>
+  <item>No FLOW-01..05 coverage — flow-check.posix.test.ts owns the branch-model rules.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

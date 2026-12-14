@@ -7,7 +7,7 @@ FLOW-INT-01 with per-path classes), --autocommit sweeps the remainder into
 the fixed-subject commit and records its sha, and every flag mutates
 nothing under --dry-run.</purpose>
 <non-goals>
-  <item>No vanished-worktree coverage — flow-integrate.reattach.test.ts owns --reattach.</item>
+  <item>No vanished-worktree coverage — flow-integrate.reattach.posix.test.ts owns --reattach.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

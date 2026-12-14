@@ -5,7 +5,7 @@ shared git dir, liveness requires pid-alive ∧ bootId-match ∧ fresh heartbeat
 dead records are swept by the next reader, and claimCoversPath honors the
 exact/prefix contract.</purpose>
 <non-goals>
-  <item>No classifyDirt coverage — claim→class wiring lives in dirty-classify.test.ts.</item>
+  <item>No classifyDirt coverage — claim→class wiring lives in dirty-classify.posix.test.ts.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

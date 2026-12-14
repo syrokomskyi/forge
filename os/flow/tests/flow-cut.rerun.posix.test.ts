@@ -47,7 +47,7 @@ async function sha(repo: string, ref: string): Promise<string> {
   return (await gitExec(repo, ["rev-parse", ref])).stdout.trim();
 }
 
-/** Same adopted fixture as flow-cut.test.ts — kept local per test-file independence. */
+/** Same adopted fixture as flow-cut.posix.test.ts — kept local per test-file independence. */
 async function adoptedRepo(): Promise<string> {
   const repo = await initRepo({ prefix: "flow-cut-rerun-" });
   dirs.push(repo);

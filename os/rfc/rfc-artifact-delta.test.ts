@@ -1,7 +1,7 @@
 /*
 <MODULE_CONTRACT>
 <purpose>RFC-0031 unit coverage for terminal RFC artifact lifecycle classification.</purpose>
-<non-goals><item>No flow.integrate fixture coverage — flow-integrate-terminal-rfc.test.ts owns integration behavior.</item></non-goals>
+<non-goals><item>No flow.integrate fixture coverage — flow-integrate-terminal-rfc.posix.test.ts owns integration behavior.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0031: initial classifier lifecycle-shape tests</item>

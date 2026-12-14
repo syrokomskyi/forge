@@ -17,7 +17,7 @@ FAIL = a live counterexample.
   <item>RFC-1616: port RFC-1616 round-1 independent verifier probes
 
 Port the clean-context verifier's 35-probe suite verbatim as
-trust-boundary-cx1.test.ts and persist its acceptance report
+trust-boundary-cx1.posix.test.ts and persist its acceptance report
 (verdict: refuted, isolation: subagent) - 9 counterexamples landed and
 were closed in e9add1cd5/8c9e1688a.</item>
   <item>RFC-1616: scope CX-4 scratch-cleanup assertion to its own prefix

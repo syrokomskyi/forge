@@ -804,7 +804,7 @@ const PERSISTED_DIGEST_RETENTION = 50;
  * mapping is the exhaustiveness contract — a collector read that maps to no
  * field is a false-negative hole (a stale digest attesting clean); the reads
  * → inputs table lives in the RFC and the coverage assertion in
- * os/flow/tests/digest-persist.test.ts.
+ * os/flow/tests/digest-persist.posix.test.ts.
  */
 export interface DigestInputs {
   /** HEAD position — pins every `git show HEAD:*` and HEAD-anchored tag read. */

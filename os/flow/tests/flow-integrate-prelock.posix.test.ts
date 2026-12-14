@@ -8,7 +8,7 @@ preserves the develop tip, and two discarded attempts force locked-full.
 The gate is a fake hooks/integration-gate.sh recording lock state and env
 — never the real gate.</purpose>
 <non-goals>
-  <item>No legacy under-lock sequence coverage — flow-integrate.test.ts owns it.</item>
+  <item>No legacy under-lock sequence coverage — flow-integrate.posix.test.ts owns it.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

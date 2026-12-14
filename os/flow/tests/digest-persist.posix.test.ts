@@ -6,7 +6,7 @@ its input hash under .git/forge/digests/<digestId>.json
 DigestInputs field — the exhaustiveness contract that keeps attestation from
 attesting a stale digest clean.</purpose>
 <non-goals>
-  <item>No push-path coverage — flow-push-attest.test.ts owns the consumer side.</item>
+  <item>No push-path coverage — flow-push-attest.posix.test.ts owns the consumer side.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>

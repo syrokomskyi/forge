@@ -33,7 +33,7 @@ Round-4 attack surfaces:
   <item>RFC-1616: port RFC-1616 round-4 independent verifier probes
 
 Port the clean-context verifier's 14-probe suite as
-trust-boundary-cx4.test.ts - premise asserts updated to the hardened
+trust-boundary-cx4.posix.test.ts - premise asserts updated to the hardened
 contract - and persist its acceptance report (verdict: refuted,
 isolation: subagent). All 11 live counterexamples were closed in
 233457a77. Also adds evidence-allowlist-parity.test.ts covering the

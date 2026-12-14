@@ -3,7 +3,7 @@
 <purpose>RFC-0045 item 9 round-1 real-git flow.integrate regression coverage:
 install-owned hook bytes and the governed→exempt marker transition never
 enter develop through session integration (FLOW-INT-22, FLOW-INT-23).</purpose>
-<non-goals><item>No generic flow.integrate topology coverage — flow-integrate.test.ts owns it.</item></non-goals>
+<non-goals><item>No generic flow.integrate topology coverage — flow-integrate.posix.test.ts owns it.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0045: initial hook-authenticity integration refusal pins</item>

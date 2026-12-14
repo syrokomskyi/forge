@@ -2,7 +2,7 @@
 <MODULE_CONTRACT>
 <purpose>RFC-0076 authority-cache inspection/GC tests: valid-entry recognition, conservative references, partial/quarantined cleanup, unknown-member preservation, lock blocking, and explicit apply-only deletion.</purpose>
 <non-goals>
-  <item>No authority-build coverage — base-authority.test.ts owns construction and publication.</item>
+  <item>No authority-build coverage — base-authority.posix.test.ts owns construction and publication.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

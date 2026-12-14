@@ -1,7 +1,7 @@
 /*
 RFC-1615 round-19 adversarial verification — counterexample probes CX-120+.
 Test-only file: never touches gate source. Harness copied from
-policy-freeze-cx19.test.ts / tests/gate-fixture.ts so probes control commit
+policy-freeze-cx19.posix.test.ts / tests/gate-fixture.ts so probes control commit
 ordering (base-anchored reads need real history).
 */
 

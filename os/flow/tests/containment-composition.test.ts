@@ -9,7 +9,7 @@ refuse hook execution end to end — never fall back to self/product-local
 hook bytes. OBS-3: one shared containment-unproven scenario must produce a
 consistent refusal across both enforcement surfaces.</purpose>
 <non-goals>
-  <item>No primitive-level coverage — flow-check.test.ts and scripts.test.ts
+  <item>No primitive-level coverage — flow-check.posix.test.ts and scripts.test.ts
   own the unit pins this file composes.</item>
 </non-goals>
 </MODULE_CONTRACT>

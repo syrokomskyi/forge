@@ -4,7 +4,7 @@
 path/branch/clean, and per-branch registered/worktree/dirty/ahead/behind/
 lastCommitAt/stale/held fields matching the RFC's example shape.</purpose>
 <non-goals>
-  <item>No FLOW-06/07 diagnostic coverage — flow-stale.test.ts owns it.</item>
+  <item>No FLOW-06/07 diagnostic coverage — flow-stale.posix.test.ts owns it.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

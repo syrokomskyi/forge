@@ -5,7 +5,7 @@ failure leaves develop already moved but the worktree/branch/entry still
 present, a second run detects the resume state and finishes cleanup without
 moving develop again.</purpose>
 <non-goals>
-  <item>No first-pass coverage — flow-integrate.test.ts owns that.</item>
+  <item>No first-pass coverage — flow-integrate.posix.test.ts owns that.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

@@ -6,7 +6,7 @@ FLOW-06 while a 71 h one does not; a registered entry with a stale
 updatedAt but a fresh commit is clean; registry/git mismatches report
 FLOW-07.</purpose>
 <non-goals>
-  <item>No status-shape coverage — flow-status.test.ts owns the output contract.</item>
+  <item>No status-shape coverage — flow-status.posix.test.ts owns the output contract.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

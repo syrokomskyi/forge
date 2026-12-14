@@ -8,7 +8,7 @@ no-flag run still refuses and its fixHint names --reattach; --dry-run
 reports the target without mutating; an occupied recorded path refuses
 FLOW-INT-17.</purpose>
 <non-goals>
-  <item>No dirty-tree remediation — flow-integrate.remediation.test.ts owns --auto-clean/--autocommit.</item>
+  <item>No dirty-tree remediation — flow-integrate.remediation.posix.test.ts owns --auto-clean/--autocommit.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

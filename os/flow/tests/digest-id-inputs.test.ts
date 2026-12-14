@@ -6,7 +6,7 @@ pushedTags journal suppression are OUTSIDE the hash, so post-push drift
 of those surfaces cannot invalidate a reviewed digestId; while any local
 mutation (tip move, journal tail, status) still does.</purpose>
 <non-goals>
-  <item>No inputHash-vs-attestation coverage — flow-push-attest.test.ts owns the push-side assertions.</item>
+  <item>No inputHash-vs-attestation coverage — flow-push-attest.posix.test.ts owns the push-side assertions.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
