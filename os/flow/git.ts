@@ -66,6 +66,7 @@ import {
   type EvidencePreflightOptions,
   consultReadsWorktreeSurface,
   EVIDENCE_REFUSED_PREFIX,
+  currentVerifierPlatform,
   isEvidenceGitQuery,
   isIndexConsultingRead,
   reportsRepoGeometry,
@@ -849,7 +850,15 @@ export async function requireGit(io: WorkspaceIO): Promise<void> {
 
 /** Absolute path of the repository top level; null when cwd is not a repo. */
 export async function topLevel(cwd: string, _io: WorkspaceIO): Promise<string | null> {
-  const result = await gitEvidence(cwd, ["rev-parse", "--show-toplevel"]);
+  // `--show-toplevel` is path resolution, not verdict evidence. On win32 the
+  // judged verifier is intentionally absent, so topology reads use the same
+  // scrubbed argv-bound channel in its advisory mode instead of fabricating a
+  // not-a-repository answer.
+  const result = await gitEvidence(
+    cwd,
+    ["rev-parse", "--show-toplevel"],
+    currentVerifierPlatform() === "win32" ? { mode: "bestEffort" } : undefined,
+  );
   // Canonicalize to the native real path — git reports forward slashes and
   // the on-disk long name, while callers hold whatever spelling the user
   // passed (possibly an 8.3 alias on Windows); the canonical form is what

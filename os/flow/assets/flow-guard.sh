@@ -65,7 +65,12 @@ esac
 # (the writer's shape), so the sentinel always lands on line 4 of the
 # stream; content missing its trailing newline glues the sentinel onto
 # line 3 and rejects, in exact parity with the TypeScript twin.
-if { git show develop:forge.generated.yaml 2>/dev/null && printf '__forge_marker_eof__\n'; } | awk '
+# awk builds differ on whether a carriage return survives in `$0` (native
+# Windows/MSYS builds may treat CRLF as the platform line ending). Canonicality
+# is byte-shape validation, so reject CR bytes with grep before line-shape
+# validation instead of relying on awk's platform-specific record splitting.
+cr_byte=$(printf '\r')
+if ! git show develop:forge.generated.yaml 2>/dev/null | grep -q -F "$cr_byte" && { git show develop:forge.generated.yaml 2>/dev/null && printf '__forge_marker_eof__\n'; } | awk '
   NR == 1 && $0 != "schema: forge/generated@1" { bad = 1 }
   NR == 2 && $0 !~ /^generator: "[^"]+"$/ { bad = 1 }
   NR == 3 && $0 !~ /^source: "[^"]+"$/ { bad = 1 }

@@ -37,7 +37,7 @@ import { basename, dirname, join } from "node:path";
 import type { WorkspaceIO } from "../../src/types.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
 
-import { EVIDENCE_REFUSED_PREFIX, repoShaped } from "../../src/utils/verifier-git.ts";
+import { EVIDENCE_REFUSED_PREFIX, currentVerifierPlatform, repoShaped } from "../../src/utils/verifier-git.ts";
 
 import { gitEvidence, parseWorktreeListPorcelain, worktreeList, type EvidenceMode } from "./git.ts";
 
@@ -101,6 +101,13 @@ export const topologyWarn: { current: (message: string) => void } = {
  * allowlist, no judgment) instead of silently degrading to single-root.
  */
 async function topologyRead(repoRoot: string, args: string[]): Promise<string | null> {
+  // Native win32 has no judged evidence verifier yet. Topology is explicitly
+  // non-verdict path resolution, so the expected platform posture is a direct
+  // advisory read — not a loud fallback warning on every command.
+  if (currentVerifierPlatform() === "win32") {
+    const advisory = await gitEvidence(repoRoot, args, { mode: "bestEffort" });
+    return advisory.exitCode === 0 ? advisory.stdout : null;
+  }
   const judged = await gitEvidence(repoRoot, args);
   if (judged.exitCode === 0) return judged.stdout;
   if (!judged.stderr.startsWith(EVIDENCE_REFUSED_PREFIX)) return null;

@@ -15,6 +15,8 @@ mission source stays where the command ran.
   <item>RFC-1495: step 1 - forge state roots</item>
   <item>RFC-0077: runtime-owned info/exclude and loud topology fallback tests</item>
 </CHANGE_SUMMARY>
+
+portability-justification: this file covers non-verdict topology resolution; the verifier-git import is the platform seam used to prove win32 advisory topology behavior, not judged evidence construction.
 */
 
 import { test, expect, describe, afterEach } from "vitest";
@@ -24,9 +26,11 @@ import { basename, dirname, join } from "node:path";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { canonicalRepoDir } from "../../../src/utils/repo-path.ts";
+import { setVerifierPlatformForTests } from "../../../src/utils/verifier-git.ts";
 
 import { resolveStateRoots, topologyWarn } from "../worktree-path.ts";
 import { gitExec, initRepo } from "./helpers.ts";
+import { topLevel } from "../git.ts";
 
 const io = ambientIo;
 const dirs: string[] = [];
@@ -122,6 +126,31 @@ describe("resolveStateRoots with .git/info/exclude (RFC-0077, F-0479)", () => {
     expect(roots.primaryRoot).toBe(canonicalRepoDir(repo));
     expect(roots.isPrimary).toBe(false);
     expect(warnings).toEqual([]);
+  });
+
+  test("win32 topLevel remains resolvable through the advisory topology channel", async () => {
+    const repo = await initRepo({ prefix: "state-roots-top-" });
+    dirs.push(repo);
+    setVerifierPlatformForTests("win32");
+    try {
+      await expect(topLevel(repo, io)).resolves.toBe(canonicalRepoDir(repo));
+    } finally {
+      setVerifierPlatformForTests(undefined);
+    }
+  });
+
+  test("win32 topology resolution uses the advisory channel without refusal warnings", async () => {
+    const { repo, wt } = await linkedSession();
+    const warnings = captureWarnings();
+    setVerifierPlatformForTests("win32");
+    try {
+      const roots = await resolveStateRoots(wt, io);
+      expect(roots.primaryRoot).toBe(canonicalRepoDir(repo));
+      expect(roots.isPrimary).toBe(false);
+      expect(warnings).toEqual([]);
+    } finally {
+      setVerifierPlatformForTests(undefined);
+    }
   });
 
   test("a foreign exclude rule warns loudly, naming the path, and still resolves the primary", async () => {

@@ -96,6 +96,11 @@ function verifierPlatform(): NodeJS.Platform {
   return verifierPlatformForTests ?? process.platform;
 }
 
+/** Platform the evidence boundary is currently impersonating — the test seam included. */
+export function currentVerifierPlatform(): NodeJS.Platform {
+  return verifierPlatform();
+}
+
 /**
  * Test-only seam — repoint the resolved git binary at a shim so failure-
  * injection probes (PATH-shim suites that predate the hardened channel) can

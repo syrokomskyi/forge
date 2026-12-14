@@ -182,7 +182,10 @@ describe("bestEffort call-site scan", () => {
     // flow.open's candidate/pending projection is advisory data — branch
     // allocation is atomically re-proven by `git worktree add -b`, and no
     // integration verdict consumes the previewed sequence or counts.
-    const ALLOWLIST = new Set(["digest.ts", "worktree-path.ts", "flow-open.ts"]);
+    // git.ts' topLevel and registry.ts' commonGitDir are the same
+    // non-verdict topology class as worktree-path: paths are resolution
+    // inputs, never proof input; the scrubbed spawn still strips GIT_*.
+    const ALLOWLIST = new Set(["digest.ts", "worktree-path.ts", "flow-open.ts", "git.ts", "registry.ts"]);
     const offenders: string[] = [];
     const scan = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {

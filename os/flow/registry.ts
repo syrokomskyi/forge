@@ -34,6 +34,8 @@ import { z } from "zod";
 
 import type { WorkspaceIO } from "../../src/types.ts";
 
+import { currentVerifierPlatform } from "../../src/utils/verifier-git.ts";
+
 import { gitEvidence } from "./git.ts";
 import { withFlowLock } from "./locks.ts";
 
@@ -201,7 +203,15 @@ export function registryPath(commonGitDir: string): string {
 export async function commonGitDir(io: WorkspaceIO, cwd: string): Promise<string> {
   // The common dir anchors the journal/registry the boundary trusts — a
   // session GIT_DIR must not redirect it to a planted state dir (CX-51).
-  const result = await gitEvidence(cwd, ["rev-parse", "--git-common-dir"]);
+  // bestEffort still uses the resolved git binary and the scrubbed env, so
+  // session GIT_* redirection stays impossible; on win32, where no judged
+  // verifier exists, topology uses that advisory mode rather than refusing
+  // every authoring state surface.
+  const result = await gitEvidence(
+    cwd,
+    ["rev-parse", "--git-common-dir"],
+    currentVerifierPlatform() === "win32" ? { mode: "bestEffort" } : undefined,
+  );
   if (result.exitCode !== 0) {
     throw new Error(
       `git rev-parse --git-common-dir failed (exit ${result.exitCode}): ${result.stderr.trim()}`,
