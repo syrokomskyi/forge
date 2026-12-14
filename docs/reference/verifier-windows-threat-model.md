@@ -2,7 +2,7 @@
 
 Schema: `forge/verifier-windows-threat-model@1` — exactly one machine-readable matrix block lives in this document (see [Matrix](#matrix)); this prose is its normative context.
 
-Status: **research in progress** — RFC-0075 implementation. Rows whose evidence is not yet committed are marked `UNRESOLVED-EVIDENCE`; the document is final only when no such markers remain outside declared residuals. Line references are against the commit under research and are navigational, not normative.
+Status: **matrix drafted on first evidence** — RFC-0075 implementation. Open escalations: R05 needs a second probe round (watch-event fidelity), R06/R10 carry operator-decision escalations. Line references are navigational, not normative.
 
 Owner RFC: RFC-0075. Implementation continuation: RFC-0079. Review gate: `docs/rfcs/verification/rfc-0075-threat-model-review.yaml` (forge/operator-design-review@1) must exist before any verifier implementation code changes.
 
@@ -115,11 +115,322 @@ Exactly one machine-readable matrix block — the normative design content. Rows
 
 ```yaml
 schema: forge/verifier-windows-threat-model@1
-# RESEARCH IN PROGRESS — rows are added as committed probe evidence lands.
-# Every row: posixMechanism, seam, attackClass, windowsBinding, probeEvidence,
-# residual: null | {attack, reason, verdictImpact}
-rows: []
+evidenceBasis:
+  run: 49404030328
+  committedAt: packages/forge/src/utils/tests/win32-ntfs-probes/evidence/run-49404030328/
+  windowsLeg: probe-evidence-win32 (windows-2022, osRelease 10.0.20348)
+  posixLeg: probe-evidence-posix (ubuntu-latest)
+  note: >-
+    Every windowsBinding claim below cites these committed probe documents.
+    POSIX rows cite the POSIX leg of the same run. Where a probe result was
+    quantum-limited or structurally ambiguous the row says so — no claim
+    rests on unprobed platform behavior.
+rows:
+  - id: R01-file-index-identity
+    posixMechanism: >-
+      lstat inode identity pins .git and evidence inodes across renames;
+      verdicts bind inodes, never names (CX-114, CX-r36 rename detection).
+    seam: [S4-preflight, S7-overlay]
+    attackClass: [CX-114, CX-r36]
+    windowsBinding: >-
+      SOUND. libuv st_ino carries the 64-bit NTFS file index: stable across
+      same-dir renames, cross-dir renames, AND ancestor renames
+      (probe-02 inoStableAcrossRenames/inoStableAcrossParentRename: true,
+      raw value 844424930813860 > 2^32). Hardlinks share the index
+      (hardlinkInoMatches: true) and junction traversal reports the target's
+      index (throughJunctionInoMatches: true), so identity is path-independent
+      within a volume. Inode-style identity pinning ports directly.
+    probeEvidence: [probe-evidence-win32/probe-02-file-index-stability.json, probe-evidence-posix/probe-02-file-index-stability.json]
+    residual: null
+
+  - id: R02-timestamp-drift-detection
+    posixMechanism: >-
+      kernel-owned ctime is the unforgeable drift tuple: content rewrite,
+      chmod, and rename all bump it, and utimes cannot replay it — the
+      fingerprint's central guarantee (CX-114).
+    seam: [S4-preflight, S7-overlay, S9-write-barrier]
+    attackClass: [CX-114, CX-r36]
+    windowsBinding: null
+    bindingKind: redesign-required
+    probeEvidence: [probe-evidence-win32/probe-03-timestamp-drift.json]
+    windowsFacts: >-
+      Windows has NO kernel change-time in libuv, and the observable
+      timestamp quantum on the windows-2022 baseline is ~15.6ms
+      (probe-03 granularity: 197 of 200 rapid writes advanced no timestamp
+      at all; minPositiveDeltaMs 15.62). Inside one quantum a content
+      rewrite, a chmod, and a rename each moved NO timestamp
+      (afterContentRewrite/afterChmod/afterRename all false). POSIX contrast:
+      rename moved ctime even in-loop. Timestamp-based drift detection on
+      win32 is blind to the entire sub-15ms attack window and has no
+      ctime-semantics channel at any resolution.
+    residual: null
+    redesignDirection: >-
+      drift detection must re-anchor on byte-content comparison and member-set
+      re-enumeration at judgment instants (the verifier already byte-pins
+      shape files and re-hashes objects; the claims index is zero-stat by
+      construction), with the file index (R01) supplying identity. The cost
+      is re-reading bytes the POSIX design only stats — bounded by the
+      performance budget rows R09/R10. This is the RFC's anticipated
+      canonicalization/content-hashing redesign, now evidence-mandated.
+
+  - id: R03-sharing-mode-reality
+    posixMechanism: >-
+      rename/unlink of open files always succeeds; the verifier defends by
+      pins and watches, never by locking, and mmap/fd channels stay open.
+    seam: [S5-watch, S6-fd-inheritance, S9-write-barrier]
+    attackClass: [CX-129, CX-r38-W2, CX-r22]
+    windowsBinding: >-
+      INVERTED. libuv opens files fully shared: rename and unlink of a
+      held-open file SUCCEED (probe-01 held-r/held-r+/held-w renameFile and
+      unlinkFile all true) — the FILE_SHARE_DELETE hope is dead, a held
+      verifier fd locks nothing at file level. BUT Windows structurally
+      refuses ancestor-directory renames while any descendant handle is open:
+      probe-04 held-file-renameChildDir EPERM, held-file-renameParentDir
+      EPERM, and the full rename-exchange attack moveAside EPERM while a
+      leaf file is held (control without the hold: fully succeeds). The
+      CX-r38-W2 rename-exchange attack class is structurally prevented
+      exactly when the verifier holds one open file descriptor inside the
+      tree — a stronger primitive than the POSIX parent-dirent watch,
+      available from pure Node, at zero cost.
+    probeEvidence: [probe-evidence-win32/probe-01-sharing-modes.json, probe-evidence-win32/probe-04-directory-rename-locking.json]
+    residual: null
+    note: >-
+      deleteTree succeeds even while held (per-file unlink rides the sharing
+      mode; dirs remove once empty) — deletion-under-you remains possible,
+      so byte/identity re-proof at judgment instants stays mandatory. The
+      lock is on renames, not existence.
+
+  - id: R04-handle-inheritance
+    posixMechanism: >-
+      fds pass to children at stdio slots 3+; env pins rewrite to
+      /proc/self/fd/N so the child resolves pinned inodes by path
+      (CX-129 GIT_INDEX_FILE=/dev/fd/3, CX-r38-W2 root binding).
+    seam: [S6-fd-inheritance]
+    attackClass: [CX-129, CX-r38-W2]
+    windowsBinding: null
+    bindingKind: partial-with-redesign
+    probeEvidence: [probe-evidence-win32/probe-05-handle-inheritance.json]
+    windowsFacts: >-
+      UNEXPECTED POSITIVE: fd inheritance at stdio slot 3+ WORKS on win32
+      from pure Node — the child fstatSync(3)/readSync(3) the pinned bytes
+      (probe-05 childReadingFd3 ok, size 21, exact prefix). What does NOT
+      exist is the /dev/fd path namespace: a git child cannot be handed a
+      path that resolves through its inherited fd table, so env pins
+      (GIT_INDEX_FILE, GIT_WORK_TREE, GIT_DIR) cannot be inode-bound by
+      path rewriting. Inheritance is available for verifier-controlled
+      children; arbitrary git subprocesses still consume paths.
+    residual: null
+    redesignDirection: >-
+      combine R03's structural rename lock (hold one fd inside each pinned
+      root for the consult lifetime — rename-exchange becomes impossible)
+      with byte re-proof at use time for path-passed pins, adopting and
+      hardening the existing no-/dev/fd path-form fallback contour
+      (verifier-git.ts:1167-1176, 3107-3137). The inherited-fd channel
+      remains available for verifier-owned validation children that
+      re-prove byte content against the pinned inode.
+
+  - id: R05-watch-semantics
+    posixMechanism: >-
+      inotify queues events at the filesystem operation: a mid-window
+      plant+unlink always leaves its event record; draining after child
+      close turns any touch into deterministic refusal (CX-r22).
+    seam: [S5-watch]
+    attackClass: [CX-r22-A, CX-r22-B, CX-r22-D, CX-r22-F]
+    windowsBinding: null
+    bindingKind: unprobed-semantics
+    probeEvidence: [probe-evidence-win32/probe-04-directory-rename-locking.json]
+    windowsFacts: >-
+      PARTIAL AND QUEER: probe-04 watch-armed rows show renaming the watched
+      dir itself succeeds (renameChildDir true) while renaming its parent
+      fails EPERM — ReadDirectoryChangesW handle semantics differ
+      structurally from inotify. Whether fs.watch on win32 queues
+      create+unlink pairs inside the watch buffer with sufficient fidelity
+      (and what buffer-overflow loss modes exist) is NOT yet probed — the
+      current probe suite measured locking, not event fidelity.
+    residual: null
+    redesignDirection: >-
+      a second probe round (probe-10 watch-event-fidelity) must measure
+      event ordering/loss before any binding is chosen. Independent of the
+      answer, R03's rename lock plus R02's content re-proof already cover
+      the substitution half of CX-r22; the open question is detection of
+      transient plant+unlink inside the spawn window, which content
+      re-proof at the post-spawn judgment instant partially covers
+      (a plant present at neither judgment instant influenced only the
+      child — the exact contour the POSIX watch exists to close).
+    escalation: probe-round-2-required
+
+  - id: R06-write-barrier-procfs
+    posixMechanism: >-
+      chmod owner-nonwritable barrier forces flips through chmodat (ctime
+      drift + IN_ATTRIB), paired with a /proc/pid/fd+maps audit of foreign
+      writable descriptions — already degraded off-Linux POSIX.
+    seam: [S9-write-barrier]
+    attackClass: [CX-r36, CX-104]
+    windowsBinding: null
+    bindingKind: residual-likely
+    probeEvidence: [probe-evidence-win32/probe-03-timestamp-drift.json, probe-evidence-win32/probe-01-sharing-modes.json]
+    windowsFacts: >-
+      no /proc exists; pure Node cannot enumerate foreign process handles or
+      memory mappings on win32. chmod is semantically thin on Windows
+      (probe-03: chmod moved no observable timestamp) and the ACL emulation
+      libuv exposes cannot revoke write access a same-uid process already
+      holds or can reacquire. There is no platform mechanism — at any
+      privilege level reachable from pure Node — to observe or revoke
+      foreign writable handles to a verifier file.
+    residual:
+      attack: >-
+        a same-uid process opens a verifier-consulted object-store file or
+        index with write sharing (permitted by default since libuv shares
+        everything, probe-01 secondOpenWrite true) and rewrites bytes
+        mid-window, or memory-maps it and flips content without any
+        timestamp-observable trace (R02).
+      reason: >-
+        Windows exposes neither a change-time channel nor a pure-Node
+        handle/mapping audit; the sharing model deliberately permits the
+        write. The platform cannot prevent the write and the verifier
+        cannot observe it.
+      verdictImpact: >-
+        content re-proof at judgment instants (R02 redesign) bounds the
+        window to the consult lifetime but cannot close it: a flip timed
+        between the last re-proof and the child's own read is undetectable
+        in principle. Verdict-bearing certification on win32 must either
+        accept this explicitly labeled weaker evidence (operator decision —
+        the RFC's open option) or escalate. Note the honest baseline: on
+        non-Linux POSIX the procfs half is already documented-degraded, so
+        this residual is a widening of an accepted contour, not a novel
+        collapse; on Linux it IS a regression.
+    escalation: operator-decision-required
+
+  - id: R07-symlink-junction-surface
+    posixMechanism: >-
+      symlink target pinning and realpath resolution anchor the indirection
+      surface; FIFO/socket/device kinds are refused as shape violations.
+    seam: [S4-preflight]
+    attackClass: [CX-145, R13]
+    windowsBinding: >-
+      PRESENT-AND-UNPRIVILEGED: file symlinks, directory symlinks, and
+      junctions are all creatable on the windows-2022 baseline with no
+      privilege error (probe-06 all creation rows true), including
+      relative-target escapes. The attack surface is at least as wide as
+      POSIX. Mitigating facts: junctions are dir-only and lstat exposes
+      isSymbolicLink uniformly; realpath resolves through both. The
+      FIFO-feeder class (CX-144) is structurally absent — no POSIX
+      FIFO/socket device nodes exist on win32. The symlink/junction
+      indirection machinery ports with junction-aware classification;
+      the non-regular-node refusal simplifies.
+    probeEvidence: [probe-evidence-win32/probe-06-junction-symlink-surface.json]
+    residual: null
+
+  - id: R08-filesystem-detection
+    posixMechanism: n/a (support-policy detection surface — no POSIX primitive)
+    seam: [cross-cutting]
+    attackClass: [support-policy-enforcement]
+    windowsBinding: >-
+      ENFORCEABLE: fs.statfsSync succeeds on win32 (probe-07 statfsTmpdir
+      ok) supplying volume geometry; path-shape analysis (drive-letter vs
+      UNC vs \?\-prefixed) is pure-string; the runner baseline is
+      confirmed NTFS on a Fixed drive by external-tool cross-check
+      (Get-Volume: FileSystemType NTFS, DriveType Fixed). The certification
+      policy — local fixed NTFS drive-letter roots certified, UNC/network/
+      removable/cloud-synced refused — is enforceable from node-api facts
+      plus conservative path-shape rules; ReFS/Dev Drive detection needs
+      statfs type-field correlation evidence on those volumes before any
+      future certification, exactly as the policy states.
+    probeEvidence: [probe-evidence-win32/probe-07-filesystem-identification.json]
+    residual: null
+
+  - id: R09-spawn-cost-structure
+    posixMechanism: n/a (performance structure)
+    seam: [cross-cutting, S1-gitEvidence]
+    attackClass: [performance-budget]
+    windowsBinding: >-
+      MEASURED: process creation dominates — git spawn p50 20.7ms win32 vs
+      2.0ms POSIX (10.4x); node child 29.9ms vs 22.9ms. stat-class ops are
+      2-20x but small in absolute terms (statSync 0.02ms vs 0.001ms).
+      renamePair 0.37ms vs 0.02ms. The POSIX reference consult itself:
+      warm judged p50 82.9ms / p95 94.1ms with zero failures, vs
+      bestEffort ~3ms — the judgment machinery costs ~80ms on Linux where
+      spawns are cheap.
+    probeEvidence: [probe-evidence-win32/probe-09-primitive-costs.json, probe-evidence-posix/probe-09-primitive-costs.json, probe-evidence-posix/reference-consult-timing.json]
+    residual: null
+
+  - id: R10-performance-budget-shape
+    posixMechanism: n/a
+    seam: [S1-gitEvidence]
+    attackClass: [performance-budget]
+    windowsBinding: null
+    bindingKind: cost-model-projection
+    probeEvidence: [probe-evidence-posix/reference-consult-timing.json, probe-evidence-win32/probe-09-primitive-costs.json]
+    analysis: >-
+      a judged consult spawns multiple git children (preflight enumerations
+      plus the consult itself) and hundreds of stat-class operations. At
+      21ms/spawn the spawn share alone projects to roughly 100-250ms per
+      consult on windows-2022 before any judgment work; the R02 content
+      re-proof redesign ADDS byte reads the POSIX design avoids. The
+      warmConsultP95Ms <= 2000 budget on windows-2022 is achievable with
+      headroom. The 2x-POSIX-overhead gate (POSIX reference p95 94.1ms ->
+      a ~190ms Windows budget) is NOT credibly achievable for the same
+      consult shape: even a zero-judgment sequence of the consult's own
+      mandatory git spawns approaches or exceeds it, because process
+      creation on Windows is 10x and irreducible from pure Node.
+    residual:
+      attack: n/a (budget impossibility, not a security hole)
+      reason: >-
+        the 2x-POSIX overhead bound cannot be met on win32 for structural
+        reasons measured in probe-09 (10.4x git spawn cost) — it is not a
+        engineering-effort gap. The RFC provides exactly this escalation.
+      verdictImpact: >-
+        recommended operator decision: re-anchor the overhead gate to the
+        RFC's own primary axis (warmConsultP95Ms <= 2000 absolute, plus a
+        per-integration total-overhead ceiling scaled to the measured
+        spawn-cost structure) or accept a structurally larger POSIX-relative
+        multiplier with the measurement committed. This is the RFC's
+        anticipated impossibility escalation, evidence-backed.
+    escalation: operator-decision-required
+
+  - id: R11-evidence-consult-lock
+    posixMechanism: >-
+      .git/forge/evidence-consult.lock pid+bootId liveness for dead/stale
+      classification (RFC-1504 machinery, /proc-derived bootId).
+    seam: [S8-consult-lock]
+    attackClass: [lock-integrity]
+    windowsBinding: null
+    bindingKind: redesign-required
+    probeEvidence: [probe-evidence-win32/probe-02-file-index-stability.json]
+    windowsFacts: >-
+      no /proc boot id exists; Windows pid reuse is rapid. Pure Node exposes
+      process.kill(pid, 0) liveness and process start times are not
+      portably observable without external tools. O_EXCL lock creation and
+      lock-file byte comparison are portable; the liveness proof is not.
+    redesignDirection: >-
+      the lock file can carry a verifier-held-open fd marker: because R03
+      shows ancestor renames fail while a descendant is open, and deletion
+      of the lock file itself can be made observable, a self-pinned
+      re-validation contour (reopen the lock path, compare file index via
+      R01, treat pid reuse as always-live within a bounded wait) is a
+      candidate. Conservative degradation: bounded wait then refusal,
+      which is the fail-closed direction already. Not yet fully designed —
+      flagged for the RFC-0079 implementation design with this evidence
+      basis.
+    residual: null
+
+  - id: R12-authority-cache-mechanics
+    posixMechanism: n/a (RFC-0076 interaction facts)
+    seam: [cross-cutting]
+    attackClass: [cache-materialization]
+    windowsBinding: >-
+      PORTABLE: hardlinks create and share the file index
+      (probe-08 hardlinkCreate true, ino matches, materialization cost
+      ~0.004ms POSIX-measured class), junctions to a store dir are creatable
+      and readdir-transparent, dir hardlinks are refused EPERM as expected.
+      pnpm-style cache materialization mechanics port. Per the RFC boundary
+      every authority path whose legitimacy depends on judged evidence
+      stays inside the trust boundary and refuses until certified — the
+      portable mechanics do not weaken that gate.
+    probeEvidence: [probe-evidence-win32/probe-08-authority-cache-facts.json]
+    residual: null
 ```
+
 
 ## Filesystem support policy
 
