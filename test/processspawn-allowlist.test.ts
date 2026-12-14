@@ -28,22 +28,24 @@ describe("processSpawn binary allowlist", () => {
   });
 
   it("permits declared binaries in array form", async () => {
-    const c = ctx(["echo"]);
-    const r = await c.process.spawn("echo", ["hello"]);
+    const c = ctx(["node"]);
+    const r = await c.process.spawn(process.execPath, ["-e", "process.stdout.write('hello')"]);
     expect(r.exitCode).toBe(0);
     expect(r.stdout.trim()).toBe("hello");
   });
 
-  it("matches basename for path-qualified spawns", async () => {
-    const c = ctx(["echo"]);
-    const r = await c.process.spawn("/bin/echo", ["hi"]);
+  it("matches basename for path-qualified spawns across platform executable suffixes", async () => {
+    const c = ctx(["node"]);
+    const r = await c.process.spawn(process.execPath, ["-e", "process.stdout.write('hi')"]);
     expect(r.exitCode).toBe(0);
+    expect(r.stdout.trim()).toBe("hi");
   });
 
   it("boolean true remains unrestricted (legacy fully-trusted form)", async () => {
     const c = ctx(true);
-    const r = await c.process.spawn("echo", ["x"]);
+    const r = await c.process.spawn(process.execPath, ["-e", "process.stdout.write('x')"]);
     expect(r.exitCode).toBe(0);
+    expect(r.stdout.trim()).toBe("x");
   });
 
   it("false refuses everything", async () => {
