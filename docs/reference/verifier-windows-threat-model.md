@@ -434,12 +434,58 @@ rows:
 
 ## Filesystem support policy
 
-UNRESOLVED-EVIDENCE — fixed in the final document per AC-5: local fixed NTFS drive-letter paths as the certification target; ReFS/Dev Drive requiring separate evidence; UNC, network, removable, and cloud-synced roots refused for verdict-bearing verification until proven.
+Fixed on probe evidence (matrix row R08, probe-07):
+
+- **Certification target: local fixed NTFS volumes on drive-letter paths.**
+  The windows-2022 baseline is confirmed NTFS on a Fixed drive
+  (Get-Volume cross-check: FileSystemType NTFS, DriveType Fixed). Every
+  matrix binding was measured on this surface and certifies nothing beyond
+  it.
+- **Detection contour:** conservative path-shape analysis from pure Node —
+  drive-letter absolute paths (`C:\…`) are candidates; UNC (`\\…`),
+  `\\?\`-prefixed, and volume-guid paths are refused for verdict-bearing
+  verification until separately proven. `fs.statfsSync` succeeds on win32
+  and supplies volume geometry as a secondary signal; cloud-synced roots
+  (OneDrive-class reparse virtualization) are refused by default because
+  placeholder hydration makes byte content unstable under re-proof — no
+  probe evidence exists for them and none is claimed.
+- **ReFS and Dev Drive require separate evidence.** Dev Drive is ReFS-backed
+  with a different filter-manager posture (performance features, delayed
+  sharing semantics); none of the R01–R06 bindings are assumed to transfer.
+  Certification there is a future probe program, not a residual.
+- **Unknown/unidentifiable volumes fail closed** — the absence of detection
+  confidence is a refusal, never a silent certification.
 
 ## Performance budget
 
-UNRESOLVED-EVIDENCE — fixed in the final document per AC-6 (`warmConsultP95Ms: 2000` on `windows-2022`; total governed-integration evidence overhead no worse than 2× the POSIX reference), designed from measured primitive costs anchored to the measured POSIX consult reference, or escalated as a blocking residual.
+Measured basis (matrix rows R09/R10, run 49404030328):
+
+- POSIX reference, warm no-op judged consult on ubuntu-latest: **p50 82.9ms,
+  p95 94.1ms**, zero failures; the judgment machinery itself costs ~80ms of
+  that (bestEffort contrast ~3ms).
+- win32 primitive costs: git spawn p50 20.7ms (10.4× POSIX), node spawn
+  29.9ms, stat-class ops small in absolute terms.
+
+`warmConsultP95Ms: 2000` on windows-2022 is achievable with headroom: even
+the R02 content re-proof redesign's added byte reads are sub-millisecond
+per file class at measured rates, and the spawn share projects to roughly
+100–250ms per consult.
+
+The **2× POSIX overhead gate is structurally impossible** on win32 — not an
+engineering gap: process creation at 10.4× is irreducible from pure Node,
+and even the consult's mandatory git spawns alone approach the ~190ms
+bound. Per AC-6 this impossibility is escalated as a blocking residual
+(matrix row R10) with the measurement committed; the operator decision the
+RFC requires is between re-anchoring the gate on the absolute axis
+(`warmConsultP95Ms: 2000` plus a scaled per-integration ceiling) or
+accepting a documented larger POSIX-relative multiplier.
 
 ## RFC-0076 authority-cache interaction
 
-UNRESOLVED-EVIDENCE — per research question 8: portable cache mechanics may proceed, but any authority path whose legitimacy depends on judged evidence stays inside this trust boundary and refuses until certified.
+Fixed on probe evidence (matrix row R12, probe-08): cache materialization
+mechanics are portable — hardlinks create cross-directory and share the
+file index at negligible cost, junctions to a store directory are creatable
+and readdir-transparent, and directory hardlinks are refused as expected.
+The boundary stands unchanged: portable cache mechanics may proceed, but
+any authority path whose legitimacy depends on judged evidence stays inside
+this trust boundary and refuses until RFC-0079 certification.
