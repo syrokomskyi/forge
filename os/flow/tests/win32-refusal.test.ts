@@ -9,6 +9,11 @@ portability-justification: this file is the explicit win32 typed-refusal contrac
 */
 
 // @vitest-environment node
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+
 import { afterEach, describe, expect, test } from "vitest";
 
 import {
@@ -18,7 +23,9 @@ import {
   verifierScratchGit,
 } from "../../../src/utils/verifier-git.ts";
 import { runCorrectnessGateCommand } from "../../correctness/handlers/gate.ts";
-import { gitEvidence } from "../git.ts";
+import { gitEvidence, requireGit } from "../git.ts";
+import { runRfcCreate } from "../../rfc/handlers/list-create.ts";
+import type { ForgeRuntimeContext } from "../../../src/types.ts";
 
 afterEach(() => setVerifierPlatformForTests(undefined));
 
@@ -91,6 +98,54 @@ describe("win32 verifier refusal (RFC-0073)", () => {
       surface: "evidence-verifier",
       blocking: true,
     });
+  });
+
+
+  test("git binary capability detection remains available on win32", async () => {
+    setVerifierPlatformForTests("win32");
+    await expect(requireGit({} as never)).resolves.toBeUndefined();
+  });
+
+  test("document lifecycle id allocation uses advisory topology on win32", async () => {
+    const root = await mkdtemp(join(tmpdir(), "forge-win32-rfc-create-"));
+    try {
+      execFileSync("git", ["init", "-b", "develop"], { cwd: root, stdio: "ignore" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: root });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: root });
+      await mkdir(join(root, "docs", "rfcs"), { recursive: true });
+      await writeFile(
+        join(root, "docs", "rfcs", "rfc-0000-template.md"),
+        `---
+id: RFC-0000
+title: "Template"
+kind: command
+scope: workspace
+createdAt: YYYY-MM-DD
+updatedAt: YYYY-MM-DD
+satisfies: []
+---
+
+# RFC-0000: Template
+`,
+        "utf8",
+      );
+      execFileSync("git", ["add", "-A"], { cwd: root, stdio: "ignore" });
+      execFileSync("git", ["commit", "-m", "seed"], { cwd: root, stdio: "ignore" });
+
+      setVerifierPlatformForTests("win32");
+      const result = await runRfcCreate(
+        { flags: { title: "Native Windows RFC", kind: "command", scope: "workspace" } } as never,
+        {
+          workspaceRoot: root,
+          dryRun: false,
+          outputFormat: "json",
+          logger: { section() {}, info() {}, warn() {}, error() {}, success() {} },
+        } as ForgeRuntimeContext,
+      );
+      expect((result.data as { id?: string } | undefined)?.id).toBe("RFC-0001");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test("the POSIX path is not refusal-shaped", async () => {

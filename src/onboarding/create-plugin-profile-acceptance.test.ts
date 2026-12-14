@@ -18,11 +18,12 @@ import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { mkdtempSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { runCreate } from "./create.ts";
 import { loadStackProfile } from "../profiles/stack-profile.ts";
 import { startFixtureRegistry, type FixtureRegistry } from "./fixture-registry.ts";
 import type { ForgeRuntimeContext } from "../types.ts";
+import { resolveSpawnPlan } from "../utils/spawn.ts";
 
 const FORGE_ROOT = path.join(import.meta.dirname, "..", "..");
 const REPO_ROOT = path.join(FORGE_ROOT, "..", "..");
@@ -248,16 +249,19 @@ describe("AC-2: forge-astro/astro-site end-to-end", () => {
   afterAll(async () => {
     await registry.close();
     rmSync(projectDir, { recursive: true, force: true });
-  });
+  }, 120_000);
 
   function run(cmd: string, args: string[], timeout = 300000): { ok: boolean; out: string } {
-    try {
-      const out = execFileSync(cmd, args, { cwd: projectDir, timeout, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
-      return { ok: true, out };
-    } catch (e) {
-      const err = e as { stdout?: string; stderr?: string; message?: string };
-      return { ok: false, out: `${err.stdout ?? ""}\n${err.stderr ?? ""}\n${err.message ?? ""}` };
-    }
+    const plan = resolveSpawnPlan(cmd, args);
+    const result = spawnSync(plan.command, plan.args, {
+      cwd: projectDir,
+      timeout,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsVerbatimArguments: plan.verbatim,
+    });
+    const out = `${result.stdout ?? ""}\n${result.stderr ?? ""}\n${result.error?.message ?? ""}`;
+    return { ok: result.error === undefined && result.status === 0, out };
   }
 
   it("creation succeeds with zero manual fixes", () => {

@@ -843,7 +843,14 @@ function throwOnFailure(result: ExecResult, what: string): ExecResult {
  * health check — the reads that follow carry their own judgment. */
 export async function requireGit(io: WorkspaceIO): Promise<void> {
   void io;
-  const result = await gitEvidence(process.cwd(), ["--version"], { preflight: false });
+  // Binary capability detection consults no repository state and feeds no
+  // evidence verdict. Native win32 has no judged verifier yet, but Git for
+  // Windows is still the required Tier-U toolchain, so the probe uses the
+  // same scrubbed argv-bound channel in advisory mode there.
+  const result = await gitEvidence(process.cwd(), ["--version"], {
+    preflight: false,
+    ...(currentVerifierPlatform() === "win32" ? { mode: "bestEffort" as const } : {}),
+  });
   if (result.exitCode !== 0) {
     throw new Error("git is required for flow commands but `git --version` failed");
   }
@@ -927,9 +934,15 @@ export async function isUnborn(repoRoot: string, _io: WorkspaceIO): Promise<bool
   return result.exitCode !== 0;
 }
 
-export async function listLocalBranches(repoRoot: string, _io: WorkspaceIO): Promise<string[]> {
+export async function listLocalBranches(
+  repoRoot: string,
+  _io: WorkspaceIO,
+  opts?: { mode?: EvidenceMode },
+): Promise<string[]> {
   const result = throwOnFailure(
-    await gitEvidence(repoRoot, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]),
+    await gitEvidence(repoRoot, ["for-each-ref", "--format=%(refname:short)", "refs/heads"], {
+      mode: opts?.mode,
+    }),
     "git for-each-ref",
   );
   return result.stdout

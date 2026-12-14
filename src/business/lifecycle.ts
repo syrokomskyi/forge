@@ -25,6 +25,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../types.ts";
 import { runCreate, type CreateOptions } from "../onboarding/create.ts";
 import { writeFileAtomic } from "../utils/fs-atomic.ts";
+import { resolveSpawnPlan } from "../utils/spawn.ts";
 import {
   assertProductId,
   loadBusinessManifest,
@@ -521,10 +522,16 @@ async function installStandaloneRuntime(productRoot: string): Promise<void> {
       ? ["install", "--ignore-scripts", "--prefer-offline"]
       : ["install", "--ignore-scripts"];
   try {
-    await execFileAsync(pm, args, { cwd: productRoot, timeout: 120_000 });
+    const plan = resolveSpawnPlan(pm, args);
+    await execFileAsync(plan.command, plan.args, {
+      cwd: productRoot,
+      timeout: 120_000,
+      windowsVerbatimArguments: plan.verbatim,
+    });
   } catch (error) {
     const e = error as { stderr?: string; message?: string };
-    throw new Error(`standalone runtime install failed: ${(e.stderr ?? e.message ?? "unknown install failure").trim()}`);
+    const detail = (e.stderr ?? e.message ?? "unknown install failure").trim();
+    throw new Error(`standalone runtime install failed: ${detail || "unknown install failure"}`);
   }
 }
 

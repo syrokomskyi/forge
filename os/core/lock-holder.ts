@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, rmdir, stat } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 
 export interface LockHolder {
   pid: number;
@@ -418,7 +418,7 @@ function breakInvalidationName(lockPath: string, token: string, uuid: string = "
 }
 
 function parseBreakInvalidationName(name: string, lockPath: string, token: string): { pid: number; host: string; boot: string; startTicks: number } | null {
-  const prefix = `${lockPath.split("/").pop()}.break-in-progress.${createHash("sha256").update(token).digest("hex")}.`;
+  const prefix = `${basename(lockPath)}.break-in-progress.${createHash("sha256").update(token).digest("hex")}.`;
   if (!name.startsWith(prefix)) return null;
   const match = name.slice(prefix.length).match(/^(\d+)_([0-9a-f]{16})_([0-9a-f]{16})_(\d+)_([0-9a-f-]{36})$/);
   if (match === null) return null;
@@ -438,7 +438,7 @@ export function lockBreakInvalidationPath(lockPath: string, token: string): stri
  * marker. Dead/rebooted/PID-reused markers are ignored so a crashed breaker
  * cannot suppress heartbeats forever; foreign-host markers stay fail-closed. */
 export async function lockBreakInvalidationActive(lockPath: string, token: string): Promise<boolean> {
-  const base = lockPath.split("/").pop()!;
+  const base = basename(lockPath);
   let entries: string[];
   try {
     entries = await readdir(dirname(lockPath));

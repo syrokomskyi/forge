@@ -119,9 +119,10 @@ describe("RFC-0047 business.validate exports", () => {
     ctx.io = io;
     const result = await runBusinessValidate({ flags: {} } as never, ctx);
     expect(result.exitCode, JSON.stringify(result.data.diagnostics)).toBe(0);
-    expect(calls.some((c) => c.startsWith("readFile:") && c.includes("system/export-lines.yaml"))).toBe(true);
-    expect(calls.some((c) => c.startsWith("readFile:") && c.includes("extract.config.yaml"))).toBe(true);
-    expect(calls.some((c) => c.startsWith("readdir:") && c.endsWith("/exports"))).toBe(true);
+    const portableCalls = calls.map((c) => c.replaceAll("\\", "/"));
+    expect(portableCalls.some((c) => c.startsWith("readFile:") && c.includes("system/export-lines.yaml"))).toBe(true);
+    expect(portableCalls.some((c) => c.startsWith("readFile:") && c.includes("extract.config.yaml"))).toBe(true);
+    expect(portableCalls.some((c) => c.startsWith("readdir:") && c.endsWith("/exports"))).toBe(true);
     expect(calls.some((c) => c.startsWith("exec:git") && c.includes("rev-parse"))).toBe(true);
   });
 

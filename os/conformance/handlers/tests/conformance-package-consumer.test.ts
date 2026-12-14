@@ -102,7 +102,7 @@ paths: {}
 contractProducers:
   - id: intake
     emit:
-      argv: ["${NODE}", "-e", "1", "{bundle}"]
+      argv: [${JSON.stringify(NODE)}, "-e", "1", "{bundle}"]
     consumer:
 ${consumerYaml}
       validator:

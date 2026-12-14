@@ -37,8 +37,9 @@ import { join } from "node:path";
 
 import { parse as yamlParse, stringify as yamlStringify } from "yaml";
 import type { WorkspaceIO } from "../../src/types.ts";
+import { currentVerifierPlatform } from "../../src/utils/verifier-git.ts";
 
-import { git, listLocalBranches, topLevel } from "../flow/git.ts";
+import { git, listLocalBranches, topLevel, type EvidenceMode } from "../flow/git.ts";
 import { withFlowLock } from "../flow/locks.ts";
 import type { FlowLockLease } from "../flow/locks.ts";
 import { commonGitDir } from "../flow/registry.ts";
@@ -108,6 +109,16 @@ const KIND_ID_PATTERN: Record<GovernanceKind, RegExp> = {
   friction: /^F-(\d{4})/,
   "system-task": /^T-(\d{4})/,
 };
+
+/**
+ * Governance-id allocation is document-lifecycle topology, not a correctness
+ * verdict. POSIX keeps the default judged channel; native win32 uses the
+ * scrubbed advisory channel because RFC-0073 certifies document creation
+ * there while the verdict-bearing verifier remains RFC-0075 work.
+ */
+function allocationEvidenceMode(): { mode?: EvidenceMode } {
+  return currentVerifierPlatform() === "win32" ? { mode: "bestEffort" } : {};
+}
 
 function idPattern(kind: GovernanceKind): RegExp {
   return KIND_ID_PATTERN[kind];
@@ -235,7 +246,7 @@ async function scanDirFrontmatterIds(dir: string, idValuePattern: RegExp, io: Wo
 /** Highest id of `kind` present on the develop tip — committed state even
  * when the primary working copy is stale. 0 when develop is absent. */
 async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO): Promise<number> {
-  if (!(await listLocalBranches(cwd, io)).includes("develop")) return 0;
+  if (!(await listLocalBranches(cwd, io, allocationEvidenceMode())).includes("develop")) return 0;
   const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
   if (r.exitCode !== 0) {
     throw new Error(`develop ${kind} evidence tree is unreadable: ${r.stderr.trim() || `git ls-tree exited ${r.exitCode}`}`);
@@ -251,7 +262,7 @@ async function scanDevelopMax(cwd: string, kind: GovernanceKind, io: WorkspaceIO
 
 async function scanDevelopIds(cwd: string, kind: GovernanceKind, io: WorkspaceIO, patternOverride?: RegExp, frontmatterIdPattern?: RegExp): Promise<Set<number>> {
   const ids = new Set<number>();
-  if (!(await listLocalBranches(cwd, io)).includes("develop")) return ids;
+  if (!(await listLocalBranches(cwd, io, allocationEvidenceMode())).includes("develop")) return ids;
   const r = await git(cwd, io, ["ls-tree", "-r", "--name-only", "develop", "--", KIND_DIR[kind]]);
   if (r.exitCode !== 0) {
     throw new Error(`develop ${kind} evidence tree is unreadable: ${r.stderr.trim() || `git ls-tree exited ${r.exitCode}`}`);
