@@ -67,6 +67,9 @@ excludePathSegments:
   - src/tests/skill-agents-sync.test.ts
   - src/tests/rfc-evidence-sync.test.ts
   - src/tests/pkg-health-self-scan.test.ts
+  - src/tests/test-taxonomy-audit.test.ts
+  - src/tests/verify-scoped-platform.test.ts
+  - src/tests/windows-authoring-workflow.test.ts
   # monorepo-scoped agent guide — not meaningful inside the standalone repo
   - AGENTS.md
 
