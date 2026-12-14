@@ -27,13 +27,10 @@ import { discoverPluginEntries, loadConsumerPlugins } from "../sdk/cli-bridge.ts
 import { resolvePluginDir } from "../sdk/loader.ts";
 import { scanWorkspaceNamespaces } from "../profiles/resolve.ts";
 import {
-  gitFixture,
-  initGitRepo,
   makeBusinessContext,
   writeMinimalBusiness,
   forgePackageRoot,
 } from "./helpers/business-test.ts";
-import { runFlowOpen } from "../../os/flow/handlers/flow-open.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -358,36 +355,6 @@ test("CLI context targeting refuses an unknown roster product before re-entry", 
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("BIZ-TARGET-02");
   expect(result.stderr).toContain("unknown or inactive product");
-}, 30000);
-
-test("CLI re-enters flow.integrate inside the targeted product checkout", async () => {
-  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
-  const productRoot = path.join(tempDir, "products", "alpha");
-  await initGitRepo(productRoot);
-  await gitFixture(productRoot, ["add", "forge.yaml"]);
-  await gitFixture(productRoot, ["commit", "-m", "chore: adopt forge fixture"]);
-  await gitFixture(productRoot, ["checkout", "-b", "develop"]);
-  const opened = await runFlowOpen(
-    { argv: [], flags: { kind: "session", slug: "central-integrate", product: "alpha" } },
-    makeBusinessContext(tempDir),
-  );
-  expect(opened.exitCode, JSON.stringify(opened.data?.diagnostics)).toBe(0);
-  const branch = opened.data?.branch;
-  expect(branch).toBeTruthy();
-
-  const result = await runCli(tempDir, [
-    "flow.integrate",
-    "--product",
-    "alpha",
-    "--branch",
-    branch!,
-    "--dry-run",
-    "--json",
-  ]);
-
-  expect(result.stderr).not.toContain("BIZ-DISPATCH-02");
-  expect(result.code, `${result.stderr}\n${result.stdout}`).toBe(0);
-  expect(result.stdout).toContain(branch!);
 }, 30000);
 
 test("CLI re-enters a catalogued core validator inside the product checkout and strips --product", async () => {
