@@ -237,27 +237,45 @@ rows:
     seam: [S5-watch]
     attackClass: [CX-r22-A, CX-r22-B, CX-r22-D, CX-r22-F]
     windowsBinding: null
-    bindingKind: unprobed-semantics
-    probeEvidence: [probe-evidence-win32/probe-04-directory-rename-locking.json]
+    bindingKind: redesign-required
+    probeEvidence: [probe-evidence-win32/probe-10-watch-event-fidelity.json, probe-evidence-posix/probe-10-watch-event-fidelity.json, probe-evidence-win32/probe-04-directory-rename-locking.json]
+    evidenceRun: 49405720280
     windowsFacts: >-
-      PARTIAL AND QUEER: probe-04 watch-armed rows show renaming the watched
-      dir itself succeeds (renameChildDir true) while renaming its parent
-      fails EPERM — ReadDirectoryChangesW handle semantics differ
-      structurally from inotify. Whether fs.watch on win32 queues
-      create+unlink pairs inside the watch buffer with sufficient fidelity
-      (and what buffer-overflow loss modes exist) is NOT yet probed — the
-      current probe suite measured locking, not event fidelity.
-    residual: null
-    redesignDirection: >-
-      a second probe round (probe-10 watch-event-fidelity) must measure
-      event ordering/loss before any binding is chosen. Independent of the
-      answer, R03's rename lock plus R02's content re-proof already cover
-      the substitution half of CX-r22; the open question is detection of
-      transient plant+unlink inside the spawn window, which content
-      re-proof at the post-spawn judgment instant partially covers
-      (a plant present at neither judgment instant influenced only the
-      child — the exact contour the POSIX watch exists to close).
-    escalation: probe-round-2-required
+      DECISIVE (probe-10, run 49405720280): a single plant+unlink inside a
+      watched dir leaves the same event record as POSIX (2 rename + 1
+      change events with correct filenames) — the kernel does queue the
+      transient record. BUT burst loss is catastrophic: a 40-cycle rapid
+      plant+unlink burst produced 2 of 120 events on win32 (only burst-0
+      visible) vs 120/120 on POSIX. ReadDirectoryChangesW coalesces/drops
+      under churn exactly when an attacker would churn. Subdirectory
+      plants are invisible to non-recursive watches on both platforms;
+      content rewrites are visible on both. Separately probe-04 showed
+      win32 watch handle semantics invert POSIX locking: renaming the
+      watched dir itself succeeds while parent renames fail EPERM.
+    residual:
+      attack: >-
+        a same-uid process performs rapid plant+unlink cycles inside the
+        spawn window — a transient payload the judged child reads but which
+        is gone by the post-spawn re-proof. On win32 the watch record is
+        lossy under exactly this churn, so neither event capture nor
+        endpoint re-proof can prove the plant existed or did not exist.
+      reason: >-
+        the platform watch channel coalesces burst events by design and
+        pure Node exposes no higher-fidelity kernel channel; endpoint-only
+        re-proof is blind to mid-window transients in principle.
+      verdictImpact: >-
+        mid-window transient-plant detection is degraded on win32 versus
+        Linux-inotify: single operations are recorded, burst churn is not.
+        The defense re-anchors on what IS structural — R03 rename lock
+        prevents substitution exchanges while the verifier holds tree fds,
+        R02 content re-proof catches state persisting to judgment instants,
+        and the claims index stays verifier-owned. The uncovered residue
+        is transient-read influence within a single consult window:
+        explicitly labeled weaker evidence requiring the operator decision
+        the RFC reserves. The POSIX watch never covered worktree-wide
+        transients either (CX-r22 scope), so the widening is narrower than
+        it first appears — but real for .git-internal transients.
+    escalation: operator-decision-required
 
   - id: R06-write-barrier-procfs
     posixMechanism: >-
