@@ -6,7 +6,7 @@ derived version `X.Y.Z+N.&lt;head9&gt;`, per-line path filtering counts
 commits correctly, a clean line at its tag reports `none`, and the
 diagnostics surface reports missing baselines and unknown --line ids.</purpose>
 <non-goals>
-  <item>No level math — flow-version-level.test.ts owns AC-3.</item>
+  <item>No level math — flow-version-level.posix.test.ts owns AC-3.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

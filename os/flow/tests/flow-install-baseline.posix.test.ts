@@ -7,7 +7,7 @@ whitespace-variant formatting), backwards versions refuse, and a baseline
 commit outside main refuses. All tags are created only in throwaway repos
 under the OS temp dir.</purpose>
 <non-goals>
-  <item>No rerun coverage — flow-install-baseline.rerun.test.ts owns the second-run identity.</item>
+  <item>No rerun coverage — flow-install-baseline.rerun.posix.test.ts owns the second-run identity.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

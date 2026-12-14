@@ -4,7 +4,7 @@
 commitment point must not reject updateRegistry — the mutation is already
 durable, and callers that observe it as a refusal skip post-commit obligations
 (terminal lifecycle emission) with no retry path.</purpose>
-<non-goals><item>No general lock-machinery coverage — registry.test.ts owns that.</item></non-goals>
+<non-goals><item>No general lock-machinery coverage — registry.posix.test.ts owns that.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>OBS-B-1: fail-open lock release regression coverage</item></CHANGE_SUMMARY>
 */

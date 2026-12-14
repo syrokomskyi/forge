@@ -5,7 +5,7 @@ line derives X.Y.Z+N.&lt;head9&gt; from the last annotated tag, an untagged
 line falls back to the version-file value, and a lightweight tag is invisible
 to the release line.</purpose>
 <non-goals>
-  <item>No flow.version report coverage — flow-version.test.ts owns it.</item>
+  <item>No flow.version report coverage — flow-version.posix.test.ts owns it.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

@@ -5,7 +5,7 @@ first run created the baseline tags, a second run must leave the repository's
 tag set byte-identical — every line's version file already equals its last
 tag, so the tags step skips.</purpose>
 <non-goals>
-  <item>No first-run coverage — flow-install-baseline.test.ts owns it.</item>
+  <item>No first-run coverage — flow-install-baseline.posix.test.ts owns it.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>

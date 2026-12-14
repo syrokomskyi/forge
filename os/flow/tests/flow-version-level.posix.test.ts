@@ -7,7 +7,7 @@ signals into impacted package lines, the highest declared versionBump wins,
 missing bumps fall back to patch, and a missing RFC file reports FLOW-VER-03
 while still counting patch.</purpose>
 <non-goals>
-  <item>No tag selection — flow-version.test.ts owns the derived-version math.</item>
+  <item>No tag selection — flow-version.posix.test.ts owns the derived-version math.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
