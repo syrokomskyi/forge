@@ -43,6 +43,7 @@ import type {
   PinnedValidateResult,
   PinnedViolation,
 } from "./pinned-types.ts";
+import { resolveShellForSpawn } from "../../../src/platform/resolve-sh.ts";
 
 const execAsync = promisify(exec);
 const AUDIT_LOG_PATH = path.join(".forge", "pinned-audit.log");
@@ -97,9 +98,13 @@ async function checkManifestIntegrity(
   manifest: PinnedManifest,
 ): Promise<PinnedViolation | null> {
   try {
+    const shellResolution = resolveShellForSpawn();
+    const shell = shellResolution.shell === true ? undefined : (shellResolution.shell ?? undefined);
+    if (shellResolution.shell === null) throw new Error(shellResolution.refusal!.id);
     const { stdout } = await execAsync(`git show HEAD:${PINNED_MANIFEST_PATH}`, {
       cwd: repoRoot,
       encoding: "utf8",
+      shell,
     });
     // Parse the committed manifest to compare entry paths
     const { parse: parseYaml } = await import("yaml");

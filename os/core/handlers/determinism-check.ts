@@ -27,6 +27,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
 import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
+import { resolveShellForSpawn } from "../../../src/platform/resolve-sh.ts";
 
 // Ambient default for helper fns without a context param — handlers override
 // with `const io = resolveIo(context.io)` inside their own scope.
@@ -305,10 +306,13 @@ export async function runDeterminismCheck(
     const absOutputPath = join(workspaceRoot, outputPath);
 
     try {
-      await execAsync(produceCommand, { cwd: workspaceRoot, timeout: 60_000 });
+      const shellResolution = resolveShellForSpawn();
+      const shell = shellResolution.shell === true ? undefined : (shellResolution.shell ?? undefined);
+      if (shellResolution.shell === null) throw new Error(shellResolution.refusal!.id);
+      await execAsync(produceCommand, { cwd: workspaceRoot, timeout: 60_000, shell });
       const firstHash = await byteHashFile(absOutputPath);
 
-      await execAsync(produceCommand, { cwd: workspaceRoot, timeout: 60_000 });
+      await execAsync(produceCommand, { cwd: workspaceRoot, timeout: 60_000, shell });
       const secondHash = await byteHashFile(absOutputPath);
 
       const deterministic = firstHash === secondHash;

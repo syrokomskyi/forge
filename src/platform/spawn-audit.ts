@@ -11,7 +11,7 @@
 export interface SpawnAuditViolation {
   path: string;
   line: number;
-  rule: "SPAWN-AUDIT-01" | "SPAWN-AUDIT-02" | "SPAWN-AUDIT-03";
+  rule: "SPAWN-AUDIT-01" | "SPAWN-AUDIT-02" | "SPAWN-AUDIT-03" | "SPAWN-AUDIT-04";
   message: string;
 }
 
@@ -41,6 +41,17 @@ export function scanSpawnHygiene(source: string, path: string): SpawnAuditViolat
       });
     }
   });
+
+  const importsExec = /import\s*\{[\s\S]*?\bexec\b[\s\S]*?\}\s*from\s*["'](?:node:child_process|[^"']*sync-fs\.ts)["']/.test(source);
+  if (importsExec && /\bexecAsync\s*\(/.test(source) && !source.includes("resolveShellForSpawn")) {
+    const index = source.search(/\bexecAsync\s*\(/);
+    violations.push({
+      path,
+      line: lineOf(source, index),
+      rule: "SPAWN-AUDIT-04",
+      message: "promisified exec has no visible platform shell resolution",
+    });
+  }
 
   const importsSpawn = /import\s*\{[\s\S]*?\bspawn\b[\s\S]*?\}\s*from\s*["'](?:node:child_process|[^"']*sync-fs\.ts)["']/.test(source);
   const usesChildSpawn = importsSpawn && /\bspawn\s*\(/.test(source) && !/function spawn|spawnAudit|verifierSpawn\(/.test(source);

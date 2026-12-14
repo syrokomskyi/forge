@@ -33,6 +33,8 @@ import { runCompassValidation } from "../../compass/handlers/compass-inventory-h
 import { runCompassDocsValidate } from "../../compass/handlers/compass-docs-validate.ts";
 import { resolveProductTarget } from "../../../src/business/targeting.ts";
 import { lifecycleBindingRefusal, resolveLifecycleCommand } from "./lifecycle-command.ts";
+import { resolveShellForSpawn } from "../../../src/platform/resolve-sh.ts";
+import { formatPlatformRefusal } from "../../../src/platform/platform.ts";
 
 const execAsync = promisify(exec);
 
@@ -284,6 +286,14 @@ export async function runValidate(
     };
   }
 
+  const shellResolution = resolveShellForSpawn();
+  if (shellResolution.shell === null) {
+    return {
+      exitCode: 1,
+      summary: formatPlatformRefusal(shellResolution.refusal!),
+    };
+  }
+
   const results: ForgeValidateArtifactResult[] = [];
 
   for (const artifact of artifactsToValidate) {
@@ -306,7 +316,7 @@ export async function runValidate(
     const outputFormat = artifact.validate.outputFormat;
     const violationPattern = artifact.validate.violationPattern;
     try {
-      const { stdout, stderr } = await execAsync(cmd, { cwd: workspaceRoot, timeout: 30_000 });
+      const { stdout, stderr } = await execAsync(cmd, { cwd: workspaceRoot, timeout: 30_000, shell: shellResolution.shell === true ? undefined : (shellResolution.shell ?? undefined) });
       const violations = parseViolations(stdout + "\n" + stderr, outputFormat, violationPattern);
       results.push({
         id: artifact.id,

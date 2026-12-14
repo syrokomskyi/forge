@@ -21,6 +21,8 @@ import type {
 import { resolveActiveProfile, resolveLifecycleFlags } from "./profile-resolve.ts";
 import { lifecycleTargetSummary, resolveLifecycleTarget } from "./lifecycle-target.ts";
 import { lifecycleBindingRefusal, resolveLifecycleCommand } from "./lifecycle-command.ts";
+import { resolveShellForSpawn } from "../../../src/platform/resolve-sh.ts";
+import { formatPlatformRefusal } from "../../../src/platform/platform.ts";
 
 const execAsync = promisify(exec);
 
@@ -133,6 +135,20 @@ export async function runBuild(
     };
   }
 
+  const shellResolution = resolveShellForSpawn();
+  if (shellResolution.shell === null) {
+    return {
+      data: {
+        command: "forge.build",
+        profileId: profile.id,
+        ...productFields,
+        artifacts: [],
+      } as ForgeBuildResult,
+      exitCode: 1,
+      summary: formatPlatformRefusal(shellResolution.refusal!),
+    };
+  }
+
   const results: ForgeBuildArtifactResult[] = [];
   let hasFailure = false;
 
@@ -152,7 +168,7 @@ export async function runBuild(
     const cmd = produceCommands.find((candidate) => candidate.artifactId === artifact.id)?.command;
     if (cmd === undefined) continue;
     try {
-      const { stdout, stderr } = await execAsync(cmd, { cwd: workspaceRoot });
+      const { stdout, stderr } = await execAsync(cmd, { cwd: workspaceRoot, shell: shellResolution.shell === true ? undefined : (shellResolution.shell ?? undefined) });
       results.push({
         id: artifact.id,
         command: cmd,

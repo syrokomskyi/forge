@@ -43,7 +43,7 @@ const EXEMPT = new Set([
 ]);
 
 function consumerFiles(): string[] {
-  const roots = ["src", "os/core", "os/rfc/outcome-probe.ts", "os/flow/scripts.ts"];
+  const roots = ["src", "os/core", "os/agent-tools", "os/rfc/outcome-probe.ts", "os/flow/scripts.ts"];
   const files: string[] = [];
   for (const root of roots) {
     const abs = path.join(packageRoot, root);
@@ -69,6 +69,11 @@ describe("spawn audit (RFC-0073)", () => {
   test("negative: shell:true is rejected", () => {
     const violations = scanSpawnHygiene('spawn("cmd", { shell: true });\n', "synthetic.ts");
     expect(violations.some((v) => v.rule === "SPAWN-AUDIT-02")).toBe(true);
+  });
+
+  test("negative: promisified exec without platform shell resolution is rejected", () => {
+    const violations = scanSpawnHygiene('import { exec } from "node:child_process";\nconst execAsync = promisify(exec);\nexecAsync(cmd, { cwd });\n', "synthetic.ts");
+    expect(violations.some((v) => v.rule === "SPAWN-AUDIT-04")).toBe(true);
   });
 
   test("negative: child-process spawn without a portable seam is rejected", () => {
