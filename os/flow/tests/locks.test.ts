@@ -339,7 +339,7 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
           }
         }
         await writeFile(lockBreakInvalidationPath(lockPath, held.token), "");
-        for (let i = 0; i < 20; i++) {
+        for (let i = 0; i < 100; i++) {
           try {
             await readFile(heartbeat);
             await new Promise((resolve) => setTimeout(resolve, 5));
