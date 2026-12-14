@@ -43,6 +43,8 @@ describe("windows authoring workflow (RFC-0074 AC-4)", () => {
       "pnpm run typecheck",
       "Portable vitest subset",
       "pnpm --filter @warpgogol/forge exec vitest run",
+      "Windows taxonomy evidence",
+      "posixExcluded=",
       "Windows authoring diagnostics",
       "if: failure()",
     ]) expect(block).toContain(required);
