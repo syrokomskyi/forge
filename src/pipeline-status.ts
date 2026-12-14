@@ -24,7 +24,7 @@ Extract pipeline-status derivation into packages/forge/src/pipeline-status.ts, r
   the queue.validate caller (the resolver stays ledger-agnostic).</item>
   <item>RFC-1140: step 6 — cover shared resolver and queue.validate
 
-Add pipeline-status.test.ts (derivation matrix, order, next selection, ADR, skipped) and queue-validate.test.ts (schema errors, unknown/dup ids, id-filename mismatch, empty items, dependsOn warning, JSON shape). Fix queue derivation: pipelineStep is the stage after the last completed stage, not first incomplete — handles non-contiguous artifacts.</item>
+Add pipeline-status.test.ts (derivation matrix, order, next selection, ADR, skipped) and queue-validate.posix.test.ts (schema errors, unknown/dup ids, id-filename mismatch, empty items, dependsOn warning, JSON shape). Fix queue derivation: pipelineStep is the stage after the last completed stage, not first incomplete — handles non-contiguous artifacts.</item>
   <item>RFC-1250: review wave — QUEUE-07 gates un-parked opens only, ledger binding checks, fail-closed loader
 
 REVIEW-RFC-1250-01 findings: QUEUE-07 no longer fires on parked entries
