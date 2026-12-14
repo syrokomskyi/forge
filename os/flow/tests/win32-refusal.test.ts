@@ -5,6 +5,7 @@
 <CHANGE_SUMMARY>
   <item>RFC-0073: initial win32 verifier-refusal coverage.</item>
 </CHANGE_SUMMARY>
+portability-justification: this file is the explicit win32 typed-refusal contract and must remain in the portable Windows subset.
 */
 
 // @vitest-environment node

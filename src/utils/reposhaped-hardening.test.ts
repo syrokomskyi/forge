@@ -1,3 +1,6 @@
+/*
+portability-justification: pure repository-shape discrimination logic using ordinary portable filesystem nodes; no verifier process executes.
+*/
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

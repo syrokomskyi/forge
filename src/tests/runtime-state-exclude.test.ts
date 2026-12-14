@@ -5,6 +5,7 @@ RFC-0077 (F-0479) — the runtime-state `info/exclude` allowance: only an
 exclude whose every effective rule stays inside an allow-listed runtime
 state directory (`.claude/`) is accepted by the evidence surface judge.
 </purpose>
+portability-justification: pure ignore-rule grammar logic; no verifier process or POSIX filesystem semantics execute.
 <non-goals>
   <item>Not a contract source of truth — verifier-git owns the judgment.</item>
 </non-goals>

@@ -4,6 +4,7 @@ Inert ignore-rule exclusion — a `.gitignore` inside an ignored directory
 as session-authored dirt (FLOW-INT-01 false positive hit 2026-11-25 in the
 werkstatt evidence-mirror integrate). A root-level untracked `.gitignore`
 stays blocking dirt — the CX-142 protection is preserved.
+portability-justification: portable git ignore-rule behavior in temporary repositories; no verifier process or POSIX-only filesystem semantics execute.
 */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
