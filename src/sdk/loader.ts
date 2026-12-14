@@ -69,7 +69,7 @@ function semverSatisfies(version: string, range: string): boolean {
   return cmp(v, ep) === 0;
 }
 
-const KNOWN_CAPABILITIES = new Set(["filesystem", "network", "processSpawn", "gitMutation", "envKeys", "forgeState", "primaryState", "cacheClone"]);
+const KNOWN_CAPABILITIES = new Set(["filesystem", "network", "processSpawn", "gitMutation", "envKeys", "forgeState", "primaryState", "cacheClone", "runtimeClosure"]);
 
 export function verifyManifest(raw: unknown, pluginDir: string): PluginManifest {
   const m = raw as Partial<PluginManifest>;
@@ -81,6 +81,10 @@ export function verifyManifest(raw: unknown, pluginDir: string): PluginManifest 
     if (!KNOWN_CAPABILITIES.has(key)) {
       throw new PluginLoadError("capability-unknown", `unknown capability declared: ${key}`, m.id);
     }
+  }
+  const runtimeClosure = m.capabilities?.runtimeClosure;
+  if (runtimeClosure !== undefined && runtimeClosure !== "none" && runtimeClosure !== "read") {
+    throw new PluginLoadError("manifest-invalid", `capabilities.runtimeClosure must be none|read, got: ${JSON.stringify(runtimeClosure)}`, m.id);
   }
   // registers.hooks entries are module paths — validated at load, not here.
   // RFC-0026: registers.profiles — package-relative directory string or absent;
@@ -137,14 +141,22 @@ function resolveEntryInRoots(entry: string, resolutionRoots: string[]): string |
   return null;
 }
 
-export function resolvePluginDir(entry: string, consumerRoot: string, options: PluginResolutionOptions = {}): string {
+interface PluginLocation {
+  dir: string;
+  /** Root whose node_modules is the trusted installation closure for npm species. */
+  runtimeClosureRoot: string;
+}
+
+function resolvePluginLocation(entry: string, consumerRoot: string, options: PluginResolutionOptions = {}): PluginLocation {
   const localEntry = entry.startsWith("./") || entry.startsWith("packages/") || isAbsolute(entry);
   if (options.resolutionRoots !== undefined) {
     if (localEntry) {
       throw new PluginLoadError("manifest-invalid", `project-local plugin entries are not valid in an explicit verifier closure: ${entry}`, entry);
     }
-    const explicit = resolveEntryInRoots(entry, options.resolutionRoots);
-    if (explicit !== null) return explicit;
+    for (const root of options.resolutionRoots) {
+      const explicit = resolveEntryInRoots(entry, [root]);
+      if (explicit !== null) return { dir: explicit, runtimeClosureRoot: root };
+    }
     throw new PluginLoadError("manifest-invalid", `plugin entry unresolvable in verifier closure: ${entry}`, entry);
   }
 
@@ -153,7 +165,9 @@ export function resolvePluginDir(entry: string, consumerRoot: string, options: P
   const discoveryEarly = businessDiscoverySync(consumerRoot);
   if (!discoveryEarly.uncertain && localEntry) {
     const p = resolve(consumerRoot, entry);
-    if (existsSync(join(p, "forge.plugin.yaml")) || existsSync(join(p, "package.json"))) return p;
+    if (existsSync(join(p, "forge.plugin.yaml")) || existsSync(join(p, "package.json"))) {
+      return { dir: p, runtimeClosureRoot: consumerRoot };
+    }
   }
   // npm species: in a managed product the authority root's node_modules is the
   // only governed resolution closure. Product-local plugin development uses an
@@ -170,13 +184,20 @@ export function resolvePluginDir(entry: string, consumerRoot: string, options: P
     : businessRoot !== null && businessRoot !== physicalPath(consumerRoot)
       ? [businessRoot]
       : [consumerRoot];
-  const resolved = resolveEntryInRoots(entry, resolutionRoots);
-  if (resolved !== null) return resolved;
+  for (const root of resolutionRoots) {
+    const resolved = resolveEntryInRoots(entry, [root]);
+    if (resolved !== null) return { dir: resolved, runtimeClosureRoot: root };
+  }
   throw new PluginLoadError("manifest-invalid", `plugin entry unresolvable: ${entry}`, entry);
 }
 
+export function resolvePluginDir(entry: string, consumerRoot: string, options: PluginResolutionOptions = {}): string {
+  return resolvePluginLocation(entry, consumerRoot, options).dir;
+}
+
 export async function loadPlugin(entry: string, consumerRoot: string, host: ContextHostServices, options: PluginResolutionOptions = {}): Promise<LoadedPlugin> {
-  const dir = resolvePluginDir(entry, consumerRoot, options);
+  const location = resolvePluginLocation(entry, consumerRoot, options);
+  const dir = location.dir;
   const manifestPath = join(dir, "forge.plugin.yaml");
   if (!existsSync(manifestPath)) {
     throw new PluginLoadError("manifest-invalid", `forge.plugin.yaml missing in ${dir}`, entry);
@@ -193,7 +214,10 @@ export async function loadPlugin(entry: string, consumerRoot: string, host: Cont
     );
   }
 
-  const ctx = createPluginContext(manifest, host);
+  const ctx = createPluginContext(manifest, {
+    ...host,
+    runtimeClosureRoot: join(location.runtimeClosureRoot, "node_modules"),
+  });
 
   // Register command modules — fail-closed: any violation, the plugin is entirely absent.
   const commands: CommandModule[] = [];

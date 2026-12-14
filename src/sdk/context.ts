@@ -27,6 +27,8 @@ const execFileAsync = promisify(execFile);
 export interface ContextHostServices {
   /** Repo/workspace root the plugin is scoped to. */
   workspaceRoot: string;
+  /** Trusted runtime installation-closure root; defaults to <workspaceRoot>/node_modules. */
+  runtimeClosureRoot?: string;
   bindings?: Record<string, unknown>;
   hooks?: {
     evidenceConsult?: PluginContext["evidence"]["consult"];
@@ -520,6 +522,15 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
       deny,
       "cacheClone",
     ),
+    runtimeClosure: makeScopedPort(
+      host.runtimeClosureRoot ?? pathResolve(host.workspaceRoot, "node_modules"),
+      // Normalize unknown values down to none as defense in depth; manifest
+      // verification rejects them first, and the port must remain read-only
+      // even if a context is constructed around an unverified manifest.
+      () => (caps.runtimeClosure === "read" ? "read" : "none"),
+      deny,
+      "runtimeClosure",
+    ),
     primaryState: makeDeferredSpacePort(
       "primaryState",
       () => caps.primaryState ?? "none",
@@ -676,6 +687,7 @@ export function createPluginContext(manifest: PluginManifest, host: ContextHostS
     paths: {
       resolve: (...parts) => pathResolve(host.workspaceRoot, ...parts),
       root: () => host.workspaceRoot,
+      runtimeClosureRoot: () => host.runtimeClosureRoot ?? pathResolve(host.workspaceRoot, "node_modules"),
     },
   };
 }

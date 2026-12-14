@@ -54,6 +54,11 @@ export interface PluginManifest {
        sync-owned (sternsystem.sync writes it), consumers only read. Write verbs
        always deny regardless of grant. */
     cacheClone?: "none" | "read";
+    /* The trusted runtime installation closure (normally the authority root's
+       node_modules). Read-only access lets a plugin bind the bytes of its own
+       exact-pinned executable dependencies when the workspace is a managed
+       product and the closure is centrally owned. Writes are always denied. */
+    runtimeClosure?: "none" | "read";
   };
   registers: {
     commands?: string[];
@@ -251,6 +256,8 @@ export interface LoggerPort {
 export interface PathResolverPort {
   resolve(...parts: string[]): string;
   root(): string;
+  /** Root of the trusted runtime installation closure when the host exposes one. */
+  runtimeClosureRoot?(): string;
 }
 
 /** Minimal sibling-command invocation result — structurally the forge core invoke result. */
@@ -295,6 +302,10 @@ export interface PluginContext {
      insufficient, read methods degrade to absent-shape when no git state exists. */
   primaryState: WorkspaceIOPort;
   cacheClone: WorkspaceIOPort;
+  /* WorkspaceIO-shaped read-only port rooted at the trusted runtime closure.
+     It exists so managed products can evidence-bind centrally pinned plugin
+     dependencies without turning product node_modules into authority. */
+  runtimeClosure?: WorkspaceIOPort;
   /** Host-populated sibling-command port — absent in hosts without a command registry. */
   invoke?: PluginInvokeCommand;
 }

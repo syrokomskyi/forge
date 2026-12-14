@@ -24,7 +24,7 @@ import {
 } from "../business/context-target.ts";
 import { CONTROL_PLANE_COMMAND_TOPOLOGY } from "../business/command-topology.ts";
 import { discoverPluginEntries, loadConsumerPlugins } from "../sdk/cli-bridge.ts";
-import { resolvePluginDir } from "../sdk/loader.ts";
+import { loadPlugin, resolvePluginDir } from "../sdk/loader.ts";
 import { scanWorkspaceNamespaces } from "../profiles/resolve.ts";
 import {
   writeMinimalBusiness,
@@ -203,6 +203,41 @@ test("npm plugin resolution uses only the business authority closure in a manage
   expect(resolvePluginDir("@warpgogol/forge-typescript", productRoot)).toBe(centralPlugin);
 });
 
+test("npm plugin activation scopes runtimeClosure to the business authority node_modules in a managed product", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+  const centralPlugin = path.join(tempDir, "node_modules", "@warpgogol", "forge-typescript");
+  await mkdir(centralPlugin, { recursive: true });
+  await writeFile(
+    path.join(centralPlugin, "forge.plugin.yaml"),
+    stringifyYaml({
+      schema: "forge:plugin-manifest/v1",
+      id: "forge-typescript",
+      version: "1.0.0",
+      forgeRange: ">=10.0.0",
+      capabilities: { runtimeClosure: "read" },
+      registers: {},
+    }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(centralPlugin, "package.json"),
+    JSON.stringify({ name: "@warpgogol/forge-typescript", version: "1.0.0" }),
+    "utf8",
+  );
+  await mkdir(path.join(tempDir, "node_modules", ".pnpm", "pin@1.0.0", "node_modules", "pin"), { recursive: true });
+  await writeFile(path.join(tempDir, "node_modules", ".pnpm", "pin@1.0.0", "node_modules", "pin", "asset.txt"), "pinned bytes", "utf8");
+
+  const loaded = await loadPlugin("forge-typescript", productRoot, { workspaceRoot: productRoot });
+  expect(loaded.ctx.paths.runtimeClosureRoot?.()).toBe(path.join(tempDir, "node_modules"));
+  expect(loaded.ctx.runtimeClosure).toBeDefined();
+  await expect(
+    loaded.ctx.runtimeClosure!.readFile(".pnpm/pin@1.0.0/node_modules/pin/asset.txt"),
+  ).resolves.toBe("pinned bytes");
+  await expect(
+    loaded.ctx.runtimeClosure!.writeFile(".pnpm/pin@1.0.0/node_modules/pin/asset.txt", "tampered"),
+  ).rejects.toThrow(/capability violation/);
+});
 
 test("plugin-shipped profile namespaces resolve through the business authority closure", async () => {
   await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
@@ -220,7 +255,11 @@ test("plugin-shipped profile namespaces resolve through the business authority c
     }),
     "utf8",
   );
-  await writeFile(path.join(centralPlugin, "package.json"), JSON.stringify({ name: "@warpgogol/forge-typescript", version: "1.0.0" }), "utf8");
+  await writeFile(
+    path.join(centralPlugin, "package.json"),
+    JSON.stringify({ name: "@warpgogol/forge-typescript", version: "1.0.0" }),
+    "utf8",
+  );
   await writeFile(
     path.join(centralPlugin, "profiles", "typescript.yaml"),
     stringifyYaml({
