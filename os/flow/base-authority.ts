@@ -16,6 +16,7 @@
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>RFC-0076: initial immutable base-authority resolver, provenance schema, per-key locking, atomic publication, validation, and rebuild behavior</item>
+  <item>RFC-0079: lift the pre-certification win32 blanket refusal from authority construction</item>
 </CHANGE_SUMMARY>
 */
 
@@ -96,8 +97,7 @@ export type BaseAuthorityErrorCode =
   | "FLOW-AUTH-01"
   | "FLOW-AUTH-02"
   | "FLOW-AUTH-03"
-  | "FLOW-AUTH-07"
-  | "WIN32-FLOW-AUTH-01";
+  | "FLOW-AUTH-07";
 
 export class BaseAuthorityError extends Error {
   readonly code: BaseAuthorityErrorCode;
@@ -189,15 +189,6 @@ function canonicalKeyInputs(inputs: BaseAuthorityInputs): string {
 
 export function deriveAuthorityCacheKey(inputs: BaseAuthorityInputs): string {
   return sha256Bytes(canonicalKeyInputs(inputs));
-}
-
-function failOnWin32(platform: string): void {
-  if (platform === "win32") {
-    throw new BaseAuthorityError(
-      "WIN32-FLOW-AUTH-01",
-      "wave-1 verdict-bearing base-authority construction is POSIX-only; portable inspection may continue, but this surface refuses on win32 until RFC-0075",
-    );
-  }
 }
 
 async function commandOutput(result: BaseAuthorityCommandResult): Promise<string> {
@@ -356,7 +347,6 @@ export async function collectBaseAuthorityInputs(
     );
   }
   const platform = opts.environment?.platform ?? osPlatform();
-  failOnWin32(platform);
   return {
     baseSha: opts.baseSha,
     sourceTreeHash,
@@ -644,7 +634,6 @@ export async function resolveBaseAuthority(
     commands: opts.commands,
     environment: opts.environment,
   });
-  failOnWin32(inputs.platform);
   const cacheKey = deriveAuthorityCacheKey(inputs);
   const common = opts.commonGitDir ?? (await commonGitDir(io, opts.repoRoot));
   const root = authorityCacheRoot(common);
