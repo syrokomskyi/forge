@@ -67,6 +67,7 @@ import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { resolveSpawnPlan } from "./spawn.ts";
 import { platformRefusalJson, verifierPosixOnlyRefusal } from "../platform/platform.ts";
+import { captureWin32MemberContentHashes, reproveWin32ContentLayer } from "./verifier-win32.ts";
 
 const GIT_BIN_CANDIDATE_DIRS = [
   "/usr/bin",
@@ -1025,6 +1026,15 @@ export interface EvidenceFingerprint {
    * resolution (the judge refuses that pairing).
    */
   topology: RepoTopology;
+  /**
+   * RFC-0079 (R02): win32-only capture-instant sha256 of every regular
+   * member file's bytes. Windows has no kernel change-time and the
+   * timestamp quantum blinds stat tuples to sub-quantum rewrites, so
+   * drift detection re-anchors on byte content — the re-proof re-hashes
+   * and compares instead of trusting any timestamp. Absent on POSIX,
+   * whose kernel-owned ctime stays the reference semantics.
+   */
+  win32ContentHashes?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -5033,6 +5043,14 @@ export async function captureEvidenceSurface(
     consultBytes,
     topology,
   };
+  // RFC-0079 (R02): win32 drift detection re-anchors on byte content —
+  // hash every regular member file at the capture instant so the
+  // re-proof can prove byte equality instead of trusting the quantum-
+  // blind timestamp tuple. POSIX never pays this re-read: its kernel
+  // ctime is the unforgeable drift channel the reference semantics keep.
+  if (verifierPlatform() === "win32") {
+    fingerprint.win32ContentHashes = captureWin32MemberContentHashes(fingerprint);
+  }
   return {
     configPath,
     indexPath,
@@ -6652,6 +6670,12 @@ export function reproveEvidenceSurface(
     if (b === null ? fp.indexBytes !== null : fp.indexBytes === null || !b.equals(fp.indexBytes))
       return false;
   }
+  // RFC-0079 (R02): the cheap stat-tuple passes above are quantum-blind
+  // on win32 — a sub-15ms rewrite+restore moves nothing they compare.
+  // The content layer is the drift proof there: every capture-hashed
+  // member file re-hashed at this judgment instant. Runs last so the
+  // cheap checks fail fast; POSIX never enters it.
+  if (verifierPlatform() === "win32" && !reproveWin32ContentLayer(fp)) return false;
   return true;
 }
 

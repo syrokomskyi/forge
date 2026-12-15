@@ -24,11 +24,13 @@ certification.
 </CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import {
   closeSync,
   existsSync,
   mkdirSync,
   openSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -366,4 +368,107 @@ export function evaluateWin32FilesystemAdmission(
 export function win32DefaultScratchForVolume(volume: string): string | null {
   const tmp = os.tmpdir();
   return win32VolumeKey(tmp) === volume ? tmp : null;
+}
+
+// ---------------------------------------------------------------------------
+// R02 — byte-content re-proof at judgment instants
+// ---------------------------------------------------------------------------
+
+/**
+ * Fingerprint shape this module consumes — type-only import, erased at
+ * runtime, so there is no module cycle with verifier-git.ts (which imports
+ * these helpers at runtime behind win32 dispatch).
+ */
+import type { EvidenceFingerprint, EvidenceSurfaceFile } from "./verifier-git.ts";
+
+function sha256Hex(bytes: Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/**
+ * Absolute paths of every regular-file member the fingerprint pins,
+ * across every member-set tree. Symlink leaves are excluded — the target
+ * string rides the stat tuple already, and the target's own content is
+ * pinned by its own member entry when it lives inside the tree. Non-
+ * regular nodes are excluded — they are refusal-class shape violations
+ * in their own right. Keys of the rel-keyed trees are joined against
+ * their tree root; rootFiles/nestedFiles are absolute already.
+ */
+export function win32MemberFilePaths(fp: EvidenceFingerprint): string[] {
+  const out: string[] = [];
+  const relTree = (
+    root: string | null,
+    files: ReadonlyMap<string, EvidenceSurfaceFile>,
+  ): void => {
+    if (root === null) return;
+    for (const [rel, st] of files) {
+      if (st.link !== undefined || st.kind !== undefined) continue;
+      out.push(path.join(root, rel));
+    }
+  };
+  relTree(fp.objectsDir, fp.objectFiles);
+  relTree(fp.worktreesDir, fp.worktreeFiles);
+  relTree(fp.modulesDir, fp.modulesFiles);
+  relTree(fp.refsDir, fp.refsFiles);
+  relTree(fp.wtRefsDir, fp.wtRefsFiles);
+  for (const [abs, st] of fp.rootFiles) {
+    if (st.link !== undefined || st.kind !== undefined) continue;
+    out.push(abs);
+  }
+  for (const [abs, st] of fp.nestedFiles) {
+    if (st.link !== undefined || st.kind !== undefined) continue;
+    out.push(abs);
+  }
+  return out;
+}
+
+/**
+ * Capture-instant content hashes for every regular member file (R02).
+ * Windows has no kernel change-time and the ~15.6ms timestamp quantum
+ * blinds stat tuples to sub-quantum rewrites, so drift detection re-
+ * anchors on byte content: the capture hashes every pinned member file
+ * and the re-proof re-hashes. Byte equality implies the capture-instant
+ * validation still holds — loose objects stay name-bound, packs stay
+ * idx-consistent, refs stay the judged values — because validation ran
+ * on exactly these bytes at capture. A file that cannot be read at
+ * capture is omitted here and then fails closed at the first re-proof
+ * (a pinned member without a capture hash is unverifiable by design).
+ */
+export function captureWin32MemberContentHashes(
+  fp: EvidenceFingerprint,
+): ReadonlyMap<string, string> {
+  const hashes = new Map<string, string>();
+  for (const abs of win32MemberFilePaths(fp)) {
+    try {
+      hashes.set(abs, sha256Hex(readFileSync(abs)));
+    } catch {
+      /* unreadable at capture — absent hash fails closed at re-proof */
+    }
+  }
+  return hashes;
+}
+
+/**
+ * Re-proof half of R02: every capture-hashed member file must still hash
+ * to its capture-instant content. A member file the fingerprint pins but
+ * the capture could not hash fails closed here — the surface is
+ * unverifiable, never silently skipped. Cost is the evidence-mandated
+ * re-read the threat model bounds through R09/R10; the POSIX path never
+ * runs this (its ctime tuple is kernel-unforgeable there).
+ */
+export function reproveWin32ContentLayer(fp: EvidenceFingerprint): boolean {
+  const hashes = fp.win32ContentHashes;
+  if (hashes === undefined) return false;
+  for (const abs of win32MemberFilePaths(fp)) {
+    const want = hashes.get(abs);
+    if (want === undefined) return false;
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(abs);
+    } catch {
+      return false;
+    }
+    if (sha256Hex(bytes) !== want) return false;
+  }
+  return true;
 }
