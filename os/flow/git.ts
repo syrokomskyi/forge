@@ -71,8 +71,10 @@ import {
   isIndexConsultingRead,
   reportsRepoGeometry,
   repoShaped,
+  win32EvidenceAdmissionRefusalJson,
 } from "../../src/utils/verifier-git.ts";
 import { platformRefusalJson, verifierPosixOnlyRefusal } from "../../src/platform/platform.ts";
+import { WIN32_PLATFORM_RESIDUALS } from "../../src/utils/verifier-win32.ts";
 
 import { isDisposableCachePath } from "./disposable-cache.ts";
 import { LockTimeoutError } from "./locks.ts";
@@ -91,6 +93,15 @@ export interface EvidenceResult extends ExecResult {
   /** RFC-1633: false only for mode "bestEffort" results — advisory data
    * no verdict may consume (`assertJudgedEvidence` polices the boundary). */
   trusted: boolean;
+  /**
+   * RFC-0079 (R05/R06): the machine-readable weaker-evidence labels a
+   * win32 judged consult carries — the operator-accepted residuals with
+   * verbatim threat-model attack/reason/verdictImpact excerpts. Absent on
+   * POSIX, whose contour is the reference semantics; never absent on a
+   * trusted win32 result — a certified deployment contract can check the
+   * labels rather than re-deriving them.
+   */
+  platformResiduals?: readonly unknown[];
 }
 
 /** RFC-1633: verdict-consuming boundaries assert judged provenance — a
@@ -228,14 +239,22 @@ export async function gitEvidence(
       trusted: false,
     };
   }
+  // RFC-0079: win32 admission gates BEFORE the preflight machinery —
+  // a non-admitted root must surface the WIN32-VERIFIER-FS-UNSUPPORTED
+  // diagnosis itself, never a laundered generic preflight failure that
+  // hides the real cause from the operator.
   if (currentVerifierPlatform() === "win32") {
-    return {
-      exitCode: -1,
-      stdout: "",
-      stderr: platformRefusalJson(verifierPosixOnlyRefusal("evidence-verifier")),
-      trusted: true,
-    };
+    const admissionRefusal = win32EvidenceAdmissionRefusalJson(repoRoot);
+    if (admissionRefusal !== null) {
+      return {
+        exitCode: -1,
+        stdout: "",
+        stderr: admissionRefusal,
+        trusted: true,
+      };
+    }
   }
+
   // A mid-window refusal means the surface MOVED during the judged read —
   // the child's answer is untrustworthy, but the repo itself may settle a
   // millisecond later. Re-attempting re-preflights a stable surface and
@@ -288,7 +307,12 @@ export async function gitEvidence(
       !r.stderr.includes("during the judged read") ||
       Date.now() >= fluxDeadline
     ) {
-      return { ...r, trusted: true };
+      // RFC-0079 (R05/R06): win32 judged consults carry the operator-
+      // accepted residual labels — explicitly labeled weaker evidence,
+      // machine-readable for the certification contour.
+      const platformResiduals =
+        currentVerifierPlatform() === "win32" ? WIN32_PLATFORM_RESIDUALS : undefined;
+      return { ...r, trusted: true, ...(platformResiduals !== undefined ? { platformResiduals } : {}) };
     }
     await new Promise((r2) => setTimeout(r2, 120));
   }

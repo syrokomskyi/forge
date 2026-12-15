@@ -70,8 +70,10 @@ import { platformRefusalJson, verifierPosixOnlyRefusal } from "../platform/platf
 import {
   captureWin32MemberContentHashes,
   closeWin32RenameLocks,
+  evaluateWin32FilesystemAdmission,
   holdWin32RenameLocks,
   reproveWin32ContentLayer,
+  win32FsUnsupportedRefusal,
   win32RenameLockFiles,
 } from "./verifier-win32.ts";
 
@@ -1735,6 +1737,40 @@ export const EVIDENCE_SHAPE_QUERY_PATHS = [
  * file and to ride the static pins; it is the body's own contract, never a
  * caller lever (GIT_* stays session-stripped).
  */
+/**
+ * RFC-0079: the win32 consult admission gate. Returns the serialized
+ * WIN32-VERIFIER-FS-UNSUPPORTED refusal when the consult's roots sit
+ * outside the certified contour — or when the behavioral attestation
+ * cannot prove the two bindings the redesign depends on (R01 file-index
+ * identity stability, R03 ancestor-rename locking) — and null when the
+ * consult is admitted. Roots are the repo root plus the verifier-private
+ * tmpdir; the probe scratch is the verifier-private root itself when it
+ * shares the consult volume (single-volume topology is required —
+ * cross-volume semantics are unprobed, so split topologies refuse
+ * conservatively). POSIX never enters this gate.
+ */
+export function win32EvidenceAdmissionRefusalJson(repoRoot: string): string | null {
+  const privateDir = evidencePrivateTmpdir();
+  const roots: { rootKind: "repo-root" | "verifier-scratch"; root: string }[] = [
+    { rootKind: "repo-root", root: repoRoot },
+  ];
+  if (privateDir !== null) roots.push({ rootKind: "verifier-scratch", root: privateDir });
+  const admission = evaluateWin32FilesystemAdmission(roots, {
+    scratchDirFor: (volume) => {
+      if (privateDir === null) return null;
+      try {
+        const resolved = realpathSync(privateDir);
+        const prefix = /^[A-Za-z]:/.test(resolved) ? resolved.slice(0, 2).toUpperCase() : null;
+        return prefix === volume ? privateDir : null;
+      } catch {
+        return null;
+      }
+    },
+  });
+  if (admission.admitted) return null;
+  return platformRefusalJson(win32FsUnsupportedRefusal(admission));
+}
+
 export async function execEvidenceGit(
   cwd: string,
   args: string[],
@@ -1745,15 +1781,17 @@ export async function execEvidenceGit(
   },
 ): Promise<VerifierGitResult> {
   // This is the raw trusted-evidence channel itself: every caller, including
-  // preflight/internal machinery, must cross the same platform refusal as
+  // preflight/internal machinery, must cross the same platform gate as
   // verifierGit. Advisory best-effort reads deliberately use their own
-  // untrusted spawn path instead of this export.
+  // untrusted spawn path instead of this export. RFC-0079: win32 is no
+  // longer a blanket refusal — the consult is admitted exactly when the
+  // filesystem attestation proves the bindings the redesign depends on,
+  // and refuses WIN32-VERIFIER-FS-UNSUPPORTED otherwise.
   if (verifierPlatform() === "win32") {
-    return {
-      exitCode: -1,
-      stdout: "",
-      stderr: platformRefusalJson(verifierPosixOnlyRefusal("evidence-verifier")),
-    };
+    const refusal = win32EvidenceAdmissionRefusalJson(cwd);
+    if (refusal !== null) {
+      return { exitCode: -1, stdout: "", stderr: refusal };
+    }
   }
   // `spawn` not `execFile`: Node's execFile silently drops `stdio[3+]`,
   // so an inherited claims-index fd requires spawn outright (CX-129).
@@ -7908,12 +7946,12 @@ async function verifierGitSpawn(
   table: string,
   useIndexEnv: boolean,
 ): Promise<VerifierGitResult> {
+  // RFC-0079: admission-gated on win32 — see execEvidenceGit.
   if (verifierPlatform() === "win32") {
-    return {
-      exitCode: -1,
-      stdout: "",
-      stderr: platformRefusalJson(verifierPosixOnlyRefusal("evidence-verifier")),
-    };
+    const refusal = win32EvidenceAdmissionRefusalJson(cwd);
+    if (refusal !== null) {
+      return { exitCode: -1, stdout: "", stderr: refusal };
+    }
   }
   // The session-writable repo surface is judged before the spawn — a
   // transport/exec lever, a topology file, or a loose object whose bytes

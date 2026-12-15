@@ -1,9 +1,10 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0073: proves verifier-backed git evidence entry points refuse through the typed WIN32-VERIFIER-POSIX-ONLY boundary on win32 rather than degrade silently.</purpose>
+<purpose>RFC-0073/RFC-0079: proves verifier-backed git evidence entry points refuse through the typed win32 boundary — WIN32-VERIFIER-FS-UNSUPPORTED for roots outside the certified filesystem contour, WIN32-VERIFIER-POSIX-ONLY for still-uncertified verdict surfaces — rather than degrade silently.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0073: initial win32 verifier-refusal coverage.</item>
+  <item>RFC-0079: evidence-verifier surfaces re-keyed to the admission-gated WIN32-VERIFIER-FS-UNSUPPORTED contour.</item>
 </CHANGE_SUMMARY>
 portability-justification: this file is the explicit win32 typed-refusal contract and must remain in the portable Windows subset.
 */
@@ -39,20 +40,25 @@ describe("win32 verifier refusal (RFC-0073)", () => {
     expect(result.exitCode).toBe(-1);
     expect(result.stdout).toBe("");
     const parsed = JSON.parse(result.stderr) as { error: Record<string, unknown> };
+    // RFC-0079: the seam-mocked win32 environment carries POSIX-shaped
+    // paths, which are outside the certified drive-letter contour — the
+    // consult refuses through the filesystem-admission boundary. On a
+    // real admitted NTFS root the same call now proceeds through the
+    // redesigned trust-boundary internals instead of refusing outright.
     expect(parsed.error).toMatchObject({
-      id: "WIN32-VERIFIER-POSIX-ONLY",
+      id: "WIN32-VERIFIER-FS-UNSUPPORTED",
       surface: "evidence-verifier",
       blocking: true,
     });
-    expect(String(parsed.error["remediation"])).toContain("WSL");
-    expect(String(parsed.error["remediation"])).toContain("RFC-0075");
+    expect(String(parsed.error["reason"])).toContain("not-drive-letter");
+    expect(String(parsed.error["remediation"])).toContain("RFC-0079");
   });
 
   test("verifierScratchGit uses the same typed refusal", async () => {
     setVerifierPlatformForTests("win32");
     const result = await verifierScratchGit("/definitely/not/a/repo", ["status", "--porcelain"]);
     expect(result.exitCode).toBe(-1);
-    expect(result.stderr).toContain("WIN32-VERIFIER-POSIX-ONLY");
+    expect(result.stderr).toContain("WIN32-VERIFIER-FS-UNSUPPORTED");
   });
 
   test("correctness.gate refuses at the command entry point on win32", async () => {
@@ -83,12 +89,15 @@ describe("win32 verifier refusal (RFC-0073)", () => {
     }
   });
 
-  test("gitEvidence refuses before entering POSIX preflight machinery on win32", async () => {
+  test("gitEvidence refuses at the admission boundary before the preflight machinery on win32", async () => {
     setVerifierPlatformForTests("win32");
     const result = await gitEvidence("/definitely/not/a/repo", ["status", "--porcelain"]);
     expect(result.exitCode).toBe(-1);
-    expect(result.stderr).toContain("WIN32-VERIFIER-POSIX-ONLY");
+    // The filesystem-admission diagnosis must reach the operator — never
+    // a laundered generic preflight failure that hides the real cause.
+    expect(result.stderr).toContain("WIN32-VERIFIER-FS-UNSUPPORTED");
     expect(result.stderr).not.toContain("repository surface mutated");
+    expect(result.stderr).not.toContain("could not be enumerated");
   });
 
   test("the raw trusted evidence export refuses on win32 as well", async () => {
@@ -97,7 +106,7 @@ describe("win32 verifier refusal (RFC-0073)", () => {
     expect(result.exitCode).toBe(-1);
     const parsed = JSON.parse(result.stderr) as { error: Record<string, unknown> };
     expect(parsed.error).toMatchObject({
-      id: "WIN32-VERIFIER-POSIX-ONLY",
+      id: "WIN32-VERIFIER-FS-UNSUPPORTED",
       surface: "evidence-verifier",
       blocking: true,
     });
@@ -172,7 +181,7 @@ satisfies: []
       expect(plan.steps.filter((step) => step.status === "failed")).toEqual([]);
       const report = plan.steps.find((step) => step.step === "report");
       expect(report?.status).toBe("skipped");
-      expect(report?.detail).toContain("native win32");
+      expect(report?.detail).toContain("win32");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

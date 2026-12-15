@@ -1216,12 +1216,15 @@ export async function executeInstall(
     return { check: outcome.data, checkDiagnostics: outcome.diagnostics };
   } catch (err) {
     const message = (err as Error).message;
-    if (currentVerifierPlatform() === "win32" && message.includes("WIN32-VERIFIER-POSIX-ONLY")) {
+    if (
+      currentVerifierPlatform() === "win32" &&
+      (message.includes("WIN32-VERIFIER-POSIX-ONLY") || message.includes("WIN32-VERIFIER-FS-UNSUPPORTED"))
+    ) {
       setStep(
         plan,
         "report",
         "skipped",
-        "flow.check verdict evidence is unavailable on native win32 until RFC-0075",
+        "flow.check verdict evidence is unavailable on this win32 filesystem contour (RFC-0079 admission)",
       );
       return { check: null, checkDiagnostics: [] };
     }

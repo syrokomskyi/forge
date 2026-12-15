@@ -563,3 +563,61 @@ export function closeWin32RenameLocks(fds: readonly number[]): void {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// R05/R06 — machine-readable weaker-evidence labels + admission refusal
+// ---------------------------------------------------------------------------
+
+import { platformRefusal, type PlatformRefusal } from "../platform/platform.ts";
+
+/**
+ * The operator-accepted residual labels every win32 verdict-bearing
+ * evidence result carries (RFC-0079 FI-4). `attack`/`reason`/
+ * `verdictImpact` are verbatim threat-model excerpts — the certified
+ * deployment contract is machine-checkable against them, and changing
+ * the threat model without re-review breaks the certification
+ * comparison by design.
+ */
+export const WIN32_PLATFORM_RESIDUALS = Object.freeze([
+  Object.freeze({
+    id: "R05-watch-semantics",
+    attack:
+      "a same-uid process performs rapid plant+unlink cycles inside the spawn window — a transient payload the judged child reads but which is gone by the post-spawn re-proof. On win32 the watch record is lossy under exactly this churn, so neither event capture nor endpoint re-proof can prove the plant existed or did not exist.",
+    reason:
+      "the platform watch channel coalesces burst events by design and pure Node exposes no higher-fidelity kernel channel; endpoint-only re-proof is blind to mid-window transients in principle.",
+    verdictImpact:
+      "mid-window transient-plant detection is degraded on win32 versus Linux-inotify: single operations are recorded, burst churn is not.",
+    decision: "accept-labeled-weaker-evidence",
+    decisionSource: "docs/rfcs/verification/rfc-0075-threat-model-review.yaml",
+  }),
+  Object.freeze({
+    id: "R06-write-barrier-procfs",
+    attack:
+      "a same-uid process opens a verifier-consulted object-store file or index with write sharing (permitted by default since libuv shares everything, probe-01 secondOpenWrite true) and rewrites bytes mid-window, or memory-maps it and flips content without any timestamp-observable trace (R02).",
+    reason:
+      "Windows exposes neither a change-time channel nor a pure-Node handle/mapping audit; the sharing model deliberately permits the write. The platform cannot prevent the write and the verifier cannot observe it.",
+    verdictImpact:
+      "content re-proof at judgment instants (R02 redesign) bounds the window to the consult lifetime but cannot close it: a flip timed between the last re-proof and the child's own read is undetectable in principle.",
+    decision: "accept-labeled-weaker-evidence",
+    decisionSource: "docs/rfcs/verification/rfc-0075-threat-model-review.yaml",
+  }),
+]);
+
+export type Win32PlatformResidual = (typeof WIN32_PLATFORM_RESIDUALS)[number];
+
+/** The WIN32-VERIFIER-FS-UNSUPPORTED refusal for a failed admission. */
+export function win32FsUnsupportedRefusal(
+  admission: Win32FsAdmission,
+): PlatformRefusal {
+  const r = admission.admitted === false ? admission.refusal : null;
+  return platformRefusal({
+    id: "WIN32-VERIFIER-FS-UNSUPPORTED",
+    surface: "evidence-verifier",
+    reason:
+      r === null
+        ? "the filesystem attestation is inconclusive — the volume's verifier-required behavior could not be proven"
+        : `${r.cause} on ${r.rootKind} ${r.root}: ${r.detail}`,
+    remediation:
+      "Run on a local fixed NTFS volume at a drive-letter path outside cloud-synced trees; UNC, volume-guid, \\?\-prefixed, ReFS/Dev Drive, and multi-volume topologies are outside the certified contour (RFC-0079).",
+  });
+}
