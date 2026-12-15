@@ -472,3 +472,94 @@ export function reproveWin32ContentLayer(fp: EvidenceFingerprint): boolean {
   }
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// R03 — structural rename lock
+// ---------------------------------------------------------------------------
+
+/**
+ * Compute the file set whose open handles structurally prevent the
+ * CX-r38-W2 rename-exchange class on win32 (probe-04: renaming any
+ * ancestor directory of an open file fails EPERM). One held leaf inside
+ * a tree locks every ancestor up the chain, so coverage is by descent:
+ *
+ * - `<gitDir>/HEAD` locks the gitdir tree AND — in standard layouts
+ *   where the gitdir lives inside the worktree — the worktree root too.
+ * - `<commonDir>/HEAD` covers the linked-worktree common tree.
+ * - A worktree `.git` GITFILE is itself a leaf inside the worktree
+ *   tree — the only guaranteed leaf there in linked layouts.
+ * - The verifier-private claims/overlay files lock their own trees.
+ *
+ * Roots without any guaranteed leaf (an empty custom objects dir)
+ * degrade to the member-set + ino re-proof layer, which already reads
+ * a replant as drift — the lock is the structural first line, never
+ * the only one. Files that vanish between computation and open are
+ * skipped by the caller; a missing HEAD means the repo shape is
+ * already failing elsewhere.
+ */
+export function win32RenameLockFiles(fp: EvidenceFingerprint, claimsIndexPath?: string): string[] {
+  const files: string[] = [];
+  const pushIfFile = (abs: string): void => {
+    try {
+      if (statSync(abs).isFile()) files.push(abs);
+    } catch {
+      /* absent — coverage degrades to the re-proof layer */
+    }
+  };
+  if (fp.gitDir !== null) pushIfFile(path.join(fp.gitDir, "HEAD"));
+  if (fp.commonDir !== null && fp.commonDir !== fp.gitDir) {
+    pushIfFile(path.join(fp.commonDir, "HEAD"));
+  }
+  if (fp.workTree !== null) {
+    const wtGit = path.join(fp.workTree, ".git");
+    // Linked worktree: `.git` is a FILE inside the worktree tree — the
+    // guaranteed leaf locking the worktree root. Standard repos carry
+    // the gitdir inside the worktree, already locked through HEAD.
+    pushIfFile(wtGit);
+  }
+  if (fp.objectsDir !== null) {
+    const insideHeld =
+      (fp.gitDir !== null && (fp.objectsDir === fp.gitDir || fp.objectsDir.startsWith(fp.gitDir + path.sep))) ||
+      (fp.commonDir !== null && (fp.objectsDir === fp.commonDir || fp.objectsDir.startsWith(fp.commonDir + path.sep)));
+    if (!insideHeld) {
+      // Exotic split object store: hold any one pinned member file —
+      // an empty store has no leaf, and its replant reads as member-set
+      // drift at the re-proof instead.
+      const first = fp.objectFiles.keys().next().value;
+      if (first !== undefined) pushIfFile(path.join(fp.objectsDir, first));
+    }
+  }
+  if (claimsIndexPath !== undefined) pushIfFile(claimsIndexPath);
+  return [...new Set(files)];
+}
+
+/**
+ * Hold the rename-lock file set open. Returns the fds to close at
+ * settle — a file that cannot be opened is skipped (its coverage layer
+ * is the re-proof, and an unopenable pinned file reads as drift there
+ * anyway), never a silent refusal of the whole consult: the lock is
+ * defense-in-depth over the mandatory byte/identity re-proof, exactly
+ * as the threat model's R03 note fixes.
+ */
+export function holdWin32RenameLocks(files: readonly string[]): number[] {
+  const fds: number[] = [];
+  for (const f of files) {
+    try {
+      fds.push(openSync(f, "r"));
+    } catch {
+      /* skipped — re-proof covers the drift class */
+    }
+  }
+  return fds;
+}
+
+/** Close the held rename-lock fds at settle — best effort. */
+export function closeWin32RenameLocks(fds: readonly number[]): void {
+  for (const fd of fds) {
+    try {
+      closeSync(fd);
+    } catch {
+      /* already closed */
+    }
+  }
+}

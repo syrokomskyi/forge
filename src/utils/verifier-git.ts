@@ -67,7 +67,13 @@ import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { resolveSpawnPlan } from "./spawn.ts";
 import { platformRefusalJson, verifierPosixOnlyRefusal } from "../platform/platform.ts";
-import { captureWin32MemberContentHashes, reproveWin32ContentLayer } from "./verifier-win32.ts";
+import {
+  captureWin32MemberContentHashes,
+  closeWin32RenameLocks,
+  holdWin32RenameLocks,
+  reproveWin32ContentLayer,
+  win32RenameLockFiles,
+} from "./verifier-win32.ts";
 
 const GIT_BIN_CANDIDATE_DIRS = [
   "/usr/bin",
@@ -6250,7 +6256,21 @@ export function armEvidenceWindowWatch(
       }
     }
   }
+  // RFC-0079 (R03): the win32 structural rename lock — one open file
+  // handle inside each pinned root makes every ancestor rename fail
+  // EPERM for the consult lifetime (probe-04), so the CX-r38-W2
+  // rename-exchange class is structurally prevented rather than watched
+  // for. Held until the end of settle so the pin/re-proof checks run
+  // inside the locked window; coverage gaps degrade to the mandatory
+  // byte/identity re-proof, never to silence.
+  let win32LockFds: number[] = [];
+  if (verifierPlatform() === "win32") {
+    win32LockFds = holdWin32RenameLocks(
+      win32RenameLockFiles(fp, preflight.index?.path),
+    );
+  }
   if (failed) {
+    closeWin32RenameLocks(win32LockFds);
     for (const w of watchers) {
       try {
         w.close();
@@ -6411,6 +6431,10 @@ export function armEvidenceWindowWatch(
           /* gone */
         }
       }
+      // RFC-0079 (R03): the win32 rename-lock handles release LAST —
+      // every pin/re-proof check above ran inside the locked window,
+      // so a rename-exchange could not have raced their reads.
+      closeWin32RenameLocks(win32LockFds);
       return events;
     },
   };

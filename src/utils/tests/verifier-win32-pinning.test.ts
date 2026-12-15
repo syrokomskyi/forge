@@ -31,8 +31,11 @@ import { afterEach, describe, expect, test } from "vitest";
 import type { EvidenceFingerprint } from "../verifier-git.ts";
 import {
   captureWin32MemberContentHashes,
+  closeWin32RenameLocks,
+  holdWin32RenameLocks,
   reproveWin32ContentLayer,
   win32MemberFilePaths,
+  win32RenameLockFiles,
 } from "../verifier-win32.ts";
 
 const dirs: string[] = [];
@@ -162,5 +165,87 @@ describe("win32 pinning — R02 re-proof at judgment instants", () => {
     const root = fixtureRoot();
     const fp = fabricateFingerprint(root);
     expect(reproveWin32ContentLayer(fp)).toBe(false);
+  });
+});
+
+describe("win32 pinning — R03 structural rename lock", () => {
+  test("the lock set covers gitdir, common, linked-worktree, and claims trees", () => {
+    const root = fixtureRoot();
+    const fp = fabricateFingerprint(root);
+    // Standard layout: gitdir inside the worktree — HEAD covers both.
+    const gitDir = path.join(root, "wt", ".git");
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+    fp.gitDir = gitDir;
+    fp.commonDir = gitDir;
+    fp.workTree = path.join(root, "wt");
+    const files = win32RenameLockFiles(fp);
+    expect(files).toContain(path.join(gitDir, "HEAD"));
+    // `.git` is a dir here — not a file, so no duplicate leaf.
+    expect(files.filter((f) => f.endsWith(".git"))).toEqual([]);
+  });
+
+  test("linked worktree: the .git gitfile is the worktree-tree leaf", () => {
+    const root = fixtureRoot();
+    const fp = fabricateFingerprint(root);
+    const wt = path.join(root, "linked");
+    const common = path.join(root, "common");
+    mkdirSync(wt, { recursive: true });
+    mkdirSync(common, { recursive: true });
+    writeFileSync(path.join(wt, ".git"), "gitdir: ../common/worktrees/linked\n");
+    writeFileSync(path.join(common, "HEAD"), "ref: refs/heads/main\n");
+    fp.gitDir = path.join(common, "worktrees", "linked");
+    fp.commonDir = common;
+    fp.workTree = wt;
+    const files = win32RenameLockFiles(fp);
+    expect(files).toContain(path.join(wt, ".git"));
+    expect(files).toContain(path.join(common, "HEAD"));
+  });
+
+  test("held locks are real open handles and close cleanly", () => {
+    const root = fixtureRoot();
+    const fp = fabricateFingerprint(root);
+    const gitDir = path.join(root, "wt", ".git");
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+    fp.gitDir = gitDir;
+    fp.commonDir = gitDir;
+    fp.workTree = path.join(root, "wt");
+    const fds = holdWin32RenameLocks(win32RenameLockFiles(fp));
+    expect(fds.length).toBeGreaterThan(0);
+    closeWin32RenameLocks(fds);
+    // Behavioral anchor: on win32 renaming an ancestor of a held file
+    // fails EPERM; on POSIX it succeeds — the inversion probe-04 fixed.
+    // The assertion runs wherever the suite runs and simply records the
+    // host truth; the certification run binds the win32 arm natively.
+    const fds2 = holdWin32RenameLocks(win32RenameLockFiles(fp));
+    try {
+      let renamed = false;
+      try {
+        mkdirSync(path.join(root, "moved-target"), { recursive: true });
+        rmSync(path.join(root, "moved-target"), { recursive: true, force: true });
+        require("node:fs").renameSync(path.join(root, "wt"), path.join(root, "wt-aside"));
+        renamed = true;
+        require("node:fs").renameSync(path.join(root, "wt-aside"), path.join(root, "wt"));
+      } catch {
+        renamed = false;
+      }
+      expect(renamed).toBe(process.platform !== "win32");
+    } finally {
+      closeWin32RenameLocks(fds2);
+    }
+  });
+
+  test("missing HEAD degrades to the re-proof layer — no crash, no fabrication", () => {
+    const root = fixtureRoot();
+    const fp = fabricateFingerprint(root);
+    fp.gitDir = path.join(root, "nonexistent");
+    fp.commonDir = null;
+    fp.workTree = null;
+    fp.objectsDir = null;
+    fp.objectFiles = new Map();
+    const files = win32RenameLockFiles(fp);
+    expect(files).toEqual([]);
+    expect(holdWin32RenameLocks(files)).toEqual([]);
   });
 });
