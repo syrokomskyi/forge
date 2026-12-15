@@ -565,6 +565,38 @@ export function closeWin32RenameLocks(fds: readonly number[]): void {
 }
 
 // ---------------------------------------------------------------------------
+// R04 — path-form held-file re-proof
+// ---------------------------------------------------------------------------
+
+/**
+ * Re-prove a win32 path-form held file at one judgment instant. The
+ * no-`/dev/fd` contour leaves verifier-owned claims/overlay files
+ * addressable, so the pin is the triple R04 fixes: file index, byte
+ * content, and size. Mode is checked as a fail-closed signal even though
+ * win32 chmod is not a write barrier; byte equality is the actual proof.
+ * A missing file-index pin is unproven rather than grandfathered — the
+ * win32 mint records it at creation.
+ */
+export function win32HeldFileProven(
+  filePath: string,
+  bytes: Buffer,
+  ino: bigint | undefined,
+): boolean {
+  if (ino === undefined) return false;
+  try {
+    const st = statSync(filePath, { bigint: true });
+    return (
+      st.ino === ino &&
+      st.size === BigInt(bytes.length) &&
+      (st.mode & 0o222n) === 0n &&
+      readFileSync(filePath).equals(bytes)
+    );
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // R05 — watch-event classification
 // ---------------------------------------------------------------------------
 

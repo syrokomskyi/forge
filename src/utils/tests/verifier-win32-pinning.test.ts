@@ -22,18 +22,23 @@ portability-justification: this file is the explicit RFC-0079 win32 pinning cont
 
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, test } from "vitest";
 
-import type { EvidenceFingerprint } from "../verifier-git.ts";
+import {
+  evidenceSpawnState,
+  setVerifierPlatformForTests,
+  type EvidenceFingerprint,
+} from "../verifier-git.ts";
 import {
   captureWin32MemberContentHashes,
   closeWin32RenameLocks,
   holdWin32RenameLocks,
   reproveWin32ContentLayer,
+  win32HeldFileProven,
   win32MemberFilePaths,
   win32RenameLockFiles,
   win32WatchEventTypeIsMutationEvidence,
@@ -41,6 +46,7 @@ import {
 
 const dirs: string[] = [];
 afterEach(() => {
+  setVerifierPlatformForTests(undefined);
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -166,6 +172,75 @@ describe("win32 pinning — R02 re-proof at judgment instants", () => {
     const root = fixtureRoot();
     const fp = fabricateFingerprint(root);
     expect(reproveWin32ContentLayer(fp)).toBe(false);
+  });
+});
+
+describe("win32 pinning — R04 path-form held state", () => {
+  const mintPathFormFile = (): { file: string; bytes: Buffer; ino: bigint } => {
+    const root = fixtureRoot();
+    const file = path.join(root, "held-index");
+    const bytes = Buffer.from("claims-index-bytes");
+    writeFileSync(file, bytes);
+    chmodSync(file, 0o400);
+    return { file, bytes, ino: statSync(file, { bigint: true }).ino };
+  };
+
+  test("file index + byte content + size form the win32 re-proof triple", () => {
+    const { file, bytes, ino } = mintPathFormFile();
+    expect(win32HeldFileProven(file, bytes, ino)).toBe(true);
+    expect(win32HeldFileProven(file, bytes, undefined)).toBe(false);
+    expect(win32HeldFileProven(file, bytes, ino + 1n)).toBe(false);
+    expect(win32HeldFileProven(file, Buffer.concat([bytes, Buffer.from("x")]), ino)).toBe(false);
+  });
+
+  test("a byte rewrite flips the path-form held file unproven", () => {
+    const { file, bytes, ino } = mintPathFormFile();
+    chmodSync(file, 0o600);
+    writeFileSync(file, Buffer.from("forged-index-bytes!"));
+    chmodSync(file, 0o400);
+    expect(win32HeldFileProven(file, bytes, ino)).toBe(false);
+  });
+
+  test("win32 path-form claims spawns forbid optional index writes", () => {
+    const { file, bytes, ino } = mintPathFormFile();
+    setVerifierPlatformForTests("win32");
+    const state = evidenceSpawnState(
+      {
+        configArgs: [],
+        envPins: [],
+        hookArgs: [],
+        refusedKeys: [],
+        shapeViolations: [],
+        warnedShape: [],
+        index: { path: file, bytes, ino },
+      },
+      true,
+      false,
+    );
+    expect(state.unproven).toBe(false);
+    expect(state.env["GIT_INDEX_FILE"]).toBe(file);
+    expect(state.env["GIT_OPTIONAL_LOCKS"]).toBe("0");
+  });
+
+  test("POSIX path-form claims spawns keep the reference env byte-identical", () => {
+    const { file, bytes, ino } = mintPathFormFile();
+    setVerifierPlatformForTests("linux");
+    const state = evidenceSpawnState(
+      {
+        configArgs: [],
+        envPins: [],
+        hookArgs: [],
+        refusedKeys: [],
+        shapeViolations: [],
+        warnedShape: [],
+        index: { path: file, bytes, ino },
+      },
+      true,
+      false,
+    );
+    expect(state.unproven).toBe(false);
+    expect(state.env["GIT_INDEX_FILE"]).toBe(file);
+    expect(state.env["GIT_OPTIONAL_LOCKS"]).toBeUndefined();
   });
 });
 

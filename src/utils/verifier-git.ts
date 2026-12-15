@@ -74,6 +74,7 @@ import {
   holdWin32RenameLocks,
   reproveWin32ContentLayer,
   win32FsUnsupportedRefusal,
+  win32HeldFileProven,
   win32RenameLockFiles,
   win32WatchEventTypeIsMutationEvidence,
 } from "./verifier-win32.ts";
@@ -1209,6 +1210,13 @@ export interface EvidenceIndex {
    */
   ctimeNs?: bigint;
   /**
+   * RFC-0079 (R04): win32 path-form mint file index. NTFS file indexes
+   * are rename-stable 64-bit identities, so the no-`/dev/fd` re-proof
+   * binds identity as a bigint beside bytes+size; absent on POSIX,
+   * whose fd form carries the stronger open-file-description pin.
+   */
+  ino?: bigint;
+  /**
    * Claim pathnames parsed from `ls-files --stage` at mint — the same
    * staged set `bytes` serializes, kept so a consult can answer
    * membership questions in-process instead of spawning an unarmed
@@ -1284,6 +1292,12 @@ export function evidenceSpawnState(
     const ov = preflight.overlay;
     if (ov === null) {
       refUnproven = true;
+    } else if (verifierPlatform() === "win32" && !overlayHeldProven(ov)) {
+      // RFC-0079 (R04): no kernel change-time exists to catch the
+      // mint→spawn half of a path-form rewrite after the fact. Re-prove
+      // file index + bytes immediately before binding the overlay;
+      // a rewrite makes the consult unproven, never forged.
+      refUnproven = true;
     } else {
       env["GIT_DIR"] = ov.gitDir;
       if (ov.commonDir !== undefined) env["GIT_COMMON_DIR"] = ov.commonDir;
@@ -1345,8 +1359,20 @@ export function evidenceSpawnState(
       unproven = true;
     }
   } else if (idx?.path !== undefined) {
-    if (heldPathProven(idx)) env["GIT_INDEX_FILE"] = idx.path;
-    else unproven = true;
+    if (heldPathProven(idx)) {
+      env["GIT_INDEX_FILE"] = idx.path;
+      if (verifierPlatform() === "win32") {
+        // RFC-0079 (R04): a zero-stat claims index makes read-only git
+        // children want to refresh stat tuples back into the index. The
+        // POSIX fd form makes that write impossible structurally; on the
+        // win32 path form the equivalent consult contract is to forbid
+        // optional index writes outright. Required mutation locks are
+        // unaffected, and the zero-stat claims still force content hashing.
+        env["GIT_OPTIONAL_LOCKS"] = "0";
+      }
+    } else {
+      unproven = true;
+    }
   }
   // CX-r38-W2 bind roots: every env path pin gets resolved through an
   // inode-bound fd inside `spawnCaptured`. The fingerprint's anchors
@@ -2752,7 +2778,7 @@ interface EvidenceGitdirOverlay {
    * write needs a `chmodat`, which cannot avoid moving ctimeNs
    * (CX-r35-A's unarmed sibling of the held-fd post-check, CX-r34-E).
    */
-  held: { dst: string; bytes: Buffer; ctimeNs: bigint }[];
+  held: { dst: string; bytes: Buffer; ctimeNs: bigint; ino?: bigint }[];
 }
 
 // Trees git never consults for read-table verdicts: objects ride
@@ -2788,7 +2814,13 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
   // the baseline the child consumed.
   const holdMinted = (p: string, bytes: Buffer): boolean => {
     try {
-      held.push({ dst: p, bytes, ctimeNs: statSync(p, { bigint: true }).ctimeNs });
+      const st = statSync(p, { bigint: true });
+      held.push({
+        dst: p,
+        bytes,
+        ctimeNs: st.ctimeNs,
+        ...(verifierPlatform() === "win32" ? { ino: st.ino } : {}),
+      });
     } catch {
       return false;
     }
@@ -2972,6 +3004,13 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
  */
 function overlayHeldProven(overlay: EvidenceGitdirOverlay): boolean {
   for (const h of overlay.held) {
+    // RFC-0079 (R04): win32 cannot observe a change-time chmodat signal;
+    // the proof is the minted file index + byte image + size. POSIX keeps
+    // the reference ctimeNs check below byte-identically.
+    if (verifierPlatform() === "win32") {
+      if (!win32HeldFileProven(h.dst, h.bytes, h.ino)) return false;
+      continue;
+    }
     let st;
     try {
       st = statSync(h.dst, { bigint: true });
@@ -3170,6 +3209,11 @@ function createHeldFile(bytes: Buffer, stem: string): number | null {
  */
 export function heldPathProven(held: EvidenceIndex): boolean {
   if (held.path === undefined) return true;
+  // RFC-0079 (R04): win32 has no kernel change-time, so the path-form
+  // proof is file-index + size + bytes — never a timestamp tuple.
+  if (verifierPlatform() === "win32") {
+    return win32HeldFileProven(held.path, held.bytes, held.ino);
+  }
   const b = safeReadBytes(held.path);
   if (b === null || !b.equals(held.bytes)) return false;
   try {
@@ -3199,7 +3243,15 @@ export function heldEvidenceFile(bytes: Buffer, stem: string): EvidenceIndex | n
   if (dir === null) return null;
   const p = path.join(dir, evidenceHeldName(stem));
   if (!mintHeldPath(p, bytes)) return null;
-  return { path: p, bytes };
+  let ino: bigint | undefined;
+  if (verifierPlatform() === "win32") {
+    try {
+      ino = statSync(p, { bigint: true }).ino;
+    } catch {
+      return null;
+    }
+  }
+  return { path: p, bytes, ...(ino !== undefined ? { ino } : {}) };
 }
 
 export async function prepareEvidenceIndex(
@@ -6456,6 +6508,25 @@ export function armEvidenceWindowWatch(
           appendEvent(`/proc/self/fd/${claimsFdPin.fd}`);
         }
       }
+      // RFC-0079 (R04): path-form verifier-owned files have no kernel
+      // change-time and win32 `change` watch events are read-noise
+      // ambiguous, so their settle proof is the file index + byte image
+      // itself. A persistent in-place rewrite is drift; the timed
+      // flip-before-read window stays the operator-accepted R06 label.
+      const claimsPath = preflight.index?.path;
+      if (
+        verifierPlatform() === "win32" &&
+        claimsPath !== undefined &&
+        preflight.index !== undefined &&
+        !win32HeldFileProven(claimsPath, preflight.index.bytes, preflight.index.ino)
+      ) {
+        appendEvent(claimsPath);
+      }
+      if (verifierPlatform() === "win32") {
+        for (const h of preflight.overlay?.held ?? []) {
+          if (!win32HeldFileProven(h.dst, h.bytes, h.ino)) appendEvent(h.dst);
+        }
+      }
       // Overlay source byte re-proof (CX-r35): the mint copies live
       // `.git` bytes, so a flip landing BEFORE the mint is captured as
       // baseline and a silent mmap restore hides it from every stat
@@ -8322,6 +8393,26 @@ async function verifierGitSpawn(
             stderr: `${EVIDENCE_REFUSED_PREFIX}: index unproven (held index mutated mid-consult): git ${args.join(" ")}`,
           };
         }
+      }
+    }
+    // RFC-0079 (R04): the win32 path-form claims index gets the same
+    // post-close byte re-proof the fd form has — the pre-spawn proof in
+    // evidenceSpawnState plus this endpoint comparison bound the child's
+    // consult lifetime. POSIX keeps the fd-form reference path unchanged.
+    const heldIdxPath = preflight?.index?.path;
+    if (
+      verifierPlatform() === "win32" &&
+      heldIdxPath !== undefined &&
+      preflight?.index !== undefined &&
+      !heldPathProven(preflight.index)
+    ) {
+      preflight.indexUnproven = "held index mutated mid-consult";
+      if (isIndexConsultingRead(args)) {
+        return {
+          exitCode: -1,
+          stdout: "",
+          stderr: `${EVIDENCE_REFUSED_PREFIX}: index unproven (held index mutated mid-consult): git ${args.join(" ")}`,
+        };
       }
     }
     // Post-spawn re-verify of the bound gitdir overlay (CX-r35-A): the
