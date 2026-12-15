@@ -150,6 +150,12 @@ export async function withEvidenceConsultLock<T>(
       waitMs: evidenceLockWaitMs(opts.waitMs),
       staleMs: DEFAULT_EVIDENCE_LOCK_STALE_MS,
       extraContent: opts.command !== undefined ? { command: opts.command } : undefined,
+      // RFC-0079 (R11): win32 liveness proof re-anchors on heartbeat
+      // freshness — without a boot id, an advancing generation-scoped
+      // heartbeat is the only signal distinguishing a live holder from a
+      // pid-reuse impostor. POSIX keeps its stronger pid+bootId classifier
+      // and needs no heartbeat writes inside the judged surface.
+      heartbeatMs: process.platform === "win32" ? 5_000 : undefined,
       onStale: (lock) => {
         void appendConsultLockJournal(
           common,

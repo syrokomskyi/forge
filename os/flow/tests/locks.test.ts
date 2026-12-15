@@ -27,10 +27,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { rmrfSettled } from "./helpers.ts";
 
 import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationPath, lockReleasePath } from "../../core/lock-holder.ts";
-import { describeHeldLock, withFlowLock, LockTimeoutError } from "../locks.ts";
+import { describeHeldLock, setLockPlatformForTests, withFlowLock, LockTimeoutError } from "../locks.ts";
 
 const dirs: string[] = [];
 afterEach(async () => {
+  setLockPlatformForTests(undefined);
   for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 20_000);
 
@@ -658,4 +659,99 @@ describe("describeHeldLock — RFC-1515 lock payload classification", () => {
     );
   });
 
+});
+
+describe("withFlowLock win32 break policy (RFC-0079 R11)", () => {
+  // The operator-approved threat model fixes the win32 consult-lock
+  // redesign: no /proc boot id exists and pid reuse is rapid, so an alive
+  // pid is indeterminate — wedged live holder or reuse impostor — and an
+  // indeterminate lock is NEVER broken. The dead-pid break still fires
+  // (ESRCH is death regardless of reuse); everything else degrades to
+  // bounded-wait-then-refusal, the fail-closed direction.
+
+  it("never breaks an alive-pid stale-aged lock — bounded wait then refusal", async () => {
+    setLockPlatformForTests("win32");
+    const dir = await lockDir();
+    const lockPath = join(dir, "test.lock");
+    const start = Date.now();
+    const agedAt = new Date(start - 10 * 60_000).toISOString();
+    await writeFile(lockPath, JSON.stringify({ pid: livePid(), host: HOST, at: agedAt }));
+
+    const clock = fakeClock(start);
+    const stale: StaleCall[] = [];
+    await expect(
+      withFlowLock(
+        lockPath,
+        {
+          waitMs: 500,
+          staleMs: 5 * 60_000,
+          onStale: (l) => stale.push(l as StaleCall),
+          now: clock.now,
+          sleep: clock.sleep,
+        },
+        async () => "held",
+        io,
+      ),
+    ).rejects.toBeInstanceOf(LockTimeoutError);
+    // No stale-age break on win32 even though the age far exceeds staleMs —
+    // the alive pid makes the holder indeterminate and indeterminate is live.
+    expect(stale).toHaveLength(0);
+    // And the lock file still carries the original holder — never broken.
+    const current = JSON.parse(await readFile(lockPath, "utf8")) as { pid: number; at: string };
+    expect(current.pid).toBe(livePid());
+    expect(current.at).toBe(agedAt);
+  });
+
+  it("POSIX contrast: the same aged live-pid lock IS broken as stale-age", async () => {
+    setLockPlatformForTests("linux");
+    const dir = await lockDir();
+    const lockPath = join(dir, "test.lock");
+    const start = Date.now();
+    const agedAt = new Date(start - 10 * 60_000).toISOString();
+    await writeFile(lockPath, JSON.stringify({ pid: livePid(), host: HOST, at: agedAt }));
+
+    const clock = fakeClock(start);
+    const stale: StaleCall[] = [];
+    const result = await withFlowLock(
+      lockPath,
+      {
+        waitMs: 60_000,
+        staleMs: 5 * 60_000,
+        onStale: (l) => stale.push(l as StaleCall),
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+      async () => "held",
+      io,
+    );
+    expect(result).toBe("held");
+    expect(stale).toHaveLength(1);
+    expect(stale[0]?.reason).toBe("stale-age");
+  });
+
+  it("still breaks a dead-pid lock without waiting on win32", async () => {
+    setLockPlatformForTests("win32");
+    const dir = await lockDir();
+    const lockPath = join(dir, "test.lock");
+    const at = new Date().toISOString();
+    await writeFile(lockPath, JSON.stringify({ pid: deadPid(), host: HOST, at }));
+
+    const stale: StaleCall[] = [];
+    const clock = fakeClock();
+    const result = await withFlowLock(
+      lockPath,
+      {
+        waitMs: 60_000,
+        staleMs: 3_600_000,
+        onStale: (l) => stale.push(l as StaleCall),
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+      async () => "held",
+      io,
+    );
+    expect(result).toBe("held");
+    expect(stale).toHaveLength(1);
+    expect(stale[0]?.reason).toBe("dead-holder");
+  });
 });

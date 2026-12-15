@@ -32,6 +32,17 @@ import { claimLockBreak, currentBootId, holderIsDead, lockBreakInvalidationActiv
   lockHolderShapeValid, lockReleaseMarkerExists, lockReleasePath, markLockReleased,
   readMalformedLockIdentity } from "../core/lock-holder.ts";
 
+let lockPlatformForTests: NodeJS.Platform | undefined;
+
+/** Test-only platform seam for the RFC-0079 win32 break policy; production reads process.platform. */
+export function setLockPlatformForTests(platform: NodeJS.Platform | undefined): void {
+  lockPlatformForTests = platform;
+}
+
+function lockPlatform(): NodeJS.Platform {
+  return lockPlatformForTests ?? process.platform;
+}
+
 export interface FlowLockOptions {
   /** Maximum time to wait for a live lock before throwing LockTimeoutError. */
   waitMs: number;
@@ -339,7 +350,17 @@ export async function withFlowLock<T>(
       continue;
     }
 
-    if (age !== null && age > opts.staleMs) {
+    // RFC-0079 (R11): on win32 the stale-age break NEVER fires. Without a
+    // /proc boot id, an alive pid cannot distinguish a wedged-but-live
+    // holder from a pid-reuse impostor — both are indeterminate, and
+    // breaking an indeterminate lock can void mutual exclusion for a
+    // genuinely live holder. The dead-pid break above still fires (an
+    // ESRCH pid is dead regardless of reuse), so the indeterminate case
+    // degrades to bounded-wait-then-refusal below — the fail-closed
+    // direction the operator-approved threat model fixes. POSIX keeps the
+    // age break byte-identical: its pid+bootId liveness evidence is
+    // strictly stronger.
+    if (age !== null && age > opts.staleMs && lockPlatform() !== "win32") {
       opts.onStale?.({
         path: lockPath,
         at: holder?.at ?? new Date(now() - age).toISOString(),
