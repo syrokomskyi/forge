@@ -1760,7 +1760,7 @@ export function win32EvidenceAdmissionRefusalJson(repoRoot: string): string | nu
       if (privateDir === null) return null;
       try {
         const resolved = realpathSync(privateDir);
-        const prefix = /^[A-Za-z]:/.test(resolved) ? resolved.slice(0, 2).toUpperCase() : null;
+        const prefix = /^[A-Za-z]:/.test(resolved) ? resolved.slice(0, 2).toLowerCase() : null;
         return prefix === volume ? privateDir : null;
       } catch {
         return null;
