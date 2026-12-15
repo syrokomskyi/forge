@@ -17,6 +17,7 @@ watch fidelity, fd inheritance) lands in the adversarial suite.
 <CHANGE_SUMMARY>
   <item>RFC-0079: initial pinning suite — R02 content re-proof layer.</item>
 </CHANGE_SUMMARY>
+portability-justification: this file is the explicit RFC-0079 win32 pinning contract — its subject IS the verdict boundary's win32 redesign, and the evidence-boundary import is the type-only fingerprint shape the hash layer consumes. It must remain in the portable subset so both platforms execute it.
 */
 
 // @vitest-environment node
