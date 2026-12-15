@@ -565,6 +565,26 @@ export function closeWin32RenameLocks(fds: readonly number[]): void {
 }
 
 // ---------------------------------------------------------------------------
+// R05 — watch-event classification
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether a win32 `fs.watch` event type is mutation evidence the judged
+ * window may record. libuv 1.52 subscribes ReadDirectoryChangesW to
+ * FILE_NOTIFY_CHANGE_LAST_ACCESS, so a judged child's plain read can
+ * surface as `change`; win32 timestamps are also replayable, so that
+ * event type cannot separate read noise from a write. R02's endpoint
+ * byte/member re-proof owns content drift that persists to a judgment
+ * instant, and R06 is the operator-labeled residual for a timed flip
+ * before the child's read. Dirent operations stay evidence: reads do
+ * not create, delete, or rename names, so `rename` events remain the
+ * transient-plant channel R05 can honestly keep.
+ */
+export function win32WatchEventTypeIsMutationEvidence(eventType: string): boolean {
+  return eventType !== "change";
+}
+
+// ---------------------------------------------------------------------------
 // R05/R06 — machine-readable weaker-evidence labels + admission refusal
 // ---------------------------------------------------------------------------
 

@@ -36,6 +36,7 @@ import {
   reproveWin32ContentLayer,
   win32MemberFilePaths,
   win32RenameLockFiles,
+  win32WatchEventTypeIsMutationEvidence,
 } from "../verifier-win32.ts";
 
 const dirs: string[] = [];
@@ -165,6 +166,22 @@ describe("win32 pinning — R02 re-proof at judgment instants", () => {
     const root = fixtureRoot();
     const fp = fabricateFingerprint(root);
     expect(reproveWin32ContentLayer(fp)).toBe(false);
+  });
+});
+
+describe("win32 pinning — R05 watch-event classification", () => {
+  test("change events are read-noise ambiguous and never mutation evidence on win32", () => {
+    // libuv 1.52 subscribes to FILE_NOTIFY_CHANGE_LAST_ACCESS on win32:
+    // a judged child's plain read can emit `change`, so treating that type
+    // as drift makes the verifier condemn its own consult. Content drift
+    // that persists belongs to the R02 byte re-proof; a timed flip before
+    // the child read is the operator-accepted R06 residual.
+    expect(win32WatchEventTypeIsMutationEvidence("change")).toBe(false);
+  });
+
+  test("rename events remain mutation evidence; unknown types fail closed", () => {
+    expect(win32WatchEventTypeIsMutationEvidence("rename")).toBe(true);
+    expect(win32WatchEventTypeIsMutationEvidence("unknown-future-type")).toBe(true);
   });
 });
 

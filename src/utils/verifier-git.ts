@@ -75,6 +75,7 @@ import {
   reproveWin32ContentLayer,
   win32FsUnsupportedRefusal,
   win32RenameLockFiles,
+  win32WatchEventTypeIsMutationEvidence,
 } from "./verifier-win32.ts";
 
 const GIT_BIN_CANDIDATE_DIRS = [
@@ -6049,8 +6050,20 @@ export function armEvidenceWindowWatch(
     if (failed) return;
     try {
       watchers.push(
-        fsWatch(target, { persistent: false }, (_t, filename) => {
+        fsWatch(target, { persistent: false }, (eventType, filename) => {
           if (filename === null) return;
+          // RFC-0079 (R05): win32 `change` is not mutation evidence —
+          // libuv reports last-access updates for plain child reads
+          // through the same type, and win32 timestamps cannot separate
+          // the two. Persistent content drift belongs to the R02 byte
+          // re-proof; the timed mid-read flip is the accepted R06 label.
+          // POSIX keeps the reference behavior byte-identical.
+          if (
+            verifierPlatform() === "win32" &&
+            !win32WatchEventTypeIsMutationEvidence(eventType)
+          ) {
+            return;
+          }
           const name = String(filename);
           if (nameFilter !== undefined) {
             if (typeof nameFilter === "string" ? name !== nameFilter : !nameFilter.has(name)) {
