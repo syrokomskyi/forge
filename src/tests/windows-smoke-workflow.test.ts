@@ -1,9 +1,10 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0073 AC-7: static conformance of the native-Windows consumer smoke workflow against the certified scaffold/install/project-create/validate/hook-backed-commit/upgrade/negative-verifier sequence.</purpose>
+<purpose>RFC-0073 AC-7: static conformance of the native-Windows consumer smoke workflow against the certified scaffold/install/project-create/validate/hook-backed-commit/upgrade/verifier-bearing gate sequence.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0073: initial windows smoke workflow contract test.</item>
+  <item>RFC-0079: probe the post-certification verifier-bearing gate surface instead of the retired blanket refusal.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -58,7 +59,7 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
       "project-create validate and doctor",
       "hook-backed-commit through installed shell hooks",
       "forge.upgrade idempotency re-run",
-      "negative verifier refusal probe",
+      "verifier-bearing correctness gate probe",
     ];
     let cursor = -1;
     for (const wanted of sequence) {
@@ -78,7 +79,7 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
     expect(scaffold).toContain("project.create did not leave the adopted consumer on develop");
   });
 
-  test("uses a sibling consumer path with spaces, installs the tarball, and probes typed verifier refusal", () => {
+  test("uses a sibling consumer path with spaces, installs the tarball, and probes the verifier-bearing gate surface", () => {
     expect(text).toContain("forge consumer smoke");
     expect(text).toContain("npm pack --ignore-scripts");
     expect(text).toContain("tar -xzf $tarball -C $packed");
@@ -92,13 +93,12 @@ describe("windows smoke workflow (RFC-0073 AC-7)", () => {
     expect(text).toContain("hooks/flow-guard.sh");
     expect(text).toContain("FLOW-GUARD-01");
     expect(text).toContain("git checkout -b $flowBranch");
-    expect(text).toContain("WIN32-VERIFIER-POSIX-ONLY");
+    expect(text).toContain("verifier-bearing correctness gate probe");
+    expect(text).toContain("retired blanket verifier refusal resurfaced");
     expect(text).toContain("ConvertFrom-Json");
-    expect(text).toContain("$refusal.error.id");
-    expect(text).toContain("$refusal.error.surface");
-    expect(text).toContain("$refusal.error.blocking");
-    expect(text).toContain("$refusal.error.remediation");
-    expect(text).toContain("if ($code -eq 0)");
+    expect(text).toContain("$gate.command");
+    expect(text).toContain("$gate.status");
+    expect(text).toContain("@('pass', 'fail', 'exempt')");
     expect(text).toContain("exit 0");
   });
 

@@ -4,13 +4,14 @@
 performance budget — warm no-op judged gitEvidence consult wall time through
 the BUILT verifier, plus the bestEffort contrast isolating the judgment
 machinery's overhead. Requires the monorepo build; POSIX-only by design
-(the judged channel refuses on win32 with WIN32-VERIFIER-POSIX-ONLY).
+because it is the POSIX reference half of the R10 comparison, not because
+the win32 judged channel still carries the retired blanket refusal.
 Self-contained apart from the built dist import.</purpose>
 <non-goals>
   <item>Never a certification measurement of Windows — windows-2022 numbers come from probe-09 primitive costs plus this harness's POSIX reference, per the approved probe matrix.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0075: initial</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0075: initial</item><item>RFC-0079: refresh the stale blanket-refusal rationale for the POSIX-reference skip</item></CHANGE_SUMMARY>
 */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -48,7 +49,7 @@ async function main(): Promise<void> {
       makeResult(
         "reference-consult-timing",
         1,
-        { skipped: "the judged channel refuses on win32 with WIN32-VERIFIER-POSIX-ONLY — POSIX reference only" },
+        { skipped: "POSIX reference half of the R10 comparison — the win32 measurement uses the live judged channel" },
         ["win32-run-inapplicable"],
       ),
     );
