@@ -21,6 +21,7 @@ the expectation instead of trusting the declared expectationSource.
   <item>Declarations compare acceptance-time vs current bytes; a loosen-then-restore within range stays unchanged.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-1616: caller-side flux ride-out on the origin single-read channels — transient bookkeeping flux retries within a bounded budget, honest answers never re-read (CX-r32-A sanction)</item>
   <item>RFC-1616: close RFC-1616 r13 trust-boundary counterexamples</item>
   <item>RFC-1616: close RFC-1616 r14 trust-boundary counterexamples</item>
   <item>RFC-1616: close r25 trust-boundary counterexamples — pseudo-ref fingerprinting, resolved-path mutation ownership, origin/scratch spawn watches, transient-refusal retry</item>
@@ -217,108 +218,151 @@ export function createOriginGit(workspaceRoot: string): OriginGit {
     if (!reproveEvidenceSurface(workspaceRoot, pf)) return null;
     return r;
   };
-  const runBatchBytes = async (specs: string[]): Promise<(Buffer | null)[] | null> => {
-    const { ok, pf } = await surfaceState();
-    if (!ok || pf === null) return null;
-    // `--batch` is a line protocol: ONE input line ↔ ONE output record.
-    // A spec carrying `\n`/`\r`/`\0` injects extra query lines — the
-    // records then desynchronize from the input array and wrong-object
-    // bytes get attributed to the wrong spec (CX-130). A `:`-leading
-    // spec resolves a staged blob through the index — under an unproven
-    // index it must degrade to `null`, not consult the ambient index.
-    // Both map to a per-entry null: unreadable, never a forged answer.
-    // An unproven config basis degrades the whole read — a config that
-    // exists but could not be byte-captured cannot be drift-checked, so
-    // no query class runs against it (R13-D).
-    if (pf?.configUnproven !== undefined) return null;
-    // Overlay-bound (CX-r35-A): `HEAD:`/branch specs resolve refs — a
-    // live-path flip→restore must not shape them; `spawnWatched`'s arm
-    // then pins the minted overlay for the child's lifetime.
-    const spawnState = evidenceSpawnState(pf, true, true);
-    if (spawnState.refUnproven) {
-      closeSpawnFds(spawnState);
-      return null;
-    }
-    // `@{` rev syntax is a fabrication channel in batch specs too — the
-    // argv judges block it for run/runExit, and a `HEAD@{0}` spec here
-    // would resolve through the session-fabricable reflog (r12 hunt
-    // note): wrong-attribution only after the per-record rehash, still
-    // never a forged answer — degrade to per-entry null like the rest.
-    const sent = specs.map((s) =>
-      s.length === 0 ||
-      /[\n\r\0]/.test(s) ||
-      s.includes("@{") ||
-      (spawnState.unproven && (s === ":" || /^:(?![/(!+^-])/.test(s)))
-        ? null
-        : s,
-    );
-    const argv = ["cat-file", "--batch"];
-    const r = await spawnWatched(pf, argv, {
-      timeoutMs: 60000,
-      maxBuffer: 128 * 1024 * 1024,
-      env: { ...gitEnvForCwd(), ...evidencePinEnv(argv, pf), ...spawnState.env },
-      indexFd: spawnState.indexFd,
-      input: `${sent.filter((s): s is string => s !== null).join("\n")}\n`,
+  const runBatchBytes = (specs: string[]): Promise<(Buffer | null)[] | null> =>
+    rideOut(async (): Promise<OriginAttempt<(Buffer | null)[] | null>> => {
+      const { ok, pf } = await surfaceState();
+      if (!ok || pf === null) return { kind: "flux" };
+      // `--batch` is a line protocol: ONE input line ↔ ONE output record.
+      // A spec carrying `\n`/`\r`/`\0` injects extra query lines — the
+      // records then desynchronize from the input array and wrong-object
+      // bytes get attributed to the wrong spec (CX-130). A `:`-leading
+      // spec resolves a staged blob through the index — under an unproven
+      // index it must degrade to `null`, not consult the ambient index.
+      // Both map to a per-entry null: unreadable, never a forged answer.
+      // An unproven config basis degrades the whole read — a config that
+      // exists but could not be byte-captured cannot be drift-checked, so
+      // no query class runs against it (R13-D).
+      if (pf?.configUnproven !== undefined) return { kind: "flux" };
+      // Overlay-bound (CX-r35-A): `HEAD:`/branch specs resolve refs — a
+      // live-path flip→restore must not shape them; `spawnWatched`'s arm
+      // then pins the minted overlay for the child's lifetime.
+      const spawnState = evidenceSpawnState(pf, true, true);
+      if (spawnState.refUnproven) {
+        closeSpawnFds(spawnState);
+        return { kind: "flux" };
+      }
+      // `@{` rev syntax is a fabrication channel in batch specs too — the
+      // argv judges block it for run/runExit, and a `HEAD@{0}` spec here
+      // would resolve through the session-fabricable reflog (r12 hunt
+      // note): wrong-attribution only after the per-record rehash, still
+      // never a forged answer — degrade to per-entry null like the rest.
+      const sent = specs.map((s) =>
+        s.length === 0 ||
+        /[\n\r\0]/.test(s) ||
+        s.includes("@{") ||
+        (spawnState.unproven && (s === ":" || /^:(?![/(!+^-])/.test(s)))
+          ? null
+          : s,
+      );
+      const argv = ["cat-file", "--batch"];
+      const r = await spawnWatched(pf, argv, {
+        timeoutMs: 60000,
+        maxBuffer: 128 * 1024 * 1024,
+        env: { ...gitEnvForCwd(), ...evidencePinEnv(argv, pf), ...spawnState.env },
+        indexFd: spawnState.indexFd,
+        input: `${sent.filter((s): s is string => s !== null).join("\n")}\n`,
+      });
+      if (r === null) return { kind: "flux" };
+      // A completed spawn is an answer even when its exit is non-zero or its
+      // records unparseable: the batch envelope is up to 60s, so a flux
+      // budget cannot re-run it — and a missing object is reported in-band,
+      // never through the exit code.
+      if (r.exitCode !== 0) return { kind: "answer", value: null };
+      const parsed = parseCatFileBatchBytes(
+        sent.filter((s): s is string => s !== null),
+        r.stdout,
+      );
+      if (parsed === null) return { kind: "answer", value: null };
+      const results: (Buffer | null)[] = [];
+      let j = 0;
+      for (const s of sent) results.push(s === null ? null : (parsed[j++] ?? null));
+      return { kind: "answer", value: results };
     });
-    if (r === null || r.exitCode !== 0) return null;
-    const parsed = parseCatFileBatchBytes(
-      sent.filter((s): s is string => s !== null),
-      r.stdout,
-    );
-    if (parsed === null) return null;
-    const results: (Buffer | null)[] = [];
-    let j = 0;
-    for (const s of sent) results.push(s === null ? null : (parsed[j++] ?? null));
-    return results;
+  // Caller-side flux ride-out (the contract the verifier-git surface note
+  // prescribes): forge's own operational writes — integration-lock
+  // heartbeats, consult-lock bookkeeping, journals — live inside the
+  // watched `<gitdir>/forge/` surface by design (CX-r26-B), so a bookkeeping
+  // tick landing inside an armed window, a settle reprove, or the preflight
+  // re-enumeration loop degrades the read even though no evidence-bearing
+  // byte moved. The degradation is indistinguishable from honest hostility
+  // at the spawn site, but the retry never weakens the judgment: every
+  // attempt re-proves the surface the answer is measured against, and a
+  // surface that stays unprovable past the budget degrades to null exactly
+  // as before — an honestly unverifiable window, never a forged answer.
+  // Only degradation paths retry; completed spawns (any exit code) are
+  // answers — a missing object must not burn the budget re-reading.
+  type OriginAttempt<T> = { kind: "answer"; value: T } | { kind: "flux" };
+  const FLUX_RIDEOUT_MS = 2_000;
+  const FLUX_RETRY_SLEEP_MS = 120;
+  const rideOut = async <T>(attempt: () => Promise<OriginAttempt<T>>): Promise<T | null> => {
+    const fluxDeadline = Date.now() + FLUX_RIDEOUT_MS;
+    for (;;) {
+      const a = await attempt();
+      if (a.kind === "answer") return a.value;
+      if (Date.now() >= fluxDeadline) return null;
+      await new Promise((resolve) => setTimeout(resolve, FLUX_RETRY_SLEEP_MS));
+    }
   };
   return {
-    run: async (args) => {
-      // Caller argv is judged by the same read table as `verifierGit` — the
-      // origin channel shares the trusted env/preflight but must not become
-      // an unjudged exec side door (a `reflog`/`config --global` argv would
-      // otherwise ride the pinned spawn verbatim).
-      if (!isVerifierGitQuery(args)) return null;
-      const { ok, pf } = await surfaceState();
-      if (!ok || pf === null || pf.configUnproven !== undefined) return null;
-      // An unproven index refuses index-consulting ops (CX-124/CX-129);
-      // every read-table op binds the ref namespace through the
-      // overlay (CX-r35-A) — except geometry reports, whose answers
-      // derive from the gitdir path itself and stay on the live dir.
-      const spawnState = evidenceSpawnState(pf, true, !reportsRepoGeometry(args));
-      if ((spawnState.unproven && isIndexConsultingRead(args)) || spawnState.refUnproven) {
-        closeSpawnFds(spawnState);
-        return null;
-      }
-      const r = await spawnWatched(pf, evidenceSpawnArgs(args), {
-        timeoutMs: 15000,
-        maxBuffer: 32 * 1024 * 1024,
-        env: { ...gitEnvForCwd(), ...evidencePinEnv(args, pf), ...spawnState.env },
-        indexFd: spawnState.indexFd,
-      });
-      return r !== null && r.exitCode === 0 ? r.stdout.toString() : null;
-    },
-    runExit: async (args) => {
-      if (!isVerifierGitQuery(args)) return null;
-      const { ok, pf } = await surfaceState();
-      if (!ok || pf === null || pf.configUnproven !== undefined) return null;
-      const spawnState = evidenceSpawnState(pf, true, !reportsRepoGeometry(args));
-      if (
-        (spawnState.unproven && isIndexConsultingRead(args)) ||
-        (spawnState.refUnproven && !reportsRepoGeometry(args))
-      ) {
-        closeSpawnFds(spawnState);
-        return null;
-      }
-      const r = await spawnWatched(pf, evidenceSpawnArgs(args), {
-        timeoutMs: 15000,
-        maxBuffer: 32 * 1024 * 1024,
-        env: { ...gitEnvForCwd(), ...evidencePinEnv(args, pf), ...spawnState.env },
-        indexFd: spawnState.indexFd,
-      });
-      // Exit code -1 marks spawn/timeout/kill — unreadable, not an answer.
-      if (r === null || r.exitCode === -1) return null;
-      return { code: r.exitCode, stdout: r.stdout.toString(), bytes: r.stdout };
-    },
+    run: async (args) =>
+      rideOut(async (): Promise<OriginAttempt<string | null>> => {
+        // Caller argv is judged by the same read table as `verifierGit` — the
+        // origin channel shares the trusted env/preflight but must not become
+        // an unjudged exec side door (a `reflog`/`config --global` argv would
+        // otherwise ride the pinned spawn verbatim).
+        if (!isVerifierGitQuery(args)) return { kind: "answer", value: null };
+        const { ok, pf } = await surfaceState();
+        if (!ok || pf === null || pf.configUnproven !== undefined) return { kind: "flux" };
+        // An unproven index refuses index-consulting ops (CX-124/CX-129);
+        // every read-table op binds the ref namespace through the
+        // overlay (CX-r35-A) — except geometry reports, whose answers
+        // derive from the gitdir path itself and stay on the live dir.
+        const spawnState = evidenceSpawnState(pf, true, !reportsRepoGeometry(args));
+        if ((spawnState.unproven && isIndexConsultingRead(args)) || spawnState.refUnproven) {
+          closeSpawnFds(spawnState);
+          return { kind: "flux" };
+        }
+        const r = await spawnWatched(pf, evidenceSpawnArgs(args), {
+          timeoutMs: 15000,
+          maxBuffer: 32 * 1024 * 1024,
+          env: { ...gitEnvForCwd(), ...evidencePinEnv(args, pf), ...spawnState.env },
+          indexFd: spawnState.indexFd,
+        });
+        if (r === null) return { kind: "flux" };
+        return { kind: "answer", value: r.exitCode === 0 ? r.stdout.toString() : null };
+      }),
+    runExit: async (args) =>
+      rideOut(async (): Promise<OriginAttempt<{ code: number; stdout: string; bytes?: Buffer } | null>> => {
+        if (!isVerifierGitQuery(args)) return { kind: "answer", value: null };
+        const { ok, pf } = await surfaceState();
+        if (!ok || pf === null || pf.configUnproven !== undefined) return { kind: "flux" };
+        const spawnState = evidenceSpawnState(pf, true, !reportsRepoGeometry(args));
+        if (
+          (spawnState.unproven && isIndexConsultingRead(args)) ||
+          (spawnState.refUnproven && !reportsRepoGeometry(args))
+        ) {
+          closeSpawnFds(spawnState);
+          return { kind: "flux" };
+        }
+        const r = await spawnWatched(pf, evidenceSpawnArgs(args), {
+          timeoutMs: 15000,
+          maxBuffer: 32 * 1024 * 1024,
+          env: { ...gitEnvForCwd(), ...evidencePinEnv(args, pf), ...spawnState.env },
+          indexFd: spawnState.indexFd,
+        });
+        if (r === null) return { kind: "flux" };
+        // Exit code -1 marks spawn/timeout/kill — unreadable, not an answer.
+        // A completed spawn stays an answer even when its exit is non-zero:
+        // `git grep` zero-matches are legitimate empties (CX-67), and a flux
+        // retry must not re-read what the surface already answered honestly.
+        return {
+          kind: "answer",
+          value:
+            r.exitCode === -1
+              ? null
+              : { code: r.exitCode, stdout: r.stdout.toString(), bytes: r.stdout },
+        };
+      }),
     showMany: async (specs) =>
       (await runBatchBytes(specs))?.map((b) => (b === null ? null : b.toString("utf8"))) ?? null,
     showManyBytes: runBatchBytes,

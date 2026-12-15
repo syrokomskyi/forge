@@ -434,7 +434,7 @@ describe("CX-r25-C objects/ coverage under anchored ops", () => {
 });
 
 describe("CX-r25-D OriginGit rides the spawn-window watch", () => {
-  it("an in-child ref flip refuses a judged origin.run read", async () => {
+  it("an in-child ref flip never serves a mixed answer — refuses or answers one consistent state", async () => {
     const root = mkRepo("index");
     padRefs(root, 3000);
     const honest = git(root, ["rev-parse", "index"]);
@@ -455,9 +455,44 @@ describe("CX-r25-D OriginGit rides the spawn-window watch", () => {
     } finally {
       attacker.stop();
     }
+    // RFC-1616 flux ride-out contract (CX-r32-A's single-read sanction):
+    // the one-shot flip degrades the first attempt, the bounded retry then
+    // re-judges and answers the CURRENT state — foreign is an honest answer
+    // here because the attacker could equally have flipped the ref before
+    // the read; the protective invariant is that a MIXED state (neither
+    // honest nor foreign — the never-existent mid-write bytes) never
+    // surfaces, and sustained flipping still refuses (next test).
     const line = r?.split("\n").find((l) => l.startsWith("refs/heads/index"));
-    expect(r === null || line?.endsWith(honest) === true).toBe(true);
+    expect(
+      r === null || line?.endsWith(honest) === true || line?.endsWith(foreign) === true,
+    ).toBe(true);
   });
+  it("sustained in-window ref flipping refuses the judged origin.run read", async () => {
+    if (!HAS_PY) return;
+    const root = mkRepo("index");
+    padRefs(root, 3000);
+    const foreign = git(root, ["commit-tree", git(root, ["rev-parse", "HEAD^{tree}"]), "-m", "x"]);
+    const origin = createOriginGit(root);
+    const ref = path.join(root, ".git", "refs", "heads", "index");
+    // RENAME_EXCHANGE ping-pong at max rate: every retry window and every
+    // preflight re-enumeration intersects a write, so the flux budget is
+    // spent without a single provable instant — the read degrades to null
+    // rather than accepting a writer-selected instant (CX-r32-A boundary).
+    const staging = path.join(root, ".git", "swap-staging");
+    writeFileSync(staging, `${foreign}\n`);
+    const swapper = startSwapper(ref, staging, 15);
+    let r: string | null;
+    try {
+      r = await origin.run([
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        "refs/heads/",
+      ]);
+    } finally {
+      swapper.stop();
+    }
+    expect(r).toBeNull();
+  }, 20_000);
   it("a mid-stream ref flip refuses a long-lived cat-file --batch child", async () => {
     const root = mkRepo();
     const honest = git(root, ["rev-parse", "HEAD"]);

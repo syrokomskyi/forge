@@ -13,6 +13,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>FORGE_STATE_FILES is an exact-path/prefix allowlist; removers delete tolerated paths right before worktree removal.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-1616: widen the flux ride-out key to the transient preflight refusal classes — forge bookkeeping flux inside `<gitdir>/forge/` degraded evidence consults permanently</item>
   <item>RFC-1616: admit-list ls-files worktree scope and pin internal check-ignore consults (RFC-1616 r40)</item>
   <item>RFC-1616: close r41 trust-boundary counterexamples — per-argv ignored-dir prune, file-valued argv strip/forbid, unconditional upstream pins</item>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
@@ -124,6 +125,23 @@ export function assertJudgedEvidence(
  * flow-side callers keep their import site.
  */
 export { isEvidenceGitQuery };
+
+/**
+ * RFC-1616 flux ride-out key: the refusal substrings that mark a judgment
+ * which could not COMPLETE against the observed surface — transient by
+ * construction, so a fresh attempt re-judges honestly. Completed judgments
+ * (hostile config content, object re-hash mismatches) are persistent
+ * surface states and deliberately absent: retrying them would burn the
+ * flux budget on every consult while the verdict stays identical.
+ * Exported so the ride-out tests assert behavior against the same key.
+ */
+export const EVIDENCE_FLUX_TRANSIENT_MARKERS: readonly string[] = [
+  "during the judged read",
+  "could not be enumerated",
+  "could not be captured",
+  "evidence unproven",
+  "worktree surface unverifiable",
+];
 
 export const MIN_GIT_VERSION = "2.33";
 
@@ -256,10 +274,17 @@ export async function gitEvidence(
 
   // A mid-window refusal means the surface MOVED during the judged read —
   // the child's answer is untrustworthy, but the repo itself may settle a
-  // millisecond later. Re-attempting re-preflights a stable surface and
-  // re-reads honestly; a persistent foreign writer still refuses once the
-  // flux budget is spent (RFC-1616 R25 follow-up — callers no longer need
-  // per-site catch loops for transient churn).
+  // millisecond later. The same transient class reaches the preflight:
+  // forge's own operational writes (integration-lock heartbeats, consult-lock
+  // bookkeeping, journals) live inside the watched `<gitdir>/forge/` surface
+  // by design (CX-r26-B), so a tick landing inside the preflight+reprove or
+  // arm loops degrades them to the same EVIDENCE-REFUSED refusal even though
+  // no evidence-bearing byte moved. Re-attempting re-preflights a stable
+  // surface and re-reads honestly; a persistent foreign writer (or genuinely
+  // hostile config content) still refuses once the flux budget is spent —
+  // retries never weaken the judgment, every attempt re-proves the surface
+  // the answer is measured against (RFC-1616 R25 follow-up — callers no
+  // longer need per-site catch loops for transient churn).
   const fluxDeadline = Date.now() + 2_000;
   // RFC-1633: judged consults serialize per commonGitDir — the lock wraps
   // ONE attempt so a flux retry re-acquires and a retrying holder never
@@ -300,10 +325,22 @@ export async function gitEvidence(
       }
       throw error;
     }
+    // The ride-out keys on the transient-by-construction refusal classes:
+    // mid-window mutation/drift, preflight enumeration lost to a flux tick,
+    // unproven evidence/config, unverifiable worktree — every one a judgment
+    // that could not COMPLETE against the surface as observed, so a fresh
+    // attempt re-judges from scratch. Completed judgments never retry:
+    // hostile config content (refusedKeys/shapeViolations) and object bytes
+    // failing their re-hash are persistent surface states — re-reading them
+    // would burn the whole budget on every consult while the honest verdict
+    // stays the same. Likewise excluded by construction: argv allowlist
+    // refusals (permanent), win32 admission refusals (platform-persistent),
+    // EVIDENCE-BUDGET breaches (the budget is cumulative across retries),
+    // and spawn-level failures (timeout/kill carry no verifier message).
     if (
       r.exitCode !== -1 ||
       r.exitCode === null ||
-      !r.stderr.includes("during the judged read") ||
+      !EVIDENCE_FLUX_TRANSIENT_MARKERS.some((marker) => r.stderr.includes(marker)) ||
       Date.now() >= fluxDeadline
     ) {
       // RFC-0079 (R05/R06): win32 judged consults carry the operator-
