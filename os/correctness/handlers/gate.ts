@@ -14,7 +14,6 @@ bundle file under the git common dir.</purpose>
 
 Add os/correctness/gate (frozen set at --base, weakening diff incl. byte changes without verifier trailers and frozen exempt mode, git-derived oracle origin with forge/oracle-review@1 records, argv oracle runner with timeout, schema-hash substrate attestation, anchor events, tier high/formal, forge/correctness-bundle@1), the correctness.gate command, test-side helpers @warpgogol/forge/correctness, bindings.paths.oracleReviewsDir, and flow.integrate spawning the primary install's gate after hooks/integration-gate.sh (FLOW-INT-18, --accept-weakening with an X-Correctness-Weakening trailer commit). Flow and system test primaries get a stand-in forge binary; integration warnings now survive the cleanup report.</item>
   <item>RFC-1615: declare and freeze the policy surface at integration</item>
-  <item>RFC-0079: replace the blanket win32 POSIX-only refusal with the certified filesystem-admission boundary</item>
 </CHANGE_SUMMARY>
 */
 
@@ -29,12 +28,9 @@ import type {
 } from "../../../src/types.ts";
 import {
   formatPlatformRefusal,
+  verifierPosixOnlyRefusal,
   type PlatformRefusal,
 } from "../../../src/platform/platform.ts";
-import {
-  currentVerifierPlatform,
-  win32EvidenceAdmissionRefusalJson,
-} from "../../../src/utils/verifier-git.ts";
 import { runCorrectnessGate } from "../gate/run.ts";
 import type { CorrectnessGateResult } from "../gate/types.ts";
 
@@ -56,16 +52,13 @@ export async function runCorrectnessGateCommand(
   const base = typeof input.flags["base"] === "string" ? (input.flags["base"] as string) : "";
   if (!base)
     return { exitCode: 2, summary: "[correctness.gate] usage error: --base <sha> is required" };
-  if (currentVerifierPlatform() === "win32") {
-    const refusalJson = win32EvidenceAdmissionRefusalJson(context.workspaceRoot);
-    if (refusalJson !== null) {
-      const refusal = (JSON.parse(refusalJson) as { error: PlatformRefusal }).error;
-      return {
-        data: { error: refusal },
-        exitCode: 1,
-        summary: formatPlatformRefusal(refusal),
-      };
-    }
+  if (process.platform === "win32") {
+    const refusal = verifierPosixOnlyRefusal("correctness.gate");
+    return {
+      data: { error: refusal },
+      exitCode: 1,
+      summary: formatPlatformRefusal(refusal),
+    };
   }
   const accept =
     typeof input.flags["accept-weakening"] === "string"

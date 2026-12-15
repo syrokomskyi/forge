@@ -1,13 +1,12 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0076/RFC-0079 base-authority cache tests: content-derived keys, fail-closed manifest inputs, immutable build/publish/reuse, provenance mutation invalidation, concurrent per-key construction, staging cleanup, and the post-certification win32 admission contour.</purpose>
+<purpose>RFC-0076 base-authority cache tests: content-derived keys, fail-closed manifest inputs, immutable build/publish/reuse, provenance mutation invalidation, concurrent per-key construction, staging cleanup, and the wave-1 win32 refusal.</purpose>
 <non-goals>
   <item>No flow.open/flow.integrate orchestration — handler wiring is covered separately.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0076: initial base-authority cache lifecycle tests</item>
-  <item>RFC-0079: win32 construction proceeds after verifier certification instead of the wave-1 blanket refusal.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -273,18 +272,15 @@ describe("base authority cache", () => {
     expect((await cacheEntries(repo)).filter((entry) => entry.startsWith(".building-"))).toEqual([]);
   });
 
-  it("admits win32 authority construction through the post-certification boundary", async () => {
+  it("refuses wave-1 verdict-bearing construction when the target platform is win32", async () => {
     const { repo, baseSha } = await seedAuthorityRepo();
-    const log: string[] = [];
-    const resolved = await resolveBaseAuthority(ambientIo, {
-      repoRoot: repo,
-      baseSha,
-      commands: stubCommands(log),
-      environment: { ...ENV, platform: "win32" },
-    });
-    expect(resolved.state).toBe("built");
-    expect(resolved.inputs.platform).toBe("win32");
-    expect(resolved.provenance.platform).toBe("win32");
-    expect(log).toEqual(["install", "build"]);
+    await expect(
+      resolveBaseAuthority(ambientIo, {
+        repoRoot: repo,
+        baseSha,
+        commands: stubCommands([]),
+        environment: { ...ENV, platform: "win32" },
+      }),
+    ).rejects.toMatchObject({ code: "WIN32-FLOW-AUTH-01" });
   });
 });

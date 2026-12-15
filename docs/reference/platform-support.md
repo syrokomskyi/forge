@@ -9,7 +9,7 @@ This document is the durable native-Windows support contract for the standalone 
 | Tier | Meaning on native Windows |
 | --- | --- |
 | `Tier-U` | Consumer usage of the published standalone CLI. Supported rows are release-blocking product behavior. |
-| `Tier-G` | Governed flow and verifier-backed evidence. Shell-level surfaces may run through Git-for-Windows `sh`; verdict-bearing evidence is certified by RFC-0079 on the single-volume local fixed NTFS contour and refuses outside it. |
+| `Tier-G` | Governed flow and verifier-backed evidence. Shell-level surfaces may run through Git-for-Windows `sh`, but verdict-bearing evidence is POSIX-only until RFC-0075 and RFC-0079 certify the Windows verifier. |
 | `Tier-D` | Development of the Forge monorepo itself. Portable authoring commands and tests are supported; the explicitly marked posix-only test inventory is excluded only through RFC-0074's taxonomy. |
 
 ## Degradation contract
@@ -35,14 +35,14 @@ Marker: `POSIX-only-surfaces-must-refuse`
 
 5. No command may silently skip, warn, fabricate success, or invent ad-hoc platform behavior outside this contract.
 
-Standard remediation text: install Git for Windows and the required toolchain for supported Tier-U surfaces; use WSL or a POSIX machine for legacy surfaces marked `WIN32-VERIFIER-POSIX-ONLY`; verifier filesystem roots outside the RFC-0079 contour refuse through `WIN32-VERIFIER-FS-UNSUPPORTED`. Follow the owning RFC certification row before treating any other surface as supported.
+Standard remediation text: install Git for Windows and the required toolchain for supported Tier-U surfaces; use WSL or a POSIX machine for surfaces marked `WIN32-VERIFIER-POSIX-ONLY`; follow the owning RFC certification row before treating any other surface as supported.
 
 ## Diagnostic vocabulary
 
 | Diagnostic id | Meaning |
 | --- | --- |
 | `WIN32-CERTIFICATION-PENDING` | The family is not yet certified for native Windows. This is the conservative initial Tier-U posture; the owning child RFC must implement in-contract behavior before certification. |
-| `WIN32-VERIFIER-POSIX-ONLY` | Legacy pre-RFC-0079 diagnostic for the retired hard refusal. Current verifier-backed surfaces are certified on the RFC-0079 filesystem contour or refuse through `WIN32-VERIFIER-FS-UNSUPPORTED`. |
+| `WIN32-VERIFIER-POSIX-ONLY` | The surface depends on the POSIX evidence-verifier trust boundary. Use WSL or a POSIX machine until RFC-0075/RFC-0079 land. |
 | `WIN32-SH-UNRESOLVED` | No usable Git-for-Windows `sh` could be resolved for a shell-level surface. |
 | `WIN32-SYMLINK-UNAVAILABLE` | The requested symlink semantics are unavailable and no approved copy/junction fallback exists. |
 | `WIN32-VERIFIER-FS-UNSUPPORTED` | The verifier was invoked on a filesystem root outside the certified Windows trust-boundary policy. |
@@ -78,15 +78,11 @@ families:
   - family: adversarial
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: agent
     commands: []
     tier: Tier-U
@@ -106,27 +102,19 @@ families:
   - family: authority
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: business
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: checks
     commands: []
     tier: Tier-U
@@ -170,15 +158,11 @@ families:
   - family: correctness
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: docs
     commands: []
     tier: Tier-U
@@ -227,15 +211,11 @@ families:
   - family: flow
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: forge
     commands:
       - forge.doctor
@@ -306,15 +286,11 @@ families:
   - family: gate
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: instructions
     commands: []
     tier: Tier-U
@@ -382,27 +358,19 @@ families:
   - family: policy
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: program
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: project
     commands:
       - project.create
@@ -418,15 +386,11 @@ families:
   - family: proof
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: queue
     commands: []
     tier: Tier-U
@@ -462,15 +426,11 @@ families:
   - family: session
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: spec
     commands: []
     tier: Tier-U
@@ -490,15 +450,11 @@ families:
   - family: trajectory
     commands: []
     tier: Tier-G
-    status: certified
-    certified-by: RFC-0079
-    evidence:
-      kind: windows-verifier-certification
-      workflow: .github/workflows/windows-verifier-certification.yml
-      run-id: "49498542886"
-      commit: 29da1ec79c8afb46f7f8c089b99f522700aad1ca
-      artifact: docs/rfcs/verification/rfc-0079-windows-verifier.yaml
-    remediation: null
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: workflow
     commands: []
     tier: Tier-U
@@ -519,4 +475,4 @@ families:
 
 ## Current program boundary
 
-The initial inventory is deliberately conservative. RFC-0079 certifies verdict-bearing governed integration and verifier-backed evidence on the single-volume local fixed NTFS contour attested by the windows-2022 certification run; roots outside that contour refuse rather than degrade. Ordinary consumer rows are not yet certified; RFC-0073 flips them only with real windows-2022 smoke evidence. Authoring rows are certified only through RFC-0074 evidence.
+The initial inventory is deliberately conservative. Verdict-bearing governed integration and verifier-backed evidence remain POSIX-only until RFC-0075 research and RFC-0079 implementation certify the Windows trust boundary. Ordinary consumer rows are not yet certified; RFC-0073 flips them only with real windows-2022 smoke evidence. Authoring rows are certified only through RFC-0074 evidence.
