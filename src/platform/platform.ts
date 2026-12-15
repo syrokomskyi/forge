@@ -5,6 +5,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0073: initial platform identity and WIN32 refusal helpers.</item>
+  <item>RFC-0079: remove the retired verifier-wide POSIX-only refusal factory after the certified admission lift.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -38,13 +39,4 @@ export function formatPlatformRefusal(refusal: PlatformRefusal): string {
 
 export function platformRefusalJson(refusal: PlatformRefusal): string {
   return JSON.stringify({ error: refusal });
-}
-
-export function verifierPosixOnlyRefusal(surface: string): PlatformRefusal {
-  return platformRefusal({
-    id: "WIN32-VERIFIER-POSIX-ONLY",
-    surface,
-    reason: "verdict-bearing evidence verification is currently bound to POSIX fd/inode semantics",
-    remediation: "Use WSL or a POSIX machine; native Windows verifier support continues in RFC-0075.",
-  });
 }

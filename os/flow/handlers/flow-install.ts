@@ -1205,11 +1205,11 @@ export async function executeInstall(
   }
 
   // 9. report — the flow.check rule set, embedded. That rule set is a
-  // governed verdict reader and remains POSIX-only on native win32. Adoption
-  // itself is consumer lifecycle work, so the unavailable verdict report is
-  // an explicit skipped step there rather than a false success or a failed
-  // install; flow.check invoked directly still refuses through the verdict
-  // boundary.
+  // governed verdict reader. Adoption itself is consumer lifecycle work, so
+  // when the win32 filesystem contour cannot admit verdict evidence the
+  // unavailable report is an explicit skipped step rather than a false
+  // success or a failed install; flow.check invoked directly still fails
+  // through the same admission boundary outside the certified contour.
   try {
     const outcome = await collectFlowCheck(repoRoot, io);
     setStep(plan, "report", "done", `${outcome.diagnostics.length} diagnostic(s) embedded`);

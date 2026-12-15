@@ -1,10 +1,11 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0073/RFC-0079: proves verifier-backed git evidence entry points refuse through the typed win32 boundary — WIN32-VERIFIER-FS-UNSUPPORTED for roots outside the certified filesystem contour, WIN32-VERIFIER-POSIX-ONLY for still-uncertified verdict surfaces — rather than degrade silently.</purpose>
+<purpose>RFC-0073/RFC-0079: proves verifier-backed git evidence entry points refuse through the typed win32 boundary — WIN32-VERIFIER-FS-UNSUPPORTED for roots outside the certified filesystem contour — rather than degrade silently or resurrect the retired blanket POSIX-only refusal.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0073: initial win32 verifier-refusal coverage.</item>
   <item>RFC-0079: evidence-verifier surfaces re-keyed to the admission-gated WIN32-VERIFIER-FS-UNSUPPORTED contour.</item>
+  <item>RFC-0079: correctness.gate loses the retired blanket POSIX-only refusal.</item>
 </CHANGE_SUMMARY>
 portability-justification: this file is the explicit win32 typed-refusal contract and must remain in the portable Windows subset.
 */
@@ -61,32 +62,27 @@ describe("win32 verifier refusal (RFC-0073)", () => {
     expect(result.stderr).toContain("WIN32-VERIFIER-FS-UNSUPPORTED");
   });
 
-  test("correctness.gate refuses at the command entry point on win32", async () => {
-    const original = Object.getOwnPropertyDescriptor(process, "platform")!;
-    Object.defineProperty(process, "platform", { value: "win32" });
-    try {
-      const result = await runCorrectnessGateCommand(
-        { argv: [], flags: { base: "0".repeat(40) } },
-        {
-          workspaceRoot: "/definitely/not/a/repo",
-          dryRun: false,
-          outputFormat: "json",
-          logger: { section() {}, info() {}, warn() {}, error() {}, success() {} },
-        },
-      );
-      expect(result.exitCode).toBe(1);
-      expect(result.summary).toContain("WIN32-VERIFIER-POSIX-ONLY");
-      expect(result.summary).toContain("correctness.gate");
-      expect(result.data).toMatchObject({
-        error: {
-          id: "WIN32-VERIFIER-POSIX-ONLY",
-          surface: "correctness.gate",
-          blocking: true,
-        },
-      });
-    } finally {
-      Object.defineProperty(process, "platform", original);
-    }
+  test("correctness.gate crosses the win32 admission boundary instead of the retired blanket refusal", async () => {
+    setVerifierPlatformForTests("win32");
+    const result = await runCorrectnessGateCommand(
+      { argv: [], flags: { base: "0".repeat(40) } },
+      {
+        workspaceRoot: "/definitely/not/a/repo",
+        dryRun: false,
+        outputFormat: "json",
+        logger: { section() {}, info() {}, warn() {}, error() {}, success() {} },
+      },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.summary).toContain("WIN32-VERIFIER-FS-UNSUPPORTED");
+    expect(result.summary).not.toContain("WIN32-VERIFIER-POSIX-ONLY");
+    expect(result.data).toMatchObject({
+      error: {
+        id: "WIN32-VERIFIER-FS-UNSUPPORTED",
+        surface: "evidence-verifier",
+        blocking: true,
+      },
+    });
   });
 
   test("gitEvidence refuses at the admission boundary before the preflight machinery on win32", async () => {
