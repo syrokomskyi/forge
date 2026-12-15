@@ -38,9 +38,6 @@ afterEach(() => resetWin32FsPolicyForTests());
 
 const IS_WIN32 = process.platform === "win32";
 
-/** Behavioral assertions are native-win32-only; elsewhere they skip with this recorded reason. */
-const behavioralSkipReason = "behavioral NTFS attestation assertions execute only on native win32 (RFC-0079 AC-7)";
-
 describe("win32 filesystem policy — path-shape admission (R08)", () => {
   test("drive-letter absolute paths are candidates", () => {
     expect(classifyWin32RootShape("C:\\repo")).toBeNull();
@@ -169,39 +166,25 @@ describe("win32 filesystem policy — admission evaluation", () => {
 });
 
 describe("win32 filesystem policy — behavioral volume attestation", () => {
-  test.skipIf(!IS_WIN32)(
-    `native win32: the system volume attests NTFS semantics [${behavioralSkipReason}]`,
-    () => {
-      const scratch = mkdtempSync(path.join(os.tmpdir(), "fsatt-suite-"));
-      try {
-        const volume = win32VolumeKey(scratch)!;
-        const result = attestWin32Volume(volume, scratch);
-        expect(result.inconclusive).toEqual([]);
-        expect(result.fileIndexStableAcrossRename).toBe(true);
-        expect(result.ancestorRenameLockedWhileOpen).toBe(true);
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
-    },
-  );
-
-  test.skipIf(IS_WIN32)(
-    `non-win32 contrast: attestation runs structurally and reports platform behavior honestly [${behavioralSkipReason}]`,
-    () => {
-      // POSIX contrast record — on Linux the rename lock does NOT hold
-      // (rename of an ancestor succeeds while a leaf is open), so the
-      // attestation reports the inversion rather than fabricating a pass.
-      // This proves the probe itself is honest on the reference platform.
-      const scratch = mkdtempSync(path.join(os.tmpdir(), "fsatt-suite-"));
-      try {
-        const volume = "c:";
-        const result = attestWin32Volume(volume, scratch);
-        expect(result.inconclusive).toEqual([]);
-        expect(result.fileIndexStableAcrossRename).toBe(true);
-        expect(result.ancestorRenameLockedWhileOpen).toBe(false);
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
-    },
-  );
+  test("attestation reports platform-correlated behavior honestly on the host platform", () => {
+    // One unconditional behavioral assertion — no in-file platform skips:
+    // the probe runs for real everywhere and MUST report the inversion the
+    // probe evidence establishes. On win32 the ancestor-rename lock holds
+    // (probe-04 EPERM evidence) and admission behavior depends on it; on
+    // POSIX it does not, which is exactly why the POSIX verifier never
+    // relied on locking. File-index stability holds on both — R01 is the
+    // portable identity layer. A platform reporting the wrong inversion
+    // proves the probe dishonest, so this test is genuine behavioral
+    // evidence on every host, vacuous nowhere.
+    const scratch = mkdtempSync(path.join(os.tmpdir(), "fsatt-suite-"));
+    try {
+      const volume = IS_WIN32 ? win32VolumeKey(scratch)! : "c:";
+      const result = attestWin32Volume(volume, scratch);
+      expect(result.inconclusive).toEqual([]);
+      expect(result.fileIndexStableAcrossRename).toBe(true);
+      expect(result.ancestorRenameLockedWhileOpen).toBe(IS_WIN32);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });
