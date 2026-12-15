@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.6.1] — 2026-12-15
+
+### Fixed
+
+- Single-read evidence channels now absorb transient surface flux the way the verifier surface note prescribes (RFC-1616). Forge's own operational writes — integration-lock heartbeats, evidence-consult lock bookkeeping, journal artifacts — live inside the watched `<gitdir>/forge/` surface by design (CX-r26-B), and a bookkeeping tick landing inside an armed read window or the preflight re-enumeration loop degraded the read permanently: `flow.integrate` refused with `FLOW-INT-26` at a nondeterministic commit position on every integration of a long session delta, or crashed on preflight-class `EVIDENCE-REFUSED` consults. `createOriginGit` reads (`run`/`runExit`/`showMany`) now retry degradation paths within a bounded budget — completed spawns stay answers and never re-read — and the `gitEvidence` ride-out key widens from the mid-window messages to the transient-by-construction preflight refusal classes. Completed judgments (hostile config content, object re-hash mismatches) keep refusing fast, sustained churn still refuses once the budget is spent, and attestation consults do not ride out (CX-r32-A) — a retried single read answers only current state, never a forged one.
+
+### Scope
+
+- POSIX behavior is the release target of the fix above; no platform-support rows change. Sustained noise denser than the flux budget remains an honestly unverifiable window by design, and cold preflight cost in very large repositories is unchanged — noise intervals on the order of the integration-lock heartbeat (30s) are absorbed with margin, which is the production class this fix targets.
+
 ## [11.6.0] — 2026-12-15
 
 ### Added
