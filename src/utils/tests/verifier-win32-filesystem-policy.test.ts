@@ -93,7 +93,7 @@ describe("win32 filesystem policy — cloud-sync exclusion (R08)", () => {
 });
 
 describe("win32 filesystem policy — admission evaluation", () => {
-  const scratch = (volume: string) => `C:\\scratch`;
+  const scratch = (_volume: string) => `C:\\scratch`;
 
   test("out-of-policy shapes refuse with cause and root kind", () => {
     const result = evaluateWin32FilesystemAdmission(

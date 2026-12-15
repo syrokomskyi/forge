@@ -22,7 +22,7 @@ portability-justification: this file is the explicit RFC-0079 win32 pinning cont
 
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -316,9 +316,9 @@ describe("win32 pinning — R03 structural rename lock", () => {
       try {
         mkdirSync(path.join(root, "moved-target"), { recursive: true });
         rmSync(path.join(root, "moved-target"), { recursive: true, force: true });
-        require("node:fs").renameSync(path.join(root, "wt"), path.join(root, "wt-aside"));
+        renameSync(path.join(root, "wt"), path.join(root, "wt-aside"));
         renamed = true;
-        require("node:fs").renameSync(path.join(root, "wt-aside"), path.join(root, "wt"));
+        renameSync(path.join(root, "wt-aside"), path.join(root, "wt"));
       } catch {
         renamed = false;
       }

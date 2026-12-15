@@ -73,7 +73,6 @@ import {
   repoShaped,
   win32EvidenceAdmissionRefusalJson,
 } from "../../src/utils/verifier-git.ts";
-import { platformRefusalJson, verifierPosixOnlyRefusal } from "../../src/platform/platform.ts";
 import { WIN32_PLATFORM_RESIDUALS } from "../../src/utils/verifier-win32.ts";
 
 import { isDisposableCachePath } from "./disposable-cache.ts";

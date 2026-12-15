@@ -66,7 +66,7 @@ import os from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import { resolveSpawnPlan } from "./spawn.ts";
-import { platformRefusalJson, verifierPosixOnlyRefusal } from "../platform/platform.ts";
+import { platformRefusalJson } from "../platform/platform.ts";
 import {
   captureWin32MemberContentHashes,
   closeWin32RenameLocks,
