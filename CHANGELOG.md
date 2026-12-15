@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.6.0] — 2026-12-15
+
+### Added
+
+- Native-Windows verifier research and certification machinery (RFC-0075/RFC-0079): a behavioral NTFS probe suite, threat-model matrix, filesystem-admission attestation, byte-content re-proof, structural rename-lock, adversarial matrix, performance harness, and machine-readable certification evidence workflows. The implementation history is preserved for the dedicated certification train.
+
+### Fixed
+
+- Evidence consult-lock break elections now collect replaced contenders correctly on retry, Windows certification workflow evidence is bound to observable assertions, the packed smoke artifact installs its dependency closure, empty pre-initialized consumers are retargeted to `main`, and Windows child launch publishes both shell and `cmd` forge shims.
+- Windows taxonomy, scoped verification, lock-heartbeat, path, null-device, npm-bin, symlink, and harness assumptions were hardened across the authoring and consumer test contours.
+- Windows watch-event classification, volume-key normalization, and path-form held evidence were corrected in the preserved RFC-0079 certification train.
+
+### Changed
+
+- Expensive Windows verifier research and certification workflows no longer run automatically on every `develop` push; they remain available through deliberate `workflow_dispatch` evidence collection on a dedicated certification branch.
+- The release train remains fail-closed for uncertified native-Windows verdict-bearing surfaces. Post-certification end-to-end lifts of `correctness.gate` and base-authority construction are preserved on `wip/rfc-0079-windows-verifier`, but are not activated or claimed in this release.
+
+### Scope
+
+- This release does **not** certify new native-Windows governed-flow, correctness-gate, base-authority, freeze, integration-review, archive, or session evidence families. RFC-0079 remains unstamped pending a post-lift windows-2022 certification run, and the platform-support inventory intentionally continues to show only previously evidenced support rows.
+- POSIX behavior is the release target of the fixes above. Native Windows verifier progress is included as research/certification infrastructure and fail-closed hardening, not as a new operator-facing support claim.
+
 ## [11.5.0] — 2026-12-14
 
 ### Added
