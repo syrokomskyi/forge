@@ -16,6 +16,7 @@ the foreignDirt audit attribution.</purpose>
   <item>foreignDirt matches dirty-path governance ids against session briefs — a single unambiguous match, else owningSession: null.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0036: expose the swept untracked subset in the open envelope</item>
   <item>RFC-1599: sweep mechanics + foreignDirt audit for primary-checkout dirt</item>
   <item>RFC-1599: sweep primary dirt into opened worktrees + bind session writes to the owning checkout (RFC-1599)</item>
 </CHANGE_SUMMARY>
@@ -137,6 +138,9 @@ export async function enumerateSweepPlan(primary: string, io: WorkspaceIO): Prom
 export interface SweepResult {
   /** Repo-relative paths now staged in the worktree's index. */
   swept: string[];
+  /** RFC-0036: the untracked subset of swept[] — the entries a plain first
+   * commit would otherwise swallow invisibly. */
+  untracked: string[];
   /** path → reason — the path stays in the primary, surfaced as a warning. */
   refused: Record<string, string>;
 }
@@ -167,6 +171,7 @@ export async function applySweep(
   io: WorkspaceIO,
 ): Promise<SweepResult> {
   const swept: string[] = [];
+  const untracked: string[] = [];
   const refused: Record<string, string> = {};
   for (const e of entries) {
     const legs: SweepEntry[] =
@@ -211,6 +216,7 @@ export async function applySweep(
           }
           await io.rm(abs);
           swept.push(leg.path);
+          untracked.push(leg.path);
           continue;
         }
 
@@ -254,7 +260,7 @@ export async function applySweep(
       }
     }
   }
-  return { swept, refused };
+  return { swept, untracked, refused };
 }
 
 // ─── foreignDirt audit ───────────────────────────────────────────────────

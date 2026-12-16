@@ -20,6 +20,7 @@ hooks/worktree-setup.sh.</purpose>
   <item>Untracked repo-identity files (forge.yaml, forge.generated.yaml) never sweep — moving one would demote the primary.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0036: enumerate every swept path and use unstage-oriented guidance</item>
   <item>RFC-1599: FLOW-OPEN-01 becomes the documented sweep — every tracked-dirt + non-ignored-untracked path moves into the new worktree's index and the primary restores to HEAD via checkout-index; a mid-operation primary (merge/rebase/cherry-pick) refuses without mutating either checkout</item>
   <item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
   <item>RFC-1536: evidence — routing/warning tests, FLOW-OPEN-10 validation renumber, owning-worktree doc rule, frictions F-0091/F-0096/F-0106/F-0119 addressed</item>
@@ -582,18 +583,14 @@ export async function openFlowBranchCore(
     const sweep = sweepPrimary ? await applySweep(primary, worktree, sweepPlan.entries, io) : null;
     const sweepDiags: Diagnostic[] = [];
     if (sweep !== null && sweep.swept.length > 0) {
-      const shown = sweep.swept.slice(0, 10);
       sweepDiags.push({
         ruleId: "FLOW-OPEN-01",
         severity: "warning",
         message:
-          `swept ${sweep.swept.length} path(s) into the worktree index: ${shown.join(", ")}` +
-          (sweep.swept.length > shown.length
-            ? ` (+${sweep.swept.length - shown.length} more)`
-            : "") +
+          `swept ${sweep.swept.length} path(s) into the worktree index: ${sweep.swept.join(", ")}` +
           " — the primary is clean",
         fixHint:
-          "before the first commit, inspect git status --short and git diff --cached --name-status; swept paths are already staged and a plain git commit includes them. Commit only your intended paths with git commit --only -- <paths>; preserve other owners' work for explicit routing",
+          "Before the first commit, run `git status --short`; unstage swept entries that are not yours with `git rm --cached <path>`.",
       });
     }
     for (const [path, reason] of Object.entries(sweep?.refused ?? {})) {

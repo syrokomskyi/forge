@@ -316,8 +316,10 @@ describe("flow.open", () => {
       (d) => d.ruleId === "FLOW-OPEN-01" && d.severity === "warning",
     );
     expect(warning?.message).toContain("swept 5 path(s)");
-    expect(warning?.fixHint).toContain("git diff --cached --name-status");
-    expect(warning?.fixHint).toContain("git commit --only -- <paths>");
+    expect(warning?.message).toContain("loose.txt");
+    expect(warning?.message).toContain("blob.bin");
+    expect(warning?.fixHint).toBe("Before the first commit, run `git status --short`; unstage swept entries that are not yours with `git rm --cached <path>`.");
+    expect(new Set(data.sweep?.untracked)).toEqual(new Set(["loose.txt", "blob.bin"]));
     await writeFile(join(wt, "owned.txt"), "session work\n");
     const ownCommit = await gitExec(wt, ["commit", "--only", "-m", "owned work", "--", "owned.txt"]);
     // A new untracked file must first enter the index; the failed attempt
