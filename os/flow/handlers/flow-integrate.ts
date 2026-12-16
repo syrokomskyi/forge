@@ -44,7 +44,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { worktreeFreeze } from "../worktree-freeze.ts";
-import { containsNodeModulesSegment } from "../ignored-path-taxonomy.ts";
+import { containsNodeModulesSegment, type IgnoredPathVerdict } from "../ignored-path-taxonomy.ts";
 import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
@@ -66,7 +66,7 @@ import {
   isAncestor,
   requireGit,
   removeWorktreePreservingIgnored,
-  protectedIgnoredPaths,
+  scanIgnoredRemovalPaths,
   statusDirty,
   statusTracked,
   topLevel,
@@ -121,7 +121,7 @@ import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { loadForgeConfig } from "../../../src/config/forge-config.ts";
 import { authorityRootResolutionForSync } from "../../../src/business/runtime.ts";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const INTEGRATE_LOCK_WAIT_MS = 30 * 60_000;
@@ -164,8 +164,16 @@ export interface FlowIntegrateData {
   /** A rebase ran during this invocation. */
   rebased: boolean;
   gate: FlowScriptResult | null;
-  /** worktree-teardown script result when cleanup ran — never an integration-gate result. */
-  teardown?: FlowScriptResult | null;
+  /** RFC-0082/RFC-0034 teardown outcome. `hook` carries the consumer hook
+   * result; removed ignored-path classes are explicit machine-readable data. */
+  teardown?: {
+    hook: FlowScriptResult | null;
+    residentProcesses: Array<{ pid: number; command: string; stopped?: boolean }>;
+    memorySwept: string[];
+    countersJournalMerged: boolean;
+    directoryRemoved: boolean;
+    removed: { machineLocal: string[]; regenerable: string[] };
+  };
   processScan?: import("../resident-processes.ts").ResidentProcessScan;
   cleanedUp: boolean;
   /** RFC-1515: forge-local state paths the cleanliness check tolerated this
@@ -340,6 +348,75 @@ async function resolveEntry(
   return { common, entry: registry.branches.find((b) => b.name === branch) ?? null };
 }
 
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Lock-shaped machine-local paths block only when their recorded pid is live. */
+async function liveMachineLocalVerdicts(
+  worktree: string,
+  items: IgnoredPathVerdict[],
+): Promise<IgnoredPathVerdict[]> {
+  const live: IgnoredPathVerdict[] = [];
+  for (const item of items) {
+    let raw = "";
+    try {
+      raw = await readFile(join(worktree, item.path), "utf8");
+    } catch {
+      continue;
+    }
+    const jsonPid = /"pid"\s*:\s*(\d+)/.exec(raw)?.[1];
+    const numericPid = jsonPid ?? /^\s*(\d+)\s*$/.exec(raw)?.[1];
+    if (numericPid === undefined) continue;
+    const pid = Number(numericPid);
+    if (Number.isInteger(pid) && pid > 0 && processAlive(pid)) {
+      live.push({ ...item, detail: `live process holder pid ${pid}` });
+    }
+  }
+  return live;
+}
+
+function groupedIgnoredDiagnostic(
+  worktree: string,
+  verdicts: IgnoredPathVerdict[],
+): Diagnostic {
+  const order: IgnoredPathVerdict["class"][] = ["durable-evidence", "machine-local", "regenerable", "protected"];
+  const remedies: Record<IgnoredPathVerdict["class"], string> = {
+    "durable-evidence": "carry the evidence into the primary checkout or archive it before removal",
+    "machine-local": "stop the live process holder or remove the stale lock after proving it dead",
+    regenerable: "allow cleanup because the output can be regenerated",
+    protected: "preserve the data or explicitly remove it after inspection",
+  };
+  const groups = order
+    .map((cls) => ({ cls, items: verdicts.filter((item) => item.class === cls) }))
+    .filter((group) => group.items.length > 0);
+  const summary = groups
+    .map((group) => `${group.cls} (${group.items.length}): ${group.items.slice(0, 8).map((item) => item.path).join(", ")}${group.items.length > 8 ? ", …" : ""}`)
+    .join("; ");
+  return {
+    ruleId: "FLOW-INT-04",
+    severity: "error",
+    message: `worktree ${worktree} contains ${verdicts.length} ignored path(s) at teardown — ${summary}`,
+    fixHint: groups.map((group) => `${group.cls}: ${remedies[group.cls]}`).join("; ") + "; then retry cleanup — develop already moved",
+    data: {
+      total: verdicts.length,
+      countsByClass: Object.fromEntries(groups.map((group) => [group.cls, group.items.length])),
+      ignoredPaths: verdicts.map((item) => ({
+        path: item.path,
+        class: item.class,
+        source: item.source,
+        remedy: item.remedy,
+        ...(item.detail !== undefined ? { detail: item.detail } : {}),
+      })),
+    },
+  };
+}
+
 /** Step 6 — teardown, worktree removal, branch delete, registry, journal. */
 async function cleanupIntegrated(
   primary: string,
@@ -364,9 +441,9 @@ async function cleanupIntegrated(
   journalGateReport?: string,
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
   expectedBranchTip?: string,
-): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan }> {
+): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[] }> {
   let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
-  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan }> => {
+  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[] }> => {
   const branchExistsNow = await branchExists(primary, io, entry.name);
   const observedTip = branchExistsNow ? await git(primary, io, ["rev-parse", `refs/heads/${entry.name}`]) : null;
   if ((expectedBranchTip !== undefined && !branchExistsNow) || (branchExistsNow && (observedTip?.exitCode !== 0 || !observedTip.stdout.trim() || (expectedBranchTip !== undefined && observedTip.stdout.trim() !== expectedBranchTip)))) {
@@ -402,6 +479,10 @@ async function cleanupIntegrated(
   }
   let teardownRan: FlowScriptResult | null = null;
   let toleratedPaths: string[] = [];
+  let machineLocalCandidates: string[] = [];
+  let regenerableCandidates: string[] = [];
+  let machineLocalRemoved: string[] = [];
+  let regenerableRemoved: string[] = [];
   if (worktree !== null && (await io.exists(worktree))) {
     const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
     processScan = await inspectResidentProcesses(worktree);
@@ -413,17 +494,20 @@ async function cleanupIntegrated(
         return { cleanedUp: false, gate: null, diagnostics: [{ ruleId: "FLOW-INT-04", severity: "error", message: String(error), fixHint: "preserve the task payload and resolve the archive conflict before cleanup" }] };
       }
     }
-    const protectedPaths = (await protectedIgnoredPaths(worktree)).filter((name) =>
-      !(entry.owner.kind === "task" && (name === ".forge/task" || name.startsWith(".forge/task/"))));
-    if (protectedPaths.length > 0) {
+    const ignoredScan = await scanIgnoredRemovalPaths(
+      worktree,
+      false,
+      entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined,
+    );
+    machineLocalCandidates = ignoredScan.machineLocal.map((item) => item.path);
+    regenerableCandidates = ignoredScan.regenerable.map((item) => item.path);
+    const liveMachineLocal = await liveMachineLocalVerdicts(worktree, ignoredScan.machineLocal);
+    const protectedVerdicts = [...ignoredScan.protected, ...liveMachineLocal];
+    if (protectedVerdicts.length > 0) {
       return {
         cleanedUp: false,
         gate: null,
-        diagnostics: [{
-          ruleId: "FLOW-INT-04", severity: "error",
-          message: `worktree ${worktree} contains ignored data requiring preservation: ${protectedPaths.slice(0, 10).join(", ")}`,
-          fixHint: "preserve or explicitly remove the listed data, then retry cleanup; develop already moved",
-        }],
+        diagnostics: [groupedIgnoredDiagnostic(worktree, ignoredScan.verdicts.map((item) => liveMachineLocal.find((live) => live.path === item.path) ?? item))],
       };
     }
     // RFC-1509 Q-16: preserve BEFORE the teardown hook — a `git clean -fdx`
@@ -503,6 +587,8 @@ async function cleanupIntegrated(
         ],
       };
     }
+    machineLocalRemoved = machineLocalCandidates;
+    regenerableRemoved = regenerableCandidates;
   }
   if (branchExistsNow) {
     // RFC-1515: a vanished worktree leaves a stale `git worktree`
@@ -591,7 +677,7 @@ async function cleanupIntegrated(
     }
     throw error;
   }
-  return { cleanedUp: true, gate: teardownRan, diagnostics: [], processScan };
+  return { cleanedUp: true, gate: teardownRan, diagnostics: [], processScan, machineLocalRemoved, regenerableRemoved };
   };
   return {...await perform(), ...(processScan ? {processScan} : {})};
 }
@@ -2835,7 +2921,20 @@ async function integrateFlowBranchAttempt(
   return {
     ...inner,
     gate: inner.gate,
-    teardown: cleanup.gate,
+    teardown: {
+      hook: cleanup.gate,
+      residentProcesses: cleanup.processScan?.residents?.map((resident) => ({
+        pid: resident.pid,
+        command: resident.command,
+      })) ?? [],
+      memorySwept: [],
+      countersJournalMerged: false,
+      directoryRemoved: cleanup.cleanedUp,
+      removed: {
+        machineLocal: cleanup.machineLocalRemoved ?? [],
+        regenerable: cleanup.regenerableRemoved ?? [],
+      },
+    },
     processScan: cleanup.processScan,
     cleanedUp: cleanup.cleanedUp,
     // Integration warnings (FLOW-INT-16, FLOW-INT-18) survive the cleanup report.
