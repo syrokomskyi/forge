@@ -941,8 +941,49 @@ export async function integrateFlowBranch(
   opts: Parameters<typeof integrateFlowBranchAttempt>[2],
 ): Promise<FlowIntegrateData> {
   const phaseTimings: FlowPhaseTiming[] = [];
+  // RFC-0054: lifecycle recording observes the canonical integrate path —
+  // best-effort, never a refusal source; dry-run records nothing.
+  const lifecycleBranch = opts.branch;
+  let lifecycleCommon: string | null = null;
+  if (opts.dryRun !== true && lifecycleBranch !== null) {
+    try {
+      const { recordLifecycleBestEffort, lifecycleActor } = await import("../session-lifecycle.ts");
+      lifecycleCommon = await commonGitDir(io, repoRoot);
+      await recordLifecycleBestEffort(io, lifecycleCommon, {
+        branch: lifecycleBranch,
+        to: "integrating",
+        actor: lifecycleActor(),
+        detail: "flow.integrate started",
+      });
+    } catch {
+      /* lifecycle is audit, not gate */
+    }
+  }
   const data = await integrateFlowBranchAttempt(repoRoot, io, { ...opts, phaseTimings });
   data.phaseTimings = phaseTimings;
+  if (lifecycleCommon !== null && lifecycleBranch !== null) {
+    try {
+      const { recordLifecycleBestEffort, lifecycleActor } = await import("../session-lifecycle.ts");
+      const hasError = data.diagnostics.some((d) => d.severity === "error");
+      if (data.integrated === true) {
+        await recordLifecycleBestEffort(io, lifecycleCommon, {
+          branch: lifecycleBranch,
+          to: "integrated",
+          actor: lifecycleActor(),
+          detail: "flow.integrate merged",
+        });
+      } else if (hasError) {
+        await recordLifecycleBestEffort(io, lifecycleCommon, {
+          branch: lifecycleBranch,
+          to: "blocked",
+          actor: lifecycleActor(),
+          detail: `flow.integrate refused: ${data.diagnostics.find((d) => d.severity === "error")?.message.slice(0, 120) ?? "unknown"}`,
+        });
+      }
+    } catch {
+      /* lifecycle is audit, not gate */
+    }
+  }
   const error = data.diagnostics.find((d) => d.severity === "error");
   // RFC-0034: a landed merge is never a refusal — teardown failures journal
   // as integrate-teardown failed, so the refusal surface is for pre-merge

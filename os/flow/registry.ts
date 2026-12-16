@@ -144,6 +144,9 @@ export interface FlowJournalEvent {
     | "integrate-refusal"
     | "durable-state-relocated"
     | "durable-state-override"
+    /** RFC-0054: session close lifecycle state transition — the journal audit
+     * copy; the authoritative record lives in .git/forge/lifecycle/. */
+    | "lifecycle"
     /** RFC-1633: evidence-consult lock break/wait-refusal bookkeeping —
      * appended by evidence-lock.ts only on lock breaks and EVIDENCE-LOCKED
      * refusals (bounded cardinality; acquire/release never journals). */

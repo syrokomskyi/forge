@@ -434,6 +434,20 @@ export async function discardFlowBranch(
       detail: branchWasPresent ? opts.reason : `${opts.reason} (branch already missing; no tip observed)`,
       ...(toleratedPaths.length > 0 ? { toleratedState: toleratedPaths } : {}),
     });
+    // RFC-0054: discard is a terminal lifecycle transition.
+    try {
+      const { recordLifecycleBestEffort, lifecycleActor } = await import("../session-lifecycle.ts");
+      const { commonGitDir } = await import("../registry.ts");
+      const common = await commonGitDir(io, repoRoot);
+      await recordLifecycleBestEffort(io, common, {
+        branch,
+        to: "discarded",
+        actor: lifecycleActor(),
+        detail: "flow.discard",
+      });
+    } catch {
+      /* lifecycle is audit, not gate */
+    }
   } catch (error) {
     if (error instanceof LockTimeoutError || error instanceof FlowRegistrySchemaError) {
       return refuse("FLOW-07", error.message, `repair or remove ${registryPath(common)}`, {

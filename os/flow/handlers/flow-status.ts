@@ -100,6 +100,9 @@ export interface FlowBranchStatus {
    * resolved it yet, otherwise the recorded outcome; null when no merge
    * event applies. */
   teardown: "pending" | "completed" | "failed" | null;
+  /** RFC-0054 AC-4: machine-readable close-lifecycle classification —
+   * pre-migration sessions classify active with migrated: false. */
+  lifecycle: { state: string; migrated: boolean; terminal: boolean; enteredAt: string | null };
 }
 
 export interface FlowAuthoringSessionTopology {
@@ -314,6 +317,21 @@ export async function collectFlowStatus(
           return "pending";
         }
         return null;
+      })(),
+      lifecycle: await (async () => {
+        try {
+          const { readLifecycle, classifyLifecycle } = await import("../session-lifecycle.ts");
+          const record = await readLifecycle(io, common, name);
+          const classified = classifyLifecycle(record);
+          return {
+            state: classified.state,
+            migrated: classified.migrated,
+            terminal: classified.terminal,
+            enteredAt: record?.enteredAt ?? null,
+          };
+        } catch {
+          return { state: "active", migrated: false, terminal: false, enteredAt: null };
+        }
       })(),
     });
   }

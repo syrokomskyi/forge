@@ -65,6 +65,23 @@ Guard authority boundaries (RFC-0045 item 9):
   and the three hook entry points, FLOW-INT-22): hook content reaches
   `develop` only through `flow.install` regeneration.
 
+## Session close lifecycle
+
+Every session carries an authoritative close-lifecycle state (RFC-0054):
+`active`, `frozen-for-close`, `ready-to-integrate`, `blocked`, `integrating`,
+`integrated`, `parked`, `discarded`. The record lives in repo-local operational
+data (`.git/forge/lifecycle/`) and is projected into `flow.status` — it is never
+re-derived independently per command. Sessions opened before the lifecycle
+existed classify as `active` without rewriting history.
+
+Freezing a session for close captures a close manifest: branch head sha, status
+fingerprint, dirty inventory hash, actor, and evidence requirements (including
+the independent-review binding of every detected implementation RFC). Any
+worktree mutation after freeze invalidates the manifest and lifecycle commands
+report the deterministic `session-changed-after-freeze` diagnostic
+(`SESSION-CLOSE-01`) before mutating integration steps. `integrated`, `parked`,
+and `discarded` are terminal for lifecycle automation but retain evidence.
+
 ## Integration ownership
 
 Use one coherent product workstream per session, with multiple atomic commits. Before closing it, stop or hand off every writer using that checkout. Do not edit the session or primary checkout while integration is running; keep backups outside those trees. A sibling session has its own checkout and can continue independently.

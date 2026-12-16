@@ -323,6 +323,19 @@ export async function adoptFlowBranch(
       sha: tip,
       detail: opts.brief ?? `adopted existing branch ${branch}`,
     });
+    // RFC-0054: the session enters the authoritative lifecycle as active.
+    try {
+      const { recordLifecycleBestEffort, lifecycleActor } = await import("../session-lifecycle.ts");
+      await recordLifecycleBestEffort(io, common, {
+        branch,
+        to: "active",
+        actor: lifecycleActor(),
+        detail: "flow.open",
+        sha: tip,
+      });
+    } catch {
+      /* lifecycle is audit, not gate */
+    }
   } catch (error) {
     if (error instanceof LockTimeoutError) {
       return refuse(
@@ -757,6 +770,19 @@ export async function openFlowBranchCore(
         sha: baseSha,
         detail: opts.brief ?? `${opts.kind} opened by ${ownerId}`,
       });
+      // RFC-0054: the session enters the authoritative lifecycle as active.
+      try {
+        const { recordLifecycleBestEffort, lifecycleActor } = await import("../session-lifecycle.ts");
+        await recordLifecycleBestEffort(io, common, {
+          branch: name,
+          to: "active",
+          actor: lifecycleActor(),
+          detail: "flow.open",
+          sha: baseSha,
+        });
+      } catch {
+        /* lifecycle is audit, not gate */
+      }
     } catch (error) {
       if (error instanceof LockTimeoutError) {
         return refuse(
