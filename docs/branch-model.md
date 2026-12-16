@@ -71,7 +71,7 @@ Use one coherent product workstream per session, with multiple atomic commits. B
 
 Integration binds review and gate results to the candidate commit and content snapshot, merges the checked SHA, and rechecks the snapshot and branch before cleanup. `FLOW-INT-28` requires inspecting the changed session and repeating the affected checks; do not use automatic cleanup to erase the evidence. These comparisons detect observed drift but do not prevent arbitrary external writes or prove the absence of a transient edit restored between snapshots.
 
-Unknown ignored evidence is retained during removal. Untracked release output is retained for an explicit decision. The disposable set is limited to root `node_modules`, `.turbo`, `dist`, `coverage`, `.astro`, plus package-local `node_modules` and `.turbo`; tracked files inside these directories remain part of the content snapshot. A directory such as `.mission/dist` is evidence, not an automatic cache exception. A partial result distinguishes merge/release completion from cleanup completion and names the retained state.
+Unknown ignored evidence is retained during removal. Untracked release output is retained for an explicit decision. Ignored paths are classified by one taxonomy rather than command-specific cache rules: `durable-evidence` is preserved or relocated; `machine-local` is operator/machine state that requires holder inspection before removal; `regenerable` output may be removed because a command can rebuild it; and every unknown path remains protected fail-closed. Built-in regenerable roots include `node_modules` at any depth, `.turbo`, `dist`, `coverage`, and `.astro`; consumers may extend the regenerable and durable-evidence classes through `bindings.paths.regenerableCaches` and `bindings.paths.durableEvidence` in `forge.yaml`. Tracked files inside these directories remain part of the content snapshot. A directory such as `.mission/dist` is evidence, not an automatic cache exception. Install artifacts under `node_modules` are cleaned automatically during integrate and reported under `cleaned`; other cleanup remains explicit. A partial result distinguishes merge/release completion from cleanup completion and names the retained state.
 
 For managed products, invoke lifecycle operations through the business-root authority and its supported targeting. A direct business control plane does not open a session for its own edits.
 
@@ -184,14 +184,29 @@ local record do not require local approval. Preview performs the same check.
 
 ### Recovering an unregistered session branch
 
-`flow.open` creates a new registered branch; it cannot attach registry metadata
-to an arbitrary existing branch. Preserve the orphan branch and its worktree.
-Open a new registered session through the appropriate authority, inspect the
-orphan's commits and uncommitted evidence, and replay the intended changes into
-that session. Re-run checks and obtain review bound to the resulting candidate
-before `flow.integrate`. Do not copy a prior report's candidate SHA onto a new
-history. If part of the orphan already landed, establish the exact remaining
-changes first: Git merge-base alone does not prove the original session base.
+When work was committed on an unregistered branch that follows the fixed
+`auto/<kind>-<YYMMDD>-<NN>-<slug>` grammar, register it in place instead of
+replaying it by hand:
+
+```sh
+pnpm exec forge flow.open --adopt auto/session-260316-01-completed-work
+```
+
+`--adopt` is mutually exclusive with `--kind` and `--slug`; the adopted branch
+is registered as a session. If a worktree is already checked out on that
+branch, Forge registers that worktree in place. If none exists, Forge creates
+the conventional session worktree without altering the branch tip. Adoption
+does not create commits, sweep primary dirt, run the setup hook, rewrite
+history, or judge the branch content. `flow.integrate` remains the judge of
+the resulting candidate; re-run checks and obtain review bound to that
+candidate before integration.
+
+Adoption refuses with `FLOW-OPEN-13` when the branch is outside the `auto/`
+grammar or is already registered. If part of the orphan already landed,
+establish the exact remaining changes first: Git merge-base alone does not
+prove the original session base. For a non-conforming branch, preserve it and
+use the normal review/replay operator workflow rather than renaming history
+silently.
 
 ### Integration lock wait
 

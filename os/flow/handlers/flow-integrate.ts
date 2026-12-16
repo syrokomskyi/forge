@@ -44,6 +44,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { worktreeFreeze } from "../worktree-freeze.ts";
+import { containsNodeModulesSegment } from "../ignored-path-taxonomy.ts";
 import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
@@ -194,6 +195,9 @@ export interface FlowIntegrateData {
   reattachedTo?: string;
   /** RFC-1531: reattach target a --dry-run reports without mutating. */
   wouldReattach?: string;
+  /** RFC-0036: install artifacts under node_modules removed automatically
+   * before the dirty verdict. Distinct from opt-in --auto-clean. */
+  cleaned?: string[];
   /** RFC-1531: disposable-class paths --auto-clean deleted this run. */
   autoCleaned?: string[];
   /** RFC-1531: sha of the --autocommit sweep commit (SWEEP_COMMIT_SUBJECT). */
@@ -258,6 +262,7 @@ function refuse(
     ...(partial?.toleratedState !== undefined ? { toleratedState: partial.toleratedState } : {}),
     ...(partial?.toleratedDirt !== undefined ? { toleratedDirt: partial.toleratedDirt } : {}),
     ...(partial?.reattachedTo !== undefined ? { reattachedTo: partial.reattachedTo } : {}),
+    ...(partial?.cleaned !== undefined ? { cleaned: partial.cleaned } : {}),
     ...(partial?.autoCleaned !== undefined ? { autoCleaned: partial.autoCleaned } : {}),
     ...(partial?.autocommitSha !== undefined ? { autocommitSha: partial.autocommitSha } : {}),
     ...(partial?.restoredImporters !== undefined
@@ -350,6 +355,7 @@ async function cleanupIntegrated(
   journalAutoResolved?: string[],
   journalRemediation?: {
     reattachedTo?: string;
+    cleaned?: string[];
     autoCleaned?: string[];
     autocommitSha?: string;
     restoredImporters?: string[];
@@ -549,6 +555,9 @@ async function cleanupIntegrated(
       ...(journalRemediation?.reattachedTo !== undefined
         ? { reattachedTo: journalRemediation.reattachedTo }
         : {}),
+      ...(journalRemediation?.cleaned !== undefined && journalRemediation.cleaned.length > 0
+        ? { cleaned: journalRemediation.cleaned }
+        : {}),
       ...(journalRemediation?.autoCleaned !== undefined && journalRemediation.autoCleaned.length > 0
         ? { autoCleaned: journalRemediation.autoCleaned }
         : {}),
@@ -706,6 +715,7 @@ interface IntegrateGateState {
   postRebaseRegen?: PostRebaseRegenResult;
   manifestValidationDeferred: boolean;
   reattachedTo?: string;
+  cleaned?: string[];
   autoCleaned?: string[];
   autocommitSha?: string;
   restoredImporters?: string[];
@@ -1452,6 +1462,32 @@ async function integrateFlowBranchAttempt(
       }
     }
 
+    // RFC-0036: install artifacts are not session work. Remove node_modules
+    // debris before the dirty verdict and report it separately from opt-in
+    // --auto-clean. A failed removal simply leaves the entry in the verdict,
+    // which then refuses FLOW-INT-01 through the ordinary fail-closed path.
+    let cleaned: string[] | undefined;
+    if (dirty.entries.length > 0) {
+      const installArtifacts = classifyDirtyTree(dirty.entries).filter(
+        (entry) => entry.class === "disposable" && containsNodeModulesSegment(entry.path),
+      );
+      if (installArtifacts.length > 0) {
+        cleaned = [];
+        for (const entry of installArtifacts) {
+          try {
+            await rm(join(branchWorktree, entry.path), { force: true, recursive: true });
+            cleaned.push(entry.path);
+            opts.onProgress?.(`cleaned install artifact: ${entry.path}`);
+          } catch (error) {
+            opts.onProgress?.(
+              `install artifact cleanup could not delete ${entry.path}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+        dirty = await statusDirty(branchWorktree, io);
+      }
+    }
+
     // RFC-1531 remediation flags — before the dirty checks: --auto-clean
     // deletes ONLY disposable-class paths (closed allowlist — a work-class
     // member in the set deletes nothing and still refuses FLOW-INT-01, and
@@ -2072,6 +2108,7 @@ async function integrateFlowBranchAttempt(
       ...(autoResolveDeferred.length > 0 ? { autoResolveDeferred } : {}),
       ...(postRebaseRegen !== undefined ? { postRebaseRegen } : {}),
       ...(reattachedTo !== undefined ? { reattachedTo } : {}),
+      ...(cleaned !== undefined ? { cleaned } : {}),
       ...(autoCleaned !== undefined ? { autoCleaned } : {}),
       ...(autocommitSha !== undefined ? { autocommitSha } : {}),
       ...(restoredImporters !== undefined ? { restoredImporters } : {}),
@@ -2112,6 +2149,7 @@ async function integrateFlowBranchAttempt(
       autoResolveDeferred,
       postRebaseRegen,
       reattachedTo,
+      cleaned,
       autoCleaned,
       autocommitSha,
       restoredImporters,
@@ -2321,6 +2359,7 @@ async function integrateFlowBranchAttempt(
         : {}),
       ...(postRebaseRegen !== undefined ? { postRebaseRegen } : {}),
       ...(reattachedTo !== undefined ? { reattachedTo } : {}),
+      ...(cleaned !== undefined && cleaned.length > 0 ? { cleaned } : {}),
       ...(autoCleaned !== undefined && autoCleaned.length > 0 ? { autoCleaned } : {}),
       ...(autocommitSha !== undefined ? { autocommitSha } : {}),
       ...(restoredImporters !== undefined && restoredImporters.length > 0
@@ -2768,6 +2807,7 @@ async function integrateFlowBranchAttempt(
       inner.autoResolved,
       {
         reattachedTo: inner.reattachedTo,
+        cleaned: inner.cleaned,
         autoCleaned: inner.autoCleaned,
         autocommitSha: inner.autocommitSha,
         restoredImporters: inner.restoredImporters,
@@ -2882,6 +2922,9 @@ export async function runFlowIntegrate(
       }
       if (data.reattachedTo !== undefined) {
         logger.info(`  reattached: ${data.reattachedTo}`);
+      }
+      if (data.cleaned !== undefined && data.cleaned.length > 0) {
+        logger.info(`  cleaned: ${data.cleaned.join(", ")}`);
       }
       if (data.autoCleaned !== undefined && data.autoCleaned.length > 0) {
         logger.info(`  auto-cleaned: ${data.autoCleaned.join(", ")}`);

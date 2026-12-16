@@ -610,7 +610,7 @@ describe("RFC-1602 deferred regen record", () => {
     );
   });
 
-  it("skips a never-tracked moved mission source while staging a tracked document move", async () => {
+  it("classifies a never-tracked moved mission source as ignored while staging a tracked document move", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "docs-archive-mission-skip-"));
     initRepo(root);
     mkdirSync(path.join(root, "docs/archive"), {recursive: true});
@@ -623,8 +623,11 @@ describe("RFC-1602 deferred regen record", () => {
     writeFileSync(path.join(root, "missions/archive/m-1/close-report.json"), "{}");
     const staged = await stageMovedPairs({workspaceRoot: root, movedPaths: ["docs/a.md", "docs/archive/a.md", "missions/m-1/close-report.json", "missions/archive/m-1/close-report.json"]});
     expect(staged.error).toBeUndefined();
-    expect(staged.skipped).toEqual(["missions/m-1/close-report.json"]);
-    expect(staged.ignored).toEqual(["missions/archive/m-1/close-report.json"]);
+    expect(staged.skipped ?? []).toEqual([]);
+    expect(staged.ignored).toEqual([
+      "missions/archive/m-1/close-report.json",
+      "missions/m-1/close-report.json",
+    ]);
     const status = execFileSync("git", ["-C", root, "status", "--porcelain"], {encoding: "utf8"});
     expect(status).not.toContain("pnpm-lock.yaml");
     expect(status).not.toContain("MM");

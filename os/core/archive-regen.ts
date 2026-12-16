@@ -295,16 +295,28 @@ export async function stageMovedPairs(options: {
     // matching a broad ignore pattern still stages its delete cleanly, so
     // the refusal set (and the stageable set) sees only worktree-present
     // ignored paths.
-    const ignored =
+    const ignoredPatterns =
       ignoredResult.exitCode === 0
-        ? ignoredResult.stdout
-            .split("\n")
-            .filter((l) => l.length > 0 && existsSync(path.join(workspaceRoot, l)))
+        ? ignoredResult.stdout.split("\n").filter((l) => l.length > 0)
         : [];
+    const presentIgnored = ignoredPatterns.filter((l) =>
+      existsSync(path.join(workspaceRoot, l)),
+    );
+    // RFC-0036: mission bookkeeping is gitignored durable state. A moved-away
+    // source path no longer exists, but check-ignore still proves it is an
+    // ignored pathspec; classify it as ignored rather than skipped.
+    const absentMissionBookkeeping = movedPaths.filter(
+      (candidate) =>
+        candidate.startsWith("missions/") &&
+        ignoredPatterns.includes(candidate) &&
+        !existsSync(path.join(workspaceRoot, candidate)),
+    );
+    const ignored = [...new Set([...presentIgnored, ...absentMissionBookkeeping])];
     const trackedResult = await verifierGit(workspaceRoot, ["ls-files", "-z", "--", ...movedPaths]);
     if (trackedResult.exitCode !== 0) return {staged: 0, ignored, error: "tracked move paths could not be verified; staging refused"};
     const tracked = trackedResult.stdout.split("\0").filter(Boolean);
     const skipped = movedPaths.filter((p) => !existsSync(path.join(workspaceRoot, p)) &&
+      !ignored.includes(p) &&
       !tracked.some((file) => file === p || file.startsWith(`${p.replace(/\/$/, "")}/`)));
     const stageable = movedPaths.filter((p) => !ignored.includes(p) && !skipped.includes(p));
     if (stageable.length === 0) {

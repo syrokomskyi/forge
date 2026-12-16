@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0036: report ignored mission bookkeeping pathspecs separately in docs.archive data</item>
   <item>RFC-1585: review wave — write-path corruptions, --check flag, scaffold hydration
 
 Independent fo-review (isolation: subagent) found: empty marker pairs lost
@@ -51,6 +52,7 @@ import type {
   ForgeNextStep,
   ForgeRuntimeContext,
 } from "../../src/types.ts";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import {} from "../../src/utils/verifier-git.ts";
 import {
@@ -1569,6 +1571,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
           // the staging helper reports that exclusion and refuses unreadable
           // tracked evidence before any git add.
           let stagedMovePairs = 0;
+          let bookkeepingIgnored: string[] = [];
           const bookkeepingWarnings: string[] = [];
           if (!dryRun && totalMoved > 0) {
             const stagePaths = new Set<string>();
@@ -1589,6 +1592,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
               movedPaths: stagePathList,
               workspaceRoot: routedContext.workspaceRoot,
             });
+            bookkeepingIgnored = staged.ignored ?? [];
             for (const skipped of staged.skipped ?? []) bookkeepingWarnings.push(`${skipped} is absent and was never tracked — no source deletion needs staging`);
             if (staged.error) {
               return {exitCode: 1, data: {command: "docs.archive", status: "fail", totalMoved, totalSkipped, results, dryRun,
@@ -1606,7 +1610,9 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
             // would carry the source `D` alone and pinned.validate flags it.
             for (const ignoredPath of staged.ignored) {
               bookkeepingWarnings.push(
-                `${ignoredPath} is .gitignore'd — the destination was not staged; inspect any tracked source deletion before committing`,
+                existsSync(path.join(routedContext.workspaceRoot, ignoredPath))
+                  ? `${ignoredPath} is .gitignore'd — the destination was not staged; inspect any tracked source deletion before committing`
+                  : `${ignoredPath} is accepted gitignored mission bookkeeping — no staged deletion is required`,
               );
             }
             // RFC-1602 AC-4: MM sweep over the bookkeeping set — staged
@@ -1654,6 +1660,7 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
                 file: deferredRegenFile,
               },
               stagedMovePairs,
+              ignored: bookkeepingIgnored,
               warnings: bookkeepingWarnings,
             },
             summary: dryRun
