@@ -13,6 +13,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>FORGE_STATE_FILES is an exact-path/prefix allowlist; removers delete tolerated paths right before worktree removal.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0082: taxonomy-driven ignored removal scan and classification</item>
   <item>RFC-1616: widen the flux ride-out key to the transient preflight refusal classes — forge bookkeeping flux inside `<gitdir>/forge/` degraded evidence consults permanently</item>
   <item>RFC-1616: admit-list ls-files worktree scope and pin internal check-ignore consults (RFC-1616 r40)</item>
   <item>RFC-1616: close r41 trust-boundary counterexamples — per-argv ignored-dir prune, file-valued argv strip/forbid, unconditional upstream pins</item>
@@ -76,7 +77,11 @@ import {
 } from "../../src/utils/verifier-git.ts";
 import { WIN32_PLATFORM_RESIDUALS } from "../../src/utils/verifier-win32.ts";
 
-import { isDisposableCachePath } from "./disposable-cache.ts";
+import {
+  classifyIgnoredPath,
+  readIgnoredPathDeclarations,
+  type IgnoredPathVerdict,
+} from "./ignored-path-taxonomy.ts";
 import { LockTimeoutError } from "./locks.ts";
 import {
   describeEvidenceLockError,
@@ -1417,42 +1422,75 @@ export async function statusTracked(
  * never a blocker); a vanished worktree reports `vanished: true` instead of
  * propagating exit-128.
  */
-/** Ignored data is durable unless it is in an explicitly disposable cache directory. */
-export async function protectedIgnoredPaths(worktree: string, includeUntracked = false, archivedTaskRoot?: string): Promise<string[]> {
+export interface IgnoredRemovalScan {
+  /** Full untruncated typed surface seen at removal time. */
+  verdicts: IgnoredPathVerdict[];
+  /** Classes that still block removal: protected plus durable evidence awaiting carry-over. */
+  protected: IgnoredPathVerdict[];
+  regenerable: IgnoredPathVerdict[];
+  machineLocal: IgnoredPathVerdict[];
+}
+
+/** Enumerate ignored (and optionally untracked) residue once through the RFC-0082 taxonomy. */
+export async function scanIgnoredRemovalPaths(worktree: string, includeUntracked = false, archivedTaskRoot?: string): Promise<IgnoredRemovalScan> {
   const result = throwOnFailure(
     await gitEvidence(worktree, ["status", "--porcelain", "-z", "-uall", "--ignored=matching"]),
     "git status ignored paths",
   );
   const taskArchived = archivedTaskRoot !== undefined && await taskFilesMatchArchive(worktree, archivedTaskRoot);
-  const paths = result.stdout.split("\0")
+  const declarations = readIgnoredPathDeclarations(worktree);
+  const roots = result.stdout.split("\0")
     .filter((entry) => entry.startsWith("!! ") || (includeUntracked && entry.startsWith("?? ")))
-    .map((entry) => entry.slice(3))
-    .filter((name) => !isDisposableCachePath(name))
-    ;
-  const expanded: string[] = [];
+    .map((entry) => entry.slice(3));
+  const verdicts: IgnoredPathVerdict[] = [];
+  const seen = new Set<string>();
+  const push = (path: string): void => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    verdicts.push(classifyIgnoredPath(path, declarations));
+  };
   async function visit(name: string): Promise<void> {
-    if (isDisposableCachePath(name)) return;
+    const initial = classifyIgnoredPath(name, declarations);
+    // Regenerable and machine-local roots collapse to one typed removal item;
+    // descending node_modules or cache forests would multiply cost without
+    // changing the remedy. Durable/protected directories still expand so the
+    // operator sees the evidence leaves they must adjudicate.
+    if (initial.class === "regenerable" || initial.class === "machine-local") {
+      push(name);
+      return;
+    }
     const stat = await ignoredLstat(join(worktree, name));
     if (stat.isDirectory() && !stat.isSymbolicLink()) {
       const children = await ignoredReaddir(join(worktree, name));
-      if (!children.length) expanded.push(name);
+      if (!children.length) push(name);
       for (const child of children) await visit(`${name.replace(/\/$/, "")}/${child}`);
-    } else expanded.push(name);
+    } else push(name);
   }
-  for (const name of paths) await visit(name);
-  return expanded.filter((name) => !(taskArchived && (name === ".forge/task" || name.startsWith(".forge/task/"))));
+  for (const name of roots) await visit(name);
+  const filtered = verdicts.filter((item) => !(taskArchived && (item.path === ".forge/task" || item.path.startsWith(".forge/task/"))));
+  return {
+    verdicts: filtered,
+    protected: filtered.filter((item) => item.class === "protected" || item.class === "durable-evidence"),
+    regenerable: filtered.filter((item) => item.class === "regenerable"),
+    machineLocal: filtered.filter((item) => item.class === "machine-local"),
+  };
 }
 
-/** Refuse removal when ignored evidence has no declared disposable classification. */
-export async function removeWorktreePreservingIgnored(repo: string, io: WorkspaceIO, worktree: string, force: boolean, protectUntracked = force, archivedTaskRoot?: string): Promise<ExecResult & {processScan?: ResidentProcessScan}> {
+/** Ignored data is durable unless the taxonomy classes it removable. */
+export async function protectedIgnoredPaths(worktree: string, includeUntracked = false, archivedTaskRoot?: string): Promise<string[]> {
+  return (await scanIgnoredRemovalPaths(worktree, includeUntracked, archivedTaskRoot)).protected.map((item) => item.path);
+}
+
+/** Refuse removal when ignored evidence has no declared removable classification. */
+export async function removeWorktreePreservingIgnored(repo: string, io: WorkspaceIO, worktree: string, force: boolean, protectUntracked = force, archivedTaskRoot?: string): Promise<ExecResult & {processScan?: ResidentProcessScan; ignoredScan?: IgnoredRemovalScan}> {
   const processScan = await inspectResidentProcesses(worktree);
   const residents = residentProcessRefusal(processScan);
   if (residents) return {exitCode: 1, stdout: "", stderr: residents, processScan};
-  const protectedPaths = await protectedIgnoredPaths(worktree, protectUntracked, archivedTaskRoot);
-  if (protectedPaths.length > 0) {
-    return { exitCode: 1, stdout: "", stderr: `untracked or ignored data requires preservation in ${worktree}: ${protectedPaths.slice(0, 10).join(", ")}`, processScan };
+  const ignoredScan = await scanIgnoredRemovalPaths(worktree, protectUntracked, archivedTaskRoot);
+  if (ignoredScan.protected.length > 0) {
+    return { exitCode: 1, stdout: "", stderr: `untracked or ignored data requires preservation in ${worktree}: ${ignoredScan.protected.map((item) => item.path).slice(0, 10).join(", ")}`, processScan, ignoredScan };
   }
-  return {...await git(repo, io, ["worktree", "remove", ...(force ? ["--force"] : []), worktree]), processScan};
+  return {...await git(repo, io, ["worktree", "remove", ...(force ? ["--force"] : []), worktree]), processScan, ignoredScan};
 }
 
 export async function statusDirty(worktree: string, io: WorkspaceIO): Promise<DirtyStatus> {

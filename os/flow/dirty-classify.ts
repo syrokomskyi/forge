@@ -16,6 +16,7 @@ classifyDirt, which emits the same enum.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0082: delegate regenerable dirt rules to the ignored-path taxonomy</item>
   <item>RFC-0036: classify node_modules install artifacts as disposable</item>
   <item>RFC-1531: closed dirty-path classifier + remediation flags on flow.integrate</item>
   <item>RFC-1531: add flow.integrate remediation flags on the shared dirty classifier</item>
@@ -26,6 +27,7 @@ classifyDirt, which emits the same enum.</purpose>
 */
 
 import { isForgeStatePath } from "./git.ts";
+import { isBuiltinRegenerablePath } from "./ignored-path-taxonomy.ts";
 
 /**
  * The closed vocabulary (Q-4): RFC-1537's tolerated-family classes
@@ -95,7 +97,6 @@ export const AUTO_CLEAN_PASS_CLASSES: readonly DirtyClass[] = [
  * here — they are reported through toleratedState, never swept.
  */
 export const DISPOSABLE_PATH_RULES: readonly RegExp[] = [
-  /(^|\/)node_modules(\/|$)/,
   /\.stale$/,
   /(^|\/)\.?coverage(\/|$)/,
   /(^|\/)tmp(-[^/]*)?(\/|$)/,
@@ -111,6 +112,7 @@ export const DISPOSABLE_PATH_RULES: readonly RegExp[] = [
 export function classifyDirtyPath(path: string): DirtyClass {
   const clean = path.replace(/\/+$/, "");
   if (isForgeStatePath(clean)) return "tolerated";
+  if (isBuiltinRegenerablePath(clean)) return "disposable";
   if (DISPOSABLE_PATH_RULES.some((r) => r.test(clean))) return "disposable";
   return "work";
 }

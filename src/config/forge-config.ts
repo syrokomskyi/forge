@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0082: ignored-path taxonomy consumer bindings</item>
   <item>RFC-1616: close RFC-1616 r2 trust-boundary counterexamples</item>
   <item>RFC-1616: close RFC-1616 r5 trust-boundary counterexamples</item>
   <item>RFC-1617: outcomeBuildTimeoutMs binding for sites exceeding the 15-minute probe build cap; regenerate command manifest; heal SKILL-17 id + twin drift</item>
@@ -79,6 +80,9 @@ export const forgeBindingsSchema = z.object({
     correctnessLedger: z.string().nullable().default(null),
     // RFC-1580: committed forge/oracle-review@1 records (null = docs/correctness/reviews).
     oracleReviewsDir: z.string().nullable().default(null),
+    // RFC-0082: consumer-declared ignored-path taxonomy roots.
+    regenerableCaches: z.array(z.string()).default([]),
+    durableEvidence: z.array(z.string()).default([]),
   }),
   terminology: z.record(z.string(), z.string()).default({}),
   // RFC-1096: consumer-level Compass policy overrides (same shape as the
@@ -153,6 +157,9 @@ export interface ForgeBindings {
     correctnessLedger?: string | null;
     // RFC-1580: oracle review records (null/absent = docs/correctness/reviews).
     oracleReviewsDir?: string | null;
+    // RFC-0082: consumer-declared ignored-path taxonomy roots.
+    regenerableCaches?: string[];
+    durableEvidence?: string[];
   };
   terminology: Record<string, string>;
   compass?: CompassPolicyOverrides;
