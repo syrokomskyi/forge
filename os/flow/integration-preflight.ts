@@ -1,0 +1,228 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0056 — predictive evidence-aware integration preflight. Every gate
+that can be evaluated before mutation is evaluated once here, producing a
+structured pass/refuse/warn/notEvaluated verdict surface with stable rule ids;
+checks that inherently depend on rebase or gate execution report notEvaluated
+honestly. flow.integrate --dry-run renders this object; real integration reuses
+the same evaluation rather than rediscovering failures ad hoc, and reports
+explicitly when post-rebase evidence inputs differ from the preflight input
+generation.</purpose>
+<non-goals>
+  <item>No gate weakening — notEvaluated is an honesty surface, never a pass.</item>
+  <item>The bounded validator chain of RFC-1528 keeps its own ordering inside the integrate sequence; this model binds its verdict when the chain already ran.</item>
+</non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
+*/
+
+import type { WorkspaceIO } from "../../src/types.ts";
+import { evaluateImplementationApproval } from "../rfc/implementation-approval-gate.ts";
+import { evaluateIntegrationReviewEvidence } from "../rfc/review-evidence-gate.ts";
+import { loadForgeConfig } from "../../src/config/forge-config.ts";
+import { closeStatusFingerprint } from "./session-lifecycle.ts";
+import { statusDirty } from "./git.ts";
+import { classifyDirtyTree, summarizeClasses } from "./dirty-classify.ts";
+
+export type PreflightVerdict = "pass" | "refuse" | "warn" | "notEvaluated";
+
+/** The closed gate vocabulary of the predictive preflight model (RFC-0056 AC-2). */
+export const PREFLIGHT_GATES = [
+  "registration",
+  "dirty-tree",
+  "implementation-approval",
+  "review-evidence",
+  "projection-freshness",
+  "foreign-operations",
+  "teardown-safety",
+  "rebase-outcome",
+  "repository-gate",
+  "correctness-gate",
+] as const;
+export type PreflightGate = (typeof PREFLIGHT_GATES)[number];
+
+export interface PreflightGateVerdict {
+  gate: PreflightGate;
+  verdict: PreflightVerdict;
+  /** Stable rule id for refusals/warnings — the same id the mutating path uses. */
+  ruleId?: string;
+  message?: string;
+  fixHint?: string;
+  data?: unknown;
+}
+
+/** The exact input tuple the evaluation bound — RFC-0056 AC-4 generation. */
+export interface PreflightInputGeneration {
+  headSha: string;
+  statusFingerprint: string;
+  base: string;
+}
+
+export interface IntegrationPreflightEvaluation {
+  branch: string;
+  evaluatedAt: string;
+  inputGeneration: PreflightInputGeneration;
+  gates: PreflightGateVerdict[];
+}
+
+export function preflightVerdictOf(evaluation: IntegrationPreflightEvaluation, gate: PreflightGate): PreflightGateVerdict | undefined {
+  return evaluation.gates.find((g) => g.gate === gate);
+}
+
+export function preflightRefusals(evaluation: IntegrationPreflightEvaluation): PreflightGateVerdict[] {
+  return evaluation.gates.filter((g) => g.verdict === "refuse");
+}
+
+const MUTATION_BOUND_GATES: PreflightGate[] = ["rebase-outcome", "repository-gate", "correctness-gate"];
+
+/** Evaluate every pre-mutation-observable gate over the current branch delta.
+ * Gates that inherently depend on the rebase or on gate execution are reported
+ * notEvaluated — honest absence, never a silent skip (RFC-0056 AC-2). */
+export async function evaluateIntegrationPreflight(input: {
+  worktree: string;
+  branch: string;
+  io: WorkspaceIO;
+  base?: string;
+  /** Registry-recorded session base — passed through to the approval gate so
+   * real integration reuses the identical verdict shape (RFC-0056 AC-3). */
+  sessionBase?: string | null;
+  /** When false, expensive/non-observable gates degrade to notEvaluated. */
+  evaluateReviewEvidence?: boolean;
+  now?: Date;
+}): Promise<IntegrationPreflightEvaluation> {
+  const io = input.io;
+  const base = input.base ?? "develop";
+  const gates: PreflightGateVerdict[] = [];
+  const generation = await closeStatusFingerprint(io, input.worktree);
+
+  // registration consistency is proven by the caller having resolved the
+  // entry and worktree — reaching evaluation at all is the pass evidence.
+  gates.push({ gate: "registration", verdict: "pass" });
+
+  // dirty-tree classes — observable, non-mutating.
+  const dirty = await statusDirty(input.worktree, io);
+  const classified = classifyDirtyTree(dirty.entries);
+  if (dirty.entries.length === 0) {
+    gates.push({ gate: "dirty-tree", verdict: "pass" });
+  } else {
+    const blocker = classified.filter((c) => c.class !== "disposable");
+    gates.push({
+      gate: "dirty-tree",
+      verdict: blocker.length > 0 ? "refuse" : "warn",
+      ruleId: "FLOW-INT-01",
+      message: `worktree ${input.worktree} has ${dirty.entries.length} uncommitted change(s)`,
+      fixHint:
+        "commit or revert the uncommitted changes inside the session worktree, or remediate with --auto-clean / --autocommit, then re-run",
+      data: { entries: classified, classes: summarizeClasses(classified), toleratedState: dirty.toleratedState },
+    });
+  }
+
+  // implementation approval — observable.
+  const approval = await evaluateImplementationApproval({
+    workspaceRoot: input.worktree,
+    base,
+    head: "HEAD",
+    ...(input.sessionBase != null ? { sessionBase: input.sessionBase } : {}),
+  });
+  if (approval.length === 0) {
+    gates.push({ gate: "implementation-approval", verdict: "pass" });
+  } else {
+    const first = approval[0]!;
+    gates.push({
+      gate: "implementation-approval",
+      verdict: "refuse",
+      ruleId: first.ruleId,
+      message: first.message,
+      ...(first.fixHint !== undefined ? { fixHint: first.fixHint } : {}),
+      // The full diagnostic set rides the verdict so real integration reuses
+      // this evaluation object literally instead of re-running the gate.
+      data: { diagnostics: approval },
+    });
+  }
+
+  // independent-review binding — observable whenever the required RFC set is
+  // already known (RFC-0056 design: absence must be visible before rebase).
+  if (input.evaluateReviewEvidence !== false) {
+    let reviewsDir: string | null = null;
+    try {
+      reviewsDir = loadForgeConfig(input.worktree).bindings?.paths?.reviewsDir ?? "docs/reviews";
+    } catch {
+      reviewsDir = null;
+    }
+    const review = await evaluateIntegrationReviewEvidence({
+      workspaceRoot: input.worktree,
+      base,
+      head: "HEAD",
+      reviewsDir,
+    });
+    if (review.terminalViolations.length > 0) {
+      const first = review.terminalViolations[0]!;
+      gates.push({
+        gate: "review-evidence",
+        verdict: "refuse",
+        ruleId: "FLOW-INT-22",
+        message: `${first.rfcId} is terminal; ${first.reason ?? "semantic mutation is not implementation-reviewable lifecycle bookkeeping"}`,
+        fixHint:
+          "restore the terminal RFC artifact and record the change in a new amending or superseding RFC; implementation claims must name the new RFC id",
+      });
+    } else if (review.unverifiable === true) {
+      gates.push({
+        gate: "review-evidence",
+        verdict: "notEvaluated",
+        message: "the branch delta could not be read — independent-review requirements are unprovable pre-rebase",
+      });
+    } else if (review.failures.length > 0) {
+      const first = review.failures[0]!;
+      gates.push({
+        gate: "review-evidence",
+        verdict: "refuse",
+        ruleId: "FLOW-INT-21",
+        message: first.message,
+        fixHint:
+          "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
+        data: { requiredReviews: review.required, failures: review.failures },
+      });
+    } else {
+      gates.push({ gate: "review-evidence", verdict: "pass", data: { requiredReviews: review.required } });
+    }
+  } else {
+    gates.push({ gate: "review-evidence", verdict: "notEvaluated", message: "review evidence evaluation disabled by the caller" });
+  }
+
+  // projection freshness, foreign operation claims, and teardown safety need
+  // the integration-lock context (registry scans, owner regeneration) — not
+  // honestly observable in a bare pre-mutation evaluation.
+  for (const gate of ["projection-freshness", "foreign-operations", "teardown-safety"] as const) {
+    gates.push({ gate, verdict: "notEvaluated", message: "requires the integration sequence context — evaluated inside flow.integrate" });
+  }
+  // rebase and gate execution are inherently post-mutation.
+  for (const gate of MUTATION_BOUND_GATES) {
+    gates.push({ gate, verdict: "notEvaluated", message: "depends on rebase or gate execution — never evaluated pre-mutation" });
+  }
+
+  return {
+    branch: input.branch,
+    evaluatedAt: (input.now ?? new Date()).toISOString(),
+    inputGeneration: { headSha: generation.headSha, statusFingerprint: generation.statusFingerprint, base },
+    gates,
+  };
+}
+
+/** RFC-0056 AC-4 — compare the preflight input generation against post-rebase
+ * inputs and report exactly which generation elements changed. */
+export async function evidenceInputGenerationDelta(
+  io: WorkspaceIO,
+  worktree: string,
+  before: PreflightInputGeneration,
+): Promise<{ changed: boolean; changedInputs: string[]; after: PreflightInputGeneration }> {
+  const current = await closeStatusFingerprint(io, worktree);
+  const after: PreflightInputGeneration = {
+    headSha: current.headSha,
+    statusFingerprint: current.statusFingerprint,
+    base: before.base,
+  };
+  const changedInputs: string[] = [];
+  if (after.headSha !== before.headSha) changedInputs.push("head");
+  if (after.statusFingerprint !== before.statusFingerprint) changedInputs.push("status-fingerprint");
+  return { changed: changedInputs.length > 0, changedInputs, after };
+}

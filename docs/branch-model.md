@@ -143,6 +143,19 @@ execute. When a verdict is suspect, rerun with `flow.integrate
 --no-phase-reuse`; the flag ignores the machine-local records and replaces
 them with fresh passing evidence.
 
+## Predictive integration preflight
+
+`flow.integrate --dry-run` is the predictive close plan (RFC-0056): every gate
+that can be evaluated before mutation — registration consistency, dirty-tree
+classes, implementation approval, independent-review binding — produces a
+structured `pass`/`refuse`/`warn`/`notEvaluated` verdict with stable rule ids in
+the envelope's `preflight` surface. Checks that inherently depend on the rebase
+or on gate execution report `notEvaluated` honestly instead of being silently
+absent. Real integration reuses the same evaluation object rather than a
+divergent ad-hoc sequence, and when the frozen post-rebase candidate's evidence
+inputs differ from the preflight generation the refusal names the changed input
+generation explicitly.
+
 ## Releases
 
 Releases are derived from tags, never hand-written:

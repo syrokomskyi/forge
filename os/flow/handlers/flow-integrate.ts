@@ -155,6 +155,23 @@ export interface FlowPhaseTiming {
 
 export interface FlowIntegrateData {
   phaseTimings?: FlowPhaseTiming[];
+  /** RFC-0056: the structured predictive preflight surface — present on
+   * dry-run envelopes; real integration reuses the same evaluation model. */
+  preflight?: {
+    evaluatedAt: string;
+    inputGeneration: { headSha: string; statusFingerprint: string; base: string };
+    gates: Array<{
+      gate: string;
+      verdict: "pass" | "refuse" | "warn" | "notEvaluated";
+      ruleId?: string;
+      message?: string;
+      fixHint?: string;
+      data?: unknown;
+    }>;
+  };
+  /** RFC-0056 AC-4: post-rebase evidence input generation delta — which
+   * inputs changed between the preflight evaluation and the frozen candidate. */
+  evidenceInputDelta?: { changedInputs: string[]; before: string; after: string };
   freezeFingerprint?: string;
   frozenBranchTip?: string;
   branch: string | null;
@@ -1388,59 +1405,56 @@ async function integrateFlowBranchAttempt(
         ],
       };
     }
-    const approval = await evaluateImplementationApproval({workspaceRoot: wtPath, base: "develop", head: "HEAD", sessionBase: entry.baseSha});
-    if (approval.length) return { branch, integrated: false, developBefore: null, developAfter: null,
-      rebased: false, gate: null, cleanedUp: false, diagnostics: approval };
-    // RFC-0081: the dry-run surfaces missing close-time review evidence as a
-    // predictive refusal over the current branch delta — before any mutating
-    // step — instead of letting the operator discover it at the post-rebase
-    // gate. Terminal-artifact violations stay gate-time: they depend on the
-    // frozen post-rebase tree.
-    const { evaluateIntegrationReviewEvidence } = await import("../../rfc/review-evidence-gate.ts");
-    let dryRunReviewsDir: string | null = null;
-    try {
-      dryRunReviewsDir = loadForgeConfig(wtPath).bindings?.paths?.reviewsDir ?? "docs/reviews";
-    } catch {
-      dryRunReviewsDir = null;
-    }
-    const predictiveReview = await evaluateIntegrationReviewEvidence({
-      workspaceRoot: wtPath,
+    // RFC-0056: the dry-run IS the predictive preflight — one shared
+    // evaluation object, pass/refuse/warn/notEvaluated per gate with stable
+    // rule ids; real integration reuses the same model below instead of
+    // rediscovering failures ad hoc.
+    const { evaluateIntegrationPreflight, preflightRefusals } = await import("../integration-preflight.ts");
+    const preflight = await evaluateIntegrationPreflight({
+      worktree: wtPath,
+      branch,
+      io,
       base: "develop",
-      head: "HEAD",
-      reviewsDir: dryRunReviewsDir,
+      sessionBase: entry.baseSha,
     });
-    if (predictiveReview.terminalViolations.length === 0 && predictiveReview.unverifiable !== true && predictiveReview.failures.length > 0) {
-      const first = predictiveReview.failures[0]!;
-      return {
-        branch,
-        integrated: false,
-        developBefore: null,
-        developAfter: null,
-        rebased: false,
-        gate: null,
-        cleanedUp: false,
-        diagnostics: [
-          {
-            ruleId: "FLOW-INT-21",
-            severity: "error",
-            message: first.message,
-            fixHint:
-              "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate" +
-              (first.fixHint !== undefined ? ` (${first.fixHint})` : ""),
+    const refusals = preflightRefusals(preflight);
+    const dirtyGate = preflight.gates.find((g) => g.gate === "dirty-tree");
+    const dirtyData = dirtyGate?.data as { entries?: Array<{ path: string; class: string }>; classes?: unknown; toleratedState?: string[] } | undefined;
+    const classified = dirtyData?.entries ?? [];
+    const disposable = classified.filter((c) => c.class === "disposable").map((c) => c.path);
+    const toleratedState = dirtyData?.toleratedState ?? [];
+    const diagnostics = [
+      // Refusals first — predictive, before any mutating step.
+      ...refusals.map((verdict) => ({
+        ruleId: verdict.ruleId ?? "FLOW-INT-21",
+        severity: "error" as const,
+        message: verdict.message ?? "preflight refusal",
+        ...(verdict.fixHint !== undefined ? { fixHint: verdict.fixHint } : {}),
+        data: {
+          predictive: true,
+          gate: verdict.gate,
+          ...(typeof verdict.data === "object" && verdict.data !== null ? verdict.data as Record<string, unknown> : {}),
+          ...(verdict.gate === "dirty-tree" && opts.autoClean === true ? { wouldAutoClean: disposable } : {}),
+          ...(verdict.gate === "dirty-tree" && opts.autocommit === true ? { wouldAutocommit: true } : {}),
+        },
+      })),
+      // A warn-level dirty gate (disposable-only dirt) stays visible.
+      ...(refusals.length === 0 && dirtyGate?.verdict === "warn"
+        ? [{
+            ruleId: "FLOW-INT-01",
+            severity: "warning" as const,
+            message: dirtyGate.message ?? "disposable dirt present",
+            ...(dirtyGate.fixHint !== undefined ? { fixHint: dirtyGate.fixHint } : {}),
             data: {
               predictive: true,
-              requiredReviews: predictiveReview.required,
-              failures: predictiveReview.failures,
+              gate: "dirty-tree",
+              ...(typeof dirtyGate.data === "object" && dirtyGate.data !== null ? dirtyGate.data as Record<string, unknown> : {}),
+              ...(opts.autoClean === true ? { wouldAutoClean: disposable } : {}),
+              ...(opts.autocommit === true ? { wouldAutocommit: true } : {}),
             },
-          },
-        ],
-      };
-    }
-    const dirty = await statusDirty(wtPath, io);
-    // RFC-1531: the dry-run diagnostic carries the classified dirty set so
-    // the operator reads the remedy (--auto-clean scope) without mutating.
-    const classified = classifyDirtyTree(dirty.entries);
-    const disposable = classified.filter((c) => c.class === "disposable").map((c) => c.path);
+          }]
+        : []),
+    ];
     return {
       branch,
       integrated: false,
@@ -1449,30 +1463,15 @@ async function integrateFlowBranchAttempt(
       rebased: false,
       gate: null,
       cleanedUp: false,
-      ...(dirty.toleratedState.length > 0 ? { toleratedState: dirty.toleratedState } : {}),
-      diagnostics:
-        dirty.entries.length > 0
-          ? [
-              {
-                ruleId: "FLOW-INT-01",
-                severity: "error",
-                message:
-                  `worktree ${wtPath} has ${dirty.entries.length} uncommitted change(s)` +
-                  (dirty.toleratedState.length > 0
-                    ? ` — tolerated forge-local state: ${dirty.toleratedState.join(", ")}`
-                    : ""),
-                fixHint:
-                  "commit or revert the uncommitted changes inside the session worktree, or remediate with --auto-clean / --autocommit, then re-run",
-                data: {
-                  entries: classified,
-                  classes: summarizeClasses(classified),
-                  toleratedState: dirty.toleratedState,
-                  ...(opts.autoClean === true ? { wouldAutoClean: disposable } : {}),
-                  ...(opts.autocommit === true ? { wouldAutocommit: true } : {}),
-                },
-              },
-            ]
-          : [],
+      ...(toleratedState.length > 0 ? { toleratedState } : {}),
+      // RFC-0056 AC-2: the structured gate surface — pass/refuse/warn/
+      // notEvaluated with stable rule ids — rides the dry-run envelope.
+      preflight: {
+        evaluatedAt: preflight.evaluatedAt,
+        inputGeneration: preflight.inputGeneration,
+        gates: preflight.gates,
+      },
+      diagnostics,
     };
   }
 
@@ -2052,9 +2051,48 @@ async function integrateFlowBranchAttempt(
         dirty = await statusDirty(branchWorktree, io);
       }
     }
-    const approval = await evaluateImplementationApproval({workspaceRoot: branchWorktree, base: "develop", head: "HEAD", sessionBase: entry.baseSha});
-    if (approval.length) return { branch, integrated: false, developBefore, developAfter: null,
-      rebased: false, gate: null, cleanedUp: false, diagnostics: approval };
+    // RFC-0056 AC-3: real integration reuses the same preflight evaluation
+    // model as the dry-run rather than a divergent ad-hoc sequence — the
+    // approval verdict comes out of the shared object, the input generation
+    // is captured for the post-rebase delta report (AC-4), and the predictive
+    // review verdict is visible before the rebase without hard-refusing on
+    // evidence a rebase could still supply.
+    const { evaluateIntegrationPreflight, preflightVerdictOf, evidenceInputGenerationDelta } = await import("../integration-preflight.ts");
+    // Defensive degrade: when the preflight evidence surface itself is
+    // unreadable the integrate sequence keeps its pre-RFC-0056 behavior —
+    // downstream checks refuse with their own stable diagnostics rather than
+    // crashing inside an evaluation that was never the gate.
+    let preflight: Awaited<ReturnType<typeof evaluateIntegrationPreflight>>;
+    try {
+      preflight = await evaluateIntegrationPreflight({
+        worktree: branchWorktree,
+        branch,
+        io,
+        base: "develop",
+        sessionBase: entry.baseSha,
+      });
+    } catch {
+      preflight = {
+        branch,
+        evaluatedAt: new Date().toISOString(),
+        inputGeneration: { headSha: "", statusFingerprint: "", base: "develop" },
+        gates: [],
+      };
+    }
+    const approvalGate = preflightVerdictOf(preflight, "implementation-approval");
+    if (approvalGate?.verdict === "refuse") {
+      const reused = (approvalGate.data as { diagnostics?: unknown[] } | undefined)?.diagnostics;
+      if (Array.isArray(reused) && reused.length > 0) return { branch, integrated: false, developBefore, developAfter: null,
+        rebased: false, gate: null, cleanedUp: false, diagnostics: reused as never };
+    }
+    // Approval parity only when the preflight itself degraded: the evaluated
+    // verdict is the reused surface, the ad-hoc call the fallback — never
+    // both (RFC-0056 AC-3).
+    if (approvalGate === undefined) {
+      const approval = await evaluateImplementationApproval({workspaceRoot: branchWorktree, base: "develop", head: "HEAD", sessionBase: entry.baseSha});
+      if (approval.length) return { branch, integrated: false, developBefore, developAfter: null,
+        rebased: false, gate: null, cleanedUp: false, diagnostics: approval };
+    }
     // RFC-1537: declared regenerable dirt tolerated on this attempt —
     // surfaced in data + journaled on integrate/refusal, never committed.
     let toleratedDirt: Array<{ path: string; class: string }> = [];
@@ -2309,6 +2347,25 @@ async function integrateFlowBranchAttempt(
       postRebaseRegen = regen ?? undefined;
     }
 
+    // RFC-0056 AC-4: the post-rebase evidence input generation is compared
+    // against the preflight generation — the delta report names exactly which
+    /// inputs changed between evaluation and the frozen candidate.
+    let evidenceInputDelta: { changedInputs: string[]; before: string; after: string } | undefined;
+    if (entry.port === null) {
+      try {
+        const delta = await evidenceInputGenerationDelta(io, branchWorktree, preflight.inputGeneration);
+        if (delta.changed) {
+          evidenceInputDelta = {
+            changedInputs: delta.changedInputs,
+            before: `${preflight.inputGeneration.headSha.slice(0, 12)}/${preflight.inputGeneration.statusFingerprint.slice(0, 12)}`,
+            after: `${delta.after.headSha.slice(0, 12)}/${delta.after.statusFingerprint.slice(0, 12)}`,
+          };
+        }
+      } catch {
+        evidenceInputDelta = undefined;
+      }
+    }
+
     // Freeze after rebase/regeneration and before review and verification.
     let freezeFingerprint: string;
     let frozenTip: string;
@@ -2389,12 +2446,22 @@ async function integrateFlowBranchAttempt(
       }
       if (reviewEvidence.failures.length > 0) {
         const first = reviewEvidence.failures[0]!;
+        // RFC-0056 AC-4: when the frozen candidate's evidence inputs differ
+        // from the preflight evaluation generation, the refusal names the
+        // changed inputs explicitly — evidence divergence is never silent.
+        const deltaNote = evidenceInputDelta !== undefined
+          ? ` — evidence inputs changed since the pre-rebase evaluation: ${evidenceInputDelta.changedInputs.join(", ")} (${evidenceInputDelta.before} -> ${evidenceInputDelta.after})`
+          : "";
         return refuse(
           "FLOW-INT-21",
-          first.message,
+          `${first.message}${deltaNote}`,
           first.fixHint ?? "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
           { branch, developBefore, rebased: true },
-          { requiredReviews: reviewEvidence.required, failures: reviewEvidence.failures },
+          {
+            requiredReviews: reviewEvidence.required,
+            failures: reviewEvidence.failures,
+            ...(evidenceInputDelta !== undefined ? { evidenceInputDelta } : {}),
+          },
         );
       }
     }
