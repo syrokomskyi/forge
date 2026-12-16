@@ -12,6 +12,7 @@ and which are proven process or generated evidence.</purpose>
   <item>RFC-0029: command/ecosystem manifests require witnessed owner regeneration, not self-hash trust</item>
   <item>RFC-0029: implementation surface classifier for review freshness</item>
   <item>RFC-0048: schema-proven dispatch receipts are canonical review process evidence</item>
+  <item>RFC-0081: friction bookkeeping leaves the implementation signal surface</item>
 </CHANGE_SUMMARY>
 */
 
@@ -209,6 +210,11 @@ export function reviewEvidenceSurface(path: string, reviewsDir?: string): boolea
 export function implementationSurface(path: string, reviewsDir?: string): boolean {
   if (reviewEvidenceSurface(path, reviewsDir)) return false;
   if (/^docs\/(sessions|metrics|audits)\//.test(path)) return false;
+  // RFC-0081: friction entries are inert YAML process bookkeeping — no
+  // consumer executes them, they accompany drafting and implementation
+  // alike, and exempting them cannot smuggle behavior into a candidate.
+  // The exemption list stays enumerated; additions require amending RFC-0081.
+  if (/^docs\/frictions\//.test(path)) return false;
   // Exact generated paths are exemption candidates only. Unknown or
   // wrong-extension `.generated.*` files can carry contract semantics and
   // therefore remain implementation surface.

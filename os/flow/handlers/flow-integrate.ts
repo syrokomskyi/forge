@@ -1350,6 +1350,51 @@ async function integrateFlowBranchAttempt(
     const approval = await evaluateImplementationApproval({workspaceRoot: wtPath, base: "develop", head: "HEAD", sessionBase: entry.baseSha});
     if (approval.length) return { branch, integrated: false, developBefore: null, developAfter: null,
       rebased: false, gate: null, cleanedUp: false, diagnostics: approval };
+    // RFC-0081: the dry-run surfaces missing close-time review evidence as a
+    // predictive refusal over the current branch delta — before any mutating
+    // step — instead of letting the operator discover it at the post-rebase
+    // gate. Terminal-artifact violations stay gate-time: they depend on the
+    // frozen post-rebase tree.
+    const { evaluateIntegrationReviewEvidence } = await import("../../rfc/review-evidence-gate.ts");
+    let dryRunReviewsDir: string | null = null;
+    try {
+      dryRunReviewsDir = loadForgeConfig(wtPath).bindings?.paths?.reviewsDir ?? "docs/reviews";
+    } catch {
+      dryRunReviewsDir = null;
+    }
+    const predictiveReview = await evaluateIntegrationReviewEvidence({
+      workspaceRoot: wtPath,
+      base: "develop",
+      head: "HEAD",
+      reviewsDir: dryRunReviewsDir,
+    });
+    if (predictiveReview.terminalViolations.length === 0 && predictiveReview.unverifiable !== true && predictiveReview.failures.length > 0) {
+      const first = predictiveReview.failures[0]!;
+      return {
+        branch,
+        integrated: false,
+        developBefore: null,
+        developAfter: null,
+        rebased: false,
+        gate: null,
+        cleanedUp: false,
+        diagnostics: [
+          {
+            ruleId: "FLOW-INT-21",
+            severity: "error",
+            message: first.message,
+            fixHint:
+              "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate" +
+              (first.fixHint !== undefined ? ` (${first.fixHint})` : ""),
+            data: {
+              predictive: true,
+              requiredReviews: predictiveReview.required,
+              failures: predictiveReview.failures,
+            },
+          },
+        ],
+      };
+    }
     const dirty = await statusDirty(wtPath, io);
     // RFC-1531: the dry-run diagnostic carries the classified dirty set so
     // the operator reads the remedy (--auto-clean scope) without mutating.
@@ -2306,7 +2351,7 @@ async function integrateFlowBranchAttempt(
         return refuse(
           "FLOW-INT-21",
           first.message,
-          first.fixHint ?? "commit a closable independent fo-review report for every implemented RFC, then re-run flow.integrate",
+          first.fixHint ?? "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
           { branch, developBefore, rebased: true },
           { requiredReviews: reviewEvidence.required, failures: reviewEvidence.failures },
         );

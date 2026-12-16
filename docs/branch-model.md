@@ -92,6 +92,13 @@ files and installing dependencies. Help:
 
 ## Integration
 
+Review evidence is a close-time requirement, not an integration-time surprise (RFC-0081):
+a session may transition to `ready-to-integrate` only when every implemented RFC in its delta carries
+closable independent review evidence. `flow.integrate --dry-run` surfaces missing evidence as a
+predictive `FLOW-INT-21` refusal before any mutating step, naming the close-time review workflow —
+fo-review dispatches through `rfc.review.dispatch` with the configured default model — and the
+post-rebase gate re-evaluates the same detection over the frozen candidate before the merge may land.
+
 When a session is ready, the operator integrates it into `develop`:
 
 ```sh

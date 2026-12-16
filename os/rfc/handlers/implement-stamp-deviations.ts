@@ -70,6 +70,9 @@ export interface CommittedReview {
   reviewerSkill?: string;
   reviewerModel?: string;
   reviewerBackend?: string;
+  /** RFC-0081: reviewer.selection record — carries source: operator-override
+   * when the operator explicitly directed the primitive for that review. */
+  reviewerSelection?: Record<string, unknown>;
   dispatchReceipt?: string;
   dispatchReceiptSha256?: string;
   date?: string;
@@ -240,6 +243,13 @@ export async function collectCommittedReviews(
       reviewerBackend:
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["backend"] === "string"
           ? ((reviewer as Record<string, unknown>)["backend"] as string)
+          : undefined,
+      reviewerSelection:
+        reviewer !== null && typeof reviewer === "object" &&
+        (reviewer as Record<string, unknown>)["selection"] !== null &&
+        typeof (reviewer as Record<string, unknown>)["selection"] === "object" &&
+        !Array.isArray((reviewer as Record<string, unknown>)["selection"])
+          ? ((reviewer as Record<string, unknown>)["selection"] as Record<string, unknown>)
           : undefined,
       dispatchReceipt:
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceipt"] === "string"
@@ -1041,6 +1051,33 @@ export async function evaluateIndependentReviewGate(input: {
   const contractFailures = persistedReviewContractFailures(latest);
   if (contractFailures.length > 0) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not satisfy the persisted fo-review report contract (${contractFailures.slice(0, 3).join("; ")})`, fixHint: "persist the complete fo-review frontmatter exactly as the review contract requires, including verdict consistency and non-empty filesReviewed" }] };
+  }
+  // RFC-0081: reviewer cost is a mechanical order, not executor habit. A
+  // platform-native report closes a gate only when it answers a mechanical
+  // dispatch failure (a bound receipt whose outcome is binary-missing,
+  // spawn-failed, execution-failed, or timeout) or carries an explicit
+  // operator-override selection. Anything else is analysis, never closing
+  // evidence. Historical reports are not reinterpreted — only fresh
+  // conforming evidence closes a gate.
+  if (latest.reviewerBackend === "platform-native") {
+    const operatorOverride = latest.reviewerSelection?.["source"] === "operator-override";
+    let answersDispatchFailure = false;
+    if (!operatorOverride && latest.dispatchReceipt !== undefined && typeof latest.dispatchReceiptSha256 === "string") {
+      const content = await input.git.run(["show", `HEAD:${latest.dispatchReceipt}`]);
+      if (content !== null && createHash("sha256").update(content).digest("hex") === latest.dispatchReceiptSha256) {
+        try {
+          const receipt = yamlParse(content) as unknown;
+          if (receipt !== null && typeof receipt === "object" && !Array.isArray(receipt)) {
+            const outcome = (receipt as Record<string, unknown>)["outcome"];
+            answersDispatchFailure = outcome === "binary-missing" || outcome === "spawn-failed" ||
+              outcome === "execution-failed" || outcome === "timeout";
+          }
+        } catch { /* unparseable receipts answer nothing */ }
+      }
+    }
+    if (!operatorOverride && !answersDispatchFailure) {
+      return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is platform-native without a fallback-answering dispatch receipt or an operator-override selection — reviewer cost is mechanically ordered, so this report is non-closing evidence`, fixHint: "dispatch the review through rfc.review.dispatch with the configured default model, or record reviewer.selection.source: operator-override when the operator explicitly directs the primitive" }] };
+    }
   }
   if (!latest.candidateSha || !/^[0-9a-f]{40}$/i.test(latest.candidateSha)) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} lacks a full reviewed candidateSha`, fixHint: "re-run fo-review against the final implementation HEAD and record candidateSha as that exact 40-character commit" }] };
