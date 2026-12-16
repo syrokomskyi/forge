@@ -11,6 +11,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0083: render reused phase verdicts in gate-run status</item>
   <item>RFC-1568: step 4 — gate.run.status handler</item>
   <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
   <item>RFC-1562: rfc-1562 acceptance evidence, regenerated manifests, gate contract tag</item>
@@ -71,7 +72,9 @@ function formatRunLine(record: GateRunRecord & { status: GateRunStatus }): strin
   if (record.endedAt) bits.push(`→ ${record.endedAt}`);
   const phases = record.phaseTimings?.map(
     (entry) =>
-      `  attempt ${entry.attempt} ${entry.phase}: ${entry.durationMs}ms (${entry.disposition})`,
+      `  attempt ${entry.attempt} ${entry.phase}: ${entry.durationMs}ms (${entry.outcome ?? entry.disposition})` +
+      (entry.reused === true ? ` reused from ${entry.recordedAt ?? "unknown time"}` : "") +
+      (entry.ruleId !== undefined ? ` ${entry.ruleId}` : ""),
   );
   return (
     `[gate-run] ${record.runId}  ${record.command}  ${bits.join("  ")}` +

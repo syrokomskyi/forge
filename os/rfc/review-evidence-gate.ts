@@ -7,6 +7,7 @@ verdicts before flow.integrate may land the branch.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0083: expose the review gate runtime artifact identity</item>
 <item>RFC-0031: direct runtime classifier wiring</item>
 <item>RFC-0031: preserve composite implementation evidence across later lifecycle bookkeeping</item>
 <item>RFC-0031: bind terminal claim violations to their evidence commit</item>
@@ -16,6 +17,8 @@ verdicts before flow.integrate may land the branch.</purpose>
 </CHANGE_SUMMARY>
 */
 
+import { fileURLToPath } from "node:url";
+
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 import { implementationSignalSurface } from "./implementation-surface.ts";
@@ -24,6 +27,9 @@ import {
   scanRfcArtifactDeltas,
   type RfcArtifactDeltaVerdict,
 } from "./rfc-artifact-delta.ts";
+
+/** Runtime artifact whose bytes identify the in-process review-evidence gate for RFC-0083 verdict reuse. */
+export const REVIEW_EVIDENCE_GATE_SCRIPT_PATH = fileURLToPath(import.meta.url);
 
 const IMPLEMENT_SUBJECT = /^(?:implement|feat)(?:\([^)]*\))?!?:/i;
 const RFC_ID = /RFC-\d{4}/gi;

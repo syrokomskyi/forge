@@ -12,6 +12,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0083: dominant-phase projection for operator surfaces</item>
   <item>RFC-1568: step 2 — record lifecycle, classifyGateRun, retention</item>
   <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
   <item>RFC-1622: record RFC-1622 integration phase timings</item>
@@ -25,7 +26,7 @@ import { randomBytes } from "node:crypto";
 import type { WorkspaceIO } from "../../src/types.ts";
 import { writeFileAtomic } from "../../src/utils/fs-atomic.ts";
 import { currentBootId, holderIsDead } from "../core/lock-holder.ts";
-import type { GateRunRecord, GateRunStatus } from "./types.ts";
+import type { GateRunPhaseTiming, GateRunRecord, GateRunStatus } from "./types.ts";
 import { GATE_RUN_SCHEMA } from "./types.ts";
 
 export const GATE_RUNS_DIR = "forge/gate-runs";
@@ -183,6 +184,16 @@ export async function listGateRuns(
  * flow locks use (same-host pid probe + boot id). Never writes — the record
  * on disk keeps `status: running`.
  */
+
+/** RFC-0083: the longest-duration phase in a run — display evidence, never a re-execution input. */
+export function dominantGateRunPhase(record: GateRunRecord): GateRunPhaseTiming | null {
+  let dominant: GateRunPhaseTiming | null = null;
+  for (const entry of record.phaseTimings ?? []) {
+    if (dominant === null || entry.durationMs > dominant.durationMs) dominant = entry;
+  }
+  return dominant === null ? null : { ...dominant };
+}
+
 export function classifyGateRun(
   record: GateRunRecord,
   ownBootId: string | undefined = currentBootId(),

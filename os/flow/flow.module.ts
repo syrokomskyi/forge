@@ -9,6 +9,7 @@ the idempotent two-phase repository adoption (FLOW-ADOPT-01..06, -08).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0083: declare --no-phase-reuse for flow.integrate</item>
   <item>RFC-0047: declare FLOW-PUSH-18 metadata</item>
   <item>RFC-0047 review r2: declare business export-topology reads for flow.push</item>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
@@ -412,6 +413,12 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
             required: false,
             description:
               "RFC-1589: force the legacy under-lock gate sequence even when FORGE_INTEGRATE_PRELOCK=1 is set — the operator escape hatch during the rollout comparison.",
+          },
+          "no-phase-reuse": {
+            kind: "boolean",
+            required: false,
+            description:
+              "RFC-0083: ignore machine-local pass verdicts for the review-evidence, repository, and correctness phases; fresh passes still replace them.",
           },
           "dry-run": {
             kind: "boolean",

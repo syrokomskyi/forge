@@ -20,6 +20,7 @@ stay empty by construction.</purpose>
   <item>tagTriggers feeds digestId — a workflow change between digest and push invalidates the quoted id; unparseable patterns warn never block.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+<item>RFC-0083: surface last integrate dominant phase with gate-run input attestation</item>
 <item>RFC-1633: review round 1 — digest envInputs, package-wide bestEffort scan, holder command, serialized standalone preflight</item>
 <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
 <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
@@ -54,6 +55,8 @@ import { parseVersion, type SemVer } from "./semver.ts";
 import { listLineTags } from "./release-tags.ts";
 import { primaryWorktree } from "./worktree-path.ts";
 import { readRootOwnedPushConfig } from "./business-policy.ts";
+import { dominantGateRunPhase, gateRunsDir, listGateRuns } from "../gate-run/record.ts";
+import type { GateRunPhaseTiming } from "../gate-run/types.ts";
 
 export interface FlowDigestItem {
   id: string; // "I-<first 9 hex of tip>"
@@ -128,6 +131,13 @@ export interface FlowDigestData {
   correctnessTrail: {
     weakenings: Array<{ sha: string; subject: string; reason: string }>;
     verifierCommits: Array<{ sha: string; subject: string; report: string | null }>;
+  };
+  /** RFC-0083: newest durable flow.integrate run's dominant measured phase, when one exists. */
+  lastIntegrate?: {
+    runId: string;
+    startedAt: string;
+    endedAt?: string;
+    dominantPhase: GateRunPhaseTiming | null;
   };
   /**
    * RFC-0027: whether the reviewed digest was persisted for flow.push
@@ -825,6 +835,8 @@ export interface DigestInputs {
   tagTriggerFilesSha256: string;
   /** sha256 over the whole journal file — catches record appends and rewrites. */
   journalTailSha256: string;
+  /** sha256 over the flow.integrate gate-run JSON bytes feeding lastIntegrate. */
+  integrationGateRunsSha256: string;
   /** Registered branch set, sorted. */
   sessions: string[];
   /**
@@ -955,6 +967,37 @@ export interface DigestInputsObservation {
   error: string | null;
 }
 
+/** sha256 over the flow.integrate gate-run JSON surface read for lastIntegrate. */
+async function integrationGateRunsSha256(common: string, io: WorkspaceIO): Promise<string> {
+  const hash = createHash("sha256");
+  const dir = gateRunsDir(common);
+  const entries = await io.readdir(dir).catch(() => [] as Awaited<ReturnType<WorkspaceIO["readdir"]>>);
+  const names = entries.filter((entry) => entry.isFile && entry.name.endsWith(".json")).map((entry) => entry.name).sort();
+  for (const name of names) {
+    const bytes = await io.readFileBytes(join(dir, name)).catch(() => null);
+    if (bytes === null) {
+      // An unreadable record is still input surface: if it becomes readable,
+      // lastIntegrate can change, so its state must invalidate attestation.
+      hash.update(name);
+      hash.update("\0<unreadable>\0");
+      continue;
+    }
+    let include = true;
+    try {
+      include = (JSON.parse(new TextDecoder().decode(bytes)) as { command?: unknown }).command === "flow.integrate";
+    } catch {
+      // A corrupt record is conservatively included: it may become a parseable
+      // flow.integrate record while remaining the newest-looking file.
+    }
+    if (!include) continue;
+    hash.update(name);
+    hash.update("\0");
+    hash.update(bytes);
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+}
+
 /** sha256 over the exact worktree-derived semantic inputs used by the collector. */
 async function semanticWorktreeInputsSha256(
   repoRoot: string,
@@ -1039,6 +1082,7 @@ export async function observeDigestInputs(
         releaseTags,
         tagTriggerFilesSha256: await workflowFilesSha256(join(primary, WORKFLOWS_DIR), io),
         journalTailSha256,
+        integrationGateRunsSha256: await integrationGateRunsSha256(common, io),
         sessions,
         semanticWorktreeInputsSha256: await semanticWorktreeInputsSha256(repoRoot, io, digest),
       },
@@ -1441,6 +1485,13 @@ export async function collectDigest(
   const developChain = developChainRead ?? [];
   const common = await commonGitDir(io, repoRoot);
   const journal = await readJournal(io, common);
+  const [lastIntegrateRun] = await listGateRuns(common, io, { command: "flow.integrate", limit: 1 });
+  const lastIntegrate = lastIntegrateRun === undefined ? undefined : {
+    runId: lastIntegrateRun.runId,
+    startedAt: lastIntegrateRun.startedAt,
+    ...(lastIntegrateRun.endedAt !== undefined ? { endedAt: lastIntegrateRun.endedAt } : {}),
+    dominantPhase: dominantGateRunPhase(lastIntegrateRun),
+  };
   const tailIndex = new Map(developChain.map((sha, i) => [sha, i]));
   const boundary =
     developRemote ??
@@ -1626,6 +1677,7 @@ export async function collectDigest(
     supersededPublications,
     tagTriggers,
     correctnessTrail,
+    ...(lastIntegrate !== undefined ? { lastIntegrate } : {}),
     diagnostics,
   };
 

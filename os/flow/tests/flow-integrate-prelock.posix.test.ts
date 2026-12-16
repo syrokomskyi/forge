@@ -209,6 +209,7 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
       "repository-gate",
       "correctness-gate",
       "finalization",
+      "teardown",
     ]);
     expect(data.phaseTimings?.every((entry) => entry.attempt === 1 && entry.durationMs >= 0)).toBe(
       true,

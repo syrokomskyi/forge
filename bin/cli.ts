@@ -800,10 +800,25 @@ async function main(): Promise<void> {
     const exitCode = result?.exitCode ?? 0;
     if (gateRun !== null) {
       try {
+        const resultData = result?.data;
+        const dataRecord = resultData !== null && typeof resultData === "object" && !Array.isArray(resultData)
+          ? resultData as {
+              phaseTimings?: GateRunRecord["phaseTimings"];
+              gate?: { reportPath?: unknown };
+            }
+          : undefined;
+        const reportPath = typeof dataRecord?.gate?.reportPath === "string"
+          ? dataRecord.gate.reportPath
+          : undefined;
         await finishGateRun(
           gateRun.common,
           gateRun.record,
-          { exitCode, ...(result?.summary ? { summary: result.summary } : {}) },
+          {
+            exitCode,
+            ...(result?.summary ? { summary: result.summary } : {}),
+            ...(reportPath !== undefined ? { reportPath } : {}),
+            ...(dataRecord?.phaseTimings !== undefined ? { phaseTimings: dataRecord.phaseTimings } : {}),
+          },
           gateRun.io,
         );
       } catch (recordError) {

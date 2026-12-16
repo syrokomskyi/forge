@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+<item>RFC-0083: reuse exact-input pass verdicts and expose phase outcomes</item>
 <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
 <item>RFC-1622: record RFC-1622 integration phase timings</item>
 <item>RFC-1622: honor RFC-1622 receipt capability</item>
@@ -89,6 +90,13 @@ import {
   type FlowRegistryEntry,
 } from "../registry.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
+import {
+  readPhaseVerdict,
+  scriptIdentitySha256,
+  writePhaseVerdict,
+  type PhaseVerdictInputs,
+  type ReusableIntegratePhase,
+} from "../phase-verdicts.ts";
 import { resolveIntegrationAuthority, type IntegrationAuthorityBinding, type IntegrationAuthorityResolver, type IntegrationAuthorityEvidence } from "../integration-authority.ts";
 import {
   deltaChangedPaths,
@@ -111,6 +119,7 @@ import { preserveTaskFiles, taskFilesMatchArchive, validateTaskPreservation } fr
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { loadForgeConfig } from "../../../src/config/forge-config.ts";
+import { authorityRootResolutionForSync } from "../../../src/business/runtime.ts";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -127,6 +136,18 @@ export interface FlowPhaseTiming {
   attempt: number;
   durationMs: number;
   disposition: "completed" | "failed";
+  /** RFC-0083: operator-facing outcome vocabulary (`refused` covers every failed/refused phase). */
+  outcome?: "ok" | "refused";
+  /** RFC-0083: true only when a persisted pass verdict was reused. */
+  reused?: boolean;
+  /** RFC-0083: original pass-verdict recording time on reused phases. */
+  recordedAt?: string;
+  /** RFC-0083: report artifact carried by the original or fresh verdict. */
+  reportPath?: string | null;
+  /** RFC-0083: frozen input fingerprint a reused verdict is bound to. */
+  freezeFingerprint?: string;
+  /** Refusal rule when the phase itself produced one. */
+  ruleId?: string;
 }
 
 export interface FlowIntegrateData {
@@ -649,6 +670,8 @@ interface IntegrateAttemptOpts {
   waitForeignSeconds?: number;
   /** RFC-1580: operator-accepted weakening reason (isolated weakening session only). */
   acceptWeakening?: string;
+  /** RFC-0083: ignore persisted pass verdicts; fresh passing verdicts still replace them. */
+  noPhaseReuse?: boolean;
   /** RFC-1589: run the expensive gate steps BEFORE acquiring integrate.lock
    * (FORGE_INTEGRATE_PRELOCK=1). Non-port entries only — port keeps the
    * under-lock sequence, as does a caller-held lock. */
@@ -727,11 +750,13 @@ async function integrateFlowBranchAttempt(
     phase: string,
     run: () => Promise<T>,
     failed: (result: T) => boolean = () => false,
+    details: (result: T | undefined) => Partial<FlowPhaseTiming> = () => ({}),
   ): Promise<T> => {
     const start = Date.now();
+    let result: T | undefined;
     let disposition: FlowPhaseTiming["disposition"] = "failed";
     try {
-      const result = await run();
+      result = await run();
       disposition = failed(result) ? "failed" : "completed";
       return result;
     } finally {
@@ -740,8 +765,77 @@ async function integrateFlowBranchAttempt(
         attempt: attemptNumber,
         durationMs: Date.now() - start,
         disposition,
+        outcome: disposition === "completed" ? "ok" : "refused",
+        ...details(result),
       });
     }
+  };
+
+  /** RFC-0083: reuse only a pass verdict keyed by the exact frozen tuple; otherwise execute and persist success. */
+  const measuredVerdictPhase = async <T>(config: {
+    phase: ReusableIntegratePhase;
+    inputs: PhaseVerdictInputs;
+    execute: () => Promise<T>;
+    /** Whether the executed result is a successful verdict eligible for persistence. */
+    passes: (result: T) => boolean;
+    /** Whether the phase itself failed/refused; defaults to the inverse of passes. */
+    fails?: (result: T) => boolean;
+    reportPath: (result: T) => string | null | undefined;
+    payload: (result: T) => unknown;
+    restore: (payload: unknown) => T | null;
+    cacheable?: boolean;
+  }): Promise<T> => {
+    const cacheable = config.cacheable !== false;
+    if (!opts.noPhaseReuse && cacheable) {
+      const lookupStart = Date.now();
+      const cached = await readPhaseVerdict(io, common, config.phase, config.inputs);
+      if (cached !== null) {
+        const restored = config.restore(cached.payload);
+        if (restored !== null) {
+          opts.phaseTimings?.push({
+            phase: config.phase,
+            attempt: attemptNumber,
+            durationMs: Date.now() - lookupStart,
+            disposition: "completed",
+            outcome: "ok",
+            reused: true,
+            recordedAt: cached.recordedAt,
+            freezeFingerprint: config.inputs.freezeFingerprint,
+            ...(cached.reportPath !== undefined ? { reportPath: cached.reportPath } : {}),
+          });
+          opts.onProgress?.(`${config.phase}: reusing pass verdict recorded at ${cached.recordedAt}`);
+          return restored;
+        }
+      }
+    }
+
+    const executeStart = Date.now();
+    const result = await measure(
+      config.phase,
+      config.execute,
+      (value) => (config.fails ?? ((candidate: T) => !config.passes(candidate)))(value),
+      (value) => ({
+        reused: false,
+        ...(value !== undefined ? { reportPath: config.reportPath(value) ?? null } : {}),
+      }),
+    );
+    if (cacheable && config.passes(result)) {
+      try {
+        await writePhaseVerdict(io, common, {
+          schema: "forge/phase-verdict@1",
+          phase: config.phase,
+          verdict: "pass",
+          inputs: config.inputs,
+          durationMs: Date.now() - executeStart,
+          recordedAt: new Date().toISOString(),
+          reportPath: config.reportPath(result) ?? null,
+          payload: config.payload(result),
+        });
+      } catch (error) {
+        opts.onProgress?.(`${config.phase}: pass verdict could not be persisted (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
+    return result;
   };
 
   const branch = opts.branch ?? (await currentBranch(repoRoot, io));
@@ -1717,6 +1811,12 @@ async function integrateFlowBranchAttempt(
       return refuse("FLOW-INT-28", `session freeze could not be established: ${error instanceof Error ? error.message : String(error)}`, "inspect the session and retry when its files are stable", { branch, developBefore });
     }
 
+    const verdictInputBase = {
+      freezeFingerprint,
+      branchTip: frozenTip,
+      rebaseBase,
+    };
+
     const frozenApproval = await evaluateImplementationApproval({workspaceRoot: branchWorktree, base: rebaseBase, head: frozenTip, sessionBase: entry.baseSha});
     if (frozenApproval.length) return { branch, integrated: false, developBefore, developAfter: null,
       rebased: true, gate: null, cleanedUp: false, diagnostics: frozenApproval };
@@ -1726,7 +1826,10 @@ async function integrateFlowBranchAttempt(
     // for paths the owner commands in step (3b) actually re-rendered; a
     // self-consistent content hash in the file is not provenance.
     if (entry.port === null) {
-      const { evaluateIntegrationReviewEvidence } = await import("../../rfc/review-evidence-gate.ts");
+      const {
+        evaluateIntegrationReviewEvidence,
+        REVIEW_EVIDENCE_GATE_SCRIPT_PATH,
+      } = await import("../../rfc/review-evidence-gate.ts");
       let reviewsDir: string | null = null;
       try {
         reviewsDir = loadForgeConfig(branchWorktree).bindings?.paths?.reviewsDir ?? "docs/reviews";
@@ -1734,18 +1837,36 @@ async function integrateFlowBranchAttempt(
         reviewsDir = null;
       }
       const provenGeneratedPaths = new Set(postRebaseRegen?.provenPaths ?? []);
-      const reviewEvidence = await measure(
-        "review-evidence-gate",
-        () =>
+      const reviewEvidence = await measuredVerdictPhase({
+        phase: "review-evidence-gate",
+        inputs: {
+          ...verdictInputBase,
+          gateScriptSha256: await scriptIdentitySha256(io, REVIEW_EVIDENCE_GATE_SCRIPT_PATH),
+        },
+        execute: () =>
           evaluateIntegrationReviewEvidence({
             workspaceRoot: branchWorktree,
             base: rebaseBase,
-            head: "HEAD",
+            head: frozenTip,
             reviewsDir,
             provenGeneratedPaths,
           }),
-        (result) => result.failures.length > 0,
-      );
+        passes: (result) => result.failures.length === 0 && result.terminalViolations.length === 0,
+        reportPath: () => null,
+        payload: (result) => ({ required: result.required, unverifiable: result.unverifiable }),
+        restore: (payload) => {
+          if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+          const record = payload as { required?: unknown; unverifiable?: unknown };
+          if (!Array.isArray(record.required) || record.required.some((id) => typeof id !== "string")) return null;
+          if (record.unverifiable !== false) return null;
+          return {
+            required: [...record.required],
+            unverifiable: false,
+            failures: [],
+            terminalViolations: [],
+          };
+        },
+      });
       if (reviewEvidence.terminalViolations.length > 0) {
         const first = reviewEvidence.terminalViolations[0]!;
         return refuse(
@@ -1807,9 +1928,20 @@ async function integrateFlowBranchAttempt(
     const authorityBinding = authorityResult.kind === "ready" ? authorityResult.binding : undefined;
 
     opts.onProgress?.(`gate engine: ${engine.source} (${engine.root})`);
-    const gate = await measure(
-      "repository-gate",
-      () =>
+    const hookAuthority = authorityRootResolutionForSync(primary);
+    const gateScriptPath = join(hookAuthority.root, "hooks", "integration-gate.sh");
+    const gate = await measuredVerdictPhase({
+      phase: "repository-gate",
+      cacheable: hookAuthority.containmentProven,
+      inputs: {
+        ...verdictInputBase,
+        gateScriptSha256: await scriptIdentitySha256(
+          io,
+          gateScriptPath,
+          `mode=${gateModeEnv ?? "legacy"};target=${opts.target ?? "develop"};engine=${engine.source}`,
+        ),
+      },
+      execute: () =>
         runFlowScript(io, "integration-gate", {
           primary,
           cwd: engine.root,
@@ -1822,8 +1954,25 @@ async function integrateFlowBranchAttempt(
             ...(gateModeEnv !== undefined ? { FORGE_GATE_MODE: gateModeEnv } : {}),
           },
         }),
-      (result) => result.status === "failed",
-    );
+      passes: (result) => result.status !== "failed",
+      reportPath: (result) => result.reportPath,
+      payload: (result) => result,
+      restore: (payload) => {
+        if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+        const record = payload as Partial<FlowScriptResult>;
+        if (record.status !== "done" && record.status !== "skipped") return null;
+        if (!("exitCode" in record) || (record.exitCode !== null && typeof record.exitCode !== "number")) return null;
+        if (typeof record.stderrTail !== "string" || typeof record.stdout !== "string") return null;
+        if (record.reportPath !== undefined && record.reportPath !== null && typeof record.reportPath !== "string") return null;
+        return {
+          status: record.status,
+          exitCode: record.exitCode,
+          stderrTail: record.stderrTail,
+          stdout: record.stdout,
+          ...(record.reportPath !== undefined ? { reportPath: record.reportPath } : {}),
+        };
+      },
+    });
     if (gate.status === "failed") {
       return refuse(
         "FLOW-INT-05",
@@ -1839,9 +1988,18 @@ async function integrateFlowBranchAttempt(
     // (4b) RFC-1580: correctness gate from the PRIMARY install, judging the
     // session worktree against the develop tip it integrates into.
     const { runCorrectnessStep } = await import("../correctness-step.ts");
-    const correctness = await measure(
-      "correctness-gate",
-      () =>
+    const correctnessAuthority = authorityRootResolutionForSync(primary);
+    const correctnessCliPath = authorityBinding?.correctnessCliPath ??
+      join(correctnessAuthority.root, "node_modules", ".bin", "forge");
+    const correctness = await measuredVerdictPhase({
+      phase: "correctness-gate",
+      cacheable: opts.acceptWeakening === undefined &&
+        (authorityBinding !== undefined || correctnessAuthority.containmentProven),
+      inputs: {
+        ...verdictInputBase,
+        gateScriptSha256: await scriptIdentitySha256(io, correctnessCliPath),
+      },
+      execute: () =>
         runCorrectnessStep(io, {
           primary,
           worktree: branchWorktree,
@@ -1849,8 +2007,33 @@ async function integrateFlowBranchAttempt(
           ...(authorityBinding !== undefined ? { authorityCliPath: authorityBinding.correctnessCliPath } : {}),
           ...(opts.acceptWeakening ? { acceptWeakening: opts.acceptWeakening } : {}),
         }),
-      (result) => Boolean(result.refusal),
-    );
+      passes: (result) => result.refusal === undefined && (result.status === "pass" || result.status === "exempt"),
+      fails: (result) => result.refusal !== undefined,
+      reportPath: (result) => result.bundlePath,
+      payload: (result) => result,
+      restore: (payload) => {
+        if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+        const record = payload as {
+          status?: unknown;
+          bundlePath?: unknown;
+          acceptedWeakening?: unknown;
+          refusal?: unknown;
+          warning?: unknown;
+        };
+        const status: "pass" | "exempt" | null = record.status === "pass" ? "pass" : record.status === "exempt" ? "exempt" : null;
+        if (status === null) return null;
+        if (record.refusal !== undefined) return null;
+        if (!("bundlePath" in record) || (record.bundlePath !== null && typeof record.bundlePath !== "string")) return null;
+        if (!("acceptedWeakening" in record) || (record.acceptedWeakening !== null && typeof record.acceptedWeakening !== "string")) return null;
+        if (record.warning !== undefined && (record.warning === null || typeof record.warning !== "object" || Array.isArray(record.warning))) return null;
+        return {
+          status,
+          bundlePath: typeof record.bundlePath === "string" ? record.bundlePath : null,
+          acceptedWeakening: typeof record.acceptedWeakening === "string" ? record.acceptedWeakening : null,
+          ...(record.warning !== undefined ? { warning: record.warning as Diagnostic } : {}),
+        };
+      },
+    });
     if (correctness.refusal) {
       return refuse(
         "FLOW-INT-18",
@@ -2569,36 +2752,44 @@ async function integrateFlowBranchAttempt(
       return { ...inner, cleanedUp: false, diagnostics: [...inner.diagnostics, { ruleId: "FLOW-INT-28", severity: "error", message: `session freeze could not be rechecked before cleanup; develop already moved: ${error instanceof Error ? error.message : String(error)}`, fixHint: "preserve and inspect the session before deciding cleanup" }] };
     }
   }
-  const cleanup = await cleanupIntegrated(
-    primary,
-    branchWorktree,
-    entry,
-    common,
-    inner.developAfter ?? inner.developBefore ?? "",
-    io,
-    now.toISOString(),
-    entry.port !== null ? "backmerge" : "integrate",
-    inner.developBefore ?? undefined,
-    inner.toleratedDirt,
-    inner.autoResolved,
-    {
-      reattachedTo: inner.reattachedTo,
-      autoCleaned: inner.autoCleaned,
-      autocommitSha: inner.autocommitSha,
-      restoredImporters: inner.restoredImporters,
-      staleImporterCommitSha: inner.staleImporterCommitSha,
+  const cleanup = await measure(
+    "teardown",
+    () => cleanupIntegrated(
+      primary,
+      branchWorktree,
+      entry,
+      common,
+      inner.developAfter ?? inner.developBefore ?? "",
+      io,
+      now.toISOString(),
+      entry.port !== null ? "backmerge" : "integrate",
+      inner.developBefore ?? undefined,
+      inner.toleratedDirt,
+      inner.autoResolved,
+      {
+        reattachedTo: inner.reattachedTo,
+        autoCleaned: inner.autoCleaned,
+        autocommitSha: inner.autocommitSha,
+        restoredImporters: inner.restoredImporters,
+        staleImporterCommitSha: inner.staleImporterCommitSha,
+      },
+      inner.gate?.reportPath ?? undefined,
+      inner.gateMode !== undefined &&
+        inner.lockHeldMs !== undefined &&
+        inner.preLockAttempts !== undefined
+        ? {
+            gateMode: inner.gateMode,
+            lockHeldMs: inner.lockHeldMs,
+            preLockAttempts: inner.preLockAttempts,
+          }
+        : undefined,
+      inner.frozenBranchTip,
+    ),
+    (result) => !result.cleanedUp,
+    (result) => {
+      const refusal = result?.diagnostics.find((diagnostic) => diagnostic.severity === "error");
+      return refusal === undefined ? {} : { ruleId: refusal.ruleId };
     },
-    inner.gate?.reportPath ?? undefined,
-    inner.gateMode !== undefined &&
-      inner.lockHeldMs !== undefined &&
-      inner.preLockAttempts !== undefined
-      ? {
-          gateMode: inner.gateMode,
-          lockHeldMs: inner.lockHeldMs,
-          preLockAttempts: inner.preLockAttempts,
-        }
-      : undefined,
-    inner.frozenBranchTip,
   );
   if (cleanup.cleanedUp) await pruneReservationsForSession(io, primary, branch);
   return {
@@ -2658,6 +2849,7 @@ export async function runFlowIntegrate(
     // sequence while the comparison runs.
     preLock:
       input.flags["gate-under-lock"] === true ? false : process.env.FORGE_INTEGRATE_PRELOCK === "1",
+    noPhaseReuse: input.flags["no-phase-reuse"] === true,
   });
 
   const refused = data.diagnostics.find((d) => d.severity === "error");

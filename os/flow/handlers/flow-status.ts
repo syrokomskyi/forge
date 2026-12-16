@@ -15,6 +15,7 @@ for both surfaces.</purpose>
   <item>A local auto branch with no registry entry and no worktree anywhere reports as unregisteredBranchesWithoutWorktree regardless of age.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0083: surface the newest integration run's dominant phase</item>
   <item>RFC-1498: step 1 — FLOW-07 for stray auto branches
 
 collectFlowStatus exposes unregisteredBranchesWithoutWorktree — local auto/* branch names with no registry entry and no worktree checkout anywhere (primary or linked), the shape a failed branch -D leaves behind. flow.check emits one FLOW-07 warning per stray regardless of age: the 72 h rule in FLOW-06 only covered staleness, so a fresh leftover went unreported. The fix hint names flow.status for inspection and flow.discard for teardown, and flags that a branch with unique commits needs a human decision. Tests AC-1 (fresh stray branch reports FLOW-07, not FLOW-06) and AC-2 (a registered session with a live worktree reports none).</item>
@@ -64,6 +65,8 @@ import { createBaseAuthorityGitPort, readCommittedFileBytes } from "../base-auth
 import { parseAuthoritySurfaceManifest, classifySessionLane, sha256Text } from "../authority-surfaces.ts";
 import { detectAuthoringRuntime } from "../session-topology.ts";
 import type { SessionLane, SessionTopologyState } from "../session-lanes.ts";
+import { dominantGateRunPhase, listGateRuns } from "../../gate-run/record.ts";
+import type { GateRunPhaseTiming } from "../../gate-run/types.ts";
 
 export interface FlowBranchStatus {
   name: string;
@@ -100,6 +103,13 @@ export interface FlowAuthoringSessionTopology {
   authorityCache: Array<{ cacheKey: string; state: string; referencedBySessions: string[] }>;
 }
 
+export interface FlowLastIntegratePhase {
+  runId: string;
+  startedAt: string;
+  endedAt?: string;
+  dominantPhase: GateRunPhaseTiming | null;
+}
+
 export interface FlowStatusData {
   primary: {
     path: string;
@@ -112,6 +122,8 @@ export interface FlowStatusData {
     foreignDirt: ForeignDirtEntry[];
   };
   branches: FlowBranchStatus[];
+  /** RFC-0083: newest durable flow.integrate run's dominant measured phase, when one exists. */
+  lastIntegrate?: FlowLastIntegratePhase;
   /** RFC-0076: additive authoring-runtime topology projection; absent in ordinary managed products. */
   authoringSessionTopology?: FlowAuthoringSessionTopology;
 }
@@ -181,6 +193,21 @@ export async function collectFlowStatus(
   } catch (error) {
     if (error instanceof FlowRegistrySchemaError) registryError = error;
     else throw error;
+  }
+
+  let lastIntegrate: FlowLastIntegratePhase | undefined;
+  try {
+    const [run] = await listGateRuns(common, io, { command: "flow.integrate", limit: 1 });
+    if (run !== undefined) {
+      lastIntegrate = {
+        runId: run.runId,
+        startedAt: run.startedAt,
+        ...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
+        dominantPhase: dominantGateRunPhase(run),
+      };
+    }
+  } catch {
+    lastIntegrate = undefined;
   }
 
   const developExists =
@@ -338,6 +365,7 @@ export async function collectFlowStatus(
         ),
       },
       branches,
+      ...(lastIntegrate !== undefined ? { lastIntegrate } : {}),
     },
     diagnostics,
     missingBranchEntries,
@@ -387,6 +415,12 @@ export async function runFlowStatus(
     logger.info(
       `  primary: ${outcome.data.primary.path} on ${outcome.data.primary.branch ?? "detached"} (${outcome.data.primary.clean ? "clean" : "dirty"})`,
     );
+    const dominant = outcome.data.lastIntegrate?.dominantPhase;
+    if (outcome.data.lastIntegrate !== undefined && dominant !== null && dominant !== undefined) {
+      logger.info(
+        `  last integrate dominant phase: ${dominant.phase} (${dominant.durationMs}ms, ${dominant.outcome ?? dominant.disposition})`,
+      );
+    }
     for (const b of outcome.data.branches) {
       logger.info(
         b.held !== null

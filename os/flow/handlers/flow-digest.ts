@@ -8,6 +8,7 @@ flow.push must quote; --no-fetch skips the git fetch for offline review.</purpos
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0083: print the newest integration dominant phase</item>
 <item>RFC-1503: steps 1-5 — highest-per-line pending selection, publish-superseded/publish-retired journal events, flow.publication.retire</item>
 <item>RFC-1580: digest trail, manifest review export, operating model and skills
 
@@ -92,6 +93,12 @@ export async function runFlowDigest(
         `  main: ${data.main.local.slice(0, 9)} (ahead ${data.main.ahead})` +
         `  fetched: ${data.fetched}`,
     );
+    const dominant = data.lastIntegrate?.dominantPhase;
+    if (data.lastIntegrate !== undefined && dominant !== null && dominant !== undefined) {
+      logger.info(
+        `  last integrate dominant phase: ${dominant.phase} (${dominant.durationMs}ms, ${dominant.outcome ?? dominant.disposition})`,
+      );
+    }
     if (data.tags.length > 0) logger.info(`  tags: ${data.tags.join(", ")}`);
     for (const category of RISK_CATEGORIES) {
       const ids = data.byCategory[category];

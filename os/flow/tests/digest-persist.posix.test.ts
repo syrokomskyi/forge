@@ -14,6 +14,7 @@ attesting a stale digest clean.</purpose>
   <item>An unclassified read FAILS the test — that is the false-negative tripwire: extending the collector without extending DigestInputs cannot slip silently.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0083: cover the integration gate-run input surface</item>
   <item>RFC-1638: persist reviewed digests + DigestInputs coverage assertion</item>
   <item>RFC-1638: review round 1 — fail-closed classifiers, ambient-io interception</item>
   <item>RFC-1643: committed verifier-review baseline for flow.push</item>
@@ -132,6 +133,7 @@ function classifyIoPath(path: string): InputField | undefined {
   if (p.includes(`/${PERSISTED_DIGESTS_DIR}/`)) return "own-artifact";
   if (p.includes("/forge/digests/")) return "own-artifact";
   if (p.endsWith("/forge/journal.jsonl")) return "journalTailSha256";
+  if (p.includes("/forge/gate-runs/")) return "integrationGateRunsSha256";
   if (p.includes("/forge/registry")) return "sessions";
   if (p.includes("/.github/workflows")) return "tagTriggerFilesSha256";
   if (p.endsWith("/.git/HEAD")) return "head";

@@ -10,6 +10,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0083: phase verdict reuse and outcome fields</item>
   <item>RFC-1568: step 1 — gate-run record contract + refusal ids</item>
   <item>RFC-1568: durable gate-run records, --detach mechanics, and forge CLI wiring</item>
   <item>RFC-1622: record RFC-1622 integration phase timings</item>
@@ -19,6 +20,19 @@
 export type GateRunStatus = "running" | "succeeded" | "failed" | "lost";
 
 export const GATE_RUN_SCHEMA = "forge:gate-run/v1" as const;
+
+export interface GateRunPhaseTiming {
+  phase: string;
+  attempt: number;
+  durationMs: number;
+  disposition: "completed" | "failed";
+  outcome?: "ok" | "refused";
+  reused?: boolean;
+  recordedAt?: string;
+  reportPath?: string | null;
+  freezeFingerprint?: string;
+  ruleId?: string;
+}
 
 export interface GateRunRecord {
   schema: typeof GATE_RUN_SCHEMA;
@@ -45,12 +59,7 @@ export interface GateRunRecord {
   /** RFC-1532 gate report, when the command produced one. */
   reportPath?: string;
   /** Phase timings supplied by flow.integrate, including retries. */
-  phaseTimings?: Array<{
-    phase: string;
-    attempt: number;
-    durationMs: number;
-    disposition: "completed" | "failed";
-  }>;
+  phaseTimings?: GateRunPhaseTiming[];
   /** mission.validate */
   missionId?: string;
 }

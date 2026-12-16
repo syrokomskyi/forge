@@ -105,6 +105,20 @@ instead, `pnpm exec forge flow.discard --branch <name>` removes the
 worktree and its registry entry. Help: `pnpm exec forge flow.integrate
 --help`, `pnpm exec forge flow.discard --help`.
 
+The JSON envelope and the durable gate-run record carry `phaseTimings` for
+the integration phases that were reached. Each entry names the phase,
+duration, outcome, and whether the phase executed or reused a prior pass
+verdict. Verdict reuse is narrow evidence reuse, not a heuristic cache: only
+`review-evidence-gate`, `repository-gate`, and `correctness-gate` are
+eligible, only a passing verdict is persisted, and the key is the exact
+frozen input tuple (worktree freeze fingerprint, branch tip, rebase base,
+and gate-script identity). Reused entries report `reused: true`, the frozen
+input fingerprint, the original recording time, and the reused report path
+when one exists. Rebase, regeneration, freeze, merge, and teardown always
+execute. When a verdict is suspect, rerun with `flow.integrate
+--no-phase-reuse`; the flag ignores the machine-local records and replaces
+them with fresh passing evidence.
+
 ## Releases
 
 Releases are derived from tags, never hand-written:
