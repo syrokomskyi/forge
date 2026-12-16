@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.7.1] — 2026-12-16
+
+### Fixed
+
+- Remove two dead lint-only surfaces in the flow integration implementation and lock-wait test so the exported standalone package passes its CI lint gate before npm publication. The `11.7.0` source tag was pushed but its export CI stopped before publication; npm consumers should use this patch release instead.
+
 ## [11.7.0] — 2026-12-16
 
 ### Added
