@@ -9,6 +9,7 @@ and the sweep subject stays the fixed literal the RFC pins.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0036: node_modules disposable classification evidence</item>
   <item>RFC-1531: closed dirty-path classifier + remediation flags on flow.integrate</item>
   <item>RFC-1531: add flow.integrate remediation flags on the shared dirty classifier</item>
   <item>RFC-1543: attribute shared-checkout dirt to live ops and expose peers (RFC-1543)</item>
@@ -58,6 +59,8 @@ describe("classifyDirtyPath — the closed vocabulary (AC-6)", () => {
       "src/tmp-t/result.json",
       "scratch.log",
       "var/build.log",
+      "node_modules/.gitignore",
+      "services/x/node_modules/pkg/package.json",
     ]) {
       expect(classifyDirtyPath(path), path).toBe("disposable");
     }
@@ -77,6 +80,8 @@ describe("classifyDirtyPath — the closed vocabulary (AC-6)", () => {
       "x.logs", // not *.log
       "a.stales", // not *.stale
       "src/log/output",
+      "node_modulesfoo/file",
+      "xnode_modules/file",
     ]) {
       expect(classifyDirtyPath(path), path).toBe("work");
     }
