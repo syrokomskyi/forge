@@ -63,9 +63,11 @@ it.skipIf(process.platform !== "linux").each(["integrate", "discard"])("stops a 
   // RFC-0034: the resident is stopped, not negotiated with — the worktree is
   // removed in the same run and the outside process is never touched.
   if (operation === "integrate") {
+    if (!("integrated" in result)) throw new Error("integrate result shape missing");
     expect(result.integrated).toBe(true);
     expect(result.cleanedUp).toBe(true);
   } else {
+    if (!("discarded" in result)) throw new Error("discard result shape missing");
     expect(result.discarded).toBe(true);
   }
   expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
