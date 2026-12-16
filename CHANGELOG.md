@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.7.0] — 2026-12-16
+
+### Added
+
+- Persist integration phase timings in durable gate-run records and reuse passing verdicts only for exact frozen inputs across integration retries (RFC-0083).
+- Make worktree teardown a reported part of the flow success contract, including visible resident-process handling (RFC-0034).
+- Classify gitignored durable state, disposable install artifacts, and machine-local paths at every worktree-removal call site with actionable integrate refusals (RFC-0035, RFC-0036, RFC-0082).
+- Move independent-review enforcement into session close and narrow implementation classification; add predictive, evidence-aware integration dry-run verdicts (RFC-0081, RFC-0056).
+- Establish explicit session close lifecycle states and governed `flow.close --prepare` / `flow.close --apply` orchestration (RFC-0054, RFC-0055).
+
+### Fixed
+
+- Narrow resident teardown result typing so strict package typecheck covers the POSIX lifecycle test surface.
+
 ## [11.6.1] — 2026-12-15
 
 ### Fixed
