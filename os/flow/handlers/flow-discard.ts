@@ -16,6 +16,7 @@ the registry entry and journals the operator's reason.</purpose>
   <item>Task-file preservation runs before teardown, owner.kind task only — a copy failure refuses the discard (FLOW-DIS-02).</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+<item>RFC-0035: guard mission durable state during discard with relocation and journalled override</item>
 <item>RFC-1509: record task-file preservation decisions in flow handlers</item>
 <item>RFC-1509: close RFC-1509 review r1 findings — mark-failed escape, open-error refusal, dry-run coverage</item>
 <item>RFC-1509: record RFC-1509 preserve-before-teardown ordering in key decisions</item>
@@ -56,6 +57,7 @@ import {
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { preserveTaskFiles, taskFilesMatchArchive, validateTaskPreservation } from "../task-files.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
+import { assertDurableStateSafeToRemove, type DurableStateRelocation } from "../durable-state.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import { resolveFlowCommandTarget } from "../business-targeting.ts";
 import { rm } from "node:fs/promises";
@@ -67,6 +69,7 @@ export interface FlowDiscardData {
   discarded: boolean;
   reason: string | null;
   teardown: FlowScriptResult | null;
+  durableStateRelocated?: DurableStateRelocation[];
   diagnostics: Diagnostic[];
 }
 
@@ -81,6 +84,7 @@ function refuse(
     discarded: false,
     reason: partial?.reason ?? null,
     teardown: partial?.teardown ?? null,
+    ...(partial?.durableStateRelocated !== undefined ? { durableStateRelocated: partial.durableStateRelocated } : {}),
     ...(partial?.processScan ? {processScan: partial.processScan} : {}),
     diagnostics: [{ ruleId, severity: "error", message, fixHint }],
   };
@@ -98,10 +102,14 @@ export async function discardFlowBranch(
     reason: string | null;
     dirty: boolean;
     dryRun: boolean;
+    allowDurableStateRemoval?: boolean;
     now?: Date;
   },
 ): Promise<FlowDiscardData> {
   let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
+  let durableStateRelocated: DurableStateRelocation[] = [];
+  let durableOverrideMissionIds: string[] = [];
+  const durableWarnings: Diagnostic[] = [];
   const perform = async (): Promise<FlowDiscardData> => {
   const now = opts.now ?? new Date();
 
@@ -168,7 +176,8 @@ export async function discardFlowBranch(
       }
     }
     const protectedPaths = (await protectedIgnoredPaths(worktree)).filter((name) =>
-      !(entry.owner.kind === "task" && (name === ".forge/task" || name.startsWith(".forge/task/"))));
+      !(entry.owner.kind === "task" && (name === ".forge/task" || name.startsWith(".forge/task/"))) &&
+      !name.startsWith("missions/"));
     if (protectedPaths.length > 0) {
       return refuse(
         "FLOW-DIS-02",
@@ -214,6 +223,27 @@ export async function discardFlowBranch(
         "re-run with --dirty to acknowledge discarding the uncommitted changes, or commit/integrate them first",
         { branch },
       );
+    }
+
+    // RFC-0035: mission durable-state protection is authoritative before
+    // teardown. Closed missions relocate to the primary checkout; open,
+    // unreadable, or conflicting missions refuse unless the explicit operator
+    // override was passed.
+    const durableState = await assertDurableStateSafeToRemove(worktree, primary, io);
+    durableStateRelocated = durableState.relocated;
+    if (!durableState.safe) {
+      const message = durableState.refusal?.message ?? "mission durable state is not safe to remove";
+      const fixHint = durableState.refusal?.fixHint ?? "resolve the mission state before removal";
+      if (!opts.allowDurableStateRemoval) {
+        return refuse("WT-GATE-01", message, fixHint, { branch });
+      }
+      durableOverrideMissionIds = durableState.missions.map((mission) => mission.id);
+      durableWarnings.push({
+        ruleId: "WT-GATE-01",
+        severity: "warning",
+        message: `${message} — removing anyway because --allow-durable-state-removal was passed`,
+        fixHint: "the override is journalled; do not treat this as evidence preservation",
+      });
     }
 
     // RFC-1509 Q-16: preserve BEFORE the teardown hook — a `git clean -fdx`
@@ -269,7 +299,7 @@ export async function discardFlowBranch(
         }
       }
     }
-    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined);
+    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined, opts.allowDurableStateRemoval === true);
     processScan = remove.processScan ?? processScan;
     if (remove.exitCode !== 0) {
       return refuse(
@@ -338,6 +368,27 @@ export async function discardFlowBranch(
       });
     } catch {
     }
+    if (durableStateRelocated.length > 0) {
+      await appendJournal(io, common, {
+        at: now.toISOString(),
+        event: "durable-state-relocated",
+        branch,
+        sha: deletedTip,
+        detail: `relocated closed mission state: ${durableStateRelocated.map((item) => item.id).join(", ")}`,
+        missions: durableStateRelocated.map((item) => item.id),
+        durableStateRelocated,
+      });
+    }
+    if (durableOverrideMissionIds.length > 0) {
+      await appendJournal(io, common, {
+        at: now.toISOString(),
+        event: "durable-state-override",
+        branch,
+        sha: deletedTip,
+        detail: `operator allowed removal of durable mission state: ${durableOverrideMissionIds.join(", ")}`,
+        missions: durableOverrideMissionIds,
+      });
+    }
     await appendJournal(io, common, {
       at: now.toISOString(),
       event: "discard",
@@ -364,7 +415,8 @@ export async function discardFlowBranch(
     processScan,
     reason: opts.reason,
     teardown: teardownRan,
-    diagnostics: [],
+    durableStateRelocated,
+    diagnostics: durableWarnings,
   };
   };
   return {...await perform(), ...(processScan ? {processScan} : {})};
@@ -399,6 +451,7 @@ export async function runFlowDiscard(
     branch: typeof branchFlag === "string" ? branchFlag : null,
     reason: typeof reasonFlag === "string" ? reasonFlag : null,
     dirty: input.flags["dirty"] === true,
+    allowDurableStateRemoval: input.flags["allow-durable-state-removal"] === true,
     dryRun: context.dryRun || input.flags["dry-run"] === true,
   });
 

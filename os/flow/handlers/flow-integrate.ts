@@ -45,6 +45,7 @@ import type {
 import { resolveIo } from "../../../src/utils/io.ts";
 import { worktreeFreeze } from "../worktree-freeze.ts";
 import { containsNodeModulesSegment, type IgnoredPathVerdict } from "../ignored-path-taxonomy.ts";
+import { assertDurableStateSafeToRemove, type DurableStateRelocation } from "../durable-state.ts";
 import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
@@ -173,6 +174,7 @@ export interface FlowIntegrateData {
     countersJournalMerged: boolean;
     directoryRemoved: boolean;
     removed: { machineLocal: string[]; regenerable: string[] };
+    durableStateRelocated: DurableStateRelocation[];
   };
   processScan?: import("../resident-processes.ts").ResidentProcessScan;
   cleanedUp: boolean;
@@ -441,9 +443,10 @@ async function cleanupIntegrated(
   journalGateReport?: string,
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
   expectedBranchTip?: string,
-): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[] }> {
+  allowDurableStateRemoval = false,
+): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[] }> {
   let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
-  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[] }> => {
+  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[] }> => {
   const branchExistsNow = await branchExists(primary, io, entry.name);
   const observedTip = branchExistsNow ? await git(primary, io, ["rev-parse", `refs/heads/${entry.name}`]) : null;
   if ((expectedBranchTip !== undefined && !branchExistsNow) || (branchExistsNow && (observedTip?.exitCode !== 0 || !observedTip.stdout.trim() || (expectedBranchTip !== undefined && observedTip.stdout.trim() !== expectedBranchTip)))) {
@@ -483,7 +486,33 @@ async function cleanupIntegrated(
   let regenerableCandidates: string[] = [];
   let machineLocalRemoved: string[] = [];
   let regenerableRemoved: string[] = [];
+  let durableStateRelocated: DurableStateRelocation[] = [];
+  let durableOverrideMissionIds: string[] = [];
+  const durableWarnings: Diagnostic[] = [];
   if (worktree !== null && (await io.exists(worktree))) {
+    // RFC-0035: mission durable state is authoritative before any teardown
+    // step. Closed missions relocate now; a refusal is WT-GATE-01 at every
+    // removal call site, with the explicit operator override journalled later.
+    const durableState = await assertDurableStateSafeToRemove(worktree, primary, io);
+    durableStateRelocated = durableState.relocated;
+    if (!durableState.safe) {
+      const message = durableState.refusal?.message ?? "mission durable state is not safe to remove";
+      const fixHint = durableState.refusal?.fixHint ?? "resolve the mission state before removal";
+      if (!allowDurableStateRemoval) {
+        return {
+          cleanedUp: false,
+          gate: null,
+          diagnostics: [{ ruleId: "WT-GATE-01", severity: "error", message, fixHint }],
+        };
+      }
+      durableOverrideMissionIds = durableState.missions.map((mission) => mission.id);
+      durableWarnings.push({
+        ruleId: "WT-GATE-01",
+        severity: "warning",
+        message: `${message} — removing anyway because --allow-durable-state-removal was passed`,
+        fixHint: "the override is journalled; do not treat this as evidence preservation",
+      });
+    }
     const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
     processScan = await inspectResidentProcesses(worktree);
     const residents = residentProcessRefusal(processScan);
@@ -502,7 +531,11 @@ async function cleanupIntegrated(
     machineLocalCandidates = ignoredScan.machineLocal.map((item) => item.path);
     regenerableCandidates = ignoredScan.regenerable.map((item) => item.path);
     const liveMachineLocal = await liveMachineLocalVerdicts(worktree, ignoredScan.machineLocal);
-    const protectedVerdicts = [...ignoredScan.protected, ...liveMachineLocal];
+    const guardManagedDurable = ignoredScan.protected.filter((item) => item.class === "durable-evidence" && item.path.startsWith("missions/"));
+    const protectedVerdicts = [
+      ...ignoredScan.protected.filter((item) => !guardManagedDurable.includes(item)),
+      ...liveMachineLocal,
+    ];
     if (protectedVerdicts.length > 0) {
       return {
         cleanedUp: false,
@@ -570,7 +603,7 @@ async function cleanupIntegrated(
         await rm(join(worktree, rel), { force: true, recursive: true });
       }
     }
-    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined);
+    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined, allowDurableStateRemoval);
     processScan = remove.processScan ?? processScan;
     if (remove.exitCode !== 0) {
       return {
@@ -624,6 +657,27 @@ async function cleanupIntegrated(
       ...r,
       branches: r.branches.filter((b) => b.name !== entry.name),
     }));
+    if (durableStateRelocated.length > 0) {
+      await appendJournal(io, common, {
+        at: nowIso,
+        event: "durable-state-relocated",
+        branch: entry.name,
+        sha,
+        detail: `relocated closed mission state: ${durableStateRelocated.map((item) => item.id).join(", ")}`,
+        missions: durableStateRelocated.map((item) => item.id),
+        durableStateRelocated,
+      });
+    }
+    if (durableOverrideMissionIds.length > 0) {
+      await appendJournal(io, common, {
+        at: nowIso,
+        event: "durable-state-override",
+        branch: entry.name,
+        sha,
+        detail: `operator allowed removal of durable mission state: ${durableOverrideMissionIds.join(", ")}`,
+        missions: durableOverrideMissionIds,
+      });
+    }
     await appendJournal(io, common, {
       at: nowIso,
       event: journalEvent,
@@ -677,7 +731,7 @@ async function cleanupIntegrated(
     }
     throw error;
   }
-  return { cleanedUp: true, gate: teardownRan, diagnostics: [], processScan, machineLocalRemoved, regenerableRemoved };
+  return { cleanedUp: true, gate: teardownRan, diagnostics: durableWarnings, processScan, machineLocalRemoved, regenerableRemoved, durableStateRelocated };
   };
   return {...await perform(), ...(processScan ? {processScan} : {})};
 }
@@ -765,6 +819,8 @@ interface IntegrateAttemptOpts {
   waitForeignSeconds?: number;
   /** RFC-1580: operator-accepted weakening reason (isolated weakening session only). */
   acceptWeakening?: string;
+  /** RFC-0035: explicit operator override allowing mission durable state to be removed; journalled, never defaulted. */
+  allowDurableStateRemoval?: boolean;
   /** RFC-0083: ignore persisted pass verdicts; fresh passing verdicts still replace them. */
   noPhaseReuse?: boolean;
   /** RFC-1589: run the expensive gate steps BEFORE acquiring integrate.lock
@@ -2910,6 +2966,7 @@ async function integrateFlowBranchAttempt(
           }
         : undefined,
       inner.frozenBranchTip,
+      opts.allowDurableStateRemoval === true,
     ),
     (result) => !result.cleanedUp,
     (result) => {
@@ -2934,6 +2991,7 @@ async function integrateFlowBranchAttempt(
         machineLocal: cleanup.machineLocalRemoved ?? [],
         regenerable: cleanup.regenerableRemoved ?? [],
       },
+      durableStateRelocated: cleanup.durableStateRelocated ?? [],
     },
     processScan: cleanup.processScan,
     cleanedUp: cleanup.cleanedUp,
@@ -2973,6 +3031,7 @@ export async function runFlowIntegrate(
     ...(waitLockSeconds !== undefined ? { lockWaitMs: waitLockSeconds * 1000 } : {}),
     reattach: input.flags["reattach"] === true,
     autoClean: input.flags["auto-clean"] === true,
+    allowDurableStateRemoval: input.flags["allow-durable-state-removal"] === true,
     autocommit: input.flags["autocommit"] === true,
     ...(typeof input.flags["accept-weakening"] === "string" &&
     input.flags["accept-weakening"].trim()

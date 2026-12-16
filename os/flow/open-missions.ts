@@ -13,6 +13,7 @@ per Werkstatt RFC-1645 is a host-port extension registered by the host's plugin
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+  <item>RFC-0035: expose shared mission manifest state reader</item>
 </CHANGE_SUMMARY>
 */
 
@@ -21,6 +22,31 @@ import { basename, dirname, join } from "node:path";
 import { parse as yamlParse } from "yaml";
 
 import type { WorkspaceIO } from "../../src/types.ts";
+
+export interface MissionManifestState {
+  readable: boolean;
+  state: string | undefined;
+}
+
+/** Read one mission manifest through the shared YAML parser; unreadable or
+ * malformed content is explicit, never coerced to closed. */
+export async function readMissionState(
+  worktree: string,
+  id: string,
+  io: WorkspaceIO,
+): Promise<MissionManifestState> {
+  try {
+    const parsed = yamlParse(await io.readFile(join(worktree, "missions", id, "mission.yaml"))) as {
+      state?: unknown;
+    } | null;
+    return {
+      readable: true,
+      state: typeof parsed?.state === "string" ? parsed.state : undefined,
+    };
+  } catch {
+    return { readable: false, state: undefined };
+  }
+}
 
 /**
  * Mission ids whose `missions/<id>/mission.yaml` declares `state: "open"`.
@@ -33,16 +59,9 @@ export async function openMissionsIn(
   const manifests = await io.glob("missions/*/mission.yaml", { cwd: worktree });
   const open: string[] = [];
   for (const rel of manifests) {
-    try {
-      const parsed = yamlParse(await io.readFile(join(worktree, rel))) as {
-        state?: unknown;
-      } | null;
-      if (parsed?.state === "open") {
-        open.push(basename(dirname(rel)));
-      }
-    } catch {
-      open.push(basename(dirname(rel)));
-    }
+    const id = basename(dirname(rel));
+    const manifest = await readMissionState(worktree, id, io);
+    if (!manifest.readable || manifest.state === "open") open.push(id);
   }
   return open.sort();
 }

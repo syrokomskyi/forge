@@ -140,6 +140,8 @@ export interface FlowJournalEvent {
     | "publish-superseded"
     | "publish-retired"
     | "integrate-refusal"
+    | "durable-state-relocated"
+    | "durable-state-override"
     /** RFC-1633: evidence-consult lock break/wait-refusal bookkeeping —
      * appended by evidence-lock.ts only on lock breaks and EVIDENCE-LOCKED
      * refusals (bounded cardinality; acquire/release never journals). */
@@ -179,6 +181,10 @@ export interface FlowJournalEvent {
   lockHeldMs?: number;
   /** RFC-1589: Phase-A runs the integrate needed. */
   preLockAttempts?: number;
+  /** RFC-0035: mission ids involved in durable-state relocation/override. */
+  missions?: string[];
+  /** RFC-0035: relocation report for closed mission directories. */
+  durableStateRelocated?: Array<{ id: string; from: string; to: string }>;
   /** hold only — the new (base, sha] range of every replayed item. */
   rewrites?: Array<{
     branch: string;
@@ -305,6 +311,8 @@ export async function appendJournal(
   if (event.gateMode !== undefined) line.gateMode = event.gateMode;
   if (event.lockHeldMs !== undefined) line.lockHeldMs = event.lockHeldMs;
   if (event.preLockAttempts !== undefined) line.preLockAttempts = event.preLockAttempts;
+  if (event.missions !== undefined) line.missions = event.missions;
+  if (event.durableStateRelocated !== undefined) line.durableStateRelocated = event.durableStateRelocated;
   if (event.rewrites !== undefined) line.rewrites = event.rewrites;
   await io.appendFile(file, `${JSON.stringify(line)}\n`);
 }

@@ -21,7 +21,7 @@ afterEach(async () => { for (const dir of dirs.splice(0)) await rmrfSettled(dir)
 async function fixture(slug: string) {
   const repo = await initRepo({ prefix: "typed-teardown-" });
   dirs.push(repo);
-  await writeFile(join(repo, "forge.yaml"), 'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n');
+  await writeFile(join(repo, "forge.yaml"), 'schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n    durableEvidence:\n      - probe-durable/\n');
   await gitExec(repo, ["add", "forge.yaml"]);
   await gitExec(repo, ["commit", "-m", "governed fixture"]);
   await gitExec(repo, ["branch", "develop", "HEAD"]);
@@ -29,7 +29,7 @@ async function fixture(slug: string) {
   const session = await openFlowBranch(repo, ambientIo, { kind: "session", slug, brief: null, owner: null, dryRun: false, now: NOW });
   expect(session.opened).toBe(true);
   dirs.push(session.worktree!);
-  await writeFile(join(session.worktree!, ".gitignore"), ".rfc-locks/\nmissions/\nprobe-protected/\nservices/*/node_modules/\n");
+  await writeFile(join(session.worktree!, ".gitignore"), ".rfc-locks/\nmissions/\nprobe-durable/\nprobe-protected/\nservices/*/node_modules/\n");
   await writeFile(join(session.worktree!, "candidate.txt"), "candidate\n");
   await gitExec(session.worktree!, ["add", ".gitignore", "candidate.txt"]);
   expect((await gitExec(session.worktree!, ["commit", "-m", "candidate"])).exitCode).toBe(0);
@@ -72,7 +72,7 @@ it("AC-7: a live process holder blocks removal as machine-local with pid detail"
 
 it("AC-6: FLOW-INT-04 groups durable and protected classes, names remedies, and carries the full JSON list", async () => {
   const { repo, session } = await fixture("grouped-ignored");
-  await put(session.worktree!, "missions/m-1/mission.yaml", "state: closed\n");
+  await put(session.worktree!, "probe-durable/evidence.txt", "durable evidence\n");
   for (let index = 0; index < 12; index += 1) {
     await put(session.worktree!, `probe-protected/evidence-${index}.txt`, "evidence\n");
   }
@@ -90,6 +90,6 @@ it("AC-6: FLOW-INT-04 groups durable and protected classes, names remedies, and 
   const ignoredPaths = diagnostic?.data?.ignoredPaths as Array<{ path: string; class: string }>;
   expect(ignoredPaths).toHaveLength(14);
   expect(ignoredPaths.filter((item) => item.class === "protected")).toHaveLength(12);
-  expect(ignoredPaths.some((item) => item.class === "durable-evidence" && item.path === "missions/m-1/mission.yaml")).toBe(true);
+  expect(ignoredPaths.some((item) => item.class === "durable-evidence" && item.path === "probe-durable/evidence.txt")).toBe(true);
   expect(ignoredPaths.some((item) => item.class === "regenerable" && item.path === "services/api/node_modules")).toBe(true);
 }, 30_000);

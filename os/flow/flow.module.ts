@@ -391,6 +391,12 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
             description:
               "RFC-1531: delete dirty paths in the closed disposable class (coverage/, tmp*/, *.log, *.stale), then re-evaluate.",
           },
+          "allow-durable-state-removal": {
+            kind: "boolean",
+            required: false,
+            description:
+              "RFC-0035: explicit operator override allowing mission durable state to be removed; journalled and warned, never defaulted.",
+          },
           "accept-weakening": {
             kind: "string",
             required: false,
@@ -758,6 +764,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "BIZ-TARGET-07", severity: "error" },
           { id: "FLOW-TARGET-01", severity: "error" },
           { id: "FLOW-07", severity: "error" },
+          { id: "WT-GATE-01", severity: "error" },
         ],
         mutatesState: true,
         execOnReadOnly: false,
@@ -784,6 +791,12 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
             kind: "boolean",
             required: false,
             description: "Acknowledge discarding uncommitted changes in the worktree.",
+          },
+          "allow-durable-state-removal": {
+            kind: "boolean",
+            required: false,
+            description:
+              "RFC-0035: explicit operator override allowing mission durable state to be removed; journalled and warned, never defaulted.",
           },
           product: {
             kind: "string",

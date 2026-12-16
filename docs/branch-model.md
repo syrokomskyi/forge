@@ -212,6 +212,12 @@ silently.
 
 Use `forge flow.integrate --wait-lock <seconds>` to choose the live-holder wait budget. A value of `0` refuses immediately; values must be finite and nonnegative. On FLOW-INT-08, inspect `forge flow.peers` and `forge flow.status`, then retry after the named holder finishes. A timeout does not authorize breaking a live lock. `flow.cut --wait-lock` uses the same seconds convention.
 
+### Durable mission state at teardown
+
+Mission directories are gitignored durable evidence, not cache output. Every shared worktree-removal path inspects direct `missions/<id>/` children before deletion. A mission whose manifest is missing, unreadable, or whose `state` is anything other than `closed` refuses removal with `WT-GATE-01`; unreadable directory scans fail closed as well. A closed mission is moved byte-for-byte to the same relative path in the primary checkout before the worktree is removed. If that target already exists, removal refuses and leaves both directories unchanged for an operator merge decision.
+
+The explicit override is `--allow-durable-state-removal` on `flow.integrate` and `flow.discard`. It converts the guard refusal into a warning, allows deletion, and appends a `durable-state-override` journal event naming the mission ids. Agents must not pass it without an operator decision. Closed-mission relocation is reported in the envelope under `teardown.durableStateRelocated` and journaled as `durable-state-relocated`.
+
 ### Resident process observations
 
 Before teardown hooks, integrate/discard inspect accessible same-user processes in the current Linux `/proc` namespace. Observed background processes with cwd inside the worktree cause cleanup refusal and retain the checkout; Forge never signals them. Inspect the reported PID and command and stop or move the process when appropriate. The removal helper repeats the observation after the hook. An invocation and its ancestors are excluded so a session shell can invoke its own cleanup.
