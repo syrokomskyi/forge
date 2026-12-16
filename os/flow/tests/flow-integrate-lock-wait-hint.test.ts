@@ -9,7 +9,7 @@ import { hostname } from "node:os";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";

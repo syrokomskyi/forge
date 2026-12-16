@@ -559,7 +559,6 @@ async function cleanupIntegrated(
   } catch {
   }
   let teardownRan: FlowScriptResult | null = null;
-  let toleratedPaths: string[] = [];
   let machineLocalCandidates: string[] = [];
   let regenerableCandidates: string[] = [];
   let machineLocalRemoved: string[] = [];
@@ -702,7 +701,6 @@ async function cleanupIntegrated(
     if (liveRegistration) {
       const residual = await statusDirty(worktree, io);
       if (residual.entries.length === 0 && residual.toleratedState.length > 0) {
-        toleratedPaths = residual.toleratedState;
         toleratedPathsForJournal.push(...residual.toleratedState);
         for (const rel of residual.toleratedState) {
           await rm(join(worktree, rel), { force: true, recursive: true });
