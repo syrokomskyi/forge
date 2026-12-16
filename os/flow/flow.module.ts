@@ -240,6 +240,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "FLOW-OPEN-06", severity: "error" },
           { id: "FLOW-OPEN-07", severity: "error" },
           { id: "FLOW-OPEN-11", severity: "error" },
+          { id: "FLOW-OPEN-13", severity: "error" },
           { id: "BIZ-DIRECT-01", severity: "error" },
           { id: "BIZ-TARGET-01", severity: "error" },
           { id: "BIZ-TARGET-02", severity: "error" },
@@ -262,14 +263,19 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
         flags: {
           kind: {
             kind: "string",
-            required: true,
+            required: false,
             enum: ["session", "task"],
-            description: "Branch kind: session or task.",
+            description: "Branch kind: session or task. Required unless --adopt is used.",
           },
           slug: {
             kind: "string",
-            required: true,
-            description: "Slug for the branch name — ^[a-z0-9]+(-[a-z0-9]+)*$, 3..48 chars.",
+            required: false,
+            description: "Slug for the branch name — ^[a-z0-9]+(-[a-z0-9]+)*$, 3..48 chars. Required unless --adopt is used.",
+          },
+          adopt: {
+            kind: "string",
+            required: false,
+            description: "Register an existing unregistered auto/ branch as a session instead of creating a branch.",
           },
           brief: {
             kind: "string",

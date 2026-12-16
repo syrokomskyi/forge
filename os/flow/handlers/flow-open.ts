@@ -20,6 +20,7 @@ hooks/worktree-setup.sh.</purpose>
   <item>Untracked repo-identity files (forge.yaml, forge.generated.yaml) never sweep — moving one would demote the primary.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0036: flow.open --adopt registers existing unregistered auto branches</item>
   <item>RFC-0036: enumerate every swept path and use unstage-oriented guidance</item>
   <item>RFC-1599: FLOW-OPEN-01 becomes the documented sweep — every tracked-dirt + non-ignored-untracked path moves into the new worktree's index and the primary restores to HEAD via checkout-index; a mid-operation primary (merge/rebase/cherry-pick) refuses without mutating either checkout</item>
   <item>RFC-1536: owning-checkout routing, FLOW-OPEN-01 dirty-primary warning, shared governance-id allocation (RFC+ADR)</item>
@@ -85,6 +86,9 @@ export interface FlowOpenOptions {
   brief: string | null;
   /** Required for task; sessions default to "unspecified" (AUDIT C2). */
   owner: string | null;
+  /** RFC-0036: adopt an existing unregistered auto/ branch instead of
+   * allocating a fresh branch. Mutually exclusive with --kind/--slug. */
+  adopt?: string | null;
   dryRun: boolean;
   /** Injected clock — NN dates and registry timestamps (never Date.now inside). */
   now?: Date;
@@ -172,6 +176,195 @@ export function nextFlowSeq(names: string[], yymmdd: string): number {
   return max + 1;
 }
 
+function adoptRefuse(message: string): FlowOpenData {
+  return refuse(
+    "FLOW-OPEN-13",
+    message,
+    "choose an existing unregistered auto/ branch whose commits you accept; adoption registers it without rewriting or judging them",
+  );
+}
+
+/**
+ * RFC-0036: register an existing unregistered auto/ branch as a session.
+ * Adoption never creates commits, never sweeps primary dirt, and never runs
+ * the setup hook — it is registry/worktree topology only; flow.integrate
+ * remains the judge of the branch's content.
+ */
+export async function adoptFlowBranch(
+  repoRoot: string,
+  io: WorkspaceIO,
+  opts: { branch: string; brief: string | null; owner: string | null; dryRun: boolean; now?: Date },
+): Promise<FlowOpenData> {
+  const now = opts.now ?? new Date();
+  const branch = opts.branch;
+  if (!branch.startsWith("auto/")) {
+    return adoptRefuse(`branch ${branch} cannot be adopted: not an auto/ branch`);
+  }
+  const parsed = parseFlowBranch(branch);
+  if (parsed === null) {
+    return adoptRefuse(`branch ${branch} cannot be adopted: outside the fixed auto/<kind>-<YYMMDD>-<NN>-<slug> grammar`);
+  }
+
+  const detection = await detectRepoKind(repoRoot, io);
+  if (!detection.ok) {
+    return refuse(
+      "FLOW-OPEN-06",
+      `${detection.detail} — flow.open only opens branches in governed repositories`,
+      "fix forge.generated.yaml or remove the marker before opening a session",
+    );
+  }
+  if (detection.repoKind.kind !== "governed") {
+    return refuse(
+      "FLOW-OPEN-06",
+      `repository is ${detection.repoKind.kind}, not governed`,
+      "adopt the fixed branch model with flow.install before flow.open",
+    );
+  }
+
+  const primary = await primaryWorktree(io, repoRoot, { mode: "bestEffort" });
+  const common = await commonGitDir(io, repoRoot);
+  let registry;
+  try {
+    registry = await readRegistry(io, common);
+  } catch (error) {
+    if (error instanceof FlowRegistrySchemaError) {
+      return refuse("FLOW-07", error.message, `repair or remove ${registryPath(common)}`);
+    }
+    throw error;
+  }
+  if (registry.branches.some((entry) => entry.name === branch)) {
+    return adoptRefuse(`branch ${branch} cannot be adopted: already registered`);
+  }
+  const tip = await branchTip(repoRoot, io, branch);
+  if (tip === null || tip === "") {
+    return adoptRefuse(`branch ${branch} cannot be adopted: branch does not exist`);
+  }
+  const developSha = await branchTip(repoRoot, io, "develop");
+  if (developSha === null || developSha === "") {
+    return refuse(
+      "FLOW-OPEN-11",
+      "local branch develop does not exist",
+      "adopt the fixed branch model with flow.install first",
+    );
+  }
+  const mergeBase = await git(primary, io, ["merge-base", "develop", branch]);
+  if (mergeBase.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(mergeBase.stdout.trim())) {
+    return adoptRefuse(`branch ${branch} cannot be adopted: no develop merge-base`);
+  }
+
+  const worktrees = await worktreeList(primary, io, { mode: "bestEffort" });
+  const checkedOut = worktrees.find((worktree) => worktree.branch === branch);
+  let worktree = checkedOut !== undefined && await io.exists(checkedOut.path)
+    ? checkedOut.path
+    : null;
+  const predicted = worktree ?? flowWorktreePath(primary, branch);
+  if (opts.dryRun) {
+    return {
+      repoKind: "governed",
+      branch,
+      worktree: predicted,
+      base: "develop",
+      baseSha: mergeBase.stdout.trim(),
+      opened: false,
+      setup: { status: "skipped", exitCode: null, stderrTail: "", stdout: "" },
+      primaryMutations: [],
+      sweep: null,
+      pending: null,
+      diagnostics: [],
+    };
+  }
+
+  if (worktree === null) {
+    worktree = predicted;
+    if (await io.exists(worktree)) {
+      return refuse(
+        "FLOW-OPEN-03",
+        `target worktree path ${worktree} already exists`,
+        "remove the stale directory or repair the existing worktree registration before adoption",
+      );
+    }
+    // A vanished manual worktree can leave a prunable registration that pins
+    // the branch. Pruning stale metadata is the documented fallback before
+    // recreating the checkout; live worktrees are untouched by git itself.
+    await git(primary, io, ["worktree", "prune"]);
+    const add = await git(primary, io, ["worktree", "add", worktree, branch]);
+    if (add.exitCode !== 0) {
+      return refuse(
+        "FLOW-OPEN-09",
+        `git worktree add ${worktree} ${branch} failed (exit ${add.exitCode}): ${add.stderr.trim()}`,
+        "inspect the git error — a stale registration or occupied path may need cleanup",
+      );
+    }
+  }
+
+  const iso = now.toISOString();
+  const entry: FlowRegistryEntry = {
+    name: branch,
+    kind: "session",
+    base: "develop",
+    baseSha: mergeBase.stdout.trim(),
+    worktree,
+    owner: { kind: "session", id: opts.owner ?? "unspecified" },
+    brief: opts.brief,
+    openedAt: iso,
+    updatedAt: iso,
+    held: null,
+    port: null,
+  };
+  try {
+    await updateRegistry(io, common, (r) => ({
+      ...r,
+      branches: [...r.branches.filter((b) => b.name !== branch), entry],
+    }));
+    await appendJournal(io, common, {
+      at: iso,
+      event: "open",
+      branch,
+      sha: tip,
+      detail: opts.brief ?? `adopted existing branch ${branch}`,
+    });
+  } catch (error) {
+    if (error instanceof LockTimeoutError) {
+      return refuse(
+        "FLOW-07",
+        `registry lock ${error.lockPath} still held after 10 s`,
+        "a live flow command holds the lock — retry, or remove the lock if the holder died",
+      );
+    }
+    if (error instanceof FlowRegistrySchemaError) {
+      return refuse("FLOW-07", error.message, `repair or remove ${registryPath(common)}`);
+    }
+    throw error;
+  }
+  try {
+    await emitFlowSessionLifecycle({
+      io,
+      cwd: primary,
+      commonGitDir: common,
+      branch,
+      branchKind: "session",
+      phase: "started",
+      commandName: "flow.open",
+      at: now,
+    });
+  } catch {
+  }
+
+  return {
+    repoKind: "governed",
+    branch,
+    worktree,
+    base: "develop",
+    baseSha: mergeBase.stdout.trim(),
+    opened: true,
+    setup: { status: "skipped", exitCode: null, stderrTail: "", stdout: "" },
+    primaryMutations: [],
+    sweep: null,
+    pending: null,
+    diagnostics: [],
+  };
+}
+
 /**
  * Core of flow.open — callable with an injected clock; every refusal path is
  * a diagnostic in the returned data, nothing mutates unless opened: true.
@@ -182,6 +375,22 @@ export async function openFlowBranch(
   opts: FlowOpenOptions,
 ): Promise<FlowOpenData> {
   // Flags — FLOW-OPEN-10/05 first, before any git fact is consulted.
+  if (opts.adopt !== undefined && opts.adopt !== null && opts.adopt !== "") {
+    if (opts.kind !== "" || opts.slug !== "") {
+      return refuse(
+        "FLOW-OPEN-10",
+        "--adopt is incompatible with --kind and --slug",
+        "run flow.open --adopt <branch> by itself; the adopted branch supplies kind and slug",
+      );
+    }
+    return adoptFlowBranch(repoRoot, io, {
+      branch: opts.adopt,
+      brief: opts.brief,
+      owner: opts.owner,
+      dryRun: opts.dryRun,
+      ...(opts.now !== undefined ? { now: opts.now } : {}),
+    });
+  }
   if (opts.kind !== "session" && opts.kind !== "task") {
     return refuse(
       "FLOW-OPEN-10",
@@ -745,6 +954,7 @@ export async function runFlowOpen(
     slug: flag("slug") ?? "",
     brief: flag("brief"),
     owner: flag("owner"),
+    adopt: flag("adopt"),
     dryRun: context.dryRun || input.flags["dry-run"] === true,
   });
 
