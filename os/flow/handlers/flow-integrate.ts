@@ -46,6 +46,7 @@ import { resolveIo } from "../../../src/utils/io.ts";
 import { worktreeFreeze } from "../worktree-freeze.ts";
 import { containsNodeModulesSegment, type IgnoredPathVerdict } from "../ignored-path-taxonomy.ts";
 import { assertDurableStateSafeToRemove, type DurableStateRelocation } from "../durable-state.ts";
+import { sweepSessionMemory, mergeCountersJournal } from "../teardown-carryover.ts";
 import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
@@ -444,9 +445,69 @@ async function cleanupIntegrated(
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
   expectedBranchTip?: string,
   allowDurableStateRemoval = false,
-): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[] }> {
+): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[]; residentOutcomes?: Array<{ pid: number; command: string; stopped: boolean }>; memorySwept?: string[]; countersJournalMerged?: boolean; directoryRemoved?: boolean }> {
   let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
-  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[] }> => {
+  const toleratedPathsForJournal: string[] = [];
+  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[]; residentOutcomes?: Array<{ pid: number; command: string; stopped: boolean }>; memorySwept?: string[]; countersJournalMerged?: boolean; directoryRemoved?: boolean }> => {
+  // RFC-0034 AC-1: the integration is a fact the moment the merge lands —
+  // journal it with teardown "pending" before any teardown step runs, so a
+  // teardown failure can never again make a landed branch read as refused.
+  // The append is idempotent across cleanup retries: an existing event for
+  // the same branch+sha+event type is not duplicated.
+  try {
+    const journal = await readJournal(io, common);
+    const already = journal.some((event) =>
+      event.event === journalEvent && event.branch === entry.name && event.sha === sha);
+    if (!already) {
+      await appendJournal(io, common, {
+        at: nowIso,
+        event: journalEvent,
+        branch: entry.name,
+        sha,
+        detail: journalEvent === "backmerge" ? `back-merged into develop` : `integrated into develop`,
+        teardown: "pending",
+        base: journalBase,
+        ...(journalToleratedDirt !== undefined && journalToleratedDirt.length > 0
+          ? { toleratedDirt: journalToleratedDirt }
+          : {}),
+        ...(journalAutoResolved !== undefined && journalAutoResolved.length > 0
+          ? { autoResolved: journalAutoResolved }
+          : {}),
+        ...(journalRemediation?.reattachedTo !== undefined
+          ? { reattachedTo: journalRemediation.reattachedTo }
+          : {}),
+        ...(journalRemediation?.cleaned !== undefined && journalRemediation.cleaned.length > 0
+          ? { cleaned: journalRemediation.cleaned }
+          : {}),
+        ...(journalRemediation?.autoCleaned !== undefined && journalRemediation.autoCleaned.length > 0
+          ? { autoCleaned: journalRemediation.autoCleaned }
+          : {}),
+        ...(journalRemediation?.autocommitSha !== undefined
+          ? { autocommitSha: journalRemediation.autocommitSha }
+          : {}),
+        ...(journalRemediation?.restoredImporters !== undefined &&
+        journalRemediation.restoredImporters.length > 0
+          ? { restoredImporters: journalRemediation.restoredImporters }
+          : {}),
+        ...(journalRemediation?.staleImporterCommitSha !== undefined
+          ? { staleImporterCommitSha: journalRemediation.staleImporterCommitSha }
+          : {}),
+        ...(journalGateReport !== undefined ? { gateReport: journalGateReport } : {}),
+        ...(journalGateMode !== undefined ? journalGateMode : {}),
+      });
+    }
+  } catch (error) {
+    return {
+      cleanedUp: false,
+      gate: null,
+      diagnostics: [{
+        ruleId: "FLOW-INT-04",
+        severity: "error",
+        message: `could not journal the landed integration before teardown: ${error instanceof Error ? error.message : String(error)}`,
+        fixHint: "repair the journal surface and re-run flow.integrate — develop already moved and no teardown step ran yet",
+      }],
+    };
+  }
   const branchExistsNow = await branchExists(primary, io, entry.name);
   const observedTip = branchExistsNow ? await git(primary, io, ["rev-parse", `refs/heads/${entry.name}`]) : null;
   if ((expectedBranchTip !== undefined && !branchExistsNow) || (branchExistsNow && (observedTip?.exitCode !== 0 || !observedTip.stdout.trim() || (expectedBranchTip !== undefined && observedTip.stdout.trim() !== expectedBranchTip)))) {
@@ -489,6 +550,9 @@ async function cleanupIntegrated(
   let durableStateRelocated: DurableStateRelocation[] = [];
   let durableOverrideMissionIds: string[] = [];
   const durableWarnings: Diagnostic[] = [];
+  const residentOutcomes: Array<{ pid: number; command: string; stopped: boolean }> = [];
+  let memorySwept: string[] = [];
+  let countersJournalMerged = false;
   if (worktree !== null && (await io.exists(worktree))) {
     // RFC-0035: mission durable state is authoritative before any teardown
     // step. Closed missions relocate now; a refusal is WT-GATE-01 at every
@@ -513,35 +577,52 @@ async function cleanupIntegrated(
         fixHint: "the override is journalled; do not treat this as evidence preservation",
       });
     }
-    const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
+    // RFC-0034 step 1: stop resident processes rooted in the worktree —
+    // the directory is about to be deleted, so they cannot continue
+    // meaningfully; pid/command/outcome are recorded and surfaced.
+    const {inspectResidentProcesses, stopResidentProcesses} = await import("../resident-processes.ts");
     processScan = await inspectResidentProcesses(worktree);
-    const residents = residentProcessRefusal(processScan);
-    if (residents) return {cleanedUp: false, gate: null, processScan, diagnostics: [{ruleId: "FLOW-INT-04", severity: "error", message: residents, fixHint: "inspect the listed processes and stop or move them if appropriate, then retry cleanup; develop already moved"}]};
+    const firstStop = await stopResidentProcesses(processScan);
+    residentOutcomes.push(...firstStop);
+    // RFC-0034 steps 2-3: carry session memory and check counters into the
+    // primary checkout before removal; swept sources are dropped so the
+    // durable-evidence scan below does not re-block the pending removal.
+    const memory = await sweepSessionMemory(worktree, primary, io);
+    memorySwept = memory.swept;
+    const counters = await mergeCountersJournal(worktree, primary, io);
+    countersJournalMerged = counters.merged;
+    // RFC-0034: a directory git no longer registers as a worktree at this
+    // path is a pure leftover shell — git-based scans and `git worktree
+    // remove` cannot operate on it, so those steps skip to the leftover
+    // removal below while the filesystem carry-over above still ran.
     if (entry.owner.kind === "task") {
       try { await validateTaskPreservation(common, worktree, entry.owner.id); }
       catch (error) {
         return { cleanedUp: false, gate: null, diagnostics: [{ ruleId: "FLOW-INT-04", severity: "error", message: String(error), fixHint: "preserve the task payload and resolve the archive conflict before cleanup" }] };
       }
     }
-    const ignoredScan = await scanIgnoredRemovalPaths(
-      worktree,
-      false,
-      entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined,
-    );
-    machineLocalCandidates = ignoredScan.machineLocal.map((item) => item.path);
-    regenerableCandidates = ignoredScan.regenerable.map((item) => item.path);
-    const liveMachineLocal = await liveMachineLocalVerdicts(worktree, ignoredScan.machineLocal);
-    const guardManagedDurable = ignoredScan.protected.filter((item) => item.class === "durable-evidence" && item.path.startsWith("missions/"));
-    const protectedVerdicts = [
-      ...ignoredScan.protected.filter((item) => !guardManagedDurable.includes(item)),
-      ...liveMachineLocal,
-    ];
-    if (protectedVerdicts.length > 0) {
-      return {
-        cleanedUp: false,
-        gate: null,
-        diagnostics: [groupedIgnoredDiagnostic(worktree, ignoredScan.verdicts.map((item) => liveMachineLocal.find((live) => live.path === item.path) ?? item))],
-      };
+    const liveRegistration = (await worktreeList(primary, io)).some((item) => item.path === worktree);
+    if (liveRegistration) {
+      const ignoredScan = await scanIgnoredRemovalPaths(
+        worktree,
+        false,
+        entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined,
+      );
+      machineLocalCandidates = ignoredScan.machineLocal.map((item) => item.path);
+      regenerableCandidates = ignoredScan.regenerable.map((item) => item.path);
+      const liveMachineLocal = await liveMachineLocalVerdicts(worktree, ignoredScan.machineLocal);
+      const guardManagedDurable = ignoredScan.protected.filter((item) => item.class === "durable-evidence" && item.path.startsWith("missions/"));
+      const protectedVerdicts = [
+        ...ignoredScan.protected.filter((item) => !guardManagedDurable.includes(item)),
+        ...liveMachineLocal,
+      ];
+      if (protectedVerdicts.length > 0) {
+        return {
+          cleanedUp: false,
+          gate: null,
+          diagnostics: [groupedIgnoredDiagnostic(worktree, ignoredScan.verdicts.map((item) => liveMachineLocal.find((live) => live.path === item.path) ?? item))],
+        };
+      }
     }
     // RFC-1509 Q-16: preserve BEFORE the teardown hook — a `git clean -fdx`
     // teardown would destroy .forge/task/ with the rest of the worktree.
@@ -594,34 +675,74 @@ async function cleanupIntegrated(
     // disposable state; task payloads are already preserved above); a
     // fresh check showing real entries leaves remove to report them.
     processScan = await inspectResidentProcesses(worktree);
-    const afterHookResidents = residentProcessRefusal(processScan);
-    if (afterHookResidents) return {cleanedUp: false, gate: teardown, processScan, diagnostics: [{ruleId: "FLOW-INT-04", severity: "error", message: afterHookResidents, fixHint: "inspect the listed processes before cleanup; develop already moved and session state was retained"}]};
-    const residual = await statusDirty(worktree, io);
-    if (residual.entries.length === 0 && residual.toleratedState.length > 0) {
-      toleratedPaths = residual.toleratedState;
-      for (const rel of residual.toleratedState) {
-        await rm(join(worktree, rel), { force: true, recursive: true });
+    const afterHookStop = await stopResidentProcesses(processScan);
+    residentOutcomes.push(...afterHookStop);
+    // RFC-0034: a directory git no longer registers as a worktree at this
+    // path is a pure leftover shell — `git worktree remove` cannot operate
+    // on it (and would error), so removal skips straight to the leftover
+    // branch below. This is the AC-9 resume shape: an already-integrated
+    // rerun facing a recreated or never-registered directory.
+    if (liveRegistration) {
+      const residual = await statusDirty(worktree, io);
+      if (residual.entries.length === 0 && residual.toleratedState.length > 0) {
+        toleratedPaths = residual.toleratedState;
+        toleratedPathsForJournal.push(...residual.toleratedState);
+        for (const rel of residual.toleratedState) {
+          await rm(join(worktree, rel), { force: true, recursive: true });
+        }
       }
-    }
-    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined, allowDurableStateRemoval);
-    processScan = remove.processScan ?? processScan;
-    if (remove.exitCode !== 0) {
-      return {
-        cleanedUp: false,
-        processScan,
-        gate: teardown,
-        diagnostics: [
-          {
-            ruleId: "FLOW-INT-04",
-            severity: "error",
-            message: `git worktree remove ${worktree} failed: ${remove.stderr.trim()}`,
-            fixHint: `clear the blocker (dirty files, locks) and re-run flow.integrate to finish cleanup`,
-          },
-        ],
-      };
+      const remove = await removeWorktreePreservingIgnored(primary, io, worktree, false, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined, allowDurableStateRemoval);
+      processScan = remove.processScan ?? processScan;
+      if (remove.exitCode !== 0) {
+        return {
+          cleanedUp: false,
+          processScan,
+          gate: teardown,
+          diagnostics: [
+            {
+              ruleId: "FLOW-INT-04",
+              severity: "error",
+              message: `git worktree remove ${worktree} failed: ${remove.stderr.trim()}`,
+              fixHint: `clear the blocker (dirty files, locks) and re-run flow.integrate to finish cleanup`,
+            },
+          ],
+        };
+      }
     }
     machineLocalRemoved = machineLocalCandidates;
     regenerableRemoved = regenerableCandidates;
+    // RFC-0034 step 5/AC-5: a directory shell that survives `git worktree
+    // remove` while no worktree is registered at that path is Forge's
+    // leftover — remove it and warn (FLOW-INT-30) rather than leaving it
+    // invisible to the operator. (The RFC table's FLOW-INT-23/24 ids were
+    // taken by the RFC-0045 ownership contour after the draft — see the
+    // module rules.)
+    if (await io.exists(worktree)) {
+      const registered = await worktreeList(primary, io);
+      if (!registered.some((item) => item.path === worktree)) {
+        try {
+          await io.rm(worktree, { recursive: true });
+          durableWarnings.push({
+            ruleId: "FLOW-INT-30",
+            severity: "warning",
+            message: `worktree directory ${worktree} survived git worktree remove and was removed by Forge`,
+            fixHint: "no action required; the directory was unregistered leftover state",
+          });
+        } catch (error) {
+          return {
+            cleanedUp: false,
+            gate: teardownRan,
+            processScan,
+            diagnostics: [...durableWarnings, {
+              ruleId: "FLOW-INT-04",
+              severity: "error",
+              message: `leftover worktree directory ${worktree} could not be removed: ${error instanceof Error ? error.message : String(error)}`,
+              fixHint: "remove the unregistered directory by hand, then re-run flow.integrate — develop already moved",
+            }],
+          };
+        }
+      }
+    }
   }
   if (branchExistsNow) {
     // RFC-1515: a vanished worktree leaves a stale `git worktree`
@@ -678,42 +799,6 @@ async function cleanupIntegrated(
         missions: durableOverrideMissionIds,
       });
     }
-    await appendJournal(io, common, {
-      at: nowIso,
-      event: journalEvent,
-      branch: entry.name,
-      sha,
-      detail: journalEvent === "backmerge" ? `back-merged into develop` : `integrated into develop`,
-      base: journalBase,
-      ...(toleratedPaths.length > 0 ? { toleratedState: toleratedPaths } : {}),
-      ...(journalToleratedDirt !== undefined && journalToleratedDirt.length > 0
-        ? { toleratedDirt: journalToleratedDirt }
-        : {}),
-      ...(journalAutoResolved !== undefined && journalAutoResolved.length > 0
-        ? { autoResolved: journalAutoResolved }
-        : {}),
-      ...(journalRemediation?.reattachedTo !== undefined
-        ? { reattachedTo: journalRemediation.reattachedTo }
-        : {}),
-      ...(journalRemediation?.cleaned !== undefined && journalRemediation.cleaned.length > 0
-        ? { cleaned: journalRemediation.cleaned }
-        : {}),
-      ...(journalRemediation?.autoCleaned !== undefined && journalRemediation.autoCleaned.length > 0
-        ? { autoCleaned: journalRemediation.autoCleaned }
-        : {}),
-      ...(journalRemediation?.autocommitSha !== undefined
-        ? { autocommitSha: journalRemediation.autocommitSha }
-        : {}),
-      ...(journalRemediation?.restoredImporters !== undefined &&
-      journalRemediation.restoredImporters.length > 0
-        ? { restoredImporters: journalRemediation.restoredImporters }
-        : {}),
-      ...(journalRemediation?.staleImporterCommitSha !== undefined
-        ? { staleImporterCommitSha: journalRemediation.staleImporterCommitSha }
-        : {}),
-      ...(journalGateReport !== undefined ? { gateReport: journalGateReport } : {}),
-      ...(journalGateMode !== undefined ? journalGateMode : {}),
-    });
   } catch (error) {
     if (error instanceof LockTimeoutError || error instanceof FlowRegistrySchemaError) {
       return {
@@ -731,9 +816,117 @@ async function cleanupIntegrated(
     }
     throw error;
   }
-  return { cleanedUp: true, gate: teardownRan, diagnostics: durableWarnings, processScan, machineLocalRemoved, regenerableRemoved, durableStateRelocated };
+  // RFC-0034: cleanedUp equals directoryRemoved — the envelope's boolean
+  // answers exactly whether the directory is gone.
+  const directoryRemoved = worktree === null || !(await io.exists(worktree));
+  const teardownWarnings = [...durableWarnings];
+  if (residentOutcomes.length > 0) {
+    const stoppedAll = residentOutcomes.every((outcome) => outcome.stopped);
+    teardownWarnings.push({
+      ruleId: "FLOW-INT-31",
+      severity: "warning",
+      message: `resident processes stopped before removal: ${residentOutcomes.map((outcome) => `${outcome.pid} (${outcome.command})${outcome.stopped ? "" : " — SIGKILL ignored, still running"}`).join(", ")}`,
+      fixHint: stoppedAll
+        ? "no action required; the processes were rooted in the deleted worktree"
+        : "a process ignored SIGKILL and may still hold the deleted path as its working directory; inspect it by pid",
+    });
+  }
+  return {
+    cleanedUp: directoryRemoved,
+    gate: teardownRan,
+    diagnostics: teardownWarnings,
+    processScan,
+    machineLocalRemoved,
+    regenerableRemoved,
+    durableStateRelocated,
+    residentOutcomes,
+    memorySwept,
+    countersJournalMerged,
+    directoryRemoved,
   };
-  return {...await perform(), ...(processScan ? {processScan} : {})};
+  };
+  const result = await perform();
+  // RFC-0034 AC ordering step 2: the teardown outcome is journalled after
+  // every attempt — completed or failed — so the journal always pairs the
+  // pending integrate event with its resolution. A journal failure here
+  // must not mask the teardown result; it surfaces as its own diagnostic.
+  try {
+    await appendJournal(io, common, {
+      at: nowIso,
+      event: "integrate-teardown",
+      branch: entry.name,
+      sha,
+      detail: result.cleanedUp ? `teardown completed` : `teardown failed`,
+      teardown: result.cleanedUp ? "completed" : "failed",
+      ...(result.residentOutcomes !== undefined && result.residentOutcomes.length > 0
+        ? { residentProcesses: result.residentOutcomes }
+        : {}),
+      ...(result.memorySwept !== undefined && result.memorySwept.length > 0
+        ? { memorySwept: result.memorySwept }
+        : {}),
+      countersJournalMerged: result.countersJournalMerged === true,
+      directoryRemoved: result.directoryRemoved === true,
+      ...(toleratedPathsForJournal.length > 0 ? { toleratedState: toleratedPathsForJournal } : {}),
+    });
+  } catch {
+    // Journal bookkeeping never rewrites the teardown verdict.
+  }
+  return {...result, ...(processScan ? {processScan} : {})};
+}
+
+/**
+ * RFC-0034 AC-9: an already-integrated branch whose worktree directory still
+ * exists resumes the teardown sequence instead of reporting cleanedUp:true.
+ * With no registry entry left, a minimal entry is synthesized — owner kind
+ * defaults to session, so task-payload preservation stays fail-closed
+ * through the protected-path scan.
+ * Returns null when no leftover directory exists (nothing to resume).
+ */
+async function resumeAlreadyIntegratedTeardown(
+  primary: string,
+  branch: string,
+  common: string,
+  io: WorkspaceIO,
+  allowDurableStateRemoval: boolean,
+): Promise<Awaited<ReturnType<typeof cleanupIntegrated>> | null> {
+  const worktrees = await worktreeList(primary, io);
+  const registered = worktrees.find((w) => w.branch === branch)?.path ?? null;
+  const candidate = registered ?? flowWorktreePath(primary, branch);
+  if (!(await io.exists(candidate))) return null;
+  const parsed = parseFlowBranch(branch);
+  const developSha = (await git(primary, io, ["rev-parse", "develop"])).stdout.trim();
+  const nowIso = new Date().toISOString();
+  const synthesized: FlowRegistryEntry = {
+    name: branch,
+    kind: parsed?.kind === "fix" ? "session" : (parsed?.kind ?? "session"),
+    base: "develop",
+    baseSha: /^[0-9a-f]{40}$/.test(developSha) ? developSha : "0".repeat(40),
+    worktree: candidate,
+    owner: { kind: parsed?.kind === "task" ? "task" : "session", id: "teardown-resume" },
+    brief: null,
+    openedAt: nowIso,
+    updatedAt: nowIso,
+    held: null,
+    port: null,
+  };
+  return cleanupIntegrated(
+    primary,
+    candidate,
+    synthesized,
+    common,
+    developSha,
+    io,
+    nowIso,
+    "integrate",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    allowDurableStateRemoval,
+  );
 }
 
 /**
@@ -751,7 +944,10 @@ export async function integrateFlowBranch(
   const data = await integrateFlowBranchAttempt(repoRoot, io, { ...opts, phaseTimings });
   data.phaseTimings = phaseTimings;
   const error = data.diagnostics.find((d) => d.severity === "error");
-  if (error !== undefined && data.branch !== null) {
+  // RFC-0034: a landed merge is never a refusal — teardown failures journal
+  // as integrate-teardown failed, so the refusal surface is for pre-merge
+  // refusals only.
+  if (error !== undefined && data.branch !== null && data.integrated !== true) {
     // Best-effort bookkeeping — a journal write failure never adds a refusal.
     try {
       const common = await commonGitDir(io, repoRoot);
@@ -1044,6 +1240,37 @@ async function integrateFlowBranchAttempt(
       contained = await isAncestor(repoRoot, io, tip, "develop");
     }
     if (contained) {
+      // RFC-0034 AC-9: verify the disk before reporting cleanedUp — a
+      // surviving worktree directory resumes the teardown sequence.
+      const primaryForResume = await primaryWorktree(io, repoRoot);
+      const resumed = await resumeAlreadyIntegratedTeardown(
+        primaryForResume, branch, common, io, opts.allowDurableStateRemoval === true,
+      );
+      if (resumed !== null) {
+        return {
+          branch,
+          integrated: true,
+          developBefore: null,
+          developAfter: null,
+          rebased: false,
+          gate: null,
+          teardown: {
+            hook: resumed.gate,
+            residentProcesses: resumed.residentOutcomes ?? [],
+            memorySwept: resumed.memorySwept ?? [],
+            countersJournalMerged: resumed.countersJournalMerged === true,
+            directoryRemoved: resumed.directoryRemoved === true,
+            removed: {
+              machineLocal: resumed.machineLocalRemoved ?? [],
+              regenerable: resumed.regenerableRemoved ?? [],
+            },
+            durableStateRelocated: resumed.durableStateRelocated ?? [],
+          },
+          cleanedUp: resumed.cleanedUp,
+          disposition: "already-integrated",
+          diagnostics: resumed.diagnostics,
+        };
+      }
       return {
         branch,
         integrated: true,
@@ -1459,6 +1686,25 @@ async function integrateFlowBranchAttempt(
           "develop",
         ));
       if (liveContained || !liveBranch) {
+        // RFC-0034 AC-9: a surviving worktree directory means teardown is
+        // unfinished — report the resume contract (cleanedUp:false, no
+        // diagnostics) so the outer flow re-runs cleanup outside the lock
+        // instead of claiming cleanedUp:true without looking at the disk.
+        const worktreesNow = await worktreeList(primary, io);
+        const leftoverPath =
+          worktreesNow.find((w) => w.branch === branch)?.path ?? flowWorktreePath(primary, branch);
+        if (await io.exists(leftoverPath)) {
+          return {
+            branch,
+            integrated: true,
+            developBefore,
+            developAfter: developBefore,
+            rebased: false,
+            gate: null,
+            cleanedUp: false,
+            diagnostics: [],
+          };
+        }
         return {
           branch,
           integrated: true,
@@ -2980,13 +3226,10 @@ async function integrateFlowBranchAttempt(
     gate: inner.gate,
     teardown: {
       hook: cleanup.gate,
-      residentProcesses: cleanup.processScan?.residents?.map((resident) => ({
-        pid: resident.pid,
-        command: resident.command,
-      })) ?? [],
-      memorySwept: [],
-      countersJournalMerged: false,
-      directoryRemoved: cleanup.cleanedUp,
+      residentProcesses: cleanup.residentOutcomes ?? [],
+      memorySwept: cleanup.memorySwept ?? [],
+      countersJournalMerged: cleanup.countersJournalMerged === true,
+      directoryRemoved: cleanup.directoryRemoved === true,
       removed: {
         machineLocal: cleanup.machineLocalRemoved ?? [],
         regenerable: cleanup.regenerableRemoved ?? [],

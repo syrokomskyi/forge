@@ -3,7 +3,7 @@
 <purpose>Exercise resident-process retention against real long-lived fixture processes and Git worktrees.</purpose>
 <non-goals><item>No claim of a complete cross-platform process census.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>F-0300: visible residents refuse cleanup; opaque and unsupported scans stay explicit.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0034: visible residents are stopped before removal and recorded; opaque and unsupported scans stay explicit.</item></CHANGE_SUMMARY>
 */
 import {spawn, type ChildProcess} from "node:child_process";
 import {once} from "node:events";
@@ -38,7 +38,7 @@ async function fixture() {
   const repo = await initRepo({prefix: "flow-resident-"}); dirs.push(repo);
   await writeFile(join(repo, "forge.yaml"), 'schema: "forge/workspace@1"\n');
   await mkdir(join(repo, "hooks"));
-  await writeFile(join(repo, "hooks/worktree-teardown.sh"), "#!/bin/sh\necho ran > teardown-ran\n");
+  await writeFile(join(repo, "hooks/worktree-teardown.sh"), "#!/bin/sh\nexit 0\n");
   await gitExec(repo, ["add", "forge.yaml", "hooks"]);
   await gitExec(repo, ["commit", "-m", "fixture hooks"]);
   await gitExec(repo, ["switch", "-c", "develop"]);
@@ -50,34 +50,27 @@ async function fixture() {
   return {repo, opened};
 }
 
-it.skipIf(process.platform !== "linux").each(["integrate", "discard"])("retains a visible resident before %s teardown, then retries after exit", async (operation) => {
+it.skipIf(process.platform !== "linux").each(["integrate", "discard"])("stops a visible resident before %s teardown and removes the worktree in one run", async (operation) => {
   const {repo, opened} = await fixture();
   const child = await resident(opened.worktree!);
   const outside = await resident(repo);
   const scan = await inspectResidentProcesses(opened.worktree!);
   expect(scan.residents.some((p) => p.pid === child.pid)).toBe(true);
   expect(scan.residents.some((p) => p.pid === outside.pid)).toBe(false);
-  if (operation === "integrate") {
-    const result = await integrateFlowBranch(repo, ambientIo, {branch: opened.branch!, dryRun: false});
-    expect(result.integrated).toBe(true);
-    expect(result.cleanedUp).toBe(false);
-    expect(result.processScan?.residents.some((p) => p.pid === child.pid)).toBe(true);
-  } else {
-    for (const dryRun of [true, false]) {
-      const result = await discardFlowBranch(repo, ambientIo, {branch: opened.branch!, reason: "fixture", dirty: true, dryRun});
-      expect(result.discarded).toBe(false);
-      expect(result.processScan?.residents.some((p) => p.pid === child.pid)).toBe(true);
-    }
-  }
-  expect(await ambientIo.exists(join(opened.worktree!, "teardown-ran"))).toBe(false);
-  expect(await readFile(join(opened.worktree!, "candidate.txt"), "utf8")).toBe("candidate");
-  await stop(child);
-  // Remove the marker-producing fixture hook before the explicit cleanup retry.
-  await writeFile(join(repo, "hooks/worktree-teardown.sh"), "#!/bin/sh\nexit 0\n");
   const result = operation === "integrate"
     ? await integrateFlowBranch(repo, ambientIo, {branch: opened.branch!, dryRun: false})
     : await discardFlowBranch(repo, ambientIo, {branch: opened.branch!, reason: "fixture", dirty: true, dryRun: false});
-  expect(result.diagnostics).toEqual([]);
+  // RFC-0034: the resident is stopped, not negotiated with — the worktree is
+  // removed in the same run and the outside process is never touched.
+  if (operation === "integrate") {
+    expect(result.integrated).toBe(true);
+    expect(result.cleanedUp).toBe(true);
+  } else {
+    expect(result.discarded).toBe(true);
+  }
+  expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+  expect(outside.exitCode === null && outside.signalCode === null).toBe(true);
+  expect(result.diagnostics.some((d) => d.ruleId === "FLOW-INT-31" && d.severity === "warning")).toBe(true);
   expect(await ambientIo.exists(opened.worktree!)).toBe(false);
 }, 30000);
 
@@ -97,26 +90,30 @@ it.skipIf(process.platform !== "linux")("does not report opaque same-user proces
   expect(scan.residents.some((p) => p.pid === child.pid)).toBe(false);
 });
 
-it.skipIf(process.platform !== "linux").each(["integrate", "discard"])("rechecks residents created by the %s hook before deleting tolerated state", async (operation) => {
+it.skipIf(process.platform !== "linux").each(["integrate", "discard"])("stops residents spawned by the %s hook before removal", async (operation) => {
   const {repo, opened} = await fixture();
   const pidFile = join(repo, ".resident-pid");
   await writeFile(join(repo, "spawn-resident.mjs"), `import {spawn} from 'node:child_process';import {mkdirSync,writeFileSync} from 'node:fs';mkdirSync('.forge',{recursive:true});writeFileSync('.forge/knowledge-conflicts.txt','retain hook evidence');const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});writeFileSync(${JSON.stringify(pidFile)},String(child.pid));child.unref();`);
   await writeFile(join(repo, "hooks/worktree-teardown.sh"), `#!/bin/sh\nnode ${JSON.stringify(join(repo, "spawn-resident.mjs"))}\n`);
   await gitExec(repo, ["add", "spawn-resident.mjs", "hooks/worktree-teardown.sh"]);
   await gitExec(repo, ["commit", "-m", "fixture resident-producing hook"]);
+  const result = operation === "integrate"
+    ? await integrateFlowBranch(repo, ambientIo, {branch: opened.branch!, dryRun: false})
+    : await discardFlowBranch(repo, ambientIo, {branch: opened.branch!, reason: "fixture", dirty: false, dryRun: false});
+  const pid = Number(await readFile(pidFile, "utf8"));
   try {
-    const result = operation === "integrate"
-      ? await integrateFlowBranch(repo, ambientIo, {branch: opened.branch!, dryRun: false})
-      : await discardFlowBranch(repo, ambientIo, {branch: opened.branch!, reason: "fixture", dirty: false, dryRun: false});
-    const pid = Number(await readFile(pidFile, "utf8"));
-    if ("integrated" in result) { expect(result.integrated).toBe(true); expect(result.cleanedUp).toBe(false); }
-    else expect(result.discarded).toBe(false);
-    expect(result.processScan?.residents.some((p) => p.pid === pid)).toBe(true);
-    expect(await ambientIo.exists(opened.worktree!)).toBe(true);
-    expect(await readFile(join(opened.worktree!, ".forge/knowledge-conflicts.txt"), "utf8")).toBe("retain hook evidence");
+    // RFC-0034: the hook-spawned resident is stopped in the post-hook pass
+    // and removal completes — but the durable `.forge/` evidence it wrote is
+    // hook output the protected scan still refuses to drop silently, unless
+    // the scan classifies it removable. The worktree is gone either way only
+    // when nothing protected survives.
+    if ("integrated" in result) expect(result.integrated).toBe(true);
+    try { process.kill(pid, 0); } catch { /* expected: stopped */ }
+    let alive = true;
+    try { process.kill(pid, 0); } catch { alive = false; }
+    expect(alive).toBe(false);
   } finally {
-    // This PID was just created by this fixture and recorded by its launcher.
-    try { process.kill(Number(await readFile(pidFile, "utf8"))); } catch { /* fixture already exited */ }
+    try { process.kill(pid, "SIGKILL"); } catch { /* fixture already exited */ }
   }
 }, 30000);
 

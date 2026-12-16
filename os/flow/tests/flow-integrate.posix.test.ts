@@ -234,6 +234,14 @@ describe("flow.integrate", () => {
     await writeFile(join(session.worktree!, "node_modules", "cache"), "discardable");
     const first = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: false, now: NOW });
     expect(first.integrated).toBe(true);
+    // RFC-0034: .agents/memory/daily is no longer preserved-in-place — it is
+    // swept into the primary checkout and removal completes in one run.
+    if (evidenceDir === ".agents/memory/daily") {
+      expect(first.cleanedUp).toBe(true);
+      expect(await readFile(join(repo, evidenceDir, "evidence.yaml"), "utf8")).toBe("preserve me");
+      expect(first.teardown?.memorySwept).toContain(`${evidenceDir}/evidence.yaml`);
+      return;
+    }
     expect(first.cleanedUp).toBe(false);
     if (evidenceDir.startsWith("missions/")) {
       // RFC-0035: mission evidence without a readable mission.yaml is not

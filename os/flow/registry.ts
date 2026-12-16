@@ -17,6 +17,7 @@ forge/journal.jsonl.</purpose>
   <item>`held` is typed null now — the wave-2 outbound RFC widens it to { heldAt, riskCategory, reason }.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0034: integrate-teardown journal event and teardown outcome fields</item>
   <item>RFC-1538: revalidate integration preconditions post-lock and reuse the session engine</item>
   <item>RFC-1531: add flow.integrate remediation flags on the shared dirty classifier</item>
   <item>RFC-1589: run the integration gate outside the integration lock</item>
@@ -129,6 +130,7 @@ export interface FlowJournalEvent {
     | "open"
     | "integrate"
     | "integrate-merged"
+    | "integrate-teardown"
     | "discard"
     | "cut"
     | "fix"
@@ -181,6 +183,17 @@ export interface FlowJournalEvent {
   lockHeldMs?: number;
   /** RFC-1589: Phase-A runs the integrate needed. */
   preLockAttempts?: number;
+  /** RFC-0034: teardown phase marker — "pending" on the integrate event
+   * journaled when the merge lands; "completed"/"failed" on integrate-teardown. */
+  teardown?: "pending" | "completed" | "failed";
+  /** RFC-0034: resident processes stopped (or unstoppable) before removal. */
+  residentProcesses?: Array<{ pid: number; command: string; stopped: boolean }>;
+  /** RFC-0034: session memory files swept into the primary checkout. */
+  memorySwept?: string[];
+  /** RFC-0034: worktree counters.jsonl lines were merged into the primary. */
+  countersJournalMerged?: boolean;
+  /** RFC-0034: the worktree directory is absent after teardown. */
+  directoryRemoved?: boolean;
   /** RFC-0035: mission ids involved in durable-state relocation/override. */
   missions?: string[];
   /** RFC-0035: relocation report for closed mission directories. */
@@ -311,6 +324,11 @@ export async function appendJournal(
   if (event.gateMode !== undefined) line.gateMode = event.gateMode;
   if (event.lockHeldMs !== undefined) line.lockHeldMs = event.lockHeldMs;
   if (event.preLockAttempts !== undefined) line.preLockAttempts = event.preLockAttempts;
+  if (event.teardown !== undefined) line.teardown = event.teardown;
+  if (event.residentProcesses !== undefined) line.residentProcesses = event.residentProcesses;
+  if (event.memorySwept !== undefined) line.memorySwept = event.memorySwept;
+  if (event.countersJournalMerged !== undefined) line.countersJournalMerged = event.countersJournalMerged;
+  if (event.directoryRemoved !== undefined) line.directoryRemoved = event.directoryRemoved;
   if (event.missions !== undefined) line.missions = event.missions;
   if (event.durableStateRelocated !== undefined) line.durableStateRelocated = event.durableStateRelocated;
   if (event.rewrites !== undefined) line.rewrites = event.rewrites;

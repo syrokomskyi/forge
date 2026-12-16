@@ -95,6 +95,11 @@ export interface FlowBranchStatus {
   /** RFC-1537: the branch's newest journal event is an integrate refusal
    * while the branch still exists — nothing reclaimed it since. */
   orphaned: boolean;
+  /** RFC-0034: teardown phase of the newest landed-merge journal event —
+   * "pending" when the merge is journaled but no integrate-teardown event
+   * resolved it yet, otherwise the recorded outcome; null when no merge
+   * event applies. */
+  teardown: "pending" | "completed" | "failed" | null;
 }
 
 export interface FlowAuthoringSessionTopology {
@@ -298,6 +303,18 @@ export async function collectFlowStatus(
         return r === undefined ? null : { rule: r.rule ?? null, at: r.at, summary: r.detail };
       })(),
       orphaned: lastEventByBranch.get(name)?.event === "integrate-refusal",
+      // RFC-0034: the journal now separates the landed merge from its
+      // teardown — surface the cleanup state so a failed teardown reads as
+      // merged-with-failed-teardown rather than as a refusal.
+      teardown: (() => {
+        const last = lastEventByBranch.get(name);
+        if (last === undefined) return null;
+        if (last.event === "integrate-teardown") return last.teardown ?? null;
+        if ((last.event === "integrate" || last.event === "backmerge") && last.teardown === "pending") {
+          return "pending";
+        }
+        return null;
+      })(),
     });
   }
 

@@ -3,7 +3,7 @@
 <purpose>Observe accessible Linux processes rooted in a worktree before destructive cleanup starts.</purpose>
 <non-goals><item>No process killing, complete census, or exclusive ownership guarantee.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>F-0300: retain worktrees containing observable resident processes and report scan limitations.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0034: stop observed residents before worktree removal and record pid/command/outcome.</item></CHANGE_SUMMARY>
 */
 import {readFile, readdir, readlink, realpath, stat} from "node:fs/promises";
 import {join, sep} from "node:path";
@@ -58,4 +58,51 @@ export async function inspectResidentProcesses(root: string, platform = process.
 
 export function residentProcessRefusal(scan: ResidentProcessScan): string | null {
   return scan.residents.length ? `resident processes observed: ${scan.residents.map((p) => `${p.pid} (${p.command})`).join(", ")}; inspect them and stop or move them if appropriate, then retry; scan status ${scan.status}, not an exclusive process census` : null;
+}
+
+export interface StoppedResidentProcess {
+  pid: number;
+  command: string;
+  stopped: boolean;
+}
+
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+async function waitForExit(pid: number, waitMs: number): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    if (!pidAlive(pid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return !pidAlive(pid);
+}
+
+/**
+ * RFC-0034: SIGTERM every observed resident, grant 5000 ms to exit, then
+ * SIGKILL. The directory is about to be deleted, so a process rooted in it
+ * cannot continue meaningfully; each outcome is recorded for the envelope
+ * and the journal. A process that survives SIGKILL is reported stopped:false
+ * and never blocks removal.
+ */
+export async function stopResidentProcesses(
+  scan: ResidentProcessScan,
+  waitMs = 5000,
+): Promise<StoppedResidentProcess[]> {
+  const outcomes: StoppedResidentProcess[] = [];
+  for (const resident of scan.residents) {
+    let stopped = !pidAlive(resident.pid);
+    if (!stopped) {
+      try { process.kill(resident.pid, "SIGTERM"); } catch { /* already exited */ }
+      stopped = await waitForExit(resident.pid, waitMs);
+    }
+    if (!stopped) {
+      try { process.kill(resident.pid, "SIGKILL"); } catch { /* already exited */ }
+      stopped = await waitForExit(resident.pid, 1000);
+    }
+    outcomes.push({ pid: resident.pid, command: resident.command, stopped });
+  }
+  return outcomes;
 }

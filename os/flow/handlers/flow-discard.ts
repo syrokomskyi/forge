@@ -58,6 +58,7 @@ import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import { preserveTaskFiles, taskFilesMatchArchive, validateTaskPreservation } from "../task-files.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { assertDurableStateSafeToRemove, type DurableStateRelocation } from "../durable-state.ts";
+import { sweepSessionMemory, mergeCountersJournal } from "../teardown-carryover.ts";
 import { primaryWorktree } from "../worktree-path.ts";
 import { resolveFlowCommandTarget } from "../business-targeting.ts";
 import { rm } from "node:fs/promises";
@@ -110,6 +111,7 @@ export async function discardFlowBranch(
   let durableStateRelocated: DurableStateRelocation[] = [];
   let durableOverrideMissionIds: string[] = [];
   const durableWarnings: Diagnostic[] = [];
+  const residentOutcomes: Array<{ pid: number; command: string; stopped: boolean }> = [];
   const perform = async (): Promise<FlowDiscardData> => {
   const now = opts.now ?? new Date();
 
@@ -165,10 +167,19 @@ export async function discardFlowBranch(
 
   const worktreePresent = worktree !== null && (await io.exists(worktree));
   if (worktreePresent) {
-    const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
+    // RFC-0034: stop residents rooted in the doomed worktree rather than
+    // refusing — the directory is being discarded either way; record them.
+    const {inspectResidentProcesses, stopResidentProcesses} = await import("../resident-processes.ts");
     processScan = await inspectResidentProcesses(worktree);
-    const residents = residentProcessRefusal(processScan);
-    if (residents) return refuse("FLOW-DIS-02", residents, "inspect the listed processes and stop or move them if appropriate, then retry; no teardown hook ran", {branch, processScan});
+    // RFC-0034: residents are stopped rather than negotiated with — but a
+    // dry run observes only; it never signals processes or sweeps state.
+    if (!opts.dryRun) {
+      residentOutcomes.push(...await stopResidentProcesses(processScan));
+      // RFC-0034: carry session memory and counters into the primary before
+      // the preservation scan — swept sources no longer block as durable data.
+      await sweepSessionMemory(worktree, primary, io);
+      await mergeCountersJournal(worktree, primary, io);
+    }
     if (entry.owner.kind === "task") {
       try { await validateTaskPreservation(common, worktree, entry.owner.id); }
       catch (error) {
@@ -286,10 +297,9 @@ export async function discardFlowBranch(
     // still refuses removal. Delete the tolerated paths first (declared-
     // disposable state; task payloads are already preserved above); real
     // entries leave remove to report them.
-    const {inspectResidentProcesses, residentProcessRefusal} = await import("../resident-processes.ts");
+    const {inspectResidentProcesses, stopResidentProcesses} = await import("../resident-processes.ts");
     processScan = await inspectResidentProcesses(worktree);
-    const afterHookResidents = residentProcessRefusal(processScan);
-    if (afterHookResidents) return refuse("FLOW-DIS-02", afterHookResidents, "inspect the listed processes before cleanup; session state was retained", {branch, teardown, processScan});
+    residentOutcomes.push(...await stopResidentProcesses(processScan));
     if (!opts.dirty) {
       const residual = await statusDirty(worktree, io);
       if (residual.entries.length === 0 && residual.toleratedState.length > 0) {
@@ -299,15 +309,41 @@ export async function discardFlowBranch(
         }
       }
     }
-    const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined, opts.allowDurableStateRemoval === true);
-    processScan = remove.processScan ?? processScan;
-    if (remove.exitCode !== 0) {
-      return refuse(
-        "FLOW-DIS-02",
-        `git worktree remove ${worktree} failed: ${remove.stderr.trim()}`,
-        "clear the blocker and re-run — the branch and registry entry are kept",
-        { branch, teardown, processScan },
-      );
+    const liveRegistration = (await worktreeList(primary, io)).some((item) => item.path === worktree);
+    if (liveRegistration) {
+      const remove = await removeWorktreePreservingIgnored(primary, io, worktree, opts.dirty, false, entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined, opts.allowDurableStateRemoval === true);
+      processScan = remove.processScan ?? processScan;
+      if (remove.exitCode !== 0) {
+        return refuse(
+          "FLOW-DIS-02",
+          `git worktree remove ${worktree} failed: ${remove.stderr.trim()}`,
+          "clear the blocker and re-run — the branch and registry entry are kept",
+          { branch, teardown, processScan },
+        );
+      }
+    }
+    // RFC-0034: an unregistered leftover directory shell is removed by Forge
+    // rather than left invisible (FLOW-INT-30).
+    if (await io.exists(worktree)) {
+      const registered = await worktreeList(primary, io);
+      if (!registered.some((item) => item.path === worktree)) {
+        try {
+          await rm(worktree, { recursive: true });
+          durableWarnings.push({
+            ruleId: "FLOW-INT-30",
+            severity: "warning",
+            message: `worktree directory ${worktree} survived git worktree remove and was removed by Forge`,
+            fixHint: "no action required; the directory was unregistered leftover state",
+          });
+        } catch {
+          return refuse(
+            "FLOW-DIS-02",
+            `leftover worktree directory ${worktree} could not be removed`,
+            "remove the unregistered directory by hand, then re-run",
+            { branch, teardown, processScan },
+          );
+        }
+      }
     }
   }
 
@@ -416,7 +452,16 @@ export async function discardFlowBranch(
     reason: opts.reason,
     teardown: teardownRan,
     durableStateRelocated,
-    diagnostics: durableWarnings,
+    diagnostics: residentOutcomes.length > 0
+      ? [...durableWarnings, {
+          ruleId: "FLOW-INT-31",
+          severity: "warning" as const,
+          message: `resident processes stopped before removal: ${residentOutcomes.map((outcome) => `${outcome.pid} (${outcome.command})${outcome.stopped ? "" : " — SIGKILL ignored, still running"}`).join(", ")}`,
+          fixHint: residentOutcomes.every((outcome) => outcome.stopped)
+            ? "no action required; the processes were rooted in the deleted worktree"
+            : "a process ignored SIGKILL and may still hold the deleted path as its working directory; inspect it by pid",
+        }]
+      : durableWarnings,
   };
   };
   return {...await perform(), ...(processScan ? {processScan} : {})};
