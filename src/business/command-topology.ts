@@ -128,6 +128,7 @@ const ALLOW = [
 
 const REQUIRE_PRODUCT = [
   "flow.check",
+  "flow.close",
   "flow.discard",
   "flow.open",
   "flow.peers",

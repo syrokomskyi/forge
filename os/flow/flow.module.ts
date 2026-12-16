@@ -25,6 +25,7 @@ import type { ForgeModule } from "../../src/forge-module.ts";
 
 export async function createForgeFlowModule(): Promise<ForgeModule> {
   const { runFlowCheck } = await import("./handlers/flow-check.ts");
+  const { runFlowClose } = await import("./handlers/flow-close.ts");
   const { runFlowDigest } = await import("./handlers/flow-digest.ts");
   const { runFlowDiscard } = await import("./handlers/flow-discard.ts");
   const { runFlowInstall } = await import("./handlers/flow-install.ts");
@@ -47,6 +48,71 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
     runtime: "autonomous",
     declarations: [],
     commands: [
+      {
+        name: "flow.close",
+        description:
+          "Governed session close orchestration (RFC-0055): --prepare freezes " +
+          "the session, captures the close manifest (head, status fingerprint, " +
+          "dirty inventory hash, actor, evidence requirements) and emits the " +
+          "machine-readable close plan — dirty inventory classification, " +
+          "evidence gaps, integration prediction, teardown prediction. " +
+          "--apply revalidates the manifest before any mutation " +
+          "(session-changed-after-freeze refuses), requires explicit " +
+          "commit/park/--leave-dirty disposition for work-class dirty files, " +
+          "refuses the ready-to-integrate transition while closable " +
+          "independent review evidence is missing (RFC-0081), and invokes the " +
+          "canonical flow.integrate machinery — never a bypass. Failure " +
+          "leaves resumable frozen/blocked lifecycle state. Refusals: " +
+          "FLOW-CLOSE-01..05, SESSION-CLOSE-01.",
+        scope: "workspace",
+        contract: "flow",
+        rules: [
+          { id: "FLOW-CLOSE-01", severity: "error" },
+          { id: "FLOW-CLOSE-02", severity: "error" },
+          { id: "FLOW-CLOSE-03", severity: "error" },
+          { id: "FLOW-CLOSE-04", severity: "error" },
+          { id: "FLOW-CLOSE-05", severity: "error" },
+          { id: "SESSION-CLOSE-01", severity: "error" },
+          { id: "FLOW-TARGET-01", severity: "error" },
+        ],
+        mutatesState: true,
+        execOnReadOnly: false,
+        mutatingFlags: [],
+        writes: [".git/**"],
+        generates: [],
+        coverage: "operator",
+        coverageNote: "session close lifecycle — the governed close path",
+        reads: ["forge.yaml", ".git/**", "docs/reviews/**"],
+        cacheable: false,
+        flags: {
+          branch: {
+            kind: "string",
+            required: true,
+            description: "Registered session branch to close.",
+          },
+          prepare: {
+            kind: "boolean",
+            default: false,
+            description: "Freeze the session and emit the machine-readable close plan.",
+          },
+          apply: {
+            kind: "boolean",
+            default: false,
+            description: "Validate the unchanged close manifest and execute closure through canonical integration.",
+          },
+          "leave-dirty": {
+            kind: "boolean",
+            default: false,
+            description: "Explicit operator disposition: tolerate work-class dirty files at apply time.",
+          },
+          product: {
+            kind: "string",
+            required: false,
+            description: "Managed product id when invoking from a business control plane.",
+          },
+        },
+        execute: runFlowClose,
+      },
       {
         name: "flow.check",
         description:
