@@ -1,6 +1,6 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0082 AC-2/AC-6/AC-7 — typed ignored-path teardown: stale machine-local locks are removed and reported, live holders and durable/protected evidence refuse in grouped FLOW-INT-04 reports with full JSON inventory.</purpose>
+<purpose>RFC-0082 AC-2/AC-6/AC-7 — typed ignored-path teardown report: stale machine-local locks are removed and reported, live holders and durable/protected evidence refuse in grouped FLOW-INT-04 reports with full JSON inventory.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0082: typed teardown probes</item></CHANGE_SUMMARY>
 */
