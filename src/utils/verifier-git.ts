@@ -27,6 +27,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 <CHANGE_SUMMARY>
+  <item>Carve the lock-bookkeeping artifact family out of fingerprint/reprove/watch coverage — the integration lock heartbeat's tmp+rename churn degraded every concurrent judged read into flux the 2s ride-out budget cannot survive in a large monorepo (evidence-flux self-poisoning, werkstatt friction F-0479)</item>
   <item>RFC-1616: admit-list ls-files worktree scope and pin internal check-ignore consults (RFC-1616 r40)</item>
   <item>RFC-1616: close r41 trust-boundary counterexamples — per-argv ignored-dir prune, file-valued argv strip/forbid, unconditional upstream pins</item>
   <item>RFC-1616: close r42 trust-boundary counterexamples — classifier parses spawned argv (last-wins/OPTARG/valued-consumption), envPins carry =-bearing config keys</item>
@@ -4589,6 +4590,51 @@ function pathWithin(root: string, candidate: string): boolean {
   return candidate === root || candidate.startsWith(root + path.sep);
 }
 
+/**
+ * forge lock-bookkeeping artifact names — `<lock>.heartbeat.<digest>`(+`.tmp`),
+ * `<lock>.released.<digest>`, `<lock>.break.<generation>` (the election dir
+ * and everything beneath it), `<lock>.break-in-progress.<digest>…`, and
+ * `<lock>.tomb.<pid>.<ms>`. These are machine-local liveness/ordering noise
+ * the lock layer (`os/flow/locks.ts`, `os/core/lock-holder.ts`) rewrites on
+ * timers and handoffs — never evidence and never meaningful pseudo-refs:
+ * the names are lowercase/dotted (git's `$GIT_DIR/<name>` pseudo-ref reads
+ * require uppercase-shaped root names, and no judged consult ever resolves
+ * a `forge/<lock-artifact>` rev), the carried bytes are JSON metadata or
+ * empty ordering markers rather than ref content, and ref resolution in
+ * judged consults binds the verifier-owned overlay regardless. Carving the
+ * family out of fingerprint/reprove/watch coverage mirrors the
+ * `forge/authority` exception's logic: the integration lock's own 30 s
+ * heartbeat ticking inside an armed window degraded concurrent verifier
+ * reads to null on every integrate — forge's bookkeeping poisoning its own
+ * evidence channel — while the caller-side ride-out budget (2 s wall-clock)
+ * is smaller than ONE judged re-enumeration in a large monorepo, so retries
+ * could never absorb the noise where it matters. The lock PAYLOAD files
+ * (`<lock>` itself) are not carved: they are written once per acquisition
+ * and carry ownership evidence.
+ */
+const FORGE_LOCK_BOOKKEEPING_NAME = /\.lock\.(?:heartbeat|released|break|break-in-progress|tomb)\./;
+
+/**
+ * True when `absPath` is a lock-bookkeeping artifact directly inside (or
+ * beneath an election dir of) `<gitDir|commonDir>/forge/`. The match is
+ * scoped to the forge metadata namespace — a same-shaped file anywhere
+ * else (a worktree path, a ref-adjacent tree) stays ordinary evidence.
+ */
+export function isForgeLockBookkeepingPath(
+  absPath: string,
+  gitDir: string | null,
+  commonDir: string | null,
+): boolean {
+  for (const dir of [gitDir, commonDir]) {
+    if (dir === null) continue;
+    const forgeDir = path.join(dir, "forge");
+    if (!absPath.startsWith(forgeDir + path.sep)) continue;
+    const firstSeg = absPath.slice(forgeDir.length + 1).split(path.sep)[0];
+    if (firstSeg !== undefined && FORGE_LOCK_BOOKKEEPING_NAME.test(firstSeg)) return true;
+  }
+  return false;
+}
+
 export async function captureEvidenceSurface(
   repoRoot: string,
   runGit: EvidenceGitRunner,
@@ -4935,6 +4981,7 @@ export async function captureEvidenceSurface(
     for (const [rel, st] of enumerateTreeFiles(d, pruneAuthorityCache)) {
       const abs = path.join(d, rel);
       if (authorityCacheRoots.some((root) => pathWithin(root, abs))) continue;
+      if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) continue;
       nestedFilesMap.set(abs, st);
     }
   }
@@ -5325,13 +5372,26 @@ function evidenceWindowDirs(repoRoot: string, fp: EvidenceFingerprint): string[]
  * journal churn is an honestly unverifiable window, never a forged
  * answer.
  *
- * The sole exception is the RFC-0076 authority-cache payload root
+ * The first exception is the RFC-0076 authority-cache payload root
  * (`forge/authority` when it is a REAL directory): that subtree is
  * machine-local reproducible build output whose pnpm workspace layout is
  * inherently symlinked and oversized. It is opaque to fingerprint/reprove/
  * watch coverage under the RFC's local misuse threat model. The exception
  * never applies to a symlinked/non-directory root nor to any other path
  * under `forge/`; those remain ordinary nested evidence.
+ *
+ * The second exception is the lock-bookkeeping artifact family
+ * (`isForgeLockBookkeepingPath`): `<lock>.heartbeat/released/break/
+ * break-in-progress/tomb` names the lock layer rewrites on timers and
+ * handoffs. They are machine-local liveness noise no judged consult can
+ * resolve (lowercase dotted names never read as pseudo-refs, their bytes
+ * are JSON metadata, and ref resolution binds the verifier-owned overlay
+ * regardless) — but their churn lands inside armed windows on every
+ * integrate, and the ride-out's 2 s wall-clock budget is smaller than one
+ * judged re-enumeration in a large monorepo, so retries could never
+ * absorb them where it matters. The family is opaque to fingerprint/
+ * reprove/watch coverage like the authority cache; the lock PAYLOAD
+ * files and every other `forge/` member stay ordinary nested evidence.
  */
 
 /**
@@ -5916,6 +5976,14 @@ export function armEvidenceWindowWatch(
   const events: string[] = [];
   const eventSet = new Set<string>();
   const appendEvent = (abs: string) => {
+    // Lock-bookkeeping artifacts are machine-local liveness noise carved
+    // out of the fingerprint itself (see isForgeLockBookkeepingPath) —
+    // their dirent events must not degrade the window either, or the
+    // integration lock's own heartbeat keeps poisoning every read it
+    // exists to protect. The filter sits in the single event funnel so
+    // dirent watches, settle-time pin drift, and member-set re-reads all
+    // agree on the carve.
+    if (isForgeLockBookkeepingPath(abs, fp.gitDir, fp.commonDir)) return;
     if (eventSet.has(abs)) return;
     if (eventSet.size >= 4096) {
       const overflow = "<evidence-event-overflow>";
@@ -6793,6 +6861,7 @@ export function reproveEvidenceSurface(
       for (const [rel, st] of enumerateTreeFiles(d, pruneAuthorityCache)) {
         const abs = path.join(d, rel);
         if (authorityCacheRoots.some((root) => pathWithin(root, abs))) continue;
+        if (isForgeLockBookkeepingPath(abs, fp.gitDir, fp.commonDir)) continue;
         nested.set(abs, st);
       }
     }
