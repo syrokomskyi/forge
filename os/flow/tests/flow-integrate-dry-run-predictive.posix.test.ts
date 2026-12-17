@@ -99,4 +99,105 @@ describe("flow.integrate --dry-run predictive review evidence (RFC-0081 AC-4)", 
 
     expect(result.diagnostics.filter((d) => d.ruleId === "FLOW-INT-21"), JSON.stringify(result.diagnostics)).toEqual([]);
   }, 30_000);
+
+  it("protected ignored state predicts the FLOW-INT-04 teardown refusal with its classification", async () => {
+    const repo = await governedRepo();
+    const session = await openFlowBranch(repo, ambientIo, {
+      kind: "session",
+      slug: "teardown-predict",
+      brief: null,
+      owner: null,
+      dryRun: false,
+      now: NOW,
+    });
+    expect(session.opened).toBe(true);
+    dirs.push(session.worktree!);
+    await mkdir(join(session.worktree!, "docs/frictions"), { recursive: true });
+    await writeFile(join(session.worktree!, "docs/frictions/note.yaml"), "schema: friction@1\n");
+    await writeFile(join(session.worktree!, ".gitignore"), "evidence-pile/\n");
+    await gitExec(session.worktree!, ["add", "docs/frictions/note.yaml", ".gitignore"]);
+    await gitExec(session.worktree!, ["commit", "-m", "docs: friction note"]);
+    // Unrecognized ignored state — the taxonomy's fail-safe default is
+    // protected, which refuses cleanup with FLOW-INT-04 in the real run.
+    await mkdir(join(session.worktree!, "evidence-pile"), { recursive: true });
+    await writeFile(join(session.worktree!, "evidence-pile/blob.bin"), "payload");
+
+    const result = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: true,
+      now: NOW,
+    });
+
+    const predicted = result.diagnostics.filter(
+      (d) => d.ruleId === "FLOW-INT-04" && (d.data as { predictive?: boolean } | undefined)?.predictive === true,
+    );
+    expect(predicted.length, JSON.stringify(result.diagnostics)).toBe(1);
+    expect(predicted[0]!.severity).toBe("warning");
+    expect(predicted[0]!.message).toContain("evidence-pile");
+    const gate = result.preflight?.gates.find((g) => g.gate === "teardown-safety");
+    expect(gate?.verdict).toBe("warn");
+  }, 30_000);
+
+  it("a mission workpiece predicts the FLOW-INT-02 pnpm self-dirtying class", async () => {
+    const repo = await governedRepo();
+    const session = await openFlowBranch(repo, ambientIo, {
+      kind: "session",
+      slug: "mission-workpiece-predict",
+      brief: null,
+      owner: null,
+      dryRun: false,
+      now: NOW,
+    });
+    expect(session.opened).toBe(true);
+    dirs.push(session.worktree!);
+    await mkdir(join(session.worktree!, "docs/frictions"), { recursive: true });
+    await writeFile(join(session.worktree!, "docs/frictions/note.yaml"), "schema: friction@1\n");
+    await gitExec(session.worktree!, ["add", "docs/frictions/note.yaml"]);
+    await gitExec(session.worktree!, ["commit", "-m", "docs: friction note"]);
+    await mkdir(join(session.worktree!, "missions/warpgogol-m000999/workpiece"), { recursive: true });
+
+    const result = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: true,
+      now: NOW,
+    });
+
+    const predicted = result.diagnostics.filter(
+      (d) => d.ruleId === "FLOW-INT-02" && (d.data as { predictive?: boolean } | undefined)?.predictive === true,
+    );
+    expect(predicted.length, JSON.stringify(result.diagnostics)).toBe(1);
+    expect(predicted[0]!.severity).toBe("warning");
+    expect(predicted[0]!.message).toContain("missions/warpgogol-m000999/workpiece");
+  }, 30_000);
+
+  it("a clean session teardown surface passes the teardown-safety gate", async () => {
+    const repo = await governedRepo();
+    const session = await openFlowBranch(repo, ambientIo, {
+      kind: "session",
+      slug: "teardown-clean",
+      brief: null,
+      owner: null,
+      dryRun: false,
+      now: NOW,
+    });
+    expect(session.opened).toBe(true);
+    dirs.push(session.worktree!);
+    await mkdir(join(session.worktree!, "docs/frictions"), { recursive: true });
+    await writeFile(join(session.worktree!, "docs/frictions/note.yaml"), "schema: friction@1\n");
+    await gitExec(session.worktree!, ["add", "docs/frictions/note.yaml"]);
+    await gitExec(session.worktree!, ["commit", "-m", "docs: friction note"]);
+
+    const result = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!,
+      dryRun: true,
+      now: NOW,
+    });
+
+    const gate = result.preflight?.gates.find((g) => g.gate === "teardown-safety");
+    expect(gate?.verdict, JSON.stringify(result.diagnostics)).toBe("pass");
+    expect(
+      result.diagnostics.filter((d) => d.ruleId === "FLOW-INT-04"),
+      JSON.stringify(result.diagnostics),
+    ).toEqual([]);
+  }, 30_000);
 });

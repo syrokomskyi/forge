@@ -13,7 +13,7 @@ generation.</purpose>
   <item>The bounded validator chain of RFC-1528 keeps its own ordering inside the integrate sequence; this model binds its verdict when the chain already ran.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
 */
 
 import type { WorkspaceIO } from "../../src/types.ts";
@@ -189,10 +189,62 @@ export async function evaluateIntegrationPreflight(input: {
     gates.push({ gate: "review-evidence", verdict: "notEvaluated", message: "review evidence evaluation disabled by the caller" });
   }
 
-  // projection freshness, foreign operation claims, and teardown safety need
-  // the integration-lock context (registry scans, owner regeneration) — not
+  // teardown-safety — the ignored-path removal scan is read-only evidence
+  // (`git status --ignored` plus the declared taxonomy), so the FLOW-INT-04
+  // classification IS honestly observable pre-mutation: the dry-run predicts
+  // the cleanup refusal instead of letting the real run discover it after
+  // the merge has already landed (F-0054 dry-run false confidence). Two
+  // honest boundaries ride the data: the scan is pre-sweep by construction
+  // (session memory/counters/task payloads the pipeline carries over itself
+  // still appear as protected entries), and machine-local verdicts here do
+  // not yet reflect live-process upgrades the real teardown applies.
+  try {
+    const { scanIgnoredRemovalPaths } = await import("./git.ts");
+    const scan = await scanIgnoredRemovalPaths(input.worktree, false);
+    const countsByClass: Record<string, number> = {};
+    for (const item of scan.verdicts) countsByClass[item.class] = (countsByClass[item.class] ?? 0) + 1;
+    const sample = (items: readonly { path: string }[]) =>
+      items.slice(0, 8).map((item) => item.path).join(", ") + (items.length > 8 ? ", …" : "");
+    const scanData = {
+      total: scan.verdicts.length,
+      countsByClass,
+      protected: scan.protected.slice(0, 40).map((item) => ({ path: item.path, class: item.class, remedy: item.remedy })),
+      machineLocal: scan.machineLocal.slice(0, 20).map((item) => item.path),
+      regenerable: scan.regenerable.slice(0, 20).map((item) => item.path),
+      preSweep: true,
+    };
+    if (scan.protected.length > 0) {
+      gates.push({
+        gate: "teardown-safety",
+        verdict: "warn",
+        ruleId: "FLOW-INT-04",
+        message:
+          `${scan.protected.length} protected ignored path(s) would refuse worktree cleanup at teardown: ${sample(scan.protected)}` +
+          ` — machine-local/regenerable classes clear automatically`,
+        fixHint:
+          "preserve or archive the durable evidence before the real run (mission archive, evidence sweep), or the merge lands but cleanup refuses FLOW-INT-04 — paths the pipeline sweeps itself may clear without action",
+        data: scanData,
+      });
+    } else {
+      gates.push({
+        gate: "teardown-safety",
+        verdict: "pass",
+        message: `${scan.machineLocal.length} machine-local + ${scan.regenerable.length} regenerable ignored path(s), all auto-cleared at teardown`,
+        data: scanData,
+      });
+    }
+  } catch {
+    gates.push({
+      gate: "teardown-safety",
+      verdict: "notEvaluated",
+      message: "the ignored-path evidence surface is unreadable — teardown classification unprovable pre-mutation",
+    });
+  }
+
+  // projection freshness and foreign operation claims need the
+  // integration-lock context (registry scans, owner regeneration) — not
   // honestly observable in a bare pre-mutation evaluation.
-  for (const gate of ["projection-freshness", "foreign-operations", "teardown-safety"] as const) {
+  for (const gate of ["projection-freshness", "foreign-operations"] as const) {
     gates.push({ gate, verdict: "notEvaluated", message: "requires the integration sequence context — evaluated inside flow.integrate" });
   }
   // rebase and gate execution are inherently post-mutation.

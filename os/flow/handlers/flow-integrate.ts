@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+<item>dry-run fidelity — warn-level preflight verdicts surface predictively and a mission-workpiece presence warns the FLOW-INT-02 pnpm self-dirtying class before mutation (F-0054/F-0494)</item>
 <item>RFC-0083: reuse exact-input pass verdicts and expose phase outcomes</item>
 <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
 <item>RFC-1622: record RFC-1622 integration phase timings</item>
@@ -1452,6 +1453,55 @@ async function integrateFlowBranchAttempt(
             },
           }]
         : []),
+      // Warn-level verdicts of every other gate (teardown-safety's
+      // FLOW-INT-04 prediction above all) stay visible — a warning the
+      // dry-run suppresses is a refusal the real run discovers mid-flight
+      // (F-0054 dry-run false confidence).
+      ...preflight.gates
+        .filter((g) => g.gate !== "dirty-tree" && g.verdict === "warn")
+        .map((verdict) => ({
+          ruleId: verdict.ruleId ?? "FLOW-INT-04",
+          severity: "warning" as const,
+          message: verdict.message ?? "preflight warning",
+          ...(verdict.fixHint !== undefined ? { fixHint: verdict.fixHint } : {}),
+          data: {
+            predictive: true,
+            gate: verdict.gate,
+            ...(typeof verdict.data === "object" && verdict.data !== null ? verdict.data as Record<string, unknown> : {}),
+          },
+        })),
+      // F-0494 self-sabotage predictor: while a mission workpiece exists in
+      // the monorepo workspace, every pnpm spawn the preflight validators
+      // make rewrites the tracked pnpm-lock.yaml — the run then refuses
+      // FLOW-INT-02 on the dirt it produced itself. Read-only observation,
+      // reported before any mutating step.
+      ...(await (async () => {
+        try {
+          const missionsDir = join(wtPath, "missions");
+          if (!(await io.exists(missionsDir))) return [];
+          const entries = await io.readdir(missionsDir);
+          const workpieces: string[] = [];
+          for (const ent of entries) {
+            if (!ent.isDirectory) continue;
+            if (await io.exists(join(missionsDir, ent.name, "workpiece"))) {
+              workpieces.push(`missions/${ent.name}/workpiece`);
+            }
+          }
+          if (workpieces.length === 0) return [];
+          return [{
+            ruleId: "FLOW-INT-02",
+            severity: "warning" as const,
+            message:
+              `${workpieces.length} mission workpiece(s) present (${workpieces.slice(0, 4).join(", ")}${workpieces.length > 4 ? ", …" : ""}) — ` +
+              `pnpm-backed preflight validators will rewrite the tracked pnpm-lock.yaml and the rebase will refuse FLOW-INT-02 on the run's own dirt`,
+            fixHint:
+              "archive the closed missions before integrating (or restore pnpm-lock.yaml when the diff is pure importer/peer churn) — the workpiece importer is a workspace member by design, so any pnpm invocation rewrites the lockfile while it exists",
+            data: { predictive: true, gate: "dirty-tree", missionWorkpieces: workpieces },
+          }];
+        } catch {
+          return [];
+        }
+      })()),
     ];
     return {
       branch,
