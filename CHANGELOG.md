@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.7.2] — 2026-12-17
+
+### Fixed
+
+- Carve forge lock-bookkeeping artifacts (`*.lock.heartbeat.*`, `*.lock.released.*`, `*.lock.break*`, `*.lock.tomb.*`) out of the evidence surface across capture, reprove, watch-pin, and event-collection layers. The machine-local liveness noise the verifier itself writes can no longer self-poison judged evidence consults into EVIDENCE-REFUSED flux, so integrations no longer need `FORGE_EVIDENCE_*` budget escalation on lock-active repositories (F-0479 class, werkstatt 2026-12-17 incident).
+- Report the `teardown-safety` integration preflight gate honestly in `flow.integrate --dry-run`: the read-only ignored-path scan now predicts the FLOW-INT-04 cleanup classification with per-class paths and remedies instead of a flat notEvaluated, warn-level gate verdicts reach the dry-run diagnostics, and a present `missions/*/workpiece` warns that pnpm-backed preflight validators will rewrite the tracked `pnpm-lock.yaml` so the rebase refuses FLOW-INT-02 on the run's own dirt (F-0054/F-0494 classes).
+
 ## [11.7.1] — 2026-12-16
 
 ### Fixed
