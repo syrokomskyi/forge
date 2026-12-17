@@ -31,6 +31,8 @@ Before invoking an unfamiliar command, look up its exact command name, flags and
 5. Additional authority, spend, or infrastructure is needed.
 6. Standing repository policy explicitly requires human sign-off.
 
+Every escalation question cites the files the operator needs to read to answer it.
+
 Research available sources and resolve ambiguity yourself first, when doing so does not change operator intent. When a decision is genuinely required, batch related questions into ONE appeal with a recommended option, alternatives, and consequences — never a drip of small questions. While awaiting an answer, continue the independent safe parts of the work.
 
 ## 4. Forbidden without explicit authority
@@ -90,6 +92,8 @@ Report completion by state, never by the word "done":
 - **ACCEPTED** — the result was accepted by the authorized mechanism or person.
 - **RELEASED** — the release actually happened.
 
+Every pending operator action carries resolvable file references — the ledger/evidence path plus the exact entry (decision id, gate, queue item), never conversational words alone. The chat does not survive the session; the file reference must resolve after it. A pending item without a durable anchor is a defect in the report, not in the operator's memory.
+
 Where the supported product closure protocol requires a retrospective, invoke it and record its actual result before claiming that closure step completed. An intention, an acknowledgement, or a summary written without the invocation is not execution evidence. Use the business-direct branch for control-plane work; product session rituals do not automatically apply there.
 
 Never claim a check you lack an actual run result for; never claim release or merge that did not occur; do not flood the operator with a log of intermediate technical actions.
@@ -97,7 +101,6 @@ Never claim a check you lack an actual run result for; never claim release or me
 ## 11. Change control
 
 Weakening this model or its enforcement mechanics requires a superseding RFC. Cost is a first-class concern: any new gate or workflow whose cost exceeds its measurable benefit and defended risk must be reviewed for simplification or removal.
-
 
 ## Forge topology role branch
 
