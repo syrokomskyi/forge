@@ -13,7 +13,7 @@ generation.</purpose>
   <item>The bounded validator chain of RFC-1528 keeps its own ordering inside the integrate sequence; this model binds its verdict when the chain already ran.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
 */
 
 import type { WorkspaceIO } from "../../src/types.ts";
@@ -213,24 +213,52 @@ export async function evaluateIntegrationPreflight(input: {
       regenerable: scan.regenerable.slice(0, 20).map((item) => item.path),
       preSweep: true,
     };
-    if (scan.protected.length > 0) {
+    // F-0495/F-0065: the durable-evidence class no longer predicts a refusal —
+    // the real teardown carries it into the primary before the blocking
+    // verdict (generic sweep for non-mission shapes, relocation for mission
+    // state, dedicated sweeps for memory/counters). The honest predicted
+    // refusers are the protected paths outside that class — unrecognized
+    // evidence the fail-safe default still defends. The sweep itself can
+    // still fail closed on an evidence conflict with divergent primary
+    // bytes; that comparison needs primary state and stays a declared
+    // boundary of the prediction.
+    const carryOver = scan.protected.filter((item) => item.class === "durable-evidence");
+    const predictedRefusers = scan.protected.filter((item) => item.class !== "durable-evidence");
+    const scanDataWithCarryOver = {
+      ...scanData,
+      carryOver: carryOver.slice(0, 40).map((item) => item.path),
+      predictedRefusers: predictedRefusers.length,
+    };
+    if (predictedRefusers.length > 0) {
       gates.push({
         gate: "teardown-safety",
         verdict: "warn",
         ruleId: "FLOW-INT-04",
         message:
-          `${scan.protected.length} protected ignored path(s) would refuse worktree cleanup at teardown: ${sample(scan.protected)}` +
+          `${predictedRefusers.length} protected ignored path(s) would refuse worktree cleanup at teardown: ${sample(predictedRefusers)}` +
+          (carryOver.length > 0
+            ? ` — ${carryOver.length} durable-evidence path(s) carry over into the primary automatically`
+            : "") +
           ` — machine-local/regenerable classes clear automatically`,
         fixHint:
-          "preserve or archive the durable evidence before the real run (mission archive, evidence sweep), or the merge lands but cleanup refuses FLOW-INT-04 — paths the pipeline sweeps itself may clear without action",
-        data: scanData,
+          "preserve or archive the unrecognized evidence before the real run, or the merge lands but cleanup refuses FLOW-INT-04 — durable-evidence paths the pipeline carries over itself need no action unless the primary already carries divergent bytes",
+        data: scanDataWithCarryOver,
+      });
+    } else if (carryOver.length > 0) {
+      gates.push({
+        gate: "teardown-safety",
+        verdict: "pass",
+        message:
+          `${carryOver.length} durable-evidence path(s) carry over into the primary at teardown, ` +
+          `${scan.machineLocal.length} machine-local + ${scan.regenerable.length} regenerable auto-clear`,
+        data: scanDataWithCarryOver,
       });
     } else {
       gates.push({
         gate: "teardown-safety",
         verdict: "pass",
         message: `${scan.machineLocal.length} machine-local + ${scan.regenerable.length} regenerable ignored path(s), all auto-cleared at teardown`,
-        data: scanData,
+        data: scanDataWithCarryOver,
       });
     }
   } catch {

@@ -193,6 +193,7 @@ export interface FlowJournalEvent {
   residentProcesses?: Array<{ pid: number; command: string; stopped: boolean }>;
   /** RFC-0034: session memory files swept into the primary checkout. */
   memorySwept?: string[];
+  durableEvidenceSwept?: string[];
   /** RFC-0034: worktree counters.jsonl lines were merged into the primary. */
   countersJournalMerged?: boolean;
   /** RFC-0034: the worktree directory is absent after teardown. */
@@ -330,6 +331,7 @@ export async function appendJournal(
   if (event.teardown !== undefined) line.teardown = event.teardown;
   if (event.residentProcesses !== undefined) line.residentProcesses = event.residentProcesses;
   if (event.memorySwept !== undefined) line.memorySwept = event.memorySwept;
+  if (event.durableEvidenceSwept !== undefined) line.durableEvidenceSwept = event.durableEvidenceSwept;
   if (event.countersJournalMerged !== undefined) line.countersJournalMerged = event.countersJournalMerged;
   if (event.directoryRemoved !== undefined) line.directoryRemoved = event.directoryRemoved;
   if (event.missions !== undefined) line.missions = event.missions;

@@ -12,7 +12,8 @@ resolved nothing is deleted and the durable-evidence scan stays fail-closed.</pu
   <item>No durable mission state — that is RFC-0035 and runs earlier.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0034: memory sweep and counters journal carry-over</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0034: memory sweep and counters journal carry-over</item>
+<item>generic durable-evidence carry-over: consumer/plugin-declared durable roots and unhandled builtin shapes are preserved into the primary before removal — absence-checked copies, line-merge for jsonl journals — so teardown stops losing non-mission evidence (F-0495/F-0065 class)</item></CHANGE_SUMMARY>
 */
 
 import { dirname, join, relative } from "node:path";
@@ -111,3 +112,97 @@ export async function mergeCountersJournal(
   await io.rm(source);
   return { merged: true, primaryUnavailable: false };
 }
+
+export interface DurableEvidenceSweepResult {
+  /** Repo-relative paths whose bytes were copied into the primary checkout. */
+  copied: string[];
+  /** Repo-relative jsonl paths line-merged into the primary counterpart. */
+  merged: string[];
+  /** True when the primary checkout was unavailable and nothing ran. */
+  primaryUnavailable: boolean;
+}
+
+/**
+ * Generic carry-over for durable-evidence verdicts the dedicated sweeps do
+ * not own (F-0495/F-0065 lineage): every file under the verdict path —
+ * expanding directories recursively — is preserved into the primary checkout
+ * at the same repo-relative path. Two preservation semantics by shape:
+ * content-shaped files copy only when the primary has no counterpart (the
+ * absence check is exactly the content-addressed CAS verification — an
+ * existing identical object is already preserved), and `.jsonl` journals
+ * line-merge so a pre-existing primary journal keeps both histories. Sources
+ * are removed only after their bytes are proven in the primary, so a
+ * mid-crash rerun resumes idempotently; any copy failure throws before any
+ * removal of that file, keeping cleanup fail-closed (FLOW-INT-04).
+ *
+ * Ownership boundary: mission payload (missions/), session memory, and the
+ * counters journal are owned by their dedicated sweeps and the mission
+ * relocation machinery — callers pass verdicts with those shapes already
+ * filtered out.
+ */
+export async function sweepDurableEvidence(
+  worktree: string,
+  primary: string | null,
+  verdictPaths: string[],
+  io: WorkspaceIO,
+): Promise<DurableEvidenceSweepResult> {
+  if (primary === null) return { copied: [], merged: [], primaryUnavailable: true };
+  const copied: string[] = [];
+  const merged: string[] = [];
+  for (const verdictPath of verdictPaths) {
+    const absolute = joinWorktreeAbsolute(worktree, verdictPath);
+    // The scan expands durable directories down to individual files, so a
+    // verdict path is usually already a plain file — readdir would ENOTDIR
+    // on it. Stat first: directories walk recursively, files copy directly.
+    const stat = typeof io.stat === "function" ? await io.stat(absolute).catch(() => null) : null;
+    const targets = stat?.isDirectory === true
+      ? await walkFiles(io, absolute)
+      : stat?.isFile === true
+        ? [absolute]
+        : (await io.exists(absolute))
+          ? [absolute]
+          : [];
+    for (const source of targets) {
+      const rel = toRepoRelative(relative(worktree, source));
+      const target = join(primary, rel);
+      if (rel.endsWith(".jsonl")) {
+        const sourceLines = (await io.readFile(source)).split("\n").filter((line) => line.trim().length > 0);
+        const existing = (await io.exists(target))
+          ? (await io.readFile(target)).split("\n").filter((line) => line.trim().length > 0)
+          : [];
+        const present = new Set(existing);
+        const missing = sourceLines.filter((line) => !present.has(line));
+        if (missing.length > 0) {
+          await io.mkdir(dirname(target));
+          await io.appendFile(target, `${missing.join("\n")}\n`);
+        }
+        if (!merged.includes(rel)) merged.push(rel);
+      } else {
+        const sourceBytes = await io.readFile(source);
+        if (!(await io.exists(target))) {
+          await io.mkdir(dirname(target));
+          await io.writeFile(target, sourceBytes);
+          copied.push(rel);
+        } else {
+          // verify-by-digest: an existing counterpart only proves preservation
+          // when the bytes are identical (CAS-shaped evidence) — a divergent
+          // counterpart is an evidence conflict, not a preservation proof, so
+          // the sweep refuses fail-closed before anything is removed.
+          const targetBytes = await io.readFile(target);
+          if (targetBytes !== sourceBytes) {
+            throw new Error(
+              `evidence conflict at ${rel}: the primary checkout already carries divergent bytes — preserve the workpiece copy by hand and re-run`,
+            );
+          }
+        }
+      }
+      await io.rm(source);
+    }
+  }
+  return { copied, merged, primaryUnavailable: false };
+}
+
+function joinWorktreeAbsolute(worktree: string, repoRelative: string): string {
+  return join(worktree, ...repoRelative.replaceAll("\\", "/").split("/"));
+}
+

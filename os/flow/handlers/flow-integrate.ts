@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+<item>F-0495/F-0065: generic durable-evidence carry-over before teardown — consumer/plugin-declared durable roots and unhandled builtin shapes preserve into the primary (absence-checked copies, jsonl line-merge), fail-closed on copy error</item>
 <item>dry-run fidelity — warn-level preflight verdicts surface predictively and a mission-workpiece presence warns the FLOW-INT-02 pnpm self-dirtying class before mutation (F-0054/F-0494)</item>
 <item>RFC-0083: reuse exact-input pass verdicts and expose phase outcomes</item>
 <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
@@ -47,7 +48,7 @@ import { resolveIo } from "../../../src/utils/io.ts";
 import { worktreeFreeze } from "../worktree-freeze.ts";
 import { containsNodeModulesSegment, type IgnoredPathVerdict } from "../ignored-path-taxonomy.ts";
 import { assertDurableStateSafeToRemove, type DurableStateRelocation } from "../durable-state.ts";
-import { sweepSessionMemory, mergeCountersJournal } from "../teardown-carryover.ts";
+import { sweepSessionMemory, mergeCountersJournal, sweepDurableEvidence } from "../teardown-carryover.ts";
 import { backfillFlowSessionStart, emitFlowSessionTerminalOnce } from "../../../src/telemetry/lifecycle.ts";
 import { parseCanonicalMarker } from "../repo-kind.ts";
 import { parseFlowBranch } from "../branch-name.ts";
@@ -190,6 +191,7 @@ export interface FlowIntegrateData {
     hook: FlowScriptResult | null;
     residentProcesses: Array<{ pid: number; command: string; stopped?: boolean }>;
     memorySwept: string[];
+    durableEvidenceSwept: string[];
     countersJournalMerged: boolean;
     directoryRemoved: boolean;
     removed: { machineLocal: string[]; regenerable: string[] };
@@ -463,10 +465,10 @@ async function cleanupIntegrated(
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
   expectedBranchTip?: string,
   allowDurableStateRemoval = false,
-): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[]; residentOutcomes?: Array<{ pid: number; command: string; stopped: boolean }>; memorySwept?: string[]; countersJournalMerged?: boolean; directoryRemoved?: boolean }> {
+): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[]; residentOutcomes?: Array<{ pid: number; command: string; stopped: boolean }>; memorySwept?: string[]; countersJournalMerged?: boolean; directoryRemoved?: boolean; durableEvidenceSwept?: string[] }> {
   let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
   const toleratedPathsForJournal: string[] = [];
-  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[]; residentOutcomes?: Array<{ pid: number; command: string; stopped: boolean }>; memorySwept?: string[]; countersJournalMerged?: boolean; directoryRemoved?: boolean }> => {
+  const perform = async (): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[]; residentOutcomes?: Array<{ pid: number; command: string; stopped: boolean }>; memorySwept?: string[]; countersJournalMerged?: boolean; directoryRemoved?: boolean; durableEvidenceSwept?: string[] }> => {
   // RFC-0034 AC-1: the integration is a fact the moment the merge lands —
   // journal it with teardown "pending" before any teardown step runs, so a
   // teardown failure can never again make a landed branch read as refused.
@@ -570,6 +572,7 @@ async function cleanupIntegrated(
   const residentOutcomes: Array<{ pid: number; command: string; stopped: boolean }> = [];
   let memorySwept: string[] = [];
   let countersJournalMerged = false;
+  let durableEvidenceSwept: string[] = [];
   if (worktree !== null && (await io.exists(worktree))) {
     // RFC-0035: mission durable state is authoritative before any teardown
     // step. Closed missions relocate now; a refusal is WT-GATE-01 at every
@@ -620,11 +623,48 @@ async function cleanupIntegrated(
     }
     const liveRegistration = (await worktreeList(primary, io)).some((item) => item.path === worktree);
     if (liveRegistration) {
-      const ignoredScan = await scanIgnoredRemovalPaths(
+      let ignoredScan = await scanIgnoredRemovalPaths(
         worktree,
         false,
         entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined,
       );
+      // F-0495/F-0065: generic durable-evidence carry-over — every durable
+      // verdict the dedicated sweeps do not own (missions relocation, session
+      // memory, the counters journal) is preserved into the primary checkout
+      // before the blocking verdict below. Content files copy absence-checked
+      // (the content-addressed CAS verification), jsonl journals line-merge;
+      // a copy failure refuses cleanup fail-closed instead of losing evidence.
+      const durableToSweep = ignoredScan.protected
+        .filter((item) =>
+          item.class === "durable-evidence" &&
+          !item.path.startsWith("missions/") &&
+          !item.path.startsWith(".agents/memory") &&
+          item.path !== "docs/.index/checks/counters.jsonl")
+        .map((item) => item.path);
+      if (durableToSweep.length > 0) {
+        try {
+          const sweep = await sweepDurableEvidence(worktree, primary, durableToSweep, io);
+          durableEvidenceSwept = [...sweep.copied, ...sweep.merged];
+        } catch (error) {
+          return {
+            cleanedUp: false,
+            gate: null,
+            diagnostics: [{
+              ruleId: "FLOW-INT-04",
+              severity: "error",
+              message: `durable-evidence carry-over failed before teardown: ${error instanceof Error ? error.message : String(error)}`,
+              fixHint: "preserve the named evidence into the primary checkout by hand, then re-run flow.integrate — develop already moved",
+            }],
+          };
+        }
+        // The sweep changed the surface — re-scan so the blocking verdict
+        // below evaluates post-carry-over state, never the pre-sweep one.
+        ignoredScan = await scanIgnoredRemovalPaths(
+          worktree,
+          false,
+          entry.owner.kind === "task" ? join(common, "forge", "tasks", entry.owner.id) : undefined,
+        );
+      }
       machineLocalCandidates = ignoredScan.machineLocal.map((item) => item.path);
       regenerableCandidates = ignoredScan.regenerable.map((item) => item.path);
       const liveMachineLocal = await liveMachineLocalVerdicts(worktree, ignoredScan.machineLocal);
@@ -638,6 +678,10 @@ async function cleanupIntegrated(
           cleanedUp: false,
           gate: null,
           diagnostics: [groupedIgnoredDiagnostic(worktree, ignoredScan.verdicts.map((item) => liveMachineLocal.find((live) => live.path === item.path) ?? item))],
+          // F-0495/F-0065: evidence already carried over must stay visible in
+          // the refusal report — the operator reads which durable paths are
+          // safe in the primary even though protected paths still block.
+          ...(durableEvidenceSwept.length > 0 ? { durableEvidenceSwept } : {}),
         };
       }
     }
@@ -859,6 +903,7 @@ async function cleanupIntegrated(
     memorySwept,
     countersJournalMerged,
     directoryRemoved,
+    durableEvidenceSwept,
   };
   };
   const result = await perform();
@@ -879,6 +924,9 @@ async function cleanupIntegrated(
         : {}),
       ...(result.memorySwept !== undefined && result.memorySwept.length > 0
         ? { memorySwept: result.memorySwept }
+        : {}),
+      ...(result.durableEvidenceSwept !== undefined && result.durableEvidenceSwept.length > 0
+        ? { durableEvidenceSwept: result.durableEvidenceSwept }
         : {}),
       countersJournalMerged: result.countersJournalMerged === true,
       directoryRemoved: result.directoryRemoved === true,
@@ -1315,6 +1363,7 @@ async function integrateFlowBranchAttempt(
             hook: resumed.gate,
             residentProcesses: resumed.residentOutcomes ?? [],
             memorySwept: resumed.memorySwept ?? [],
+            durableEvidenceSwept: resumed.durableEvidenceSwept ?? [],
             countersJournalMerged: resumed.countersJournalMerged === true,
             directoryRemoved: resumed.directoryRemoved === true,
             removed: {
@@ -3429,6 +3478,7 @@ async function integrateFlowBranchAttempt(
       hook: cleanup.gate,
       residentProcesses: cleanup.residentOutcomes ?? [],
       memorySwept: cleanup.memorySwept ?? [],
+      durableEvidenceSwept: cleanup.durableEvidenceSwept ?? [],
       countersJournalMerged: cleanup.countersJournalMerged === true,
       directoryRemoved: cleanup.directoryRemoved === true,
       removed: {

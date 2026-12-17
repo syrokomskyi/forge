@@ -5,7 +5,7 @@
 <CHANGE_SUMMARY><item>RFC-0082: typed teardown probes</item></CHANGE_SUMMARY>
 */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
@@ -82,14 +82,20 @@ it("AC-6: FLOW-INT-04 groups durable and protected classes, names remedies, and 
 
   const diagnostic = data.diagnostics.find((item) => item.ruleId === "FLOW-INT-04");
   expect(data.cleanedUp).toBe(false);
-  expect(diagnostic?.message).toContain("14 ignored path(s)");
-  expect(diagnostic?.message).toContain("durable-evidence");
+  // F-0495/F-0065: durable evidence no longer blocks teardown — the generic
+  // carry-over sweeps it into the primary checkout before the blocking
+  // verdict, so the grouped diagnostic carries only the post-sweep surface
+  // (12 protected + 1 regenerable), and the swept durable file is reported
+  // on the teardown record and present in the primary.
+  expect(diagnostic?.message).toContain("13 ignored path(s)");
   expect(diagnostic?.message).toContain("protected");
-  expect(diagnostic?.fixHint).toContain("carry the evidence");
   expect(diagnostic?.fixHint).toContain("preserve the data");
   const ignoredPaths = diagnostic?.data?.ignoredPaths as Array<{ path: string; class: string }>;
-  expect(ignoredPaths).toHaveLength(14);
+  expect(ignoredPaths).toHaveLength(13);
   expect(ignoredPaths.filter((item) => item.class === "protected")).toHaveLength(12);
-  expect(ignoredPaths.some((item) => item.class === "durable-evidence" && item.path === "probe-durable/evidence.txt")).toBe(true);
+  expect(ignoredPaths.some((item) => item.class === "durable-evidence")).toBe(false);
   expect(ignoredPaths.some((item) => item.class === "regenerable" && item.path === "services/api/node_modules")).toBe(true);
+  expect(data.teardown?.durableEvidenceSwept).toContain("probe-durable/evidence.txt");
+  const swept = await readFile(join(repo, "probe-durable/evidence.txt"), "utf8");
+  expect(swept).toBe("durable evidence\n");
 }, 30_000);
