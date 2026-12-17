@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.7.3] — 2026-12-17
+
+### Fixed
+
+- Carry non-mission durable evidence over into the primary checkout instead of stranding it at integrate teardown (F-0495/F-0065 class). Consumer/plugin-declared durableEvidence roots (CAS release artifacts, axiom dataset evidence, verify queues) previously blocked worktree cleanup with FLOW-INT-04 after the merge had already landed, with no sanctioned preservation path. The generic carry-over copies files absence-checked with verify-by-digest — a byte-identical primary counterpart is already a preservation proof, a divergent one is an evidence conflict that refuses fail-closed before anything is removed — line-merges `.jsonl` journals, drops sources only after their bytes are proven in the primary, and surfaces the swept paths in the teardown report, the refusal diagnostic, and the flow journal. The `teardown-safety` dry-run prediction sharpens with the same contract: durable-evidence paths predict automatic carry-over instead of a false refusal warning, and predicted refusers are exactly the protected paths outside the durable class.
+
 ## [11.7.2] — 2026-12-17
 
 ### Fixed
