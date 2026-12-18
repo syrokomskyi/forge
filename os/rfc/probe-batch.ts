@@ -141,11 +141,34 @@ export function sharedVitestConfigForTestFiles(workspaceRoot: string, files: str
   return configs.size === 1 ? [...configs][0]! : null;
 }
 
-export function resolveVitestEntry(): string {
-  const vitestPkgJson = createRequire(import.meta.url).resolve("vitest/package.json");
+function vitestBinFromPackageJson(vitestPkgJson: string): string {
   const vitestBin = JSON.parse(readFileSync(vitestPkgJson, "utf8")) as { bin?: Record<string, string> };
   const binRel = vitestBin.bin?.vitest ?? "./vitest.mjs";
   return path.join(path.dirname(vitestPkgJson), binRel);
+}
+
+/** F-0507: resolve the vitest entrypoint preferring the MEASURED workspace's
+ * own install. The probe contour's package carries its test runner as a
+ * dependency, and spawning a foreign vitest major against package-local
+ * configs breaks the package's own module-resolution chain — test-environment
+ * packages (happy-dom and friends) resolve relative to the runner's install
+ * tree, not the project root, so the forge-pinned runner cannot see
+ * dependencies only the measured package installs. `resolutionBase` is the
+ * spawn contour directory (the shared vitest config's package dir when one
+ * exists); resolution walks up its node_modules chain like any in-package
+ * spawn. Falls back to forge-self resolution only when the contour chain
+ * carries no vitest at all. */
+export function resolveVitestEntry(resolutionBase?: string): string {
+  if (resolutionBase !== undefined) {
+    try {
+      const anchor = path.join(path.resolve(resolutionBase), "vitest-resolution-anchor.cjs");
+      const workspacePkgJson = createRequire(anchor).resolve("vitest/package.json");
+      return vitestBinFromPackageJson(workspacePkgJson);
+    } catch {
+      // contour chain carries no vitest — forge-self fallback below
+    }
+  }
+  return vitestBinFromPackageJson(createRequire(import.meta.url).resolve("vitest/package.json"));
 }
 
 export function vitestProjectSpawnShape(
@@ -172,11 +195,12 @@ export async function spawnBatchedVitest(
 ): Promise<BatchSpawnOutcome> {
   // v10 monorepo topology: vitest is a per-package dependency, never a workspace-root
   // one — `pnpm exec vitest` from the root resolves nothing. Resolve the vitest
-  // entrypoint through THIS module's own package resolution (probe-batch ships inside
-  // the forge package, so its resolution always reaches the package-local vitest)
-  // and spawn node directly with cwd=workspaceRoot so probe paths stay root-relative.
-  const vitestEntry = resolveVitestEntry();
+  // entrypoint from the probe contour's own install chain (F-0507) so the runner
+  // matches the package-local config and dependency resolution, falling back to
+  // forge-self only when the contour carries none; spawn node directly with the
+  // contour cwd so probe paths stay contour-relative.
   const spawnShape = vitestProjectSpawnShape(workspaceRoot, files);
+  const vitestEntry = resolveVitestEntry(spawnShape.cwd);
   const spawnCwd = spawnShape.cwd;
   const spawnFiles = spawnShape.files;
   const args = [

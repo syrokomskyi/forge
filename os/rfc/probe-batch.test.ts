@@ -24,6 +24,7 @@ import {
   runBatchedTestSegment,
   spawnBatchedVitest,
   sharedVitestConfigForTestFiles,
+  resolveVitestEntry,
   type ProbeSegment,
 } from "./probe-batch.ts";
 import { runProbeSet } from "./acceptance.ts";
@@ -100,6 +101,55 @@ describe("sharedVitestConfigForTestFiles", () => {
       "packages/forge/os/system/tests/system-friction-scan.test.ts",
       "packages/forge/os/friction/friction-add.test.ts",
     ])).toBe(join(WORKSPACE_ROOT, "packages/forge/vitest.config.ts"));
+  });
+});
+
+describe("resolveVitestEntry — F-0507 workspace-preferred runner resolution", () => {
+  const makeFakeVitest = (pkgDir: string): string => {
+    const vitestDir = join(pkgDir, "node_modules", "vitest");
+    mkdirSync(vitestDir, { recursive: true });
+    writeFileSync(join(vitestDir, "package.json"), JSON.stringify({ name: "vitest", bin: { vitest: "./vitest.mjs" } }));
+    writeFileSync(join(vitestDir, "vitest.mjs"), "// fake vitest bin\n");
+    return join(vitestDir, "vitest.mjs");
+  };
+
+  test("resolves the contour chain's own vitest when the measured package carries one", () => {
+    const root = mkdtempSync(join(tmpdir(), "probe-resolution-"));
+    try {
+      const expected = makeFakeVitest(join(root, "packages", "measured"));
+      const entry = resolveVitestEntry(join(root, "packages", "measured"));
+      expect(entry).toBe(expected);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("walks up from a nested contour dir to the package's node_modules", () => {
+    const root = mkdtempSync(join(tmpdir(), "probe-resolution-"));
+    try {
+      const expected = makeFakeVitest(join(root, "packages", "measured"));
+      mkdirSync(join(root, "packages", "measured", "src", "deep"), { recursive: true });
+      const entry = resolveVitestEntry(join(root, "packages", "measured", "src", "deep"));
+      expect(entry).toBe(expected);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("falls back to forge-self resolution when the contour chain carries no vitest", () => {
+    const root = mkdtempSync(join(tmpdir(), "probe-resolution-barren-"));
+    try {
+      const entry = resolveVitestEntry(root);
+      expect(entry).toBe(resolveVitestEntry());
+      expect(entry.endsWith(join("vitest", "vitest.mjs"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("forge-self resolution without a base reaches the forge package vitest", () => {
+    const entry = resolveVitestEntry();
+    expect(entry.includes("vitest")).toBe(true);
   });
 });
 
