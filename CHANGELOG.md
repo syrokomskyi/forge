@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.7.4] — 2026-12-18
+
+### Fixed
+
+- Acceptance test probes now spawn the measured workspace's own Vitest instead of the forge-pinned runner (F-0507). `resolveVitestEntry` resolved the runner through the forge package's own install tree, so every probe ran the pinned Vitest major against package-local configs — and because a runner's forks worker resolves test-environment packages (happy-dom and friends) relative to its own install tree rather than the project root, any measured package whose environment chain exists only in its own `node_modules` failed every config-contoured probe with a runner startup error although the same files pass green under the workspace Vitest in the identical spawn shape. Resolution now walks the probe contour's `node_modules` chain exactly like an in-package spawn and falls back to forge-self only when the contour carries no Vitest at all.
+
+### Added
+
+- Correctness audit surface: forge-native local schema discovery — schema-bearing artifacts declare their schema locally and the auditors discover them without a central registry, with the discovery contract documented in the correctness reference.
+
 ## [11.7.3] — 2026-12-17
 
 ### Fixed
