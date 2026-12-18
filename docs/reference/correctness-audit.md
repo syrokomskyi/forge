@@ -26,6 +26,18 @@ pnpm exec forge correctness.audit --write-ledger [--dry-run] [--json]
 
 Each D1 binding of a `wrangler.json` / `wrangler.jsonc` (`d1_databases[]`, top level and `env.*`) yields one schema keyed by `database_name`: its `migrations_dir` (default `migrations/`, relative to the config) is applied in filename order to its own in-memory `node:sqlite` database. A `wrangler.toml` is reported `skipped: unsupported-config`.
 
+**Forge-native local schema declarations (T-0031).** Products whose database is a file-migrated local SQLite installation carry no wrangler config; for them `forge.yaml` may declare migration chains directly:
+
+```yaml
+correctness:
+  schemas:
+    - name: steward                       # logical database name (required)
+      migrationsDir: apps/api/migrations  # workspace-relative (required)
+      package: apps/api                   # optional ownership for candidate routing, default "" (root)
+```
+
+Discovery, filename ordering, hashing, failure semantics, and per-package candidate routing are exactly the wrangler pipeline's; a declaration whose migrations fail applies as no schema and reports the failing migration, never a partial one. When both wrangler configs and declarations exist, both are discovered. Products migrating from a transitional wrangler-shaped declaration should move the declaration into `forge.yaml` and delete the cloud-shaped file once their pinned runtime carries this mechanism.
+
 String and template literals in non-test `*.ts` / `*.mts` / `*.tsx` files whose trimmed text starts with an **uppercase** keyword and SQL structure — `SELECT … FROM`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, `WITH … AS (`, `REPLACE INTO` — are prepared with `DatabaseSync.prepare()` against the schemas of the statement's package (the deepest wrangler config above the file), or against every schema when the file belongs to no such package. A statement is a finding only when it fails against every candidate with `no such column` / `table <t> has no column named <c>` (subject `<file>:<table>.<column>`, aliases resolved) or `no such table` (subject `<file>:<table>`).
 
 Counted as **unverifiable** (severity info, never blocking): template literals with `${…}`, statements whose other `prepare()` errors come from D1-only syntax, statements in a package whose migrations failed, and statements touching a table that only an in-code `CREATE TABLE` literal of the same package creates (Durable Object storage is another database). A migration that fails to apply is itself an error with the migration file as subject — never a partial schema.
