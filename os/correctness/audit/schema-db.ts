@@ -26,6 +26,8 @@ import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { createRequire } from "node:module";
 
+import { parse as parseYaml } from "yaml";
+
 import { stripJsonc } from "./sql-scanner.ts";
 import { isWranglerConfig, type TreeSnapshot } from "./snapshot.ts";
 
@@ -108,6 +110,32 @@ function baseTables(db: DatabaseSyncType): Set<string> {
   );
 }
 
+/** Apply one migration directory in filename order to a fresh in-memory database. */
+function buildSchema(
+  snapshot: TreeSnapshot,
+  DatabaseSync: new (path: string) => DatabaseSyncType,
+  migrationsDir: string,
+  failures: MigrationFailure[],
+): { migrations: string[]; db: DatabaseSyncType; tables: Set<string> } | null {
+  const prefix = migrationsDir === "." ? "" : `${migrationsDir}/`;
+  const migrations = [...snapshot.files.keys()]
+    .filter(
+      (f) => f.endsWith(".sql") && f.startsWith(prefix) && !f.slice(prefix.length).includes("/"),
+    )
+    .sort((a, b) => path.posix.basename(a).localeCompare(path.posix.basename(b)));
+  const db = new DatabaseSync(":memory:");
+  for (const migration of migrations) {
+    try {
+      db.exec(snapshot.files.get(migration)!);
+    } catch (err) {
+      failures.push({ migration, kind: "migration", message: (err as Error).message });
+      db.close();
+      return null;
+    }
+  }
+  return { migrations, db, tables: baseTables(db) };
+}
+
 /** Discover and build every D1 schema of a snapshot. */
 export function discoverSchemas(snapshot: TreeSnapshot): SchemaDiscovery {
   const { DatabaseSync } = loadSqlite();
@@ -146,32 +174,70 @@ export function discoverSchemas(snapshot: TreeSnapshot): SchemaDiscovery {
       const migrationsDir = path.posix
         .normalize(path.posix.join(packageDir, dirRel))
         .replace(/^\.\//, "");
-      const prefix = migrationsDir === "." ? "" : `${migrationsDir}/`;
-      const migrations = [...snapshot.files.keys()]
-        .filter(
-          (f) =>
-            f.endsWith(".sql") && f.startsWith(prefix) && !f.slice(prefix.length).includes("/"),
-        )
-        .sort((a, b) => path.posix.basename(a).localeCompare(path.posix.basename(b)));
-      const db = new DatabaseSync(":memory:");
-      let ok = true;
-      for (const migration of migrations) {
-        try {
-          db.exec(snapshot.files.get(migration)!);
-        } catch (err) {
-          failures.push({ migration, kind: "migration", message: (err as Error).message });
-          ok = false;
-          break;
-        }
-      }
-      if (!ok) {
-        db.close();
+      const built = buildSchema(snapshot, DatabaseSync, migrationsDir, failures);
+      if (!built) {
         failedPackages.add(packageDir);
         continue;
       }
-      schemas.push({ name, packageDir, configFile, migrations, db, tables: baseTables(db) });
+      schemas.push({ name, packageDir, configFile, ...built });
     }
   }
+  // Forge-native local schema declarations (T-0031): products whose database
+  // is a file-migrated local SQLite installation carry no wrangler config.
+  // forge.yaml `correctness.schemas` entries declare the migration chain
+  // directly; discovery, ordering, hashing, and failure semantics are exactly
+  // the wrangler pipeline's. `package` defaults to "" (root ownership).
+  const forgeYaml = snapshot.files.get("forge.yaml");
+  if (forgeYaml !== undefined) {
+    let doc: unknown;
+    try {
+      doc = parseYaml(forgeYaml);
+    } catch (err) {
+      failures.push({
+        migration: "forge.yaml",
+        kind: "config",
+        message: `not valid YAML: ${(err as Error).message}`,
+      });
+      doc = undefined;
+    }
+    const list =
+      doc && typeof doc === "object"
+        ? (doc as { correctness?: { schemas?: unknown } }).correctness?.schemas
+        : undefined;
+    if (list !== undefined) {
+      if (!Array.isArray(list)) {
+        failures.push({
+          migration: "forge.yaml",
+          kind: "config",
+          message: "correctness.schemas is not a list",
+        });
+      } else {
+        for (const entry of list) {
+          const e = entry as { name?: unknown; migrationsDir?: unknown; package?: unknown };
+          const name = typeof e?.name === "string" && e.name.length > 0 ? e.name : null;
+          const dir = typeof e?.migrationsDir === "string" && e.migrationsDir.length > 0
+            ? path.posix.normalize(e.migrationsDir).replace(/^\.\//, "")
+            : null;
+          if (!name || !dir) {
+            failures.push({
+              migration: "forge.yaml",
+              kind: "config",
+              message: "correctness.schemas entry requires non-empty string name and migrationsDir",
+            });
+            continue;
+          }
+          const packageDir = typeof e.package === "string" ? e.package.replace(/^\.\//, "").replace(/\/$/, "") : "";
+          const built = buildSchema(snapshot, DatabaseSync, dir, failures);
+          if (!built) {
+            failedPackages.add(packageDir);
+            continue;
+          }
+          schemas.push({ name, packageDir, configFile: "forge.yaml", ...built });
+        }
+      }
+    }
+  }
+
   // One D1 database bound by several workers: configs without migrations share
   // the schema of the binding that owns them (keyed by database_name).
   for (const schema of schemas) {
