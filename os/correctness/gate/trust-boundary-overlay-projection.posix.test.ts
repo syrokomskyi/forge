@@ -13,12 +13,15 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   truncateSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -266,5 +269,126 @@ describe("RFC-0085 policy-equivalent forge evidence projections", () => {
       preflight: p,
     });
     expect(r.exitCode).toBe(0);
+  });
+
+  it("OBS-D consistency matrix: capture-pin presence equals overlay-mint presence across adversarial path shapes", async () => {
+    const { root } = initRepo("rfc0085-matrix-");
+    // [rel, expectPinnedAndMinted] — innocent non-ref content everywhere
+    // so nothing refuses; the matrix audits eligibility alignment, and
+    // the CX suites own the ref-shaped refusal half.
+    const shapes: Array<[string, boolean]> = [
+      ["plain.json", true],
+      [path.join("a", "b", "c", "deep.json"), true],
+      ["x.lock", false],
+      [path.join("deep", "deeper", "x.lock"), false],
+      ["evidence-consult.lock.heartbeat.abcdef", false],
+      ["evidence-consult.lock.released.abcdef", false],
+      ["evidence-consult.lock.tomb.1234.1700000000000", false],
+      [path.join("evidence-consult.lock.break.3", "ordering"), false],
+      ["evidence-consult.lock.heartbeat.abcdef.tmp", false],
+      [path.join("objects", "planted"), false],
+      [path.join("deep", "objects", "planted"), false],
+      [path.join("hooks", "planted"), false],
+      [path.join("logs", "planted"), false],
+      // OBS-D shapes: gitdir-structural narrowing must never apply to
+      // evidence data — nothing beneath a worktrees-named tree mints.
+      [path.join("worktrees", "fakeid", "evil"), false],
+      [path.join("worktrees", "fakeid", "HEAD"), false],
+      [path.join("worktrees", "fakeid", "commondir"), false],
+      [path.join("worktrees", "fakeid", "nested", "deep"), false],
+      [path.join("sub", "worktrees", "fakeid", "evil"), false],
+      // Leaf files merely NAMED like skipped dirs/names mint normally —
+      // the exclusions are directory-segment and suffix rules only.
+      [path.join("leafnames", "worktrees"), true],
+      [path.join("leafnames", "objects"), true],
+      // Nested bookkeeping names outside the first segment stay fully
+      // scrutinized and minted (the carve-out is positional).
+      [path.join("subdir", "x.lock.heartbeat.abc"), true],
+    ];
+    const abses = new Map<string, string>();
+    for (const [rel] of shapes) {
+      abses.set(rel, writeForgeFile(root, rel, `{"shape":"${rel}","pad":"${"y".repeat(220)}`));
+    }
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(p!.shapeViolations).toEqual([]);
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(0);
+    const consultBytes = p!.fingerprint!.consultBytes;
+    const overlay = p!.overlay!;
+    for (const [rel, expected] of shapes) {
+      const abs = abses.get(rel)!;
+      const pinned = consultBytes.has(abs);
+      const minted = overlay.sources.some((s) => s.live === abs);
+      expect(pinned, `pin ${rel}`).toBe(expected);
+      expect(minted, `mint ${rel}`).toBe(expected);
+      expect(pinned, `aligned ${rel}`).toBe(minted);
+    }
+  });
+
+  it(
+    "OBS-D exhaustion regression: 8300 never-minted pollution files cannot starve a mintable victim's pin",
+    async () => {
+      const { root } = initRepo("rfc0085-exhaust-");
+      const pad = "z".repeat(256);
+      const pollutionDir = path.join(root, ".git", "forge", "worktrees", "pollution");
+      mkdirSync(pollutionDir, { recursive: true });
+      // The exact OBS-D vector: enough files to exhaust the exactly-sized
+      // 2 MiB budget 8192×256 were any of them still pin-eligible.
+      for (let i = 0; i < 8300; i += 1) {
+        writeFileSync(path.join(pollutionDir, `p${i}`), pad);
+      }
+      const victim = writeForgeFile(
+        root,
+        path.join("zzvictim", "deep", "victim.json"),
+        `{"victim":true,"pad":"${pad}`,
+      );
+
+      const p = await evidenceRepoPreflight(root);
+      held.push(p);
+      expect(p).not.toBeNull();
+      const consultBytes = p!.fingerprint!.consultBytes;
+      expect(consultBytes.get(victim)?.length).toBe(256);
+      expect(consultBytes.has(path.join(pollutionDir, "p0"))).toBe(false);
+      expect(consultBytes.has(path.join(pollutionDir, "p8299"))).toBe(false);
+      const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+        preflight: p,
+      });
+      expect(r.stderr).not.toContain("EVIDENCE-REFUSED");
+      expect(r.exitCode).toBe(0);
+    },
+    120_000,
+  );
+
+  it("OBS-B flip regression: an in-place capture→mint content flip of a pinned forge victim refuses the consult", async () => {
+    const { root, head } = initRepo("rfc0085-flip-");
+    const victim = writeForgeFile(
+      root,
+      path.join("lifecycle", "flip-target.json"),
+      `{"innocent":true,"pad":"${"q".repeat(300)}`,
+    );
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    // In-place same-length overwrite of the leading bytes with a valid
+    // oid — the exploit's load-bearing step. Whether or not the platform
+    // preserves ctime under this write, the capture→mint byte-pin compare
+    // is the layer that must never serve the flipped bytes as baseline.
+    const fd = openSync(victim, "r+");
+    try {
+      writeSync(fd, Buffer.from(`${head}\n`, "utf8"), 0, 41, 0);
+    } finally {
+      closeSync(fd);
+    }
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(-1);
+    expect(r.stderr).toContain("EVIDENCE-REFUSED");
   });
 });

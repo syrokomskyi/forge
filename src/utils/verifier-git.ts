@@ -2840,6 +2840,20 @@ function forgeNamespaceRel(
   return null;
 }
 
+/** True when `abs` is the forge namespace root itself or any node beneath it. */
+function isForgeNamespacePath(
+  abs: string,
+  gitDir: string | null,
+  commonDir: string | null,
+): boolean {
+  for (const root of [gitDir, commonDir]) {
+    if (root === null) continue;
+    const forgeDir = path.join(root, "forge");
+    if (abs === forgeDir || abs.startsWith(forgeDir + path.sep)) return true;
+  }
+  return false;
+}
+
 /**
  * Whether a regular file inside the forge namespace would be minted into
  * the overlay at all. Capture-time pinning MUST charge only mintable
@@ -2862,6 +2876,15 @@ function isForgeOverlayMintableFile(
   if (name.endsWith(".lock")) return false;
   for (const dirSegment of segments.slice(0, -1)) {
     if (OVERLAY_SKIP_DIRS.has(dirSegment)) return false;
+    // `worktrees`-named trees beneath the forge namespace never mint at
+    // all (symmetric exclusion, RFC-0085 review OBS-D): letting the
+    // mint's gitdir-structural metadir narrowing apply to evidence data
+    // made pin eligibility depend on consult-set trivia no oracle can
+    // cheaply replicate, and every unaligned shape reopens budget
+    // pollution. The files stay fingerprinted and shape-scrutinized —
+    // ref-shaped content still refuses before any consult — so the
+    // exclusion cannot hide a resolvable plant.
+    if (dirSegment === "worktrees") return false;
   }
   return true;
 }
@@ -2937,6 +2960,19 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         // heartbeat artifact a consult channel no shape judge watches
         // (RFC-0085 review OBS-A).
         if (isForgeLockBookkeepingPath(sp, fp.gitDir, fp.commonDir)) continue;
+        // RFC-0085 review OBS-D: `worktrees`-named trees beneath the
+        // forge namespace never mint. They are evidence data, not gitdir
+        // structure — the metadir narrowing below exists for real
+        // worktree containers, and letting it trigger inside `forge/`
+        // made mint eligibility diverge from what the capture-time pin
+        // oracle can prove, reopening budget pollution. The files stay
+        // fingerprinted and shape-scrutinized, so a ref-shaped plant
+        // here still refuses before any consult.
+        if (
+          e.name === "worktrees" &&
+          isForgeNamespacePath(sp, fp.gitDir, fp.commonDir)
+        )
+          continue;
         // A foreign metadir's consultable set is flat — {HEAD, gitdir,
         // commondir, locked} and nothing deeper (CX-r28/r29-D:
         // `worktrees/<id>/rebase-merge/rewritten/evil` dwims as a ref).
