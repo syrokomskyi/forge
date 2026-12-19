@@ -1,0 +1,155 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0085 trust-boundary proof: nested forge-namespace overlay files are policy-equivalent bounded projections, while non-forge consult surfaces keep whole-file accounting.</purpose>
+<non-goals>
+  <item>Never touches the enclosing repository — all fixtures are mkdtemp repos.</item>
+  <item>No CX-r26/CX-r27/CX-r35 regression rewrites — those suites stay the independent adversarial contour.</item>
+</non-goals>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY>
+  <item>RFC-0085: initial policy-equivalent projection acceptance contour.</item>
+</CHANGE_SUMMARY>
+*/
+
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  closeEvidenceIndex,
+  evidenceRepoPreflight,
+  verifierGit,
+  type EvidencePreflight,
+} from "../../../src/utils/verifier-git.ts";
+
+const tmpdirs: string[] = [];
+const held: Array<EvidencePreflight | null> = [];
+afterEach(() => {
+  for (const p of held.splice(0)) closeEvidenceIndex(p);
+  while (tmpdirs.length > 0) rmSync(tmpdirs.pop()!, { recursive: true, force: true });
+});
+
+const git = (root: string, args: string[], env?: NodeJS.ProcessEnv) =>
+  execFileSync("git", ["-C", root, ...args], { encoding: "utf8", env }).trim();
+
+function initRepo(prefix: string): { root: string; head: string } {
+  const root = mkdtempSync(path.join(os.tmpdir(), prefix));
+  tmpdirs.push(root);
+  execFileSync("git", ["init", "-q", "-b", "main", root]);
+  git(root, ["config", "user.email", "t@t"]);
+  git(root, ["config", "user.name", "t"]);
+  writeFileSync(path.join(root, "seed.txt"), "seed\n");
+  git(root, ["add", "seed.txt"]);
+  git(root, ["commit", "-qm", "seed"]);
+  return { root, head: git(root, ["rev-parse", "HEAD"]) };
+}
+
+function writeForgeFile(root: string, rel: string, bytes: string | Buffer): string {
+  const abs = path.join(root, ".git", "forge", rel);
+  mkdirSync(path.dirname(abs), { recursive: true });
+  writeFileSync(abs, bytes);
+  return abs;
+}
+
+function directResolve(root: string, rev: string): { ok: boolean; stdout: string } {
+  const r = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", rev], {
+    encoding: "utf8",
+  });
+  return { ok: r.status === 0, stdout: (r.stdout ?? "").trim() };
+}
+
+describe("RFC-0085 policy-equivalent forge evidence projections", () => {
+  it("AC-1: raw git has no 256-byte cap, while verifier policy refuses ref-shaped forge content", async () => {
+    const { root, head } = initRepo("rfc0085-window-");
+    const valid = writeForgeFile(root, "valid", `${head}\n`);
+    const validSymref = writeForgeFile(root, "valid-symref", "ref: refs/heads/main\n");
+    const paddedSymref = writeForgeFile(
+      root,
+      "padded-symref",
+      `ref:${" ".repeat(1_000_000)}refs/heads/main\n`,
+    );
+    writeForgeFile(root, "evidence-json", `${JSON.stringify({ kind: "gate-report" })}\n`);
+    writeForgeFile(root, "empty", "");
+    writeForgeFile(root, "malformed", "not-a-ref-or-oid\n");
+
+    // Falsification fixture for RFC-0084: raw git reads past byte 256.
+    expect(directResolve(root, "forge/valid")).toEqual({ ok: true, stdout: head });
+    expect(directResolve(root, "forge/valid-symref")).toEqual({ ok: true, stdout: head });
+    expect(directResolve(root, "forge/padded-symref")).toEqual({ ok: true, stdout: head });
+    for (const name of ["evidence-json", "empty", "malformed"]) {
+      expect(directResolve(root, `forge/${name}`).ok, name).toBe(false);
+    }
+
+    // The raw divergence is irrelevant to a judged child: ref-shaped
+    // forge content is already attacker-shaped under CX-r26/CX-r27.
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    for (const abs of [valid, validSymref, paddedSymref]) {
+      expect(p!.shapeViolations).toContain(abs);
+    }
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "forge/valid"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(-1);
+    expect(r.stderr).toContain("EVIDENCE-REFUSED");
+  });
+
+  it("AC-2/AC-4: a werkstatt-scale forge evidence file mints exactly its 256-byte projection", async () => {
+    const { root } = initRepo("rfc0085-projection-");
+    const largeRel = path.join("lifecycle", "large.json");
+    const large = writeForgeFile(root, largeRel, '{"kind":"lifecycle","payload":"');
+    truncateSync(large, 129 * 1024 * 1024);
+    const small = writeForgeFile(root, "small.json", JSON.stringify({ ok: true }));
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.stderr).not.toContain("EVIDENCE-REFUSED");
+    expect(r.exitCode).toBe(0);
+    expect(p!.overlay).not.toBeNull();
+    expect(p!.overlay).not.toBeUndefined();
+
+    const overlay = p!.overlay!;
+    const largeSource = overlay.sources.find((s) => s.live === large);
+    const smallSource = overlay.sources.find((s) => s.live === small);
+    expect(largeSource?.bytes.length).toBe(256);
+    expect(smallSource?.bytes.length).toBe(readFileSync(small).length);
+
+    const largeDst = overlay.files.find((f) => f.endsWith(path.join("forge", largeRel)));
+    expect(largeDst).toBeDefined();
+    const minted = readFileSync(largeDst!);
+    expect(minted.length).toBe(256);
+    expect(minted.equals(largeSource!.bytes)).toBe(true);
+    expect(minted.subarray(0, 28).toString("utf8")).toBe('{"kind":"lifecycle","payload');
+  });
+
+  it("AC-5: the same large payload outside the forge namespace keeps whole-file accounting and fails the overlay bound", async () => {
+    const { root } = initRepo("rfc0085-control-");
+    const novel = path.join(root, ".git", "novel", "large.bin");
+    mkdirSync(path.dirname(novel), { recursive: true });
+    writeFileSync(novel, "x");
+    truncateSync(novel, 129 * 1024 * 1024);
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(-1);
+    expect(r.stderr).toContain("gitdir overlay unmintable");
+  });
+});

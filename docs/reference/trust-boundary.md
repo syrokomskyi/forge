@@ -49,6 +49,14 @@ For example, `mission.open`, `content.patch` and studio operations are owner-hos
 
 3. **External enforcement (RFC-1616, platform half).** The scaffolded `.github/workflows/forge-policy.yml` re-judges the policy surface in CI (`correctness.gate --policy-only`, `pinned.validate --mode ci`, `policy.digest --verify`) on every push and pull request — a job the session's credentials do not control. `.github/CODEOWNERS` assigns `forge.yaml`, `.forge/`, `hooks/`, `.github/workflows/`, and `.github/CODEOWNERS` itself to `project.owner` <!-- pkg-health-12: forge.yaml config key, not a command -->, so a pull request that edits the policy surface — including the workflow and the ownership file that watch it — needs the owner's review.
 
+## Gitdir overlay projections (RFC-0085)
+
+The evidence overlay does not make `.git/forge` opaque. Forge operational evidence remains enumerated, watched, stat-pinned, and content-shape judged because git's `$GIT_DIR/<name>` resolution can consult nested paths at arbitrary depth. Adding `forge` or `lost-found` to the overlay skip set would hide planted pseudo-ref content rather than neutralize it.
+
+For regular files beneath `<gitdir>/forge/` or `<commonGitdir>/forge/`, the overlay mints a **policy-equivalent projection**: the whole file when it is at most 256 bytes, otherwise exactly its first 256 bytes. The value 256 is a verifier projection bound, not a claim about git's maximum loose-ref read size. Raw git can read beyond 256 bytes — a padded symref target after that boundary can still resolve — but such ref-parseable content under `forge/**` is already a CX-r26/CX-r27 violation and never reaches a judged child consult. Permitted forge evidence is non-ref-parseable, and later payload bytes cannot make it resolve as a ref because loose-ref parsing is determined from the start of the file.
+
+Projection therefore changes only the transient consult copy. It is not evidence deletion, compaction, retention policy, or a proof of evidence-reader content integrity. Large files outside the forge namespace keep whole-file overlay accounting and can still exhaust the overlay byte bound.
+
 ## The two switches (GitHub)
 
 The in-repo files are inert until the platform enforces them. On the repository's protected branch (`develop`, and `main` if released):

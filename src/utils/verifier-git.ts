@@ -1021,11 +1021,15 @@ export interface EvidenceFingerprint {
    */
   sharedIndexBytes: ReadonlyMap<string, Buffer | null>;
   /**
-   * Bytes of every overlay-consultable `.git` file at capture (CX-r35-A)
+   * Consult bytes of overlay-covered `.git` files at capture (CX-r35-A)
    * — root/nested/refs/wtRefs/worktrees members ≤64KiB, ≤4MiB total.
-   * Stat tuples cannot observe a silent mmap flip between capture and
-   * the overlay mint; the mint compares each copied source against
-   * these bytes so a flip that slipped the stat layer can never serve.
+   * RFC-0085 exception: regular files beneath `forge/` pin leading
+   * policy-equivalent projection bytes instead of payload tails no
+   * policy-permitted child consult can resolve through, within a separate
+   * ≤2MiB namespace budget bounded by the overlay file-count design. Stat tuples
+   * cannot observe a silent mmap flip between capture and the overlay
+   * mint; the mint compares each copied source against these bytes so a
+   * flip that slipped the stat layer can never serve.
    */
   consultBytes: ReadonlyMap<string, Buffer>;
   /**
@@ -2759,9 +2763,11 @@ interface EvidenceGitdirOverlay {
   /** Absolute paths of minted dirs — join the window's dir watchers (a plant inside fires create/move events). */
   dirs: string[];
   /**
-   * Live source path ↔ the bytes that source held at mint, for every
-   * file the overlay copied. The armed window's settle re-reads each
-   * live source and compares it to these bytes — stat pins cannot see
+   * Live source path ↔ the consult bytes that source held at mint, for
+   * every file the overlay copied. For RFC-0085 forge-namespace files
+   * these are the leading projection bytes, not non-consult payload
+   * tails. The armed window's settle re-reads the same projection and
+   * compares it to these bytes — stat pins cannot see
    * a flip that landed BEFORE the mint and restored after (the overlay
    * would hold C' while live reads C again), but the byte compare
    * catches every ordering: pre-mint flip→restore ends live≠minted
@@ -2797,6 +2803,28 @@ const OVERLAY_SKIP_DIRS = new Set([
 const OVERLAY_SKIP_FILES = new Set(["index", "index.lock"]);
 const OVERLAY_FILE_BOUND = 8192;
 const OVERLAY_BYTE_BOUND = 128 * 1024 * 1024;
+/**
+ * RFC-0085: verifier policy projection bound for regular files beneath
+ * `<gitdir|commonGitdir>/forge/`. This is NOT a claim about git's loose-ref
+ * read length — raw git can read past it. The bound is sound because the
+ * verifier's CX-r26/CX-r27 policy refuses ref-parseable forge content before
+ * a judged consult, while non-ref-parseable evidence cannot become resolvable
+ * through later payload bytes.
+ */
+const FORGE_EVIDENCE_PROJECTION_BYTES = 256;
+
+function isForgeEvidenceNamespaceFile(
+  abs: string,
+  gitDir: string | null,
+  commonDir: string | null,
+): boolean {
+  for (const root of [gitDir, commonDir]) {
+    if (root === null) continue;
+    const forgeDir = path.join(root, "forge");
+    if (abs.startsWith(forgeDir + path.sep)) return true;
+  }
+  return false;
+}
 
 function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverlay | null {
   const root = evidencePrivateTmpdir();
@@ -2899,7 +2927,8 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         } catch {
           return false;
         }
-        total += sz;
+        const forgeProjected = isForgeEvidenceNamespaceFile(sp, fp.gitDir, fp.commonDir);
+        total += forgeProjected ? Math.min(sz, FORGE_EVIDENCE_PROJECTION_BYTES) : sz;
         if (files.length >= OVERLAY_FILE_BOUND || total > OVERLAY_BYTE_BOUND) return false;
         // `commondir` re-points at the overlay common — the real target
         // would let a child re-enter the live surface, and a stored
@@ -2907,12 +2936,16 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         // `gitdir` files copy verbatim: their content IS the answer
         // `worktree list` prints, and a linked worktree's back-pointer
         // check resolves the real worktree — the honest answer.
-        // `liveBytes` pins the source's mint-time content for the
-        // settle compare — for transformed files it differs from the
-        // held bytes.
+        // `liveBytes` pins the source's mint-time consult bytes for the
+        // settle compare — projection bytes under `forge/`, whole bytes
+        // elsewhere; for transformed files it differs from the held bytes.
         let liveBytes: Buffer;
         try {
-          liveBytes = readFileSync(sp);
+          const read = forgeProjected
+            ? safeReadPrefix(sp, FORGE_EVIDENCE_PROJECTION_BYTES)
+            : readFileSync(sp);
+          if (read === null) return false;
+          liveBytes = read;
         } catch {
           return false;
         }
@@ -3547,9 +3580,10 @@ function consultSurfacePosition(rel: string): { pos: ConsultSurfacePosition; sur
 }
 
 /**
- * Bounded non-blocking read of a file's leading bytes — enough to see
- * the first line git's `refs_read_raw_ref` would parse (`ref:` symref
- * or a bare object name). Non-regular/vanished entries answer null —
+ * Bounded non-blocking read of a file's leading bytes — enough to
+ * classify the leading loose-ref shape (`ref:` symref or a bare object
+ * name). This bound is a verifier inspection budget, not a model of how
+ * many bytes git itself reads. Non-regular/vanished entries answer null —
  * their classes refuse through `kind`/readdir paths instead.
  */
 function safeReadPrefix(p: string, n: number): Buffer | null {
@@ -3558,7 +3592,12 @@ function safeReadPrefix(p: string, n: number): Buffer | null {
     fd = openSync(p, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
     if (!fstatSync(fd).isFile()) return null;
     const buf = Buffer.alloc(n);
-    const got = readSync(fd, buf, 0, n, 0);
+    let got = 0;
+    while (got < n) {
+      const read = readSync(fd, buf, got, n - got, got);
+      if (read === 0) break;
+      got += read;
+    }
     return buf.subarray(0, got);
   } catch {
     return null;
@@ -3576,11 +3615,11 @@ function safeReadPrefix(p: string, n: number): Buffer | null {
 /**
  * How `refs_read_raw_ref`/`parse_loose_ref_contents` would parse the
  * leading bytes: `"symref"` when they begin `ref:` — git then skips an
- * arbitrary `isspace` run (any mix of space/tab/CR/LF, up to the 256
- * byte read) for the refname, so ANY `ref:` head is consultable at a
- * position where git never writes symref form, and a `ref:`+padding
- * head that pushes the refname past the read window is only ever
- * anomalous anyway (CX-r27-A). `"oid"` when ≥40 hex chars lead —
+ * arbitrary `isspace` run (any mix of space/tab/CR/LF) for the refname,
+ * with no small fixed byte cap, so ANY `ref:` head is consultable at a
+ * position where git never writes symref form (CX-r27-A). The verifier
+ * does not need to find that target: non-root symref form is a violation
+ * regardless of where the target lands. `"oid"` when ≥40 hex chars lead —
  * `get_oid_hex` consumes exactly hashlen from byte 0 and never checks
  * the byte after, so `<40hex>junk` parses too. `null` for anything
  * else.
@@ -5043,8 +5082,20 @@ export async function captureEvidenceSurface(
   // oversized file still carries its stat pin and the settle compare.
   const consultBytes = new Map<string, Buffer>();
   let consultBytesTotal = 0;
+  let forgeConsultBytesTotal = 0;
   const pinConsult = (abs: string, st: EvidenceSurfaceFile) => {
     if (st.kind !== undefined || st.link !== undefined) return;
+    if (isForgeEvidenceNamespaceFile(abs, gitDir, commonDir)) {
+      if (forgeConsultBytesTotal > 2 * 1024 * 1024) return;
+      const b =
+        st.size > FORGE_EVIDENCE_PROJECTION_BYTES
+          ? safeReadPrefix(abs, FORGE_EVIDENCE_PROJECTION_BYTES)
+          : safeReadBytes(abs);
+      if (b === null) return;
+      forgeConsultBytesTotal += b.length;
+      consultBytes.set(abs, b);
+      return;
+    }
     if (st.size > 65536 || consultBytesTotal > 4 * 1024 * 1024) return;
     const b = safeReadBytes(abs);
     if (b === null) return;
@@ -6605,7 +6656,15 @@ export function armEvidenceWindowWatch(
       // catch the pre-mint ordering.
       for (const src of preflight.overlay?.sources ?? []) {
         try {
-          if (!readFileSync(src.live).equals(src.bytes)) appendEvent(src.live);
+          const fp = preflight.fingerprint;
+          const live = isForgeEvidenceNamespaceFile(
+            src.live,
+            fp?.gitDir ?? null,
+            fp?.commonDir ?? null,
+          )
+            ? safeReadPrefix(src.live, FORGE_EVIDENCE_PROJECTION_BYTES)
+            : readFileSync(src.live);
+          if (live === null || !live.equals(src.bytes)) appendEvent(src.live);
         } catch {
           appendEvent(src.live);
         }
