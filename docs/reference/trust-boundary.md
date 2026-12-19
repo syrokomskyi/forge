@@ -62,6 +62,18 @@ Two carve-outs bound the copy channel itself:
 
 Projection therefore changes only the transient consult copy. It is not evidence deletion, compaction, retention policy, or a proof of evidence-reader content integrity. Large files outside the forge namespace keep whole-file overlay accounting and can still exhaust the overlay byte bound.
 
+## Content-hash pinning of non-forge consult files (RFC-0086)
+
+The forge projection closure left the non-forge minted surface on a weaker proof: whole-byte capture pins were memory-priced, so files over 64 KiB were never pinned at all and a 4 MiB total budget made coverage depend on enumeration order. Both shapes were reproduced as forgery channels — a timestamp-invisible in-place rewrite (the pre-dirtied page-cache `mmap` flip, which no stat tuple can observe) of an unpinned victim between capture and mint was served as the judged baseline with exit 0.
+
+The mint-time byte-proof for every non-forge file the overlay serves is now a **content-hash pin**: at capture the verifier records `{size, sha256}` of the whole content of every overlay-mintable regular file, streaming and memory-flat. A fixed ~72-byte pin per file makes the worst case the sweep size times a trivial constant, so the budget constants are deleted rather than raised — pin coverage has no enumeration-order dependence and starvation has no mechanism in principle. At mint the file is re-read once, the same buffer is hashed and compared, and only that very buffer is copied — pin missing or mismatch fails the whole mint closed, and there is no time-of-check window between proof and copy. Files too large for the overlay byte bound still fail through the pre-existing byte accounting before any compare, which is the honest fail-closed reconciliation of the large-file surface; `packed-refs` and `config` keep their dedicated whole-byte reprove pins for the settle layer, unchanged.
+
+Pin eligibility mirrors the mint's universal file-level rules — `.lock` leaves, basename-skipped trees, and gitdir-root skip files consume no pin resource — while the foreign-metadir narrowing is positional in the sweep channels themselves. The load-bearing invariant is one direction: every minted file is pinned. Over-pinning a shape the mint never serves is security-neutral at this cost; the reverse is never legitimate, and the mint treats a missing pin as capture/mint divergence and refuses.
+
+### Verdict-bearing consults never address payload-arbitrary positions
+
+The documented payload-arbitrary residual — validly named `lost-found/commit/<oid>` (authored-oid) and `lost-found/other/<oid>` (payload-arbitrary root) positions may serve planted content exactly as raw git would, because honest `git fsck --lost-found` output is byte-arbitrary and false-refusing it would break honest repositories — is safe only because no verdict ever depends on such a resolution. The verifier's own consults address only authority-owned names: `HEAD`, `refs/**` loose and packed forms, `config`, `packed-refs`, and the `commondir`/`gitdir` indirections. No verdict-bearing consult resolves through a payload-arbitrary or authored-oid leaf position; the acceptance contour (`trust-boundary-overlay-pinning.posix.test.ts`, AC-6) scans the verifier source mechanically and asserts no internal `rev-parse` consult addresses `lost-found` shapes. If a future call site needs a new consult name, it must join the authority-owned set explicitly — never the payload-arbitrary one.
+
 ## The two switches (GitHub)
 
 The in-repo files are inert until the platform enforces them. On the repository's protected branch (`develop`, and `main` if released):

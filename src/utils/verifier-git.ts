@@ -1033,6 +1033,21 @@ export interface EvidenceFingerprint {
    */
   consultBytes: ReadonlyMap<string, Buffer>;
   /**
+   * RFC-0086: content-hash pin of every overlay-mintable non-forge
+   * regular file — `{size, sha256}` of the whole capture-time content.
+   * Whole-byte pins were the only reason the historical 64 KiB/4 MiB
+   * budgets existed; a fixed-size hash pin costs ~72 bytes per file
+   * regardless of file size, so EVERY mintable file is pinned with no
+   * cap, no budget, and no enumeration-order dependence. The mint
+   * re-reads, re-hashes, and fails closed on absence or mismatch — the
+   * pre-dirtied page-cache mmap flip that rides every stat tuple can
+   * never be served as baseline. Forge-namespace projections keep their
+   * RFC-0085 byte-pin form in `consultBytes` (the pin IS the served
+   * prefix, already minimal); this map covers everything else the
+   * overlay mints.
+   */
+  consultPins: ReadonlyMap<string, { size: number; sha256: string }>;
+  /**
    * How the resolved `gitDir` was reached (CX-171): `"worktree"` — a
    * `.git` node (dir or gitfile) at some ancestor resolved it;
    * `"selfdir"` — git self-discovered the gitdir with no worktree node,
@@ -3051,6 +3066,23 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         // bytes (the silent mmap-flip channel).
         if (forgeProjected && pinned === undefined) return false;
         if (pinned !== undefined && !pinned.equals(liveBytes)) return false;
+        // RFC-0086: the same proof for every non-forge minted file, now
+        // structural rather than budget-best-effort. The capture pinned
+        // the content hash of every mintable file regardless of size, so
+        // a missing pin means capture and mint disagree about the surface
+        // (a file appeared mid-window, or the sweep and the walk
+        // diverged) — never a legitimate state — and a mismatch means the
+        // content moved since capture. Either way the mint fails closed:
+        // the pre-dirtied page-cache mmap flip that no stat tuple can
+        // observe must never be served as baseline. The compare hashes
+        // the very buffer about to be copied, so no time-of-check window
+        // exists between proof and copy.
+        if (!forgeProjected) {
+          const pin = fp.consultPins.get(sp);
+          if (pin === undefined) return false;
+          if (pin.size !== liveBytes.length) return false;
+          if (createHash("sha256").update(liveBytes).digest("hex") !== pin.sha256) return false;
+        }
         const bytes = e.name === "commondir" ? Buffer.from(`${commonTarget}\n`, "utf8") : liveBytes;
         if (!mintHeldPath(dp, bytes) || !holdMinted(dp, bytes)) return false;
         files.push(dp);
@@ -3695,6 +3727,47 @@ function safeReadPrefix(p: string, n: number): Buffer | null {
       got += read;
     }
     return buf.subarray(0, got);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* closed */
+      }
+    }
+  }
+}
+
+/**
+ * RFC-0086: streaming content-hash read of a regular file —
+ * `{size, sha256}` of the capture-time bytes, memory-flat regardless of
+ * file size. Reading stops just past the overlay byte bound: a file
+ * that large can never mint (the byte accounting fails first), so
+ * hashing its tail would buy nothing and an adversarial giant file
+ * must not turn the capture into an I/O denial of service. Same
+ * hardened open flags as `safeReadPrefix` — regular files only,
+ * non-blocking, no symlink-following surprises beyond the consult
+ * tree's own sweep discipline.
+ */
+function safeHashFile(p: string, byteCap: number): { size: number; sha256: string } | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(p, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) return null;
+    const hash = createHash("sha256");
+    const chunk = Buffer.alloc(1024 * 1024);
+    let total = 0;
+    for (;;) {
+      const want = Math.min(chunk.length, byteCap + 1 - total);
+      if (want <= 0) break;
+      const read = readSync(fd, chunk, 0, want, total);
+      if (read === 0) break;
+      hash.update(chunk.subarray(0, read));
+      total += read;
+    }
+    return { size: total, sha256: hash.digest("hex") };
   } catch {
     return null;
   } finally {
@@ -4849,6 +4922,7 @@ export async function captureEvidenceSurface(
         indexBytes: null,
         sharedIndexBytes: new Map(),
         consultBytes: new Map(),
+        consultPins: new Map(),
         topology: "unknown",
       },
     };
@@ -5194,7 +5268,7 @@ export async function captureEvidenceSurface(
   // and in total — an unpinned
   // oversized file still carries its stat pin and the settle compare.
   const consultBytes = new Map<string, Buffer>();
-  let consultBytesTotal = 0;
+  const consultPins = new Map<string, { size: number; sha256: string }>();
   let forgeConsultBytesTotal = 0;
   const pinConsult = (abs: string, st: EvidenceSurfaceFile) => {
     if (st.kind !== undefined || st.link !== undefined) return;
@@ -5220,11 +5294,45 @@ export async function captureEvidenceSurface(
       consultBytes.set(abs, b);
       return;
     }
-    if (st.size > 65536 || consultBytesTotal > 4 * 1024 * 1024) return;
-    const b = safeReadBytes(abs);
-    if (b === null) return;
-    consultBytesTotal += b.length;
-    consultBytes.set(abs, b);
+    // RFC-0086: every non-forge file the sweep surfaces AND the overlay
+    // could mint is content-hash pinned — no per-file size cap, no byte
+    // budget, no enumeration-order dependence. Whole-byte pins were the
+    // only reason those budgets existed; a fixed ~72-byte `{size,
+    // sha256}` pin makes the worst case the sweep size times a trivial
+    // constant, so pollution cannot starve a victim in principle and the
+    // large-file pin gap closes by construction. Pin eligibility mirrors
+    // the mint's universal file-level rules exactly — `.lock` leaves,
+    // basename-skipped trees (`objects`/`hooks`/`logs`/`modules`/`lfs`/
+    // `rr-cache`/`.git`), and gitdir-root skip files never consume even
+    // the trivial pin cost: reflog-sized honest trees would otherwise
+    // turn the capture into wasted I/O, and the load-bearing direction
+    // (every minted file IS pinned) is unaffected because the mint never
+    // serves those shapes either. The foreign-metadir consult narrowing
+    // is already positional in the sweep channels themselves, and any
+    // residual over-pinning is security-neutral at this cost. The read
+    // is streaming and stops past the overlay byte bound — a file that
+    // large fails the mint through byte accounting before any pin
+    // compare, so its tail has no consult meaning.
+    {
+      const leaf = path.basename(abs);
+      if (leaf.endsWith(".lock")) return;
+      const inGitdir = gitDir !== null && pathWithin(gitDir, abs);
+      const inCommon = commonDir !== null && commonDir !== gitDir && pathWithin(commonDir, abs);
+      if (!inGitdir && !inCommon) {
+        // refs/worktree-member channels resolve outside both roots in
+        // exotic layouts — pin them; their channels are pre-narrowed.
+      } else {
+        const root = inGitdir ? gitDir! : commonDir!;
+        const rel = abs.slice(root.length + 1);
+        const segments = rel.split(path.sep);
+        if (segments.length === 1 && OVERLAY_SKIP_FILES.has(leaf)) return;
+        if (segments.slice(0, -1).some((seg) => OVERLAY_SKIP_DIRS.has(seg))) return;
+      }
+      if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) return;
+    }
+    const pin = safeHashFile(abs, OVERLAY_BYTE_BOUND);
+    if (pin === null) return;
+    consultPins.set(abs, pin);
   };
   for (const [abs, st] of rootFilesMap) pinConsult(abs, st);
   for (const [abs, st] of nestedFilesMap) pinConsult(abs, st);
@@ -5360,6 +5468,7 @@ export async function captureEvidenceSurface(
     indexBytes: indexAbs === null ? null : safeReadBytes(indexAbs),
     sharedIndexBytes: sharedIndexBytesMap,
     consultBytes,
+    consultPins,
     topology,
   };
   // RFC-0079 (R02): win32 drift detection re-anchors on byte content —
