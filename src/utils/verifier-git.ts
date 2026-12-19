@@ -2788,9 +2788,14 @@ interface EvidenceGitdirOverlay {
   held: { dst: string; bytes: Buffer; ctimeNs: bigint; ino?: bigint }[];
 }
 
-// Trees git never consults for read-table verdicts: objects ride
-// GIT_OBJECT_DIRECTORY, hooks are an exec surface, logs/`@{…}` consults
-// are refused outright, modules/ lfs/ rr-cache/ are off-table.
+// Trees the overlay never mints: objects ride GIT_OBJECT_DIRECTORY,
+// hooks are an exec surface, logs/`@{…}` consults are refused outright,
+// modules/ lfs/ rr-cache/ are off-table. Raw git CAN still resolve an
+// explicitly named nested pseudo-ref beneath these basenames (git 2.53.0:
+// `forge/hooks/x` carrying an oid resolves) — the skip is sound only
+// because every file beneath them stays inside the fingerprint's nested
+// shape scrutiny, so ref-parseable content refuses before any child
+// consult and non-ref content cannot resolve through the missing copy.
 const OVERLAY_SKIP_DIRS = new Set([
   "objects",
   "hooks",
@@ -2818,12 +2823,47 @@ function isForgeEvidenceNamespaceFile(
   gitDir: string | null,
   commonDir: string | null,
 ): boolean {
+  return forgeNamespaceRel(abs, gitDir, commonDir) !== null;
+}
+
+/** Path of `abs` relative to `<gitdir|commonGitdir>/forge/`, or null outside. */
+function forgeNamespaceRel(
+  abs: string,
+  gitDir: string | null,
+  commonDir: string | null,
+): string | null {
   for (const root of [gitDir, commonDir]) {
     if (root === null) continue;
     const forgeDir = path.join(root, "forge");
-    if (abs.startsWith(forgeDir + path.sep)) return true;
+    if (abs.startsWith(forgeDir + path.sep)) return abs.slice(forgeDir.length + 1);
   }
-  return false;
+  return null;
+}
+
+/**
+ * Whether a regular file inside the forge namespace would be minted into
+ * the overlay at all. Capture-time pinning MUST charge only mintable
+ * files: exact `.lock` names, lock-bookkeeping artifacts, and anything
+ * beneath a basename-skipped tree never reach the overlay, so letting
+ * them consume the projection pin budget leaves genuinely minted targets
+ * unpinned — the pollution primitive behind the silent mmap flip
+ * (RFC-0085 review OBS-B).
+ */
+function isForgeOverlayMintableFile(
+  abs: string,
+  gitDir: string | null,
+  commonDir: string | null,
+): boolean {
+  const rel = forgeNamespaceRel(abs, gitDir, commonDir);
+  if (rel === null) return false;
+  if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) return false;
+  const segments = rel.split(path.sep);
+  const name = segments[segments.length - 1]!;
+  if (name.endsWith(".lock")) return false;
+  for (const dirSegment of segments.slice(0, -1)) {
+    if (OVERLAY_SKIP_DIRS.has(dirSegment)) return false;
+  }
+  return true;
 }
 
 function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverlay | null {
@@ -2891,6 +2931,12 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
       const dp = path.join(dst, e.name);
       if (e.isDirectory()) {
         if (OVERLAY_SKIP_DIRS.has(e.name) || isOpaqueAuthorityCacheDir(sp)) continue;
+        // Lock-bookkeeping trees (`<lock>.break.<generation>` election
+        // dirs) never mint: the carried names resolve as nested
+        // pseudo-refs in raw git, so copying them would hand a planted
+        // heartbeat artifact a consult channel no shape judge watches
+        // (RFC-0085 review OBS-A).
+        if (isForgeLockBookkeepingPath(sp, fp.gitDir, fp.commonDir)) continue;
         // A foreign metadir's consultable set is flat — {HEAD, gitdir,
         // commondir, locked} and nothing deeper (CX-r28/r29-D:
         // `worktrees/<id>/rebase-merge/rewritten/evil` dwims as a ref).
@@ -2918,7 +2964,8 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         if (
           (level === "gitdir" && OVERLAY_SKIP_FILES.has(e.name)) ||
           (level === "metadir" && !METADIR_CONSULT_FILES.has(e.name)) ||
-          e.name.endsWith(".lock")
+          e.name.endsWith(".lock") ||
+          isForgeLockBookkeepingPath(sp, fp.gitDir, fp.commonDir)
         )
           continue;
         let sz: number;
@@ -2954,6 +3001,14 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         // would otherwise be served as baseline — the stat tuple rides
         // through unchanged, so only the byte compare can catch it.
         const pinned = fp.consultBytes.get(sp);
+        // RFC-0085 review OBS-B: every minted forge projection MUST carry
+        // its capture-time byte pin. The 2 MiB pin budget is exactly
+        // file-count-bound × projection-size, and pin eligibility now
+        // matches mint eligibility, so an unpinned mintable forge file is
+        // never a legitimate state — it means capture/mint raced or the
+        // budget accounting broke. Refuse rather than serve unproven
+        // bytes (the silent mmap-flip channel).
+        if (forgeProjected && pinned === undefined) return false;
         if (pinned !== undefined && !pinned.equals(liveBytes)) return false;
         const bytes = e.name === "commondir" ? Buffer.from(`${commonTarget}\n`, "utf8") : liveBytes;
         if (!mintHeldPath(dp, bytes) || !holdMinted(dp, bytes)) return false;
@@ -4635,12 +4690,15 @@ function pathWithin(root: string, candidate: string): boolean {
  * and everything beneath it), `<lock>.break-in-progress.<digest>…`, and
  * `<lock>.tomb.<pid>.<ms>`. These are machine-local liveness/ordering noise
  * the lock layer (`os/flow/locks.ts`, `os/core/lock-holder.ts`) rewrites on
- * timers and handoffs — never evidence and never meaningful pseudo-refs:
- * the names are lowercase/dotted (git's `$GIT_DIR/<name>` pseudo-ref reads
- * require uppercase-shaped root names, and no judged consult ever resolves
- * a `forge/<lock-artifact>` rev), the carried bytes are JSON metadata or
- * empty ordering markers rather than ref content, and ref resolution in
- * judged consults binds the verifier-owned overlay regardless. Carving the
+ * timers and handoffs — never evidence. They are NOT inherently
+ * non-resolvable: raw git's `$GIT_DIR/<name>` dwim reads lowercase/dotted
+ * nested paths too, and a heartbeat artifact carrying a bare oid resolves
+ * as a pseudo-ref (RFC-0085 review OBS-A, git 2.53.0). What makes the
+ * carve-out sound is that the overlay mint refuses to copy this family at
+ * all — a judged child consults only the verifier-owned overlay, so these
+ * artifacts can never answer a judged rev, and the lock layer's own
+ * payloads are JSON metadata or empty ordering markers rather than ref
+ * content. Carving the
  * family out of fingerprint/reprove/watch coverage mirrors the
  * `forge/authority` exception's logic: the integration lock's own 30 s
  * heartbeat ticking inside an armed window degraded concurrent verifier
@@ -5086,11 +5144,22 @@ export async function captureEvidenceSurface(
   const pinConsult = (abs: string, st: EvidenceSurfaceFile) => {
     if (st.kind !== undefined || st.link !== undefined) return;
     if (isForgeEvidenceNamespaceFile(abs, gitDir, commonDir)) {
-      if (forgeConsultBytesTotal > 2 * 1024 * 1024) return;
-      const b =
-        st.size > FORGE_EVIDENCE_PROJECTION_BYTES
-          ? safeReadPrefix(abs, FORGE_EVIDENCE_PROJECTION_BYTES)
-          : safeReadBytes(abs);
+      // Only overlay-mintable files may charge the forge projection
+      // budget (RFC-0085 review OBS-B): exact `.lock` names,
+      // lock-bookkeeping artifacts, and files beneath basename-skipped
+      // trees never reach the overlay, so pinning them would spend the
+      // exactly-sized budget on bytes no consult can ever serve and
+      // leave real targets unpinned.
+      if (!isForgeOverlayMintableFile(abs, gitDir, commonDir)) return;
+      if (
+        forgeConsultBytesTotal + Math.min(st.size, FORGE_EVIDENCE_PROJECTION_BYTES) >
+        2 * 1024 * 1024
+      )
+        return;
+      // The prefix read doubles as the small-file whole read: a file at
+      // most the projection size comes back complete, and a file that
+      // raced larger mid-read can never consume unbounded memory.
+      const b = safeReadPrefix(abs, FORGE_EVIDENCE_PROJECTION_BYTES);
       if (b === null) return;
       forgeConsultBytesTotal += b.length;
       consultBytes.set(abs, b);

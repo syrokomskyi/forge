@@ -152,4 +152,119 @@ describe("RFC-0085 policy-equivalent forge evidence projections", () => {
     expect(r.exitCode).toBe(-1);
     expect(r.stderr).toContain("gitdir overlay unmintable");
   });
+
+  it("AC-2 boundary: 255/256/257-byte forge evidence mints whole at 256 or below, projected above", async () => {
+    const { root } = initRepo("rfc0085-boundary-");
+    const make = (rel: string, size: number) => {
+      const abs = writeForgeFile(root, rel, "x".repeat(size));
+      return abs;
+    };
+    const f255 = make("b255.json", 255);
+    const f256 = make("b256.json", 256);
+    const f257 = make("b257.json", 257);
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(0);
+    const overlay = p!.overlay!;
+    const len = (abs: string) => overlay.sources.find((s) => s.live === abs)?.bytes.length;
+    expect(len(f255)).toBe(255);
+    expect(len(f256)).toBe(256);
+    expect(len(f257)).toBe(256);
+  });
+
+  it("AC-4 werkstatt shape: lifecycle, gate-report, and telemetry evidence files all project within the bound", async () => {
+    const { root } = initRepo("rfc0085-werkstatt-");
+    const rels = [
+      path.join("lifecycle", "sess-1.json"),
+      path.join("gate-reports", "report-1.json"),
+      path.join("telemetry", "events-1.jsonl"),
+    ];
+    const abses = rels.map((rel) => {
+      const abs = writeForgeFile(root, rel, `{"kind":"${rel.split(path.sep)[0]}","payload":"`);
+      truncateSync(abs, 3 * 1024 * 1024);
+      return abs;
+    });
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(0);
+    for (const abs of abses) {
+      expect(p!.fingerprint?.consultBytes.get(abs)?.length).toBe(256);
+    }
+  });
+
+  it("OBS-A negative: lock-bookkeeping artifacts carrying a valid oid never mint and never resolve", async () => {
+    const { root, head } = initRepo("rfc0085-locks-");
+    const names = [
+      "evidence-consult.lock.heartbeat.abcdef",
+      "evidence-consult.lock.released.abcdef",
+      path.join("evidence-consult.lock.break.3", "ordering"),
+      "evidence-consult.lock.break-in-progress.abcdef",
+      "evidence-consult.lock.tomb.1234.1700000000000",
+    ];
+    const abses = names.map((rel) => writeForgeFile(root, rel, `${head}\n`));
+
+    // Raw git DOES resolve these nested pseudo-ref names — the divergence
+    // is exactly why the overlay must never copy them.
+    expect(directResolve(root, "forge/evidence-consult.lock.heartbeat.abcdef")).toEqual({
+      ok: true,
+      stdout: head,
+    });
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(0);
+
+    const overlay = p!.overlay!;
+    for (const abs of abses) {
+      expect(overlay.sources.some((s) => s.live === abs), abs).toBe(false);
+    }
+    const consult = await verifierGit(
+      root,
+      ["rev-parse", "--verify", "--quiet", "forge/evidence-consult.lock.heartbeat.abcdef"],
+      { preflight: p },
+    );
+    expect(consult.stdout.trim()).toBe("");
+    expect(consult.exitCode).not.toBe(0);
+  });
+
+  it("OBS-B negative: non-mintable files never consume the forge projection pin budget", async () => {
+    const { root } = initRepo("rfc0085-pinbudget-");
+    const skipped = [
+      writeForgeFile(root, "d0000.lock", "x".repeat(256)),
+      writeForgeFile(root, path.join("objects", "planted"), "x".repeat(256)),
+      writeForgeFile(root, path.join("hooks", "planted"), "x".repeat(256)),
+      writeForgeFile(root, "evidence-consult.lock.heartbeat.abcdef", "x".repeat(256)),
+    ];
+    const target = writeForgeFile(root, path.join("lifecycle", "target.json"), '{"ok":true');
+    truncateSync(target, 1024 * 1024);
+
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    const consultBytes = p!.fingerprint!.consultBytes;
+    for (const abs of skipped) {
+      expect(consultBytes.has(abs), abs).toBe(false);
+    }
+    // The mintable target is always byte-pinned — the precondition the
+    // budget-pollution mmap-flip exploit depended on cannot recur.
+    expect(consultBytes.get(target)?.length).toBe(256);
+    const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.exitCode).toBe(0);
+  });
 });
