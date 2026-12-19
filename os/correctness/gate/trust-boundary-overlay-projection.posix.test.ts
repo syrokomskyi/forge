@@ -297,10 +297,15 @@ describe("RFC-0085 policy-equivalent forge evidence projections", () => {
       [path.join("worktrees", "fakeid", "commondir"), false],
       [path.join("worktrees", "fakeid", "nested", "deep"), false],
       [path.join("sub", "worktrees", "fakeid", "evil"), false],
+      // OBS-G shapes: the opaque authority cache never pins and never
+      // mints in any layout — it is not evidence at all (RFC-0076).
+      [path.join("authority", "cached-file"), false],
+      [path.join("authority", "nested", "deep"), false],
       // Leaf files merely NAMED like skipped dirs/names mint normally —
       // the exclusions are directory-segment and suffix rules only.
       [path.join("leafnames", "worktrees"), true],
       [path.join("leafnames", "objects"), true],
+      [path.join("leafnames", "authority"), true],
       // Nested bookkeeping names outside the first segment stay fully
       // scrutinized and minted (the carve-out is positional).
       [path.join("subdir", "x.lock.heartbeat.abc"), true],
@@ -360,9 +365,69 @@ describe("RFC-0085 policy-equivalent forge evidence projections", () => {
       });
       expect(r.stderr).not.toContain("EVIDENCE-REFUSED");
       expect(r.exitCode).toBe(0);
+      expect(p!.overlay).not.toBeNull();
+      expect(p!.overlay!.sources.some((s) => s.live === victim)).toBe(true);
     },
     120_000,
   );
+
+  it("OBS-G linked-worktree consistency: authority, bookkeeping, and worktrees shapes neither pin nor mint across both forge roots", async () => {
+    const { root } = initRepo("rfc0085-linkedmain-");
+    const wtRoot = mkdtempSync(path.join(os.tmpdir(), "rfc0085-linkedwt-"));
+    tmpdirs.push(wtRoot);
+    git(root, ["worktree", "add", wtRoot, "-b", "wtbranch"]);
+    // The own metadir of the linked worktree — `<main>/.git/worktrees/<id>`.
+    const metadir = readFileSync(path.join(wtRoot, ".git"), "utf8")
+      .trim()
+      .replace(/^gitdir:\s*/, "");
+    const metaForge = path.join(metadir, "forge");
+    const plantMeta = (rel: string, bytes: string) => {
+      const abs = path.join(metaForge, rel);
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, bytes);
+      return abs;
+    };
+    const pad = `{"pad":"${"y".repeat(220)}"}`;
+    const metaShapes: Array<[string, boolean]> = [
+      [path.join("authority", "cached-file"), false],
+      ["evidence-consult.lock.heartbeat.abcdef", false],
+      [path.join("worktrees", "fakeid", "evil"), false],
+      [path.join("lifecycle", "meta-evidence.json"), true],
+    ];
+    const metaAbses = metaShapes.map(([rel]) => [rel, plantMeta(rel, pad)] as const);
+    const commonEvidence = writeForgeFile(root, path.join("lifecycle", "common.json"), pad);
+
+    // A clean linked worktree's first judged consult drifts once — the
+    // evidence-consult lock's own first creation inside the armed window
+    // — and succeeds on the next consult (pre-existing honest-flux
+    // behavior, fail-closed direction). Absorb it before measuring.
+    const warm = await evidenceRepoPreflight(wtRoot);
+    await verifierGit(wtRoot, ["rev-parse", "--verify", "--quiet", "HEAD"], { preflight: warm });
+    closeEvidenceIndex(warm);
+
+    const p = await evidenceRepoPreflight(wtRoot);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(p!.shapeViolations).toEqual([]);
+    const r = await verifierGit(wtRoot, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      preflight: p,
+    });
+    expect(r.stderr).not.toContain("EVIDENCE-REFUSED");
+    expect(r.exitCode).toBe(0);
+    const consultBytes = p!.fingerprint!.consultBytes;
+    const overlay = p!.overlay!;
+    for (const [rel, expected] of metaShapes) {
+      const abs = metaAbses.find(([rr]) => rr === rel)![1];
+      const pinned = consultBytes.has(abs);
+      const minted = overlay.sources.some((s) => s.live === abs);
+      expect(pinned, `pin meta ${rel}`).toBe(expected);
+      expect(minted, `mint meta ${rel}`).toBe(expected);
+    }
+    // The common gitdir forge root keeps ordinary evidence semantics in
+    // the linked layout too.
+    expect(consultBytes.has(commonEvidence)).toBe(true);
+    expect(overlay.sources.some((s) => s.live === commonEvidence)).toBe(true);
+  });
 
   it("OBS-B flip regression: an in-place capture→mint content flip of a pinned forge victim refuses the consult", async () => {
     const { root, head } = initRepo("rfc0085-flip-");

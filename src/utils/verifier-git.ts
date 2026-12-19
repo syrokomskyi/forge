@@ -2867,9 +2867,14 @@ function isForgeOverlayMintableFile(
   abs: string,
   gitDir: string | null,
   commonDir: string | null,
+  authorityRoots: readonly string[] = opaqueAuthorityCacheRoots(gitDir, commonDir),
 ): boolean {
   const rel = forgeNamespaceRel(abs, gitDir, commonDir);
   if (rel === null) return false;
+  // The opaque authority cache never mints (RFC-0076) — mirror that here
+  // or a channel that fingerprints it anyway reopens the divergence
+  // (RFC-0085 review OBS-G).
+  if (authorityRoots.some((root) => pathWithin(root, abs))) return false;
   if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) return false;
   const segments = rel.split(path.sep);
   const name = segments[segments.length - 1]!;
@@ -5133,7 +5138,21 @@ export async function captureEvidenceSurface(
     const ownId = worktreeMetadir === null ? null : `${path.basename(worktreeMetadir)}${path.sep}`;
     for (const k of m.keys()) {
       if (!k.includes(path.sep)) continue;
-      if (ownId !== null && k.startsWith(ownId)) continue;
+      if (ownId !== null && k.startsWith(ownId)) {
+        // The own metadir enters through THIS channel in a linked
+        // layout — the nested-tree sweep never sees it because the
+        // `worktrees` container is a member root. The exclusions that
+        // channel applies must apply here too, or the opaque authority
+        // cache and the lock-bookkeeping churn family become
+        // fingerprinted (hence byte-pinned) while the mint still
+        // refuses to copy them — the pin/mint divergence of RFC-0085
+        // review OBS-G/OBS-H. Both families are positional naming
+        // contracts, valid in every gitdir they appear in.
+        const abs = path.join(worktreesDir, k);
+        if (authorityCacheRoots.some((root) => pathWithin(root, abs))) m.delete(k);
+        else if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) m.delete(k);
+        continue;
+      }
       const leaf = k.slice(k.indexOf(path.sep) + 1);
       if (leaf.includes(path.sep) || !METADIR_CONSULT_FILES.has(leaf)) m.delete(k);
     }
@@ -5186,7 +5205,7 @@ export async function captureEvidenceSurface(
       // trees never reach the overlay, so pinning them would spend the
       // exactly-sized budget on bytes no consult can ever serve and
       // leave real targets unpinned.
-      if (!isForgeOverlayMintableFile(abs, gitDir, commonDir)) return;
+      if (!isForgeOverlayMintableFile(abs, gitDir, commonDir, authorityCacheRoots)) return;
       if (
         forgeConsultBytesTotal + Math.min(st.size, FORGE_EVIDENCE_PROJECTION_BYTES) >
         2 * 1024 * 1024
@@ -5540,9 +5559,12 @@ function evidenceWindowDirs(repoRoot: string, fp: EvidenceFingerprint): string[]
  * (`isForgeLockBookkeepingPath`): `<lock>.heartbeat/released/break/
  * break-in-progress/tomb` names the lock layer rewrites on timers and
  * handoffs. They are machine-local liveness noise no judged consult can
- * resolve (lowercase dotted names never read as pseudo-refs, their bytes
- * are JSON metadata, and ref resolution binds the verifier-owned overlay
- * regardless) — but their churn lands inside armed windows on every
+ * resolve — NOT because the names are inherently non-resolvable (raw
+ * git's nested pseudo-ref dwim reads lowercase dotted names fine, which
+ * is exactly why the overlay mint never copies this family) but because
+ * a judged child consults only the verifier-owned overlay, and the lock
+ * layer's own payloads are JSON metadata rather than ref content — but
+ * their churn lands inside armed windows on every
  * integrate, and the ride-out's 2 s wall-clock budget is smaller than one
  * judged re-enumeration in a large monorepo, so retries could never
  * absorb them where it matters. The family is opaque to fingerprint/
@@ -6881,9 +6903,20 @@ export function reproveEvidenceSurface(
     const cur = enumerateTreeFiles(fp.worktreesDir);
     const ownId =
       fp.worktreeMetadir === null ? null : `${path.basename(fp.worktreeMetadir)}${path.sep}`;
+    const wtAuthorityRoots = opaqueAuthorityCacheRoots(fp.gitDir, fp.commonDir);
     for (const k of cur.keys()) {
       if (!k.includes(path.sep)) continue;
-      if (ownId !== null && k.startsWith(ownId)) continue;
+      if (ownId !== null && k.startsWith(ownId)) {
+        // Mirror the capture's own-metadir exclusions exactly — the
+        // opaque authority cache and the lock-bookkeeping churn family
+        // never join the fingerprint, so the live sweep must drop them
+        // too or every consult reads phantom creation drift (RFC-0085
+        // review OBS-G/OBS-H regression).
+        const abs = path.join(fp.worktreesDir, k);
+        if (wtAuthorityRoots.some((root) => pathWithin(root, abs))) cur.delete(k);
+        else if (isForgeLockBookkeepingPath(abs, fp.gitDir, fp.commonDir)) cur.delete(k);
+        continue;
+      }
       const leaf = k.slice(k.indexOf(path.sep) + 1);
       if (leaf.includes(path.sep) || !METADIR_CONSULT_FILES.has(leaf)) cur.delete(k);
     }
