@@ -5226,12 +5226,17 @@ export async function captureEvidenceSurface(
     const ap = p === null ? null : path.isAbsolute(p) ? p : path.resolve(repoRoot, p);
     // Content bytes, not just presence — a zero-byte shape file armed
     // after capture must read as drift, not as the same fingerprint
-    // (R13-A).
+    // (R13-A). The bytes are NOT read here: every shape file's byte
+    // channel binds exactly one generation, captured downstream —
+    // minted files in the pin stream's fused single read, barrier-
+    // covered files in the post-audit frozen window (RFC-0086 review
+    // round 2/3). Reading here would add a second, unfused generation
+    // that nothing should ever consume.
     const present = ap !== null && existsSync(ap);
     shapeFiles.push({
       path: ap ?? "",
       present,
-      bytes: ap === null || !present ? null : safeReadBytes(ap),
+      bytes: null,
     });
   }
   // `<common>/worktrees` comes from the structurally derived common
@@ -5371,6 +5376,12 @@ export async function captureEvidenceSurface(
   const consultBytes = new Map<string, Buffer>();
   const consultPins = new Map<string, { size: number; sha256: string; head: Buffer }>();
   let forgeConsultBytesTotal = 0;
+  // Byte-generation stashes for the authority channels — see the
+  // single-generation capture inside `pinConsult`.
+  const authorityBytesMap = new Map<string, Buffer>();
+  const shapePathSet = new Set(
+    shapeFiles.filter((sf) => sf.path !== "").map((sf) => sf.path),
+  );
   // Capture-hashing availability budget (RFC-0086 review round 1): the
   // mint refuses the whole overlay once cumulative minted bytes pass
   // OVERLAY_BYTE_BOUND, so pin coverage beyond that horizon can never
@@ -5444,6 +5455,48 @@ export async function captureEvidenceSurface(
     }
     if (consultHashBytesTotal + Math.min(st.size, OVERLAY_BYTE_BOUND + 1) > OVERLAY_BYTE_BOUND)
       return;
+    // Single-generation capture for authority byte-channel files
+    // (RFC-0086 review round 2, critical): `config`, `packed-refs`, and
+    // the minted shape files each carry a SECOND whole-byte channel —
+    // judgment input, reprove byte compare — and when those bytes come
+    // from a different read than the pin stream, an in-place flip
+    // between the two reads satisfies every check with a different
+    // generation: judgment and neutralization see the innocent capture,
+    // the mint proves and serves the malicious one. The inversion dies
+    // only when every proof binds ONE byte generation, so these files
+    // are read whole exactly once here; the pin hash/head and the
+    // byte-channel buffer are derived from that single buffer, and no
+    // code path may re-read the file for capture afterward. Memory cost
+    // is what the pre-existing whole-byte channels already paid — these
+    // files were always captured entire.
+    if (
+      abs === configAbs ||
+      abs === packedRefsAbs ||
+      shapePathSet.has(abs) ||
+      (rootFilesMap.has(abs) && /^sharedindex\./.test(path.basename(abs)))
+    ) {
+      const whole = safeReadBytes(abs);
+      if (whole === null) return;
+      consultHashBytesTotal += whole.length;
+      consultPins.set(abs, {
+        size: whole.length,
+        sha256: createHash("sha256").update(whole).digest("hex"),
+        // Head-retention asymmetry, deliberate: the hash alone is the
+        // capture→mint proof, so the retained prefix is purely a
+        // judgment input and only judgment's needs size it. Ref-shape
+        // classification reads at most the first 128 bytes (a symref
+        // line or an oid hex prefix), and the metadir member checks
+        // need either the 4-byte index magic or the WHOLE content of
+        // members that are well-formed only when tiny — anything past
+        // 4096 bytes there is malformed by construction, so retaining
+        // more than 128 bytes of it would feed no judgment. Small
+        // files keep their whole content because the retention is
+        // free at that size and the member checks do consume it.
+        head: whole.subarray(0, whole.length <= 4096 ? whole.length : 128),
+      });
+      authorityBytesMap.set(abs, whole);
+      return;
+    }
     const pin = safeHashFile(abs, OVERLAY_BYTE_BOUND);
     if (pin === null) return;
     consultHashBytesTotal += pin.size;
@@ -5462,11 +5515,19 @@ export async function captureEvidenceSurface(
   }
   // Split-index siblings: the claims enumeration's `link` extension
   // reaches `<index-dir>/sharedindex.<sha>` — byte-captured like the
-  // index so the held enumeration dir can mint them (CX-r36-E).
+  // index so the held enumeration dir can mint them (CX-r36-E). The
+  // bytes are the PIN generation, derived — never a second read: these
+  // files are minted, so they carry the same dual-channel inversion
+  // surface as `config` (RFC-0086 review round 2). The write barrier
+  // below cannot close it either — it prevents post-barrier writes,
+  // while the inversion flips BETWEEN the two pre-barrier capture
+  // reads and then closes its mapping before the procfs audit. A
+  // capture-loop miss (budget exhaustion, vanished file) leaves the
+  // channel null, and the mint of an unpinned file fails closed.
   const sharedIndexBytesMap = new Map<string, Buffer | null>();
   for (const abs of rootFilesMap.keys()) {
     if (/^sharedindex\./.test(path.basename(abs))) {
-      sharedIndexBytesMap.set(abs, safeReadBytes(abs));
+      sharedIndexBytesMap.set(abs, authorityBytesMap.get(abs) ?? null);
     }
   }
   // Write barrier + procfs audit (CX-r36/R37 — see scanWriteChannels):
@@ -5571,6 +5632,29 @@ export async function captureEvidenceSurface(
       writeChannels.push(`armed write-channel: ${abs}`);
     }
   }
+  // Barrier-covered shape byte channels must be captured in the frozen
+  // window (RFC-0086 review round 2 class, generalized): `objects/
+  // info/alternates` is never minted (the object store outsizes every
+  // mint bound), so no pin compare can ever DETECT a flip — the write
+  // barrier is its only protection, and the barrier binds bytes only
+  // from the chmod/audit instant forward. A byte channel captured
+  // BEFORE the barrier can therefore judge one generation while the
+  // child reads another: flip after capture, close the mapping before
+  // the procfs audit, and the frozen post-barrier bytes the child
+  // consults are the attacker's. Re-reading here — after the audit —
+  // captures exactly the frozen generation every judged child will
+  // see; anything earlier is discarded. Pin-fused shape files (the
+  // minted ones) are skipped: their channel must stay the pin
+  // generation, and post-capture flips on them are detected by the
+  // mint/reprove compares instead of prevented.
+  for (let i = 0; i < shapeFiles.length; i++) {
+    const sf = shapeFiles[i]!;
+    if (sf.path === "" || !sf.present) continue;
+    if (authorityBytesMap.has(sf.path)) continue;
+    if (objectsAbs !== null && pathWithin(objectsAbs, sf.path)) {
+      shapeFiles[i] = { ...sf, bytes: safeReadBytes(sf.path) };
+    }
+  }
   const fingerprint: EvidenceFingerprint = {
     dotGit,
     gitDir,
@@ -5579,8 +5663,17 @@ export async function captureEvidenceSurface(
     workTree,
     indirection,
     configPath: configAbs,
-    configBytes: configAbs === null ? null : safeReadBytes(configAbs),
-    shapeFiles,
+    // The byte channel IS the pin generation (review round 2): deriving
+    // it here from the single capture read closes the split-brain — a
+    // file absent from the pin map never produced a capture generation,
+    // so the channel stays null and the unproven-config refusal logic
+    // applies exactly as before.
+    configBytes: configAbs === null ? null : (authorityBytesMap.get(configAbs) ?? null),
+    shapeFiles: shapeFiles.map((sf) =>
+      sf.path !== "" && authorityBytesMap.has(sf.path)
+        ? { ...sf, bytes: authorityBytesMap.get(sf.path)! }
+        : sf,
+    ),
     objectsDir: objectsAbs,
     objectFiles: objectFilesMap,
     worktreesDir,
@@ -5596,7 +5689,7 @@ export async function captureEvidenceSurface(
     rootDirs: rootDirSet,
     nestedFiles: nestedFilesMap,
     packedRefsPath: packedRefsAbs,
-    packedRefsBytes: packedRefsAbs === null ? null : safeReadBytes(packedRefsAbs),
+    packedRefsBytes: packedRefsAbs === null ? null : (authorityBytesMap.get(packedRefsAbs) ?? null),
     indexPath: indexAbs,
     indexBytes: indexAbs === null ? null : safeReadBytes(indexAbs),
     sharedIndexBytes: sharedIndexBytesMap,
@@ -7402,12 +7495,38 @@ export async function evidenceRepoPreflight(
           existsSync(fingerprint.configPath)
         ? ".git/config exists but could not be captured — spawn would read unjudged config"
         : undefined;
+  // The dump's input must be the SAME frozen byte generation judgment
+  // and the overlay are anchored to (RFC-0086 review round 2, critical):
+  // a live `--local` read is a third channel an in-place flip can steer
+  // independently, so keys absent from the dump generation would reach
+  // judged children unpinned while the mint proves a different config.
+  // Feeding the captured bytes through stdin keeps the parse exactly
+  // git's own (no parser divergence) while the input never touches the
+  // filesystem: `--file -` is git's documented stdin config source
+  // (since git 2.2, 2014), reading fd 0 as a byte stream — kernel pipe
+  // memory with no page-cache mapping an attacker can rewrite, so the
+  // generation binding is memory-strict. `--file` is a consult-forbidden
+  // source flag (CX-96) precisely because it can name attacker-controlled
+  // content; here it names verifier memory, the one source strictly more
+  // anchored than `.git/config` itself. An absent config parses as empty,
+  // matching the old `--local` shape.
+  // The stdin parse answers exit 0 even OUTSIDE any repository — but
+  // the historical `--local` dump failed discovery there, and the null
+  // preflight it produced is the downstream repo-shape signal: a null
+  // means "no repo here, a true empty", never "unproven repo". The
+  // discrimination must be discovery-shaped, not resolution-shaped:
+  // a repo whose metadata is broken or non-regular (FIFO config,
+  // pseudo-ref FIFO — CX-144/CX-r26) fails `rev-parse` just the same,
+  // yet it is a surface to REFUSE, never an empty — `repoShaped` is
+  // exactly the upward `.git`-node/bare-signature walk `--local`
+  // discovery performed, fabricated-shape-tolerant in the same way.
+  if (!repoShaped(repoRoot)) return null;
   const listed =
     configUnproven === undefined
       ? await execEvidenceGit(
           repoRoot,
-          ["config", "--local", "--no-includes", "--list", "--null"],
-          { internalEnv },
+          ["config", "--file", "-", "--no-includes", "--list", "--null"],
+          { internalEnv, input: fingerprint.configBytes ?? Buffer.alloc(0) },
         )
       : { exitCode: 0, stdout: "", stderr: "" };
   if (listed.exitCode !== 0) {

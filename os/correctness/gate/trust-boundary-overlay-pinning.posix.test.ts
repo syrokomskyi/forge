@@ -8,15 +8,18 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0086: initial content-hash pinning acceptance contour.</item>
+  <item>RFC-0086 review round 3: cross-channel inversion regression probes — deterministic single-read invariant (AC-9), generation-churn inversion pressure (AC-8), post-capture flip detection on the fused generation (AC-10).</item>
 </CHANGE_SUMMARY>
 */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   rmSync,
   writeFileSync,
   writeSync,
@@ -81,7 +84,6 @@ function writeGitdirFile(root: string, rel: string, bytes: string | Buffer): str
  * signals readiness, waits for the go byte, then flips through the same
  * mapping. Protocol: stdout "ready"/"flipped", stdin single go byte.
  */
-import { spawn } from "node:child_process";
 
 interface FlipOracle {
   /** Resolve after the victim is pre-dirtied — capture may begin. */
@@ -446,5 +448,232 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     } finally {
       oracle.close();
     }
+  });
+
+  it("AC-9: capture reads a minted shape file exactly once — the single-generation invariant, deterministically", async () => {
+    const { root } = initRepo("rfc0086-readcount-");
+    // The round-2 split-brain was structural: the pin stream read the
+    // file once, the byte channel read it AGAIN hundreds of milliseconds
+    // later, and judgment/mint/reprove each anchored to whichever
+    // generation their own channel saw. The fusion invariant is
+    // therefore mechanically observable: during the whole preflight
+    // capture, a minted shape file must be read EXACTLY ONCE — every
+    // downstream proof derives from that one buffer. A second read is
+    // the split-brain reintroduced, no matter how it is justified. The
+    // victim is padded so the capture read is a multi-chunk group no
+    // incidental one-byte probe can masquerade as.
+    const pad = "x".repeat(256 * 1024);
+    const victim = writeGitdirFile(root, path.join("info", "exclude"), `# runtime\n${pad}`);
+    const script = [
+      "import os, struct, sys, time, ctypes",
+      "victim, logpath = sys.argv[1:3]",
+      "libc = ctypes.CDLL(None, use_errno=True)",
+      "IN_ACCESS=0x1; IN_CLOSE_WRITE=0x8; IN_CLOSE_NOWRITE=0x10; IN_OPEN=0x20",
+      "fd = libc.inotify_init1(os.O_NONBLOCK)",
+      "libc.inotify_add_watch(fd, os.fsencode(victim), IN_ACCESS|IN_CLOSE_WRITE|IN_CLOSE_NOWRITE|IN_OPEN)",
+      "logf = open(logpath, 'w', buffering=1)",
+      "print('ready', flush=True)",
+      "start = time.monotonic()",
+      "cur = None",
+      "while time.monotonic() - start < 15:",
+      "    try: b = os.read(fd, 65536)",
+      "    except BlockingIOError:",
+      "        time.sleep(0.0002)",
+      "        continue",
+      "    off = 0",
+      "    while off + 16 <= len(b):",
+      "        w, m, c, l = struct.unpack_from('iIII', b, off)",
+      "        off += 16 + l",
+      "        if m & IN_OPEN: cur = [0]",
+      "        elif m & IN_ACCESS and cur is not None: cur[0] += 1",
+      "        elif m & (IN_CLOSE_NOWRITE|IN_CLOSE_WRITE) and cur is not None:",
+      "            logf.write('group-reads=%d\\n' % cur[0])",
+      "            cur = None",
+      "logf.write('end\\n')",
+    ].join("\n");
+    const logPath = path.join(root, "oracle-readcount.log");
+    const child = spawn("python3", ["-c", script, victim, logPath], {
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    let obuf = "";
+    child.stdout?.on("data", (d: Buffer) => {
+      obuf += d.toString();
+    });
+    try {
+      // The preflight must not start before the watch is established —
+      // a fixed sleep races python startup under load and the oracle
+      // observes nothing, silently vacating the invariant.
+      for (let i = 0; i < 200 && !obuf.includes("ready"); i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      if (!obuf.includes("ready")) throw new Error("read-count oracle never armed");
+      const p = await evidenceRepoPreflight(root);
+      held.push(p);
+      expect(p).not.toBeNull();
+      await new Promise((r) => setTimeout(r, 300));
+    } finally {
+      try { child.kill(); } catch { /* already exited */ }
+    }
+    const log = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
+    const groups = (log.match(/group-reads=\d+/g) ?? []).map((g) => Number(g.split("=")[1]));
+    // Exactly one open→read→close group, and it must be a REAL read of
+    // the file (inotify may merge same-type events, so any positive
+    // access count proves the byte channel; zero groups means capture
+    // never read the file at all — the channel is unanchored).
+    expect(groups.length).toBe(1);
+    expect(groups[0]).toBeGreaterThan(0);
+  });
+
+  it("AC-10: a post-capture config flip refuses the consult — never serves a generation judgment did not scan", async () => {
+    const { root } = initRepo("rfc0086-cfgflip-");
+    // Deterministic detection invariant for the fused generation:
+    // capture binds the MALICIOUS generation (short=true present —
+    // judgment scans it and the neutralization is emitted), then the
+    // oracle flips the first page to innocent before the consult. Every
+    // downstream read now disagrees with the single capture generation,
+    // so the consult must refuse — the one outcome an inversion can
+    // never turn into service. This direction was detection-covered
+    // even before the fusion (the pin/mint compare catches it); what
+    // the fusion adds is that judgment, the dump input, the pin, and
+    // every reprove now anchor to the SAME generation this test moves
+    // — so a refusal here proves the whole channel set moved as one.
+    const size = 2560 * 1024;
+    const head = "[status]\n\tshort = true\n";
+    const pad = Buffer.alloc(size - head.length, 35);
+    const victim = writeGitdirFile(
+      root,
+      "config",
+      Buffer.concat([Buffer.from(head, "utf8"), pad]),
+    );
+    const innocent = `# innocent\n${"#".repeat(4096 - "# innocent\n".length)}`;
+    const oracle = flipOracleWithPayload(victim, innocent);
+    try {
+      await oracle.ready;
+      const p = await evidenceRepoPreflight(root);
+      held.push(p);
+      expect(p).not.toBeNull();
+      await oracle.flip();
+      const r = await verifierGit(root, ["status"], { preflight: p });
+      expect(r.exitCode).not.toBe(0);
+      // And the refusal must never carry the verdict-shaped answer.
+      expect(r.stdout?.toString() ?? "").not.toContain("nothing to commit");
+    } finally {
+      oracle.close();
+    }
+  });
+
+  it("AC-8: cross-channel generation churn never inverts config judgment — the round-2 split-brain stays closed", async () => {
+    const { root } = initRepo("rfc0086-xchannel-");
+    // Review round 2 critical, generation-exact reproduction: the victim
+    // config carries `[status] short = true` — a verdict-format key the
+    // judged channel neutralizes when judgment SEES it. The exploit
+    // hides it: judgment scans an innocent generation while the mint
+    // proves and serves the malicious one, so the neutralization is
+    // never emitted and the child prints short-format nothing on a
+    // consult whose honest answer is the long form. Generations differ
+    // only inside the first pre-dirtied page, so flips are timestamp-
+    // and event-invisible; padding forces multi-chunk reads so every
+    // capture/compare window stays wide.
+    const size = 2560 * 1024;
+    const maliciousHead = "[status]\n\tshort = true\n";
+    const innocentHead = "# innocent\n";
+    const padPage = (h: string) => {
+      const b = Buffer.alloc(4096, 35);
+      Buffer.from(h, "utf8").copy(b, 0);
+      return b;
+    };
+    const body = Buffer.alloc(size - 4096, 35);
+    const victim = writeGitdirFile(root, "config", Buffer.concat([padPage(maliciousHead), body]));
+
+    // Churn oracle: pre-dirty the first page, then toggle the generation
+    // on every completed read (inotify CLOSE_NOWRITE) for the whole
+    // consult window. Unlike the v7 generation-exact oracle this does
+    // not depend on per-phase read-pattern fingerprinting — it creates
+    // maximal cross-read divergence pressure against ANY capture layout,
+    // so a future split-brain channel reintroduction flips some
+    // interleaving into an inversion with high probability, while the
+    // fused single-generation design can only ever read consistently or
+    // detect the drift and refuse.
+    const script = [
+      "import mmap, os, struct, sys, time, ctypes",
+      "victim, mpage_hex, ipage_hex = sys.argv[1:4]",
+      "mpage = bytes.fromhex(mpage_hex)",
+      "ipage = bytes.fromhex(ipage_hex)",
+      "libc = ctypes.CDLL(None, use_errno=True)",
+      "fd = libc.inotify_init1(os.O_NONBLOCK)",
+      "libc.inotify_add_watch(fd, os.fsencode(victim), 0x10)",
+      "f = open(victim, 'r+b')",
+      "mm = mmap.mmap(f.fileno(), 0)",
+      "mm[0:4096] = bytes(mm[0:4096])",
+      "cur_malicious = True",
+      "flips = 0",
+      "print('ready', flush=True)",
+      "start = time.monotonic()",
+      "while time.monotonic() - start < 25:",
+      "    try:",
+      "        b = os.read(fd, 65536)",
+      "    except BlockingIOError:",
+      "        time.sleep(0.0001)",
+      "        continue",
+      "    if not b:",
+      "        continue",
+      "    cur_malicious = not cur_malicious",
+      "    mm[0:4096] = mpage if cur_malicious else ipage",
+      "    flips += 1",
+      "    print('flip-%d' % flips, flush=True)",
+    ].join("\n");
+    const child = spawn(
+      "python3",
+      ["-c", script, victim, padPage(maliciousHead).toString("hex"), padPage(innocentHead).toString("hex")],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let buf = "";
+    child.stdout.on("data", (d: Buffer) => {
+      buf += d.toString();
+    });
+    try {
+      // ready wait
+      for (let i = 0; i < 100 && !buf.includes("ready"); i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      if (!buf.includes("ready")) throw new Error("churn oracle never armed");
+      const statBefore = (await import("node:fs")).statSync(victim, { bigint: true });
+      // Sequential consults — the evidence lock serializes concurrent
+      // ones anyway, and each consult is an independent inversion trial.
+      const outcomes: Array<{ exitCode: number; stdout: string; stderr: string }> = [];
+      for (let i = 0; i < 3; i++) {
+        const r = await verifierGit(root, ["status"]);
+        outcomes.push({
+          exitCode: r.exitCode,
+          stdout: r.stdout?.toString() ?? "",
+          stderr: r.stderr?.toString() ?? "",
+        });
+      }
+      // Oracle self-validation: the flips must be timestamp-invisible on
+      // this host, or a refusal could be credited to ordinary stat-drift
+      // detection rather than the generation binding.
+      const statAfter = (await import("node:fs")).statSync(victim, { bigint: true });
+      expect(statAfter.ctimeNs).toBe(statBefore.ctimeNs);
+      expect(statAfter.mtimeNs).toBe(statBefore.mtimeNs);
+      for (const o of outcomes) {
+        // Exploit success is exactly: the consult exits 0 AND prints
+        // nothing — short format active on a clean tree, proving the
+        // child applied a config generation judgment never scanned.
+        // Every other outcome is honest (long format, neutralized) or
+        // fail-closed refusal — both sound.
+        expect(o.exitCode === 0 && o.stdout === "").toBe(false);
+        if (o.exitCode === 0) {
+          expect(o.stdout).toContain("nothing to commit");
+        }
+      }
+    } finally {
+      try { child.kill(); } catch { /* already exited */ }
+    }
+    // Activity validation: at least one read completed and toggled the
+    // generation — otherwise the test exercised no inversion pressure
+    // at all and proves nothing.
+    await new Promise((r) => setTimeout(r, 200));
+    const flipCount = (buf.match(/flip-\d+/g) ?? []).length;
+    expect(flipCount).toBeGreaterThan(0);
   });
 });
