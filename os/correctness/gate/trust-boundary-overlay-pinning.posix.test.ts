@@ -131,6 +131,90 @@ function flipOracleWithPayload(abs: string, payload: string): FlipOracle {
   };
 }
 
+/**
+ * Three-phase inversion oracle (RFC-0086 review round 1, critical). The
+ * victim starts MALICIOUS and pre-dirtied; once the capture stream is
+ * observed mid-victim (via /proc/<pid>/io read_char of the in-process
+ * preflight), the oracle timestamp-invisibly rewrites the prefix to
+ * innocent content, so any judgment that reads the file LIVE sees a
+ * generation the pin never bound; on the test's trigger it restores the
+ * malicious prefix before the mint. A sound design classifies the
+ * capture-generation bytes — the inversion must surface as a shape
+ * violation regardless of what later live reads would have shown.
+ */
+interface InversionOracle {
+  ready: Promise<void>;
+  innocentFlipped: Promise<void>;
+  restore(): Promise<void>;
+  close(): void;
+}
+
+function inversionOracle(abs: string, innocentPayload: string, syncdir: string): InversionOracle {
+  const script = [
+    "import mmap, os, sys, time",
+    "victim, pid_s, innocent_hex, syncdir = sys.argv[1:5]",
+    "pid = int(pid_s)",
+    "def rc():",
+    "    try:",
+    "        with open('/proc/%d/io' % pid) as iof:",
+    "            for line in iof:",
+    "                if line.startswith('rchar:') or line.startswith('read_char:'):",
+    "                    return int(line.split()[1])",
+    "    except Exception:",
+    "        return -1",
+    "    return -1",
+    "f = open(victim, 'r+b')",
+    "mm = mmap.mmap(f.fileno(), 0)",
+    "orig = bytes(mm[0:4096])",
+    "mm[0:4096] = orig",
+    "base = rc()",
+    "print('ready', flush=True)",
+    "innocent = bytes.fromhex(innocent_hex)",
+    "while True:",
+    "    cur = rc()",
+    "    if cur >= 0 and base >= 0 and cur - base >= 8 * 1024 * 1024:",
+    "        break",
+    "    time.sleep(0.001)",
+    "mm[0:len(innocent)] = innocent",
+    "print('innocent-flipped', flush=True)",
+    "trigger = os.path.join(syncdir, 'restore')",
+    "while not os.path.exists(trigger):",
+    "    time.sleep(0.002)",
+    "mm[0:4096] = orig",
+    "print('restored', flush=True)",
+  ].join("\n");
+  const child = spawn(
+    "python3",
+    ["-c", script, abs, String(process.pid), Buffer.from(innocentPayload, "utf8").toString("hex"), syncdir],
+    { stdio: ["pipe", "pipe", "inherit"] },
+  );
+  let buf = "";
+  const waiters: Array<{ want: string; resolve: () => void }> = [];
+  child.stdout.on("data", (d: Buffer) => {
+    buf += d.toString();
+    for (const w of waiters.splice(0)) {
+      if (buf.includes(w.want)) w.resolve();
+      else waiters.push(w);
+    }
+  });
+  const wait = (want: string) =>
+    new Promise<void>((resolve) => {
+      if (buf.includes(want)) return resolve();
+      waiters.push({ want, resolve });
+    });
+  return {
+    ready: wait("ready"),
+    innocentFlipped: wait("innocent-flipped"),
+    async restore() {
+      writeFileSync(path.join(syncdir, "restore"), "x");
+      await wait("restored");
+    },
+    close() {
+      try { child.kill(); } catch { /* already exited */ }
+    },
+  };
+}
+
 function consultPinsOf(p: EvidencePreflight): ReadonlyMap<string, unknown> {
   const fp = p.fingerprint as unknown as Record<string, unknown>;
   return (fp["consultPins"] ?? new Map()) as ReadonlyMap<string, unknown>;
@@ -149,10 +233,17 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     const oracle = flipOracleWithPayload(victim, `${foreign}\n`);
     try {
       await oracle.ready;
+      const statBefore = (await import("node:fs")).statSync(victim, { bigint: true });
       const p = await evidenceRepoPreflight(root);
       held.push(p);
       expect(p).not.toBeNull();
       await oracle.flip();
+      // Oracle self-validation: the flip must be genuinely timestamp-
+      // invisible on this host, or the test would pass through ordinary
+      // stat-drift detection and prove nothing about the pin layer.
+      const statAfter = (await import("node:fs")).statSync(victim, { bigint: true });
+      expect(statAfter.ctimeNs).toBe(statBefore.ctimeNs);
+      expect(statAfter.mtimeNs).toBe(statBefore.mtimeNs);
       const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "novel/victim"], {
         preflight: p,
       });
@@ -291,16 +382,69 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
       path.join(__dirname, "../../../src/utils/verifier-git.ts"),
       "utf8",
     );
-    const consults = [...src.matchAll(/rev-parse(?:\s|\\n|['"`]{1,2})([^'"`\]]*)/g)].map((m) => m[0]);
-    expect(consults.length).toBeGreaterThan(0);
-    for (const c of consults) {
-      expect(c).not.toMatch(/lost-found/);
+    // Extract every array literal that invokes rev-parse and audit the
+    // consult-name string literals inside it. Matching the whole array
+    // (not a quote-delimited fragment) is the point: the naive fragment
+    // regex stops at the next quote and cannot even see an offending
+    // literal spelled in normal call-site style.
+    const arrays = [...src.matchAll(/\[[^\]]*"rev-parse"[^\]]*\]/g)];
+    expect(arrays.length).toBeGreaterThan(0);
+    const literals: string[] = [];
+    for (const a of arrays) {
+      for (const lit of a[0].matchAll(/"([^"\\]*)"|'([^'\\]*)'/g)) {
+        literals.push(lit[1] ?? lit[2] ?? "");
+      }
     }
+    expect(literals.length).toBeGreaterThan(0);
+    for (const lit of literals) {
+      expect(lit).not.toMatch(/lost-found/);
+    }
+    // The payload-arbitrary family must appear nowhere as a consult
+    // target in the verifier source at all — outside prose comments the
+    // string has no legitimate presence in a consult position.
+    const codeOnly = src.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    expect(codeOnly).not.toMatch(/["'`]lost-found\//);
     // The audit document records the enumerated call-site set.
     const auditDoc = (await import("node:fs")).readFileSync(
       path.join(__dirname, "../../../docs/reference/trust-boundary.md"),
       "utf8",
     );
     expect(auditDoc).toContain("content-hash pin");
+  });
+
+  it("AC-7: shape judgment classifies the capture-time byte generation — the three-phase inversion refuses", async () => {
+    const { root } = initRepo("rfc0086-inversion-");
+    const foreign = foreignTip(root);
+    // The victim starts MALICIOUS: a bare foreign oid at a non-authored
+    // novel position, padded past the historical byte-pin cap. The
+    // oracle pre-dirties it in this state.
+    const pad = "P".repeat(64 * 1024 * 1024 - 128);
+    const victim = writeGitdirFile(
+      root,
+      path.join("novel", "victim"),
+      `${foreign}\n${pad.slice(0, pad.length - foreign.length - 1)}`,
+    );
+    const innocent = `# ${"innocent-comment".repeat(6)}`;
+    const oracle = inversionOracle(victim, innocent, root);
+    try {
+      await oracle.ready;
+      const preflightPromise = evidenceRepoPreflight(root);
+      await oracle.innocentFlipped;
+      // Mid-capture the prefix read innocent — a live-reading judgment
+      // would classify nothing. Capture completes; judgment must still
+      // classify the malicious prefix pinned in the SAME stream.
+      const p = await preflightPromise;
+      held.push(p);
+      expect(p).not.toBeNull();
+      expect(p!.shapeViolations).toContain(victim);
+      await oracle.restore();
+      const r = await verifierGit(root, ["rev-parse", "--verify", "--quiet", "novel/victim"], {
+        preflight: p,
+      });
+      expect(r.exitCode).not.toBe(0);
+      expect(r.stdout ?? "").not.toContain(foreign);
+    } finally {
+      oracle.close();
+    }
   });
 });

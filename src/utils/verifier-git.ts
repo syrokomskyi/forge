@@ -1046,7 +1046,7 @@ export interface EvidenceFingerprint {
    * prefix, already minimal); this map covers everything else the
    * overlay mints.
    */
-  consultPins: ReadonlyMap<string, { size: number; sha256: string }>;
+  consultPins: ReadonlyMap<string, { size: number; sha256: string; head: Buffer }>;
   /**
    * How the resolved `gitDir` was reached (CX-171): `"worktree"` — a
    * `.git` node (dir or gitfile) at some ancestor resolved it;
@@ -3001,8 +3001,18 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
         // Sibling metadir dirs pass — `worktree list` consults their
         // head-level members (CX-r36-B1). `level` narrows to "metadir"
         // so only the consultable set mints; deeper members stay out.
+        // Positional narrowing (RFC-0086 review round 1): the metadir
+        // level exists for the REAL worktree container alone — sibling
+        // `<common>/worktrees/<id>` metadirs are concurrent-session churn
+        // surfaces whose consultable set is flat. A noise tree that
+        // merely happens to be named `worktrees` inside evidence data is
+        // not gitdir structure; treating it as one made mint eligibility
+        // depend on a name coincidence the capture-time pin oracle does
+        // not replicate, reopening the pin/mint divergence class. Noise
+        // trees mint as plain data — their files are pinned and
+        // shape-judged like every other consult file.
         const childLevel =
-          e.name === "worktrees"
+          fp.worktreesDir !== null && sp === fp.worktreesDir
             ? "worktrees"
             : level === "worktrees"
               ? e.name === ownWtId
@@ -3083,7 +3093,17 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
           if (pin.size !== liveBytes.length) return false;
           if (createHash("sha256").update(liveBytes).digest("hex") !== pin.sha256) return false;
         }
-        const bytes = e.name === "commondir" ? Buffer.from(`${commonTarget}\n`, "utf8") : liveBytes;
+        // The `commondir` re-point is positional, never basename-global
+        // (RFC-0086 review round 1): only the indirection file git
+        // itself honors — the gitdir/metadir-level member — may be
+        // rewritten. A same-named leaf inside ref or data trees (a
+        // `refs/heads/commondir` branch carries an oid, not an
+        // indirection) must copy byte-verbatim or the overlay corrupts
+        // legitimate refs.
+        const bytes =
+          e.name === "commondir" && (level === "gitdir" || level === "metadir")
+            ? Buffer.from(`${commonTarget}\n`, "utf8")
+            : liveBytes;
         if (!mintHeldPath(dp, bytes) || !holdMinted(dp, bytes)) return false;
         files.push(dp);
         sources.push({ live: sp, bytes: liveBytes });
@@ -3751,13 +3771,28 @@ function safeReadPrefix(p: string, n: number): Buffer | null {
  * non-blocking, no symlink-following surprises beyond the consult
  * tree's own sweep discipline.
  */
-function safeHashFile(p: string, byteCap: number): { size: number; sha256: string } | null {
+function safeHashFile(
+  p: string,
+  byteCap: number,
+): { size: number; sha256: string; head: Buffer } | null {
   let fd: number | null = null;
   try {
     fd = openSync(p, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
     if (!fstatSync(fd).isFile()) return null;
     const hash = createHash("sha256");
     const chunk = Buffer.alloc(1024 * 1024);
+    // The head bytes accumulate IN THE SAME STREAM the hash consumes —
+    // one open, one monotonic read generation. Shape judgment must
+    // classify exactly the bytes the pin binds: a same-uid oracle that
+    // rewrites the file between the hash read and a fresh judgment read
+    // would otherwise show judgment an innocent generation while the pin
+    // proves the malicious one (RFC-0086 review round 1, critical). Even
+    // a mid-stream flip cannot split the binding: whatever frankenstein
+    // byte sequence the read observes is the sequence both the hash and
+    // the head describe, and the mint-time compare then ties the served
+    // bytes to that same sequence up to collision resistance.
+    const headChunks: Buffer[] = [];
+    let headLen = 0;
     let total = 0;
     for (;;) {
       const want = Math.min(chunk.length, byteCap + 1 - total);
@@ -3765,9 +3800,24 @@ function safeHashFile(p: string, byteCap: number): { size: number; sha256: strin
       const read = readSync(fd, chunk, 0, want, total);
       if (read === 0) break;
       hash.update(chunk.subarray(0, read));
+      if (headLen < 4096) {
+        const take = Math.min(read, 4096 - headLen);
+        headChunks.push(Buffer.from(chunk.subarray(0, take)));
+        headLen += take;
+      }
       total += read;
     }
-    return { size: total, sha256: hash.digest("hex") };
+    // Judgment never needs more than the first 128 bytes of a file whose
+    // size passes the small-file bound — metadir member validation of an
+    // oversized file is a violation regardless — so the retained head
+    // shrinks to the classification prefix for large files. Files at or
+    // under 4096 bytes retain their whole content: the metadir
+    // wellformedness check validates complete member bytes, and honest
+    // gitdir populations are small, so the memory cost is proportional
+    // to real content.
+    const full = Buffer.concat(headChunks);
+    const head = total <= 4096 ? full : full.subarray(0, 128);
+    return { size: total, sha256: hash.digest("hex"), head };
   } catch {
     return null;
   } finally {
@@ -3891,7 +3941,14 @@ export function judgeEvidenceRepoSurface(
     // A newline inside the path itself is preserved (per-path queries,
     // CX-89) and resolves to the real file location.
     const abs = path.isAbsolute(resolvedPath) ? resolvedPath : path.resolve(repoRoot, resolvedPath);
-    const buf = safeReadBytes(abs);
+    // Fused byte generation: capture already byte-pinned every shape
+    // file into the fingerprint (`shapeFiles`), so judgment classifies
+    // the captured generation — the same one the reprove and the
+    // consult layer are anchored to — rather than a fresh live read an
+    // in-place rewrite could steer between capture and judgment.
+    // Non-anchored callers without a fingerprint keep the live read.
+    const capturedShape = fingerprint?.shapeFiles.find((sf) => sf.path === abs);
+    const buf = capturedShape !== undefined ? capturedShape.bytes : safeReadBytes(abs);
     if (buf === null) {
       // Classify the non-capturable path: a vanished entry leaves stat
       // to fail identically (the fingerprint reprove reads drift), a
@@ -4046,7 +4103,27 @@ export function judgeEvidenceRepoSurface(
         // the same (CX-r28-A).
         (surface.startsWith("rebase-merge/rewritten/") &&
           /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(surface.slice("rebase-merge/rewritten/".length)));
-      const head = safeReadPrefix(abs, 128);
+      // Fused byte generation (RFC-0086 review round 1, critical): the
+      // classification consumes the bytes captured in the same stream
+      // the content hash was computed from, never a fresh live read.
+      // A live read here would let a same-uid oracle present judgment
+      // an innocent generation while the pinned — and later minted —
+      // generation is the malicious one: the pin proves capture bytes
+      // equal mint bytes, but only this fusion proves the JUDGED bytes
+      // are that same generation. Forge projections classify their
+      // capture-time projection bytes, which are exactly the file
+      // prefix. Files without any captured pin are never minted (the
+      // mint fails closed on a missing pin), so the live fallback
+      // classifies a surface no overlay consult can serve — the
+      // pre-existing semantic, with no capture→mint binding to invert.
+      const capturedProj = fingerprint?.consultBytes.get(abs);
+      const capturedPin = fingerprint?.consultPins.get(abs);
+      const head =
+        capturedProj !== undefined
+          ? capturedProj.subarray(0, 128)
+          : capturedPin !== undefined
+            ? capturedPin.head.subarray(0, 128)
+            : safeReadPrefix(abs, 128);
       const shape = head === null ? null : refContentShape(head);
       if (shape === "symref" || (shape === "oid" && !authored)) shapeViolations.push(abs);
     };
@@ -4071,10 +4148,34 @@ export function judgeEvidenceRepoSurface(
       const meta = path.join(commonDir, "worktrees", e.name);
       let wellFormed = e.isDirectory();
       if (wellFormed) {
-        const gd = safeReadBytes(path.join(meta, "gitdir"))?.toString("utf8").trim();
-        const cd = safeReadBytes(path.join(meta, "commondir"))?.toString("utf8").trim();
-        const hd = safeReadBytes(path.join(meta, "HEAD"))?.toString("utf8").trim();
-        const ix = safeReadBytes(path.join(meta, "index"));
+        // Fused byte generation for the verdict-bearing members: a
+        // metadir member file is both pinned (it mints through the
+        // foreign-metadir consult channel) and validated here, so the
+        // validation must read the capture generation the pin binds,
+        // not a fresh live read — the same inversion class as the
+        // consult classification above. A pinned member larger than the
+        // small-file bound yields no bytes here: honest `gitdir`/
+        // `commondir`/`HEAD` members are tiny, so oversized content is
+        // malformed by construction and the undefined reads fail the
+        // wellformedness conjuncts below. Unpinned members fall back to
+        // the live read — they never mint (missing pin fails closed),
+        // so no capture→mint binding exists to invert for them.
+        const memberBytes = (member: string): Buffer | null => {
+          const pin = fingerprint?.consultPins.get(path.join(meta, member));
+          if (pin !== undefined) {
+            // `index` validates by 4-byte magic alone, so its retained
+            // large-file prefix is enough; the path/ref members validate
+            // whole content, and oversized content there is malformed by
+            // construction — honest members are tiny.
+            if (member === "index") return pin.head;
+            return pin.size <= 4096 ? pin.head : null;
+          }
+          return safeReadBytes(path.join(meta, member));
+        };
+        const gd = memberBytes("gitdir")?.toString("utf8").trim();
+        const cd = memberBytes("commondir")?.toString("utf8").trim();
+        const hd = memberBytes("HEAD")?.toString("utf8").trim();
+        const ix = memberBytes("index");
         wellFormed =
           gd !== undefined &&
           gd.length > 0 &&
@@ -5268,8 +5369,19 @@ export async function captureEvidenceSurface(
   // and in total — an unpinned
   // oversized file still carries its stat pin and the settle compare.
   const consultBytes = new Map<string, Buffer>();
-  const consultPins = new Map<string, { size: number; sha256: string }>();
+  const consultPins = new Map<string, { size: number; sha256: string; head: Buffer }>();
   let forgeConsultBytesTotal = 0;
+  // Capture-hashing availability budget (RFC-0086 review round 1): the
+  // mint refuses the whole overlay once cumulative minted bytes pass
+  // OVERLAY_BYTE_BOUND, so pin coverage beyond that horizon can never
+  // decide a consult — but hashing 8192 adversarial cap-sized files
+  // would still cost ~1 TiB of logical reads per preflight. Charging a
+  // cumulative budget at the same bound keeps the worst-case capture
+  // read volume linear in the byte bound instead of file-count × bound.
+  // The skip direction is fail-closed by construction: a file the mint
+  // serves without a pin refuses, so starvation can degrade availability
+  // of an already-hostile surface but can never launder content.
+  let consultHashBytesTotal = 0;
   const pinConsult = (abs: string, st: EvidenceSurfaceFile) => {
     if (st.kind !== undefined || st.link !== undefined) return;
     if (isForgeEvidenceNamespaceFile(abs, gitDir, commonDir)) {
@@ -5330,8 +5442,11 @@ export async function captureEvidenceSurface(
       }
       if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) return;
     }
+    if (consultHashBytesTotal + Math.min(st.size, OVERLAY_BYTE_BOUND + 1) > OVERLAY_BYTE_BOUND)
+      return;
     const pin = safeHashFile(abs, OVERLAY_BYTE_BOUND);
     if (pin === null) return;
+    consultHashBytesTotal += pin.size;
     consultPins.set(abs, pin);
   };
   for (const [abs, st] of rootFilesMap) pinConsult(abs, st);
@@ -5368,8 +5483,15 @@ export async function captureEvidenceSurface(
   const barrierTargets = new Map<string, { abs: string; ctimeNs: bigint }>();
   const applyWriteBarrier = (
     abs: string,
-    mapEntry?: { map: Map<string, EvidenceSurfaceFile>; key: string },
+    mapEntry?:
+      | { map: Map<string, EvidenceSurfaceFile>; key: string }
+      | Array<{ map: Map<string, EvidenceSurfaceFile>; key: string }>,
   ) => {
+    const mapEntries = mapEntry === undefined
+      ? []
+      : Array.isArray(mapEntry)
+        ? mapEntry
+        : [mapEntry];
     let st;
     try {
       st = statSync(abs, { bigint: true });
@@ -5397,10 +5519,10 @@ export async function captureEvidenceSurface(
         dev = st2.dev;
         ino = st2.ino;
         ctimeNs = st2.ctimeNs;
-        if (mapEntry !== undefined) {
-          const cur = mapEntry.map.get(mapEntry.key);
+        for (const me of mapEntries) {
+          const cur = me.map.get(me.key);
           if (cur !== undefined) {
-            mapEntry.map.set(mapEntry.key, { ...cur, ctimeMs: st2f.ctimeMs });
+            me.map.set(me.key, { ...cur, ctimeMs: st2f.ctimeMs });
           }
         }
       } catch {
@@ -5418,12 +5540,23 @@ export async function captureEvidenceSurface(
   if (indexAbs !== null) {
     // The index's rootFiles entry needs the post-chmod ctime too —
     // otherwise the arm pins the pre-barrier change time and every
-    // settle reads the barrier itself as drift.
-    const cur = rootFilesMap.get(indexAbs);
-    applyWriteBarrier(
-      indexAbs,
-      cur === undefined ? undefined : { map: rootFilesMap, key: indexAbs },
-    );
+    // settle reads the barrier itself as drift. In a linked-worktree
+    // layout the same inode is ALSO fingerprinted through the
+    // worktree-files channel (the own-metadir sweep), and a stale
+    // second entry reads the barrier chmod as surface drift on the
+    // very first reprove — the false-refuse the linked-worktree
+    // warming consult had been hiding (RFC-0086 review round 1).
+    const entries: Array<{ map: Map<string, EvidenceSurfaceFile>; key: string }> = [];
+    if (rootFilesMap.get(indexAbs) !== undefined) {
+      entries.push({ map: rootFilesMap, key: indexAbs });
+    }
+    if (worktreesDir !== null) {
+      const wtKey = path.relative(worktreesDir, indexAbs);
+      if (!wtKey.startsWith("..") && worktreeFilesMap.get(wtKey) !== undefined) {
+        entries.push({ map: worktreeFilesMap, key: wtKey });
+      }
+    }
+    applyWriteBarrier(indexAbs, entries.length === 0 ? undefined : entries);
   }
   for (const abs of sharedIndexBytesMap.keys()) {
     const cur = rootFilesMap.get(abs);
