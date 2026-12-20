@@ -14,6 +14,7 @@
   <item>RFC-0086 review round 5: exact full-ref chain consistency, frozen flow-config generation, reftable/non-UTF8 fail-closed contracts, and documented nondumpable-residual scope.</item>
   <item>RFC-0086 review round 6: git-exact symref whitespace refusal (AC-19), packed-refs tab-separator and overlong truncated-symref non-UTF8 probes (AC-15), all RED-verified against the round-5 implementation.</item>
   <item>RFC-0086 review round 7: object-format-exact post-witness oid-width refusals (AC-20), faithful foreign-worktree refs overlay closure (AC-21), foreign-metadir non-UTF8 refusal (AC-22), and foreign pseudo-ref escape refusal (AC-23).</item>
+  <item>RFC-0086 review round 8: positional skip-name closure across common/current/foreign refs (AC-24) and git-created non-UTF8 foreign worktree path refusal (AC-25), RED-verified against round 7.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -1449,6 +1450,164 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     expect(r.stderr ?? "").toContain("non-UTF8 symref target unsupported");
     expect(r.stdout ?? "").not.toContain("�");
     expect(Buffer.from(r.stdout ?? "", "utf8").includes(Buffer.from([0xff]))).toBe(false);
+  });
+
+  it("AC-24: skip-named refs are positional namespace data — enumeration, packed shadow precedence, and current/foreign per-worktree chains stay byte-exact", async () => {
+    // Round-7 critical: OVERLAY_SKIP_DIRS was applied by basename even
+    // beneath refs/**, so ordinary git-created branches whose components
+    // happen to be named like gitdir structure vanished from the mint.
+    const { root, head } = initRepo("rfc0086-skiprefs-main-");
+    for (const branch of [
+      "hooks/z",
+      "logs/x",
+      "objects/y",
+      "modules/m",
+      "lfs/l",
+      "rr-cache/r",
+      "topic/logs/x",
+    ]) {
+      git(root, ["branch", branch, head]);
+    }
+    const rawBranches = execFileSync("git", ["-C", root, "branch", "--list"], { encoding: "utf8" });
+    const rawRefs = execFileSync("git", ["-C", root, "for-each-ref", "refs/heads"], { encoding: "utf8" });
+    const p1 = await evidenceRepoPreflight(root);
+    held.push(p1);
+    expect(p1).not.toBeNull();
+    expect(p1!.shapeViolations).toEqual([]);
+    const trustedBranches = await verifierGit(root, ["branch", "--list"], { preflight: p1 });
+    const trustedRefs = await verifierGit(root, ["for-each-ref", "refs/heads"], { preflight: p1 });
+    expect({
+      branchExit: trustedBranches.exitCode,
+      branchByteExact: trustedBranches.stdout === rawBranches,
+      refExit: trustedRefs.exitCode,
+      refByteExact: trustedRefs.stdout === rawRefs,
+      carriesSkipRefs:
+        trustedRefs.stdout.includes("refs/heads/logs/x") &&
+        trustedRefs.stdout.includes("refs/heads/objects/y") &&
+        trustedRefs.stdout.includes("refs/heads/hooks/z"),
+    }).toEqual({
+      branchExit: 0,
+      branchByteExact: true,
+      refExit: 0,
+      refByteExact: true,
+      carriesSkipRefs: true,
+    });
+
+    // Loose-over-packed precedence is the correctness inversion, not a
+    // freshness race: pack c1, then force the same ref to loose c2. Raw
+    // git resolves c2; the round-7 overlay served the stale packed c1.
+    const shadow = initRepo("rfc0086-skipshadow-");
+    git(shadow.root, ["branch", "logs/x", shadow.head]);
+    git(shadow.root, ["pack-refs", "--all"]);
+    writeFileSync(path.join(shadow.root, "seed.txt"), "newer\n");
+    git(shadow.root, ["add", "seed.txt"]);
+    git(shadow.root, ["commit", "-qm", "newer"]);
+    const newer = git(shadow.root, ["rev-parse", "HEAD"]);
+    git(shadow.root, ["branch", "-f", "logs/x", newer]);
+    const shadowArgs = ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/logs"];
+    const rawShadow = execFileSync("git", ["-C", shadow.root, ...shadowArgs], { encoding: "utf8" });
+    expect(rawShadow).toContain(`${newer} refs/heads/logs/x`);
+    const p2 = await evidenceRepoPreflight(shadow.root);
+    held.push(p2);
+    expect(p2).not.toBeNull();
+    expect(p2!.shapeViolations).toEqual([]);
+    const trustedShadow = await verifierGit(shadow.root, shadowArgs, { preflight: p2 });
+    expect({
+      exit: trustedShadow.exitCode,
+      byteExact: trustedShadow.stdout === rawShadow,
+      servesNewer: trustedShadow.stdout.includes(newer),
+      servesStale: trustedShadow.stdout.includes(shadow.head),
+    }).toEqual({ exit: 0, byteExact: true, servesNewer: true, servesStale: false });
+
+    // The same positional rule applies inside the CURRENT linked
+    // worktree's own per-worktree namespace.
+    const cur = initRepo("rfc0086-skipcur-main-");
+    const curParent = mkdtempSync(path.join(os.tmpdir(), "rfc0086-skipcur-wt-"));
+    tmpdirs.push(curParent);
+    const curWt = path.join(curParent, "wt");
+    git(cur.root, ["worktree", "add", "-q", curWt, "-b", "wtbranch", cur.head]);
+    git(curWt, ["update-ref", "refs/worktree/logs/x", cur.head]);
+    const curArgs = ["for-each-ref", "--format=%(objectname) %(refname)", "refs/worktree"];
+    const rawCur = execFileSync("git", ["-C", curWt, ...curArgs], { encoding: "utf8" });
+    expect(rawCur).toContain("refs/worktree/logs/x");
+    const p3 = await evidenceRepoPreflight(curWt);
+    held.push(p3);
+    expect(p3).not.toBeNull();
+    expect(p3!.shapeViolations).toEqual([]);
+    const trustedCur = await verifierGit(curWt, curArgs, { preflight: p3 });
+    expect({ exit: trustedCur.exitCode, byteExact: trustedCur.stdout === rawCur }).toEqual({
+      exit: 0,
+      byteExact: true,
+    });
+
+    // … and inside a FOREIGN metadir chain consulted by worktree list.
+    const foreign = initRepo("rfc0086-skipforeign-main-");
+    const foreignParent = mkdtempSync(path.join(os.tmpdir(), "rfc0086-skipforeign-wt-"));
+    tmpdirs.push(foreignParent);
+    const foreignWt = path.join(foreignParent, "wt");
+    git(foreign.root, ["worktree", "add", "-q", foreignWt, "-b", "wtbranch", foreign.head]);
+    git(foreignWt, ["update-ref", "refs/worktree/logs/x", foreign.head]);
+    git(foreignWt, ["symbolic-ref", "HEAD", "refs/worktree/logs/x"]);
+    const wtArgs = ["worktree", "list", "--porcelain"];
+    const rawForeign = execFileSync("git", ["-C", foreign.root, ...wtArgs], { encoding: "utf8" });
+    const foreignBlock = rawForeign
+      .split("\n\n")
+      .find((block) => block.startsWith(`worktree ${foreignWt}\n`)) ?? "";
+    expect(foreignBlock).toContain("branch refs/worktree/logs/x");
+    expect(foreignBlock).toContain(`HEAD ${foreign.head}`);
+    const p4 = await evidenceRepoPreflight(foreign.root);
+    held.push(p4);
+    expect(p4).not.toBeNull();
+    expect(p4!.shapeViolations).toEqual([]);
+    const trustedForeign = await verifierGit(foreign.root, wtArgs, { preflight: p4 });
+    expect({ exit: trustedForeign.exitCode, byteExact: trustedForeign.stdout === rawForeign }).toEqual({
+      exit: 0,
+      byteExact: true,
+    });
+  });
+
+  it("AC-25: a git-created foreign worktree path with non-UTF8 bytes fails closed instead of U+FFFD trusted porcelain", async () => {
+    const base = mkdtempSync(path.join(os.tmpdir(), "rfc0086-nonutf8wtpath-"));
+    tmpdirs.push(base);
+    const main = path.join(base, "main");
+    // Python byte argv creates the parent path as bytes; git itself then
+    // performs the ordinary `worktree add` and writes those bytes into the
+    // foreign metadir's gitdir file. No metadata file is hand-edited.
+    const setup = spawnSync("python3", [
+      "-c",
+      String.raw`
+import subprocess,sys,os
+base=os.fsencode(sys.argv[1]); main=base+b'/main'; wtparent=base+b'/p\xff'; wt=wtparent+b'/wt'
+subprocess.run([b'git',b'init',b'-q',b'-b',b'main',main],check=True)
+subprocess.run([b'git',b'-C',main,b'config',b'user.email',b't@t'],check=True)
+subprocess.run([b'git',b'-C',main,b'config',b'user.name',b't'],check=True)
+open(main+b'/x','wb').write(b'x')
+subprocess.run([b'git',b'-C',main,b'add',b'x'],check=True)
+subprocess.run([b'git',b'-C',main,b'commit',b'-qm',b'x'],check=True)
+os.mkdir(wtparent)
+subprocess.run([b'git',b'-C',main,b'worktree',b'add',b'-q',wt,b'-b',b'wtbranch'],check=True)
+`,
+      base,
+    ], { encoding: "utf8" });
+    if (setup.status !== 0) throw new Error(`non-UTF8 worktree setup failed: ${setup.stderr}`);
+    const raw = spawnSync("git", ["-C", main, "worktree", "list", "--porcelain"]);
+    expect(raw.status).toBe(0);
+    expect(raw.stdout.includes(Buffer.from([0xff]))).toBe(true);
+    const p = await evidenceRepoPreflight(main);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(
+      p!.shapeViolations.some(
+        (v) => v.includes("non-UTF8") && v.includes("gitdir") && v.includes("worktrees/"),
+      ),
+    ).toBe(true);
+    const r = await verifierGit(main, ["worktree", "list", "--porcelain"], { preflight: p });
+    expect({
+      refused: r.exitCode !== 0,
+      diagnostic: (r.stderr ?? "").includes("non-UTF8"),
+      noReplacement: !(r.stdout ?? "").includes("�"),
+      noRawByte: !Buffer.from(r.stdout ?? "", "utf8").includes(Buffer.from([0xff])),
+    }).toEqual({ refused: true, diagnostic: true, noReplacement: true, noRawByte: true });
   });
 
   it("AC-23: foreign worktree chains leaving refs/** refuse instead of serving unminted pseudo-refs", async () => {

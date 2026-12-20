@@ -35,6 +35,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>RFC-1644: skip the worktree-surface capture for consults whose arm consumes none</item>
   <item>RFC-0086 review round 5: exact full-ref HEAD consistency, pinned-byte chain resolution, and fail-closed reftable/non-UTF8 ref contracts</item>
   <item>RFC-0086 review round 7: object-format-exact loose oid terminals, bracketed exact-ref witnesses, foreign-worktree refs pin/mint closure with pseudo-ref escape refusal, and byte-exact foreign HEAD scanning</item>
+  <item>RFC-0086 review round 8: positional gitdir-structural skip semantics for refs/data namespaces, exact foreign gitdir path encoding refusal, and fail-closed non-UTF8 trusted child output</item>
   <history>RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -1170,9 +1171,8 @@ function classifyTopology(
       // already consumed the malicious one, or vice versa).
       const b = readBytes(p);
       if (gitfileNode === undefined) gitfileNode = { path: p, bytes: b };
-      const m = b === null ? null : /^gitdir:\s*(.+)$/m.exec(b.toString("utf8").trim());
-      if (m === null) return false;
-      const target = m[1]!.trim();
+      const target = b === null ? null : parseGitfileTargetStrict(b);
+      if (target === null) return false;
       const abs = path.isAbsolute(target) ? target : path.resolve(level, target);
       return real(abs) === gitDirReal;
     }
@@ -1883,6 +1883,18 @@ export async function execEvidenceGit(
     maxBuffer: 64 * 1024 * 1024,
     input: opts?.input,
   });
+  // The evidence result API is a UTF-8 string API. Child output is bytes,
+  // so non-round-trippable bytes can never be represented faithfully;
+  // refuse before the lossy conversion rather than manufacture U+FFFD.
+  // Internal byte-defined consumers that need exact path/name bytes are
+  // therefore fail-closed until a byte-carrying API is introduced.
+  if (!utf8Roundtrips(r.stdout) || (r.exitCode === 0 && !utf8Roundtrips(r.stderr))) {
+    return {
+      exitCode: -1,
+      stdout: "",
+      stderr: `${EVIDENCE_REFUSED_PREFIX}: non-UTF8 child output unsupported by the byte-exact evidence contract`,
+    };
+  }
   return { exitCode: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
 }
 
@@ -2831,14 +2843,20 @@ interface EvidenceGitdirOverlay {
   held: { dst: string; bytes: Buffer; ctimeNs: bigint; ino?: bigint }[];
 }
 
-// Trees the overlay never mints: objects ride GIT_OBJECT_DIRECTORY,
-// hooks are an exec surface, logs/`@{…}` consults are refused outright,
-// modules/ lfs/ rr-cache/ are off-table. Raw git CAN still resolve an
-// explicitly named nested pseudo-ref beneath these basenames (git 2.53.0:
-// `forge/hooks/x` carrying an oid resolves) — the skip is sound only
-// because every file beneath them stays inside the fingerprint's nested
-// shape scrutiny, so ref-parseable content refuses before any child
-// consult and non-ref content cannot resolve through the missing copy.
+// Trees the overlay never mints AT A GITDIR/Metadir structural level:
+// objects ride GIT_OBJECT_DIRECTORY, hooks are an exec surface,
+// logs/`@{…}` consults are refused outright, and modules/lfs/rr-cache/
+// are off-table. The skip is POSITIONAL, never a basename rule: git
+// accepts ordinary refs such as refs/heads/logs/x, refs/heads/objects/y,
+// and refs/heads/hooks/z (verified on git 2.53.0), and those refs live in
+// directories with the same names beneath refs/**. Skipping there omits
+// canonical loose refs and can invert loose-over-packed precedence. Raw
+// git CAN still resolve an explicitly named nested pseudo-ref beneath a
+// skipped structural tree (for example forge/hooks/x carrying an oid) —
+// the structural skip remains sound only because every file beneath those
+// positions stays inside the fingerprint's nested shape scrutiny, so
+// ref-parseable content refuses before any child consult and non-ref
+// content cannot resolve through the missing copy.
 const OVERLAY_SKIP_DIRS = new Set([
   "objects",
   "hooks",
@@ -2848,6 +2866,13 @@ const OVERLAY_SKIP_DIRS = new Set([
   "rr-cache",
   ".git",
 ]);
+
+type OverlayTreeLevel = "gitdir" | "worktrees" | "metadir" | "data";
+
+/** True only at a real gitdir/metadir structural child position — never inside refs/** or data trees. */
+function isOverlayStructuralSkipDir(level: OverlayTreeLevel, name: string): boolean {
+  return level === "gitdir" && OVERLAY_SKIP_DIRS.has(name);
+}
 const OVERLAY_SKIP_FILES = new Set(["index", "index.lock"]);
 const OVERLAY_FILE_BOUND = 8192;
 const OVERLAY_BYTE_BOUND = 128 * 1024 * 1024;
@@ -2923,7 +2948,10 @@ function isForgeOverlayMintableFile(
   const name = segments[segments.length - 1]!;
   if (name.endsWith(".lock")) return false;
   for (const dirSegment of segments.slice(0, -1)) {
-    if (OVERLAY_SKIP_DIRS.has(dirSegment)) return false;
+    // The structural skip set does not apply inside the forge evidence
+    // namespace: forge/** is data, never a gitdir structural level, so a
+    // directory named objects/logs/hooks there is legitimate payload and
+    // mint/pin eligibility must not drop it by basename.
     // `worktrees`-named trees beneath the forge namespace never mint at
     // all (symmetric exclusion, RFC-0085 review OBS-D): letting the
     // mint's gitdir-structural metadir narrowing apply to evidence data
@@ -3003,7 +3031,7 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
       const sp = path.join(src, e.name);
       const dp = path.join(dst, e.name);
       if (e.isDirectory()) {
-        if (OVERLAY_SKIP_DIRS.has(e.name) || isOpaqueAuthorityCacheDir(sp)) continue;
+        if (isOverlayStructuralSkipDir(level, e.name) || isOpaqueAuthorityCacheDir(sp)) continue;
         // Lock-bookkeeping trees (`<lock>.break.<generation>` election
         // dirs) never mint: the carried names resolve as nested
         // pseudo-refs in raw git, so copying them would hand a planted
@@ -3147,13 +3175,33 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
   // a `mkdirSync` call site inside this file is an io-mutation hit in
   // the static reachability scan gating every read-only command, and
   // `cpSync` is deliberately not on that list. The filter prunes the
-  // same skip set the walk below enforces; `s === src` keeps the root
-  // eligible even when its basename is `.git`.
+  // same POSITIONAL skip set the walk below enforces; `s === src` keeps
+  // the root eligible even when its basename is `.git`. cpSync's filter
+  // receives no traversal role, so the parent role is re-derived from the
+  // real worktree-container geometry: a skip name is structural only as
+  // an immediate child of a copy-root gitdir or of the own worktree
+  // metadir. Beneath refs/** and data trees the same byte name is a
+  // legitimate namespace component and must copy.
+  const copyParentLevel = (
+    candidate: string,
+    copyRoot: string,
+    rootLevel: OverlayTreeLevel,
+  ): OverlayTreeLevel => {
+    const parent = path.dirname(candidate);
+    if (parent === copyRoot) return rootLevel;
+    if (fp.worktreesDir !== null) {
+      if (parent === fp.worktreesDir) return "worktrees";
+      if (path.dirname(parent) === fp.worktreesDir) {
+        return path.basename(parent) === ownWtId ? "gitdir" : "metadir";
+      }
+    }
+    return "data";
+  };
   const copyTree = (
     src: string,
     dst: string,
     commonTarget: string,
-    level: "gitdir" | "worktrees" | "metadir" | "data",
+    level: OverlayTreeLevel,
   ): boolean => {
     try {
       cpSync(src, dst, {
@@ -3167,7 +3215,7 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
           // Every `worktrees/<id>` metadir dir passes — the walk below
           // narrows foreign metadirs to the consultable member set
           // (CX-r36-B1), so the skeleton must exist for the mint.
-          return !OVERLAY_SKIP_DIRS.has(path.basename(s));
+          return !isOverlayStructuralSkipDir(copyParentLevel(s, src, level), path.basename(s));
         },
       });
       chmodSync(dst, 0o700);
@@ -3901,6 +3949,24 @@ function utf8Roundtrips(bytes: Buffer): boolean {
   return Buffer.from(text, "utf8").equals(bytes);
 }
 
+/** UTF-8 text only when the conversion is byte-exact; null is the fail-closed non-text answer. */
+function utf8ExactText(bytes: Buffer): string | null {
+  return utf8Roundtrips(bytes) ? bytes.toString("utf8") : null;
+}
+
+/**
+ * Parse a `.git` gitfile's target only through byte-exact UTF-8. A
+ * non-round-trippable path is a legitimate filesystem byte string git can
+ * create, but this verifier's string-path evidence API cannot address it;
+ * null makes every caller fail closed instead of resolving a U+FFFD path.
+ */
+function parseGitfileTargetStrict(bytes: Buffer): string | null {
+  const text = utf8ExactText(bytes);
+  if (text === null) return null;
+  const m = /^gitdir:\s*(.+)$/m.exec(text.trim());
+  return m === null ? null : m[1]!.trim();
+}
+
 /**
  * Git's locale-independent `isspace` byte set (sane ctype): tab, LF, CR,
  * and space. This deliberately does NOT include C `isspace`'s VT/FF —
@@ -4475,8 +4541,18 @@ export function judgeEvidenceRepoSurface(
           }
           return safeReadBytes(path.join(meta, member));
         };
-        const gd = memberBytes("gitdir")?.toString("utf8").trim();
-        const cd = memberBytes("commondir")?.toString("utf8").trim();
+        const memberText = (member: string): string | undefined => {
+          const bytes = memberBytes(member);
+          if (bytes === null) return undefined;
+          // `gitdir`/`commondir` are path-bearing byte channels. Never
+          // validate through lossy UTF-8: a non-round-trippable byte is
+          // malformed/unproven here and the capture-side contract scan
+          // names it explicitly before this judgment runs.
+          const text = utf8ExactText(bytes);
+          return text === null ? undefined : text.trim();
+        };
+        const gd = memberText("gitdir");
+        const cd = memberText("commondir");
         const hdBytes = memberBytes("HEAD");
         const hdParsed = hdBytes === null ? null : parseCapturedLooseRef(hdBytes, looseOidHexLen);
         const ix = memberBytes("index");
@@ -4521,7 +4597,9 @@ export function judgeEvidenceRepoSurface(
       if (path.dirname(entry.path) !== fingerprint.gitDir) continue;
       if (name === "commondir") {
         if (isMetadir) {
-          const txt = entry.bytes?.toString("utf8").trim();
+          const txt = entry.bytes === null || entry.bytes === undefined
+            ? undefined
+            : (utf8ExactText(entry.bytes)?.trim() ?? undefined);
           const resolved =
             txt !== undefined && txt.length > 0
               ? path.isAbsolute(txt)
@@ -5001,9 +5079,9 @@ function discoverGitMetaHazards(repoRoot: string): string[] {
       hazards.push(p);
       return hazards;
     }
-    const m = /^gitdir:\s*(.+)$/m.exec(bytes.toString("utf8").trim());
-    if (m !== null) {
-      const meta = path.isAbsolute(m[1]!.trim()) ? m[1]!.trim() : path.resolve(dir, m[1]!.trim());
+    const target = parseGitfileTargetStrict(bytes);
+    if (target !== null) {
+      const meta = path.isAbsolute(target) ? target : path.resolve(dir, target);
       scanGitdir(meta);
       // A linked-worktree metadir (`<common>/worktrees/<id>`) holds no
       // refs of its own — they live in the structural common dir two
@@ -5490,11 +5568,9 @@ export async function captureEvidenceSurface(
       if (bytes !== null) {
         dotGit = { kind: "file", bytes };
         // gitfile → worktree metadir → commondir/gitdir pin the redirect chain.
-        const m = /^gitdir:\s*(.+)$/m.exec(bytes.toString("utf8").trim());
-        if (m !== null) {
-          const meta = path.isAbsolute(m[1]!.trim())
-            ? m[1]!.trim()
-            : path.resolve(repoRoot, m[1]!.trim());
+        const target = parseGitfileTargetStrict(bytes);
+        if (target !== null) {
+          const meta = path.isAbsolute(target) ? target : path.resolve(repoRoot, target);
           indirection.push({
             path: path.join(meta, "gitdir"),
             bytes: captureAuthorityBytes(path.join(meta, "gitdir")),
@@ -5903,12 +5979,15 @@ export async function captureEvidenceSurface(
     // starve a victim in principle, and the large-file pin gap closes by
     // construction. Pin eligibility mirrors
     // the mint's universal file-level rules exactly — `.lock` leaves,
-    // basename-skipped trees (`objects`/`hooks`/`logs`/`modules`/`lfs`/
-    // `rr-cache`/`.git`), and gitdir-root skip files never consume even
-    // the trivial pin cost: reflog-sized honest trees would otherwise
-    // turn the capture into wasted I/O, and the load-bearing direction
-    // (every minted file IS pinned) is unaffected because the mint never
-    // serves those shapes either. The foreign-metadir consult narrowing
+    // POSITIONALLY skipped structural trees (`objects`/`hooks`/`logs`/
+    // `modules`/`lfs`/`rr-cache`/`.git` only as immediate gitdir/metadir
+    // children), and gitdir-root skip files never consume even the
+    // trivial pin cost: reflog-sized honest trees would otherwise turn
+    // the capture into wasted I/O, and the load-bearing direction (every
+    // minted file IS pinned) is unaffected because the mint never serves
+    // those shapes either. The same names beneath refs/** are ordinary
+    // namespace components and must pin exactly like every other ref.
+    // The foreign-metadir consult narrowing
     // is already positional in the sweep channels themselves, and any
     // residual over-pinning is security-neutral at this cost. The read
     // is streaming and stops past the overlay byte bound — a file that
@@ -5927,7 +6006,11 @@ export async function captureEvidenceSurface(
         const rel = abs.slice(root.length + 1);
         const segments = rel.split(path.sep);
         if (segments.length === 1 && OVERLAY_SKIP_FILES.has(leaf)) return;
-        if (segments.slice(0, -1).some((seg) => OVERLAY_SKIP_DIRS.has(seg))) return;
+        // Positional structural skip: only a skip-name in the FIRST
+        // segment denotes an immediate child of this gitdir/metadir root.
+        // Every deeper segment is namespace/data — refs/heads/logs/x must
+        // pin and mint exactly like any other loose ref.
+        if (segments.length > 1 && OVERLAY_SKIP_DIRS.has(segments[0]!)) return;
       }
       if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) return;
     }
@@ -6118,6 +6201,17 @@ export async function captureEvidenceSurface(
   if (packedRefsCapture !== null && packedRefsHasNonUtf8Refname(packedRefsCapture)) {
     contractViolations.push(`non-UTF8 refname unsupported (${packedRefsAbs}: packed-refs)`);
   }
+  // Gitfile/commondir/gitdir indirections carry filesystem path bytes.
+  // They are parsed only through byte-exact UTF-8; scan the fused capture
+  // generation explicitly so a git-created non-UTF8 worktree path refuses
+  // as an unsupported contract instead of becoming a U+FFFD path lookup.
+  for (const entry of indirection) {
+    const leaf = path.basename(entry.path);
+    if (entry.path !== dotGitAbs && leaf !== "commondir" && leaf !== "gitdir") continue;
+    if (entry.bytes !== null && !utf8Roundtrips(entry.bytes)) {
+      contractViolations.push(`non-UTF8 indirection path unsupported (${entry.path})`);
+    }
+  }
   // Loose symref TARGETS are byte strings too. Scan every captured loose
   // symref, not merely HEAD's chain: `branch --list`/`symbolic-ref` evidence
   // may print targets outside the current branch chain, and U+FFFD loss is
@@ -6168,6 +6262,41 @@ export async function captureEvidenceSurface(
       }
     }
     scanLooseSymrefEncoding(foreignByteFiles, worktreesDir, "worktrees");
+    // Foreign `gitdir` content is output-bearing byte data: worktree list
+    // prints the path verbatim in its unquoted `worktree <path>` line. The
+    // verifier's string evidence API cannot carry non-UTF8 bytes, so those
+    // paths fail closed before any lossy conversion. `commondir` is the
+    // sibling geometry byte channel and receives the same contract even
+    // though porcelain does not print it directly. `locked` is deliberately
+    // different: git C-quotes non-UTF8 lock reasons into ASCII porcelain
+    // bytes, so the copied bytes can produce byte-exact output.
+    for (const [rel] of worktreeFilesMap) {
+      if (!rel.includes("/")) continue;
+      if (ownPrefix !== null && rel.startsWith(ownPrefix)) continue;
+      const rest = rel.slice(rel.indexOf("/") + 1);
+      if (rest !== "gitdir" && rest !== "commondir") continue;
+      const abs = path.join(worktreesDir, rel);
+      const pin = consultPins.get(abs);
+      if (pin === undefined || pin.size !== pin.head.length) continue;
+      if (!utf8Roundtrips(pin.head)) {
+        contractViolations.push(`non-UTF8 foreign worktree ${rest} path unsupported (worktrees/${rel})`);
+      }
+    }
+    // A metadir id is itself a filesystem byte name. Node's lossy string
+    // readdir cannot address it faithfully, so name it as an explicit
+    // contract violation instead of accidentally omitting the entry.
+    try {
+      for (const entry of readdirSync(worktreesDir, { withFileTypes: true, encoding: "buffer" })) {
+        if (!entry.isDirectory()) continue;
+        if (!utf8Roundtrips(entry.name)) {
+          contractViolations.push(
+            `non-UTF8 foreign worktree metadir id unsupported (worktrees/<0x${entry.name.toString("hex")}>)`,
+          );
+        }
+      }
+    } catch {
+      /* absent/unreadable worktree registry — ordinary surface checks refuse */
+    }
     // Refnames are byte strings too. Scan each foreign refs tree with Buffer
     // dirents; Node's lossy string enumeration cannot prove these names.
     try {
@@ -8652,19 +8781,30 @@ export async function verifierSpawn(
         env: verifierSpawnEnv(opts.extraEnv),
         windowsVerbatimArguments: plan.verbatim,
       });
-      let stdout = "";
-      let stderr = "";
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
       const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 120_000);
-      child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
-      child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
-      child.on("error", () => {
+      child.stdout.on("data", (d: Buffer) => stdoutChunks.push(d));
+      child.stderr.on("data", (d: Buffer) => stderrChunks.push(d));
+      const finish = (code: number): void => {
         clearTimeout(timer);
-        resolve({ exitCode: -1, stdout, stderr });
-      });
-      child.on("close", (code) => {
-        clearTimeout(timer);
-        resolve({ exitCode: code ?? -1, stdout, stderr });
-      });
+        const stdoutBytes = Buffer.concat(stdoutChunks);
+        const stderrBytes = Buffer.concat(stderrChunks);
+        // Trusted child output uses the same UTF-8 string-result contract
+        // as git evidence: non-round-trippable bytes refuse rather than
+        // becoming U+FFFD verdict text.
+        if (!utf8Roundtrips(stdoutBytes) || (code === 0 && !utf8Roundtrips(stderrBytes))) {
+          resolve({
+            exitCode: -1,
+            stdout: "",
+            stderr: `${EVIDENCE_REFUSED_PREFIX}: non-UTF8 child output unsupported by the byte-exact evidence contract`,
+          });
+          return;
+        }
+        resolve({ exitCode: code, stdout: stdoutBytes.toString(), stderr: stderrBytes.toString() });
+      };
+      child.on("error", () => finish(-1));
+      child.on("close", (code) => finish(code ?? -1));
     } catch (e) {
       resolve({ exitCode: -1, stdout: "", stderr: String(e) });
     }
@@ -10078,6 +10218,19 @@ async function verifierGitSpawn(
           stderr: `${EVIDENCE_REFUSED_PREFIX}: served object bytes do not hash to the requested name: git ${args.join(" ")}`,
         };
       }
+    }
+    // Trusted stdout/stderr are byte channels, while VerifierGitResult is
+    // a UTF-8 string API. Refuse non-round-trippable output before the
+    // conversion point: pathnames, refnames, porcelain geometry, and object
+    // payload bytes must never collapse distinct byte strings into U+FFFD
+    // at exit 0. This is the deliberate fail-closed half of the documented
+    // byte contract until the result API carries bytes end to end.
+    if (!utf8Roundtrips(r.stdout) || (r.exitCode === 0 && !utf8Roundtrips(r.stderr))) {
+      return {
+        exitCode: -1,
+        stdout: "",
+        stderr: `${EVIDENCE_REFUSED_PREFIX}: non-UTF8 child output unsupported by the byte-exact evidence contract: git ${args.join(" ")}`,
+      };
     }
     let stdout = r.stdout.toString();
     if (overlayRefs && reportsRepoGeometry(args) && preflight?.overlay != null) {

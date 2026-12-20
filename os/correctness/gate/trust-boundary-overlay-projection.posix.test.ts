@@ -244,12 +244,10 @@ describe("RFC-0085 policy-equivalent forge evidence projections", () => {
     expect(consult.exitCode).not.toBe(0);
   });
 
-  it("OBS-B negative: non-mintable files never consume the forge projection pin budget", async () => {
+  it("OBS-B negative: never-mintable lock artifacts do not consume the forge projection pin budget", async () => {
     const { root } = initRepo("rfc0085-pinbudget-");
     const skipped = [
       writeForgeFile(root, "d0000.lock", "x".repeat(256)),
-      writeForgeFile(root, path.join("objects", "planted"), "x".repeat(256)),
-      writeForgeFile(root, path.join("hooks", "planted"), "x".repeat(256)),
       writeForgeFile(root, "evidence-consult.lock.heartbeat.abcdef", "x".repeat(256)),
     ];
     const target = writeForgeFile(root, path.join("lifecycle", "target.json"), '{"ok":true');
@@ -286,10 +284,10 @@ describe("RFC-0085 policy-equivalent forge evidence projections", () => {
       ["evidence-consult.lock.tomb.1234.1700000000000", false],
       [path.join("evidence-consult.lock.break.3", "ordering"), false],
       ["evidence-consult.lock.heartbeat.abcdef.tmp", false],
-      [path.join("objects", "planted"), false],
-      [path.join("deep", "objects", "planted"), false],
-      [path.join("hooks", "planted"), false],
-      [path.join("logs", "planted"), false],
+      [path.join("objects", "planted"), true],
+      [path.join("deep", "objects", "planted"), true],
+      [path.join("hooks", "planted"), true],
+      [path.join("logs", "planted"), true],
       // OBS-D shapes: gitdir-structural narrowing must never apply to
       // evidence data — nothing beneath a worktrees-named tree mints.
       [path.join("worktrees", "fakeid", "evil"), false],
