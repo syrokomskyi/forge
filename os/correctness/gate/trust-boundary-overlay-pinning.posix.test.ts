@@ -15,6 +15,7 @@
   <item>RFC-0086 review round 6: git-exact symref whitespace refusal (AC-19), packed-refs tab-separator and overlong truncated-symref non-UTF8 probes (AC-15), all RED-verified against the round-5 implementation.</item>
   <item>RFC-0086 review round 7: object-format-exact post-witness oid-width refusals (AC-20), faithful foreign-worktree refs overlay closure (AC-21), foreign-metadir non-UTF8 refusal (AC-22), and foreign pseudo-ref escape refusal (AC-23).</item>
   <item>RFC-0086 review round 8: positional skip-name closure across common/current/foreign refs (AC-24) and git-created non-UTF8 foreign worktree path refusal (AC-25), RED-verified against round 7.</item>
+  <item>RFC-0086 review round 9: structural, position-aware overlay output correction — fd-sentinel literals in valid ref/path fields remain attacker data byte-exactly (AC-26), pure path-answer and mixed-geometry rev-parse channels are dispositioned explicitly (AC-27), and the flow evidence channel applies the same byte-exact UTF-8 gate (AC-28), RED-verified against round 8.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -47,7 +48,7 @@ import {
   verifierGit,
   type EvidencePreflight,
 } from "../../../src/utils/verifier-git.ts";
-import { evidencePreflight as flowEvidencePreflight } from "../../flow/git.ts";
+import { evidencePreflight as flowEvidencePreflight, gitEvidence } from "../../flow/git.ts";
 
 const tmpdirs: string[] = [];
 const held: Array<EvidencePreflight | null> = [];
@@ -1682,5 +1683,166 @@ subprocess.run([b'git',b'-C',main,b'worktree',b'add',b'-q',wt,b'-b',b'wtbranch']
         noZeroOidAnswer: true,
       },
     ]);
+  });
+
+  it("AC-26: fd-sentinel literals in valid worktree ref/path fields stay attacker data byte-exactly", async () => {
+    // Bare-repo forgery shape from the round-8 review: the fd literal is a
+    // valid refname component, while stripping the leading slash from the
+    // replacement path creates another VALID pre-planted ref. Any global
+    // textual substitution therefore manufactures evidence for the decoy ref.
+    const base = mkdtempSync(path.join(os.tmpdir(), "rfc0086-ac26-bare-"));
+    tmpdirs.push(base);
+    const seed = path.join(base, "seed");
+    mkdirSync(seed);
+    git(seed, ["init", "-q", "-b", "main"]);
+    git(seed, ["config", "user.email", "t@example.test"]);
+    git(seed, ["config", "user.name", "Witness"]);
+    writeFileSync(path.join(seed, "x"), "x\n");
+    git(seed, ["add", "x"]);
+    git(seed, ["commit", "-qm", "c1"]);
+    const c1 = git(seed, ["rev-parse", "HEAD"]);
+    writeFileSync(path.join(seed, "x"), "y\n");
+    git(seed, ["add", "x"]);
+    git(seed, ["commit", "-qm", "c2"]);
+    const c2 = git(seed, ["rev-parse", "HEAD"]);
+    const bare = path.join(base, "main.git");
+    execFileSync("git", ["clone", "-q", "--bare", seed, bare]);
+    const decoyRef = `x${bare}`;
+    expect(spawnSync("git", ["check-ref-format", "--branch", decoyRef]).status).toBe(0);
+    git(bare, ["branch", decoyRef, c2]);
+    const fdRef = "x/proc/self/fd/4";
+    const wt = path.join(base, "wt");
+    git(bare, ["worktree", "add", "-q", wt, "-b", fdRef, c1]);
+    // Positive control in the same output: an ordinary checked-out branch and
+    // worktree path must remain exactly as raw git reports them.
+    const ordinaryWt = path.join(base, "ordinary wt");
+    git(bare, ["worktree", "add", "-q", ordinaryWt, "-b", "ordinary/topic", c2]);
+    const rawBare = spawnSync("git", ["-C", bare, "worktree", "list", "--porcelain"]);
+    expect(rawBare.status).toBe(0);
+    expect(rawBare.stdout.toString("utf8")).toContain(`branch refs/heads/${fdRef}\n`);
+    expect(rawBare.stdout.toString("utf8")).toContain("branch refs/heads/ordinary/topic\n");
+    const pb = await evidenceRepoPreflight(bare);
+    held.push(pb);
+    expect(pb).not.toBeNull();
+    expect(pb?.shapeViolations ?? []).toEqual([]);
+    const rb = await verifierGit(bare, ["worktree", "list", "--porcelain"], { preflight: pb });
+    expect({
+      exitCode: rb.exitCode,
+      byteExact: Buffer.from(rb.stdout ?? "", "utf8").equals(rawBare.stdout),
+      fdRefPreserved: (rb.stdout ?? "").includes(`branch refs/heads/${fdRef}\n`),
+      decoyNotManufactured: !(rb.stdout ?? "").includes(`branch refs/heads/${decoyRef}\n`),
+    }).toEqual({ exitCode: 0, byteExact: true, fdRefPreserved: true, decoyNotManufactured: true });
+
+    // Non-bare substring variants: the same valid refname and a real
+    // attacker-chosen foreign worktree path both contain the sentinel only as
+    // content. Neither is a verifier-generated main-worktree path field.
+    const nonbare = initRepo("rfc0086-ac26-nonbare-main-");
+    const nbBase = mkdtempSync(path.join(os.tmpdir(), "rfc0086-ac26-nonbare-wts-"));
+    tmpdirs.push(nbBase);
+    const fdPathWt = path.join(nbBase, "proc", "self", "fd", "4", "wt");
+    mkdirSync(path.dirname(fdPathWt), { recursive: true });
+    git(nonbare.root, ["worktree", "add", "-q", fdPathWt, "-b", fdRef, nonbare.head]);
+    const ordinaryNb = path.join(nbBase, "ordinary-linked");
+    git(nonbare.root, ["worktree", "add", "-q", ordinaryNb, "-b", "ordinary/linked", nonbare.head]);
+    const rawNb = spawnSync("git", ["-C", nonbare.root, "worktree", "list", "--porcelain"]);
+    expect(rawNb.status).toBe(0);
+    expect(rawNb.stdout.toString("utf8")).toContain(`worktree ${fdPathWt}\n`);
+    expect(rawNb.stdout.toString("utf8")).toContain(`branch refs/heads/${fdRef}\n`);
+    const pn = await evidenceRepoPreflight(nonbare.root);
+    held.push(pn);
+    expect(pn).not.toBeNull();
+    expect(pn?.shapeViolations ?? []).toEqual([]);
+    const rn = await verifierGit(nonbare.root, ["worktree", "list", "--porcelain"], { preflight: pn });
+    expect({
+      exitCode: rn.exitCode,
+      byteExact: Buffer.from(rn.stdout ?? "", "utf8").equals(rawNb.stdout),
+      fdPathPreserved: (rn.stdout ?? "").includes(`worktree ${fdPathWt}\n`),
+      ordinaryPathPreserved: (rn.stdout ?? "").includes(`worktree ${ordinaryNb}\n`),
+    }).toEqual({
+      exitCode: 0,
+      byteExact: true,
+      fdPathPreserved: true,
+      ordinaryPathPreserved: true,
+    });
+  });
+
+  it("AC-27: geometry output correction is structural — porcelain worktree and pure git-path only, mixed geometry refuses", async () => {
+    const { root } = initRepo("rfc0086-ac27-main-");
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(p?.shapeViolations ?? []).toEqual([]);
+
+    for (const args of [
+      ["worktree", "list", "--porcelain"],
+      ["worktree", "list", "--porcelain", "-z"],
+    ] as const) {
+      const raw = spawnSync("git", ["-C", root, ...args]);
+      expect(raw.status).toBe(0);
+      const r = await verifierGit(root, [...args], { preflight: p });
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        byteExact: Buffer.from(r.stdout ?? "", "utf8").equals(raw.stdout),
+        realMainPath: (r.stdout ?? "").includes(root),
+      }).toEqual({ args: args.join(" "), exitCode: 0, byteExact: true, realMainPath: true });
+    }
+
+    // The human-oriented columnar form cannot be rewritten byte-exactly: its
+    // padding depends on every path and its path column is ambiguous when a
+    // path contains spaces. The verifier-owned token therefore refuses rather
+    // than becoming re-padded or partially substituted evidence.
+    const columnar = await verifierGit(root, ["worktree", "list"], { preflight: p });
+    expect({
+      exitCode: columnar.exitCode,
+      refused: (columnar.stderr ?? "").includes("EVIDENCE-REFUSED"),
+      noMainTokenLeak: !(columnar.stdout ?? "").includes("/proc/self/fd/"),
+    }).toEqual({ exitCode: -1, refused: true, noMainTokenLeak: true });
+
+    // A pure --git-path answer is one complete path field. The active fd or
+    // overlay spelling can be rebound structurally and remains the honest
+    // real-repository answer. This includes the private index transport.
+    const gitPath = await verifierGit(root, ["rev-parse", "--git-path", "HEAD"], { preflight: p });
+    expect({ exitCode: gitPath.exitCode, stdout: gitPath.stdout }).toEqual({
+      exitCode: 0,
+      stdout: `${root}/.git/HEAD\n`,
+    });
+    const indexPath = await verifierGit(root, ["rev-parse", "--git-path", "index"], { preflight: p });
+    expect({ exitCode: indexPath.exitCode, stdout: indexPath.stdout }).toEqual({
+      exitCode: 0,
+      stdout: `${root}/.git/index\n`,
+    });
+
+    // Mixed rev-parse output interleaves caller/adversary-influenced rev text
+    // with geometry answer lines. Since argv admits abbreviations, revs, and
+    // pathspec separators, line positions are not a proof of which token is
+    // verifier-generated; an in-use private token is fail-closed there.
+    const mixed = await verifierGit(root, ["rev-parse", "--git-dir", "HEAD"], { preflight: p });
+    expect({
+      exitCode: mixed.exitCode,
+      refused: (mixed.stderr ?? "").includes("EVIDENCE-REFUSED"),
+      stdoutEmpty: mixed.stdout === "",
+    }).toEqual({ exitCode: -1, refused: true, stdoutEmpty: true });
+  });
+
+  it("AC-28: the flow evidence channel refuses non-UTF8 trusted output instead of manufacturing U+FFFD", async () => {
+    const { root } = initRepo("rfc0086-ac28-flowutf8-");
+    writeFileSync(path.join(root, "bin"), Buffer.from([0xff, 0x41]));
+    git(root, ["add", "bin"]);
+    git(root, ["commit", "-qm", "binary"]);
+    const binaryOid = git(root, ["rev-parse", "HEAD:bin"]);
+    const textOid = git(root, ["rev-parse", "HEAD:seed.txt"]);
+
+    const bad = await gitEvidence(root, ["cat-file", "blob", binaryOid]);
+    expect({
+      exitCode: bad.exitCode,
+      refused: (bad.stderr ?? "").includes("non-UTF8 child output"),
+      stdoutEmpty: bad.stdout === "",
+    }).toEqual({ exitCode: -1, refused: true, stdoutEmpty: true });
+
+    // Positive control: ordinary UTF-8 object bytes on the same channel are
+    // unaffected by the gate and still pass the object-hash proof.
+    const good = await gitEvidence(root, ["cat-file", "blob", textOid]);
+    expect({ exitCode: good.exitCode, stdout: good.stdout }).toEqual({ exitCode: 0, stdout: "seed\n" });
   });
 });

@@ -36,6 +36,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>RFC-0086 review round 5: exact full-ref HEAD consistency, pinned-byte chain resolution, and fail-closed reftable/non-UTF8 ref contracts</item>
   <item>RFC-0086 review round 7: object-format-exact loose oid terminals, bracketed exact-ref witnesses, foreign-worktree refs pin/mint closure with pseudo-ref escape refusal, and byte-exact foreign HEAD scanning</item>
   <item>RFC-0086 review round 8: positional gitdir-structural skip semantics for refs/data namespaces, exact foreign gitdir path encoding refusal, and fail-closed non-UTF8 trusted child output</item>
+  <item>RFC-0086 review round 9: structural position-aware geometry output correction with fail-closed mixed/columnar channels — no global substitution of fd/overlay literals in trusted evidence</item>
   <history>RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -2352,12 +2353,188 @@ export function geometryLocalAnswer(
   return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
 }
 
+/** Result of correcting verifier-owned geometry tokens in trusted child output. */
+export type OverlayGeometryOutputRewrite =
+  | { ok: true; stdout: string }
+  | { ok: false; reason: string };
+
+interface OverlayOutputPathMapping {
+  token: string;
+  replacement: string;
+}
+
+function outputPathHasPrefix(value: string, token: string): boolean {
+  return value === token || value.startsWith(`${token}/`);
+}
+
+function replaceOutputPathPrefix(value: string, token: string, replacement: string): string | null {
+  if (!outputPathHasPrefix(value, token)) return null;
+  return `${replacement}${value.slice(token.length)}`;
+}
+
+function realPathForOverlayOutputPath(
+  value: string,
+  overlay: { gitDir: string; commonDir?: string },
+  fp: EvidenceFingerprint,
+): string {
+  const overlayPairs: Array<[string, string | null]> = [];
+  if (overlay.commonDir !== undefined) overlayPairs.push([overlay.commonDir, fp.commonDir]);
+  overlayPairs.push([overlay.gitDir, fp.gitDir]);
+  overlayPairs.sort((a, b) => b[0].length - a[0].length);
+  for (const [token, replacement] of overlayPairs) {
+    if (replacement === null) continue;
+    const rewritten = replaceOutputPathPrefix(value, token, replacement);
+    if (rewritten !== null) return rewritten;
+  }
+  return value;
+}
+
 /**
- * Geometry spawn output under the overlay `GIT_DIR` can embed mint
- * paths — `--git-dir`/`--git-common-dir`/`--git-path`/`--local-env-vars`
- * print env values verbatim (verified). The child resolved every REF
- * through minted bytes; only path-shaped ANSWER tokens need the real
- * anchors substituted back (CX-r36-B).
+ * Path mappings whose LEFT side is verifier-private child spelling and whose
+ * RIGHT side is the real repository spelling. `fdEnv` keys are full env values;
+ * suffixes git appends below them are preserved by prefix rewriting.
+ */
+function overlayOutputPathMappings(
+  overlay: { gitDir: string; commonDir?: string },
+  fp: EvidenceFingerprint,
+  fdEnv?: Record<string, string>,
+  indexEnvPath?: string,
+): OverlayOutputPathMapping[] {
+  const mappings: OverlayOutputPathMapping[] = [];
+  const add = (token: string, replacement: string | null) => {
+    if (replacement === null || token.length === 0) return;
+    if (!mappings.some((mapping) => mapping.token === token)) mappings.push({ token, replacement });
+  };
+  add(overlay.commonDir ?? "", fp.commonDir);
+  add(overlay.gitDir, fp.gitDir);
+  const privateIndexTransport =
+    indexEnvPath !== undefined && fp.indexPath !== null && indexEnvPath !== fp.indexPath;
+  for (const [fdPath, canonical] of Object.entries(fdEnv ?? {})) {
+    const replacement =
+      privateIndexTransport && canonical === indexEnvPath
+        ? fp.indexPath
+        : realPathForOverlayOutputPath(canonical, overlay, fp);
+    add(fdPath, replacement);
+  }
+  // The claims-index transport may be `/dev/fd/3` (not part of fdEnv) or a
+  // path-form scratch file on platforms/fallbacks without the anonymous-fd
+  // transport. Either spelling is verifier-private; `--git-path index` must
+  // answer the captured real index instead. When GIT_INDEX_FILE already names
+  // the real index it is not private and gets no token mapping.
+  if (privateIndexTransport) add(indexEnvPath, fp.indexPath);
+  mappings.sort((a, b) => b.token.length - a.token.length);
+  return mappings;
+}
+
+/**
+ * Private spellings the child may emit because the verifier put them in its
+ * environment or mint. Deliberately only fd roots actually bound for this
+ * consult are included; refusing every `/proc/self/fd/N` substring would make
+ * unrelated valid ref/path content unconsultable.
+ */
+function activeOverlayPrivateTokens(
+  overlay: { gitDir: string; commonDir?: string },
+  fp: EvidenceFingerprint,
+  fdEnv?: Record<string, string>,
+  indexEnvPath?: string,
+): string[] {
+  const tokens = new Set<string>([overlay.gitDir]);
+  if (overlay.commonDir !== undefined) tokens.add(overlay.commonDir);
+  for (const mapping of overlayOutputPathMappings(overlay, fp, fdEnv, indexEnvPath)) {
+    tokens.add(mapping.token);
+  }
+  for (const fdPath of Object.keys(fdEnv ?? {})) {
+    const root = /^\/proc\/self\/fd\/\d+/.exec(fdPath)?.[0];
+    if (root !== undefined) tokens.add(root);
+  }
+  // Only the index spelling actually placed in this child's environment is
+  // private. In particular `/dev/fd/3` is not a blanket forbidden string when
+  // the path-form fallback or the real index is in use.
+  if (indexEnvPath !== undefined && indexEnvPath !== fp.indexPath) tokens.add(indexEnvPath);
+  return [...tokens].sort((a, b) => b.length - a.length);
+}
+
+function firstActivePrivateToken(stdout: string, tokens: readonly string[]): string | null {
+  return tokens.find((token) => token.length > 0 && stdout.includes(token)) ?? null;
+}
+
+/** Rewrite the whole stdout when the stdout grammar is exactly one path field plus optional LF. */
+function rewriteSinglePathAnswer(
+  stdout: string,
+  mappings: readonly OverlayOutputPathMapping[],
+): string | null {
+  if (stdout.length === 0) return null;
+  const newline = stdout.endsWith("\n") ? "\n" : "";
+  const field = newline === "" ? stdout : stdout.slice(0, -1);
+  for (const mapping of mappings) {
+    const rewritten = replaceOutputPathPrefix(field, mapping.token, mapping.replacement);
+    if (rewritten !== null) return `${rewritten}${newline}`;
+  }
+  return null;
+}
+
+function rewritePorcelainWorktreeOutput(
+  stdout: string,
+  overlay: { gitDir: string; commonDir?: string },
+  fp: EvidenceFingerprint,
+  fdEnv?: Record<string, string>,
+): OverlayGeometryOutputRewrite {
+  if (stdout.length === 0) return { ok: true, stdout };
+  const realCommon = fp.commonDir ?? fp.gitDir;
+  const mainAnswer =
+    realCommon !== null && realCommon.endsWith("/.git")
+      ? realCommon.slice(0, -"/.git".length)
+      : realCommon;
+  if (mainAnswer === null) return { ok: true, stdout };
+
+  // Only the FIRST porcelain path field is verifier-owned. Linked entries are
+  // already real paths because the minted foreign metadirs carry the original
+  // gitdir bytes. Refnames, reasons, and path bytes after that first field are
+  // attacker-influenceable data and are copied byte-exactly, never scanned as
+  // substitution text.
+  const candidates = new Set<string>([overlay.gitDir]);
+  if (overlay.commonDir !== undefined) candidates.add(overlay.commonDir);
+  const overlayRoots = [overlay.commonDir, overlay.gitDir].filter(
+    (token): token is string => typeof token === "string" && token.length > 0,
+  );
+  for (const [fdPath, canonical] of Object.entries(fdEnv ?? {})) {
+    if (overlayRoots.some((token) => outputPathHasPrefix(canonical, token))) candidates.add(fdPath);
+  }
+  const ordered = [...candidates].sort((a, b) => b.length - a.length);
+  for (const token of ordered) {
+    const childField = `worktree ${token}`;
+    if (!stdout.startsWith(childField)) continue;
+    const next = stdout[childField.length];
+    if (next === "\n" || next === "\0") {
+      return { ok: true, stdout: `worktree ${mainAnswer}${stdout.slice(childField.length)}` };
+    }
+  }
+  return {
+    ok: false,
+    reason: "porcelain worktree output lacks the verifier-owned main-worktree token as its complete first path field",
+  };
+}
+
+/**
+ * Geometry spawn output under the overlay `GIT_DIR` can embed verifier-private
+ * fd or mint paths. Round-9 hard rule: correction is structural or absent —
+ * never a global textual substitution across trusted evidence.
+ *
+ * Channel disposition:
+ * - `worktree list --porcelain` (LF or `-z`): rewrite only the complete FIRST
+ *   path field, which is the verifier-owned main-worktree answer. Every later
+ *   byte, including valid refnames or foreign paths containing fd-looking
+ *   literals, remains attacker data byte-exactly.
+ * - human-oriented columnar `worktree list`: refuse when an active private
+ *   token occurs. Its path column is ambiguous for paths containing spaces and
+ *   its padding depends on all path widths, so no local rewrite can reproduce
+ *   direct git output byte-exactly.
+ * - exactly `rev-parse --git-path <arg>`: stdout is one complete path answer;
+ *   rewrite only an active token at the path-prefix position.
+ * - every other rev-parse geometry form: pass output unchanged when it carries
+ *   no active private token, otherwise refuse. Mixed forms interleave geometry
+ *   answers with caller/adversary-influenced rev output, so a token substring
+ *   cannot be attributed to a verifier-generated answer position.
  */
 export function substituteOverlayPaths(
   stdout: string,
@@ -2365,42 +2542,38 @@ export function substituteOverlayPaths(
   fp: EvidenceFingerprint,
   args?: readonly string[],
   fdEnv?: Record<string, string>,
-): string {
-  let out = stdout;
-  // CX-r38-W2: env pins now reach the child as `/proc/self/fd/N` —
-  // `--local-env-vars` and friends print them verbatim, so map each
-  // literal back to the canonical path it bound.
-  for (const [fdPath, canonical] of Object.entries(fdEnv ?? {})) {
-    out = out.split(fdPath).join(canonical);
-  }
-  // `worktree list` prints each worktree's path — the MAIN entry derives
-  // from commondir (commondir minus a `/.git` suffix, the commondir
-  // itself otherwise), never the gitdir token the generic rewrite below
-  // would substitute (CX-r37: `worktree <ov-main>` became `worktree
-  // <repo>/.git`, `primaryWorktree` resolved the GITDIR as the primary
-  // checkout, and a status consult there answered ` D` for every claim —
-  // FLOW-CUT-07). Linked entries print real paths already: the minted
-  // sibling metadirs carry their `gitdir` files' original bytes. The
-  // worktree-line map runs before the generic rewrites so a `worktree
-  // <ov-common>` line is not first rewritten to `worktree <real-common>`.
+  exitCode?: number,
+  indexEnvPath?: string,
+): OverlayGeometryOutputRewrite {
+  if (exitCode !== undefined && exitCode !== 0) return { ok: true, stdout };
+  const mappings = overlayOutputPathMappings(overlay, fp, fdEnv, indexEnvPath);
+  const privateTokens = activeOverlayPrivateTokens(overlay, fp, fdEnv, indexEnvPath);
   if (args?.[0] === "worktree") {
-    const realCommon = fp.commonDir ?? fp.gitDir;
-    const mainAnswer =
-      realCommon !== null && realCommon.endsWith("/.git")
-        ? realCommon.slice(0, -"/.git".length)
-        : realCommon;
-    if (mainAnswer !== null) {
-      out = out.split(`worktree ${overlay.gitDir}`).join(`worktree ${mainAnswer}`);
-      if (overlay.commonDir !== undefined) {
-        out = out.split(`worktree ${overlay.commonDir}`).join(`worktree ${mainAnswer}`);
-      }
+    if ((args ?? []).includes("--porcelain")) {
+      return rewritePorcelainWorktreeOutput(stdout, overlay, fp, fdEnv);
     }
+    const hit = firstActivePrivateToken(stdout, privateTokens);
+    return hit === null
+      ? { ok: true, stdout }
+      : {
+          ok: false,
+          reason: `unstructured worktree output carries verifier-private token ${JSON.stringify(hit)}`,
+        };
   }
-  if (overlay.commonDir !== undefined && fp.commonDir !== null) {
-    out = out.split(overlay.commonDir).join(fp.commonDir);
+  if (args?.[0] === "rev-parse") {
+    if (args.length === 3 && args[1] === "--git-path") {
+      const rewritten = rewriteSinglePathAnswer(stdout, mappings);
+      if (rewritten !== null) return { ok: true, stdout: rewritten };
+    }
+    const hit = firstActivePrivateToken(stdout, privateTokens);
+    return hit === null
+      ? { ok: true, stdout }
+      : {
+          ok: false,
+          reason: `geometry output carries verifier-private token ${JSON.stringify(hit)} outside a provable structural path field`,
+        };
   }
-  if (fp.gitDir !== null) out = out.split(overlay.gitDir).join(fp.gitDir);
-  return out;
+  return { ok: true, stdout };
 }
 
 /**
@@ -3944,7 +4117,7 @@ function refContentShape(prefix: Buffer): "symref" | "oid" | null {
 }
 
 /** True exactly when `bytes` round-trips through UTF-8 without U+FFFD loss. */
-function utf8Roundtrips(bytes: Buffer): boolean {
+export function utf8Roundtrips(bytes: Buffer): boolean {
   const text = bytes.toString("utf8");
   return Buffer.from(text, "utf8").equals(bytes);
 }
@@ -10234,13 +10407,23 @@ async function verifierGitSpawn(
     }
     let stdout = r.stdout.toString();
     if (overlayRefs && reportsRepoGeometry(args) && preflight?.overlay != null) {
-      stdout = substituteOverlayPaths(
+      const rewritten = substituteOverlayPaths(
         stdout,
         preflight.overlay,
         preflight.fingerprint!,
         args,
         r.fdEnv,
+        r.exitCode,
+        spawnState.env["GIT_INDEX_FILE"],
       );
+      if (!rewritten.ok) {
+        return {
+          exitCode: -1,
+          stdout: "",
+          stderr: `${EVIDENCE_REFUSED_PREFIX}: ${rewritten.reason}: git ${args.join(" ")}`,
+        };
+      }
+      stdout = rewritten.stdout;
     }
     return { exitCode: r.exitCode, stdout, stderr: r.stderr.toString() };
   } finally {

@@ -23,6 +23,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>RFC-1644: skip the worktree-surface capture for consults whose arm consumes none</item>
   <item>RFC-0086 review round 5: flow config judgment consumes capture-frozen bytes through stdin</item>
   <item>RFC-0086 review round 7: flow reuses the capture's single frozen-config parse for object format and key judgment</item>
+  <item>RFC-0086 review round 9: flow evidence shares structural geometry-output refusal and applies the byte-exact UTF-8 output gate before string conversion</item>
   <history>ADR-0124, RFC-1486, RFC-1487, RFC-1490, RFC-1491, RFC-1515, RFC-1531, RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -62,6 +63,7 @@ import {
   armEvidenceWindowWatch,
   geometryLocalAnswer,
   substituteOverlayPaths,
+  utf8Roundtrips,
   catFileObjectRequest,
   resolutionEnv,
   sessionIgnoreRulePaths,
@@ -643,15 +645,36 @@ async function gitEvidenceAttempt(
       opts?.consultBudgetMs,
     );
     if (settleBreach !== null) return settleBreach;
+    // The flow evidence channel carries the same byte-exact string-result
+    // contract as verifierGit: non-round-trippable bytes must refuse before
+    // Buffer.toString manufactures U+FFFD. Keeping this gate in only one of
+    // the two trusted channels would reopen the lossy-output class here.
+    if (!utf8Roundtrips(r.stdout) || (r.exitCode === 0 && !utf8Roundtrips(r.stderr))) {
+      return {
+        exitCode: -1,
+        stdout: "",
+        stderr: `${EVIDENCE_REFUSED_PREFIX}: non-UTF8 child output unsupported by the byte-exact evidence contract: git ${args.join(" ")}`,
+      };
+    }
     let stdout = r.stdout.toString();
     if (overlayRefs && reportsRepoGeometry(args) && preflight?.overlay != null) {
-      stdout = substituteOverlayPaths(
+      const rewritten = substituteOverlayPaths(
         stdout,
         preflight.overlay,
         preflight.fingerprint!,
         args,
         r.fdEnv,
+        r.exitCode,
+        spawnState.env["GIT_INDEX_FILE"],
       );
+      if (!rewritten.ok) {
+        return {
+          exitCode: -1,
+          stdout: "",
+          stderr: `${EVIDENCE_REFUSED_PREFIX}: ${rewritten.reason}: git ${args.join(" ")}`,
+        };
+      }
+      stdout = rewritten.stdout;
     }
     return { exitCode: r.exitCode, stdout, stderr: r.stderr.toString() };
   } finally {
