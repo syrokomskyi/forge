@@ -448,7 +448,8 @@
     "LICENSE",
     "CONTRIBUTING.md",
     "SECURITY.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "CITATION.cff"
   ],
   "scripts": {
     "build": "pnpm exec tsc -p tsconfig.build.json",

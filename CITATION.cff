@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use Forge in academic or technical writing, cite the software version you used. The references below identify public research artifacts related to Forge; cite them separately when discussing their evidence."
+type: software
+title: "Forge"
+abstract: "Repository-native governance for AI-assisted software development — project contracts, RFCs, ADRs, agent skills and deterministic validation."
+authors:
+  - family-names: Syrokomskyi
+    given-names: Andrii
+    affiliation: Warpgogol
+    orcid: "https://orcid.org/0009-0007-1848-7717"
+url: "https://forge.warpgogol.com"
+repository-code: "https://github.com/syrokomskyi/forge"
+license: Apache-2.0
+keywords:
+  - AI agents
+  - software engineering
+  - repository governance
+  - change integration
+  - verification
+references:
+  - type: unpublished
+    authors:
+      - family-names: Syrokomskyi
+        given-names: Andrii
+        orcid: "https://orcid.org/0009-0007-1848-7717"
+    title: "What Happens After an Integration Refusal? Repeated Attempts and Fix Verification in a Single Forge Deployment"
+    year: 2026
+    version: "0.9"
+    doi: "10.5281/zenodo.25458043"
+    url: "https://doi.org/10.5281/zenodo.25458043"
+    license: CC-BY-4.0
+    notes: "Zenodo preprint. A retrospective single-case study of a historical internal Forge deployment; public interface checks in the artifact target @warpgogol/forge 9.6.3, not the current 11.x line."

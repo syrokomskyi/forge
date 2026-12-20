@@ -296,6 +296,12 @@ pnpm exec forge codebase.measure --json
 
 Methodology, a worked example, and limitations: [docs/reference/fleet-measurement.md](docs/reference/fleet-measurement.md). These are self-reported numbers from Forge's own instrument — an instrument reading, not an independent audit.
 
+### Research baseline: a green integration is not yet a verified fix
+
+The first public Forge research preprint asks what can actually be established after an integration refusal. In one historical internal deployment, its ledger window contained 399 integration attempts and 162 refusals. For one blocking-check diagnostic, 8 of 20 mentions were followed by another refusal without that diagnostic code — cases where “the same error disappeared” still did not prove that the original requirement had been rechecked. The paper argues for preserving the link between the attempt, the applicable rule, the verified project state, and the admission decision.
+
+This is a single-case, author-involved preprint. Its public interface checks target `@warpgogol/forge` **9.6.3**, not the current 11.x line; read it as an empirical baseline and design pressure, not as validation of the current release. [Research note](docs/research/2026-integration-refusals.md) · [HTML edition](https://forge.warpgogol.com/research/integration-refusals/) · [DOI 10.5281/zenodo.25458043](https://doi.org/10.5281/zenodo.25458043)
+
 ### One task. One contract. One verified result.
 
 This README is the case study. Version 9.6.2 — including this file — was authored end-to-end by an AI agent under operator direction: the agent rewrote the README, Forge's own commit gate ran scoped checks, the integration gate ran the heavyweight suite, and CI ran lint/typecheck/build/test before `npm publish --provenance`. Every transition produced a verifiable artifact — [release v9.6.2](https://github.com/syrokomskyi/forge/releases/tag/v9.6.2) · [CI runs](https://github.com/syrokomskyi/forge/actions) · [evidence trail](docs/evidence/release-9.6.2.md).
@@ -386,6 +392,7 @@ pnpm exec forge doctor
 - [Profiles](docs/reference/profiles.md)
 - [Programmatic API](docs/reference/programmatic-api.md)
 - [Fleet measurement methodology](docs/reference/fleet-measurement.md)
+- [Research index](docs/research/README.md)
 - [Publishing](docs/maintainers/publishing.md)
 
 ---
