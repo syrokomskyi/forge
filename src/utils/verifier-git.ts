@@ -38,6 +38,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>RFC-0086 review round 8: positional gitdir-structural skip semantics for refs/data namespaces, exact foreign gitdir path encoding refusal, and fail-closed non-UTF8 trusted child output</item>
   <item>RFC-0086 review round 9: structural position-aware geometry output correction with fail-closed mixed/columnar channels — no global substitution of fd/overlay literals in trusted evidence</item>
   <item>RFC-0086 review round 10: positive structural-or-refuse argv disposition — local index/pure geometry answers, strict single-field protocols, canonical TMPDIR mint roots, and no negative scan-and-pass output state</item>
+  <item>RFC-0086 review round 11: refuse or positively rebind source/path-display forms outside the non-geometry inventory, refuse any existing shallow node, canonicalize worktree anchors, and make relative-prefix boundaries component-aware</item>
   <history>RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -1190,7 +1191,21 @@ function classifyTopology(
   };
   for (let level = path.resolve(repoRoot); ;) {
     const honored = honoredNode(level);
-    if (honored === true) return { topology: "worktree", workTree: level, gitfileNode };
+    if (honored === true) {
+      // Raw git prints the PHYSICAL worktree toplevel: repository discovery
+      // canonicalizes symlinked entry components. Keep the honored level for
+      // the walk itself, but never store the caller's alias as trusted output
+      // geometry — `--show-toplevel` and ignore-pattern base geometry would
+      // otherwise diverge byte-for-byte whenever the repo is entered through
+      // a symlink (RFC-0086 round 11). The level exists (its `.git` node was
+      // just stat'ed); failure to canonicalize is unproven topology, not a
+      // fallback to the alias spelling.
+      try {
+        return { topology: "worktree", workTree: realpathSync(level), gitfileNode };
+      } catch {
+        return { topology: "unknown", workTree: null, gitfileNode };
+      }
+    }
     if (honored === false) return { topology: "unknown", workTree: null, gitfileNode };
     if (level === gitDir || real(level) === gitDirReal) {
       return { topology: "selfdir", workTree: null, gitfileNode };
@@ -1952,12 +1967,22 @@ const CONFIG_SOURCE_FLAGS = [
   "--global",
   "--default",
   "--includes",
+  // `--show-origin` prepends the physical source filename to every emitted
+  // value. Under the fd-bound overlay that source is verifier geometry
+  // (`file:/proc/self/fd/N/config`), not repository content (RFC-0086 round
+  // 11). `--path` is git's historical alias for the path type conversion,
+  // whose output canonicalizes/expands filesystem paths.
+  "--show-origin",
+  "--path",
   "--add",
   "--unset",
   "--unset-all",
   "--rename-section",
   "--remove-section",
 ] as const;
+
+/** `check-ignore` verbose output prepends the rule source path/line. */
+const CHECK_IGNORE_VERBOSE_FLAGS = ["-v", "--verbose"] as const;
 
 /** Flags on `cat-file` that reach a repo-config program or bytes outside the object store. */
 const CAT_FILE_LEVER_FLAGS = [
@@ -2125,7 +2150,9 @@ const EVIDENCE_GIT_QUERIES: readonly EvidenceGitQuery[] = [
   // caller-supplied `opts.input` (or EOF), never a hang (CX-166: the
   // audit gate's exclusion check runs ON the channel so its
   // fingerprint re-prove bounds the rule-source TOCTOU the same way
-  // every other read's is bounded).
+  // every other read's is bounded). Verbose mode is not argv-refused: its
+  // source-field protocol is strict enough to rebind positively at the
+  // record-source position (RFC-0086 round 11).
   { prefix: ["check-ignore"] },
 ];
 
@@ -2182,6 +2209,12 @@ export function isEvidenceGitQuery(args: readonly string[]): boolean {
   if ((args[0] === "log" || args[0] === "show") && args.slice(1).some((a) => a.includes("%N"))) {
     return false;
   }
+  // The path type conversion is outside the positive non-geometry inventory
+  // even where no overlay happens to be bound for a particular spawn (an
+  // unborn/no-index repository can take that branch). Refusing it in argv
+  // judgment makes the narrowing channel-independent; the geometry
+  // disposition repeats the classification as defense in depth.
+  if (args[0] === "config" && configSelectsPathType(args)) return false;
   return EVIDENCE_GIT_QUERIES.some((query) => {
     if (!query.prefix.every((part, i) => args[i] === part)) return false;
     const tail = args.slice(query.prefix.length);
@@ -2373,7 +2406,13 @@ export function geometryLocalAnswer(
         w = fp.workTree;
       }
       const rel = path.relative(w, c);
-      if (rel === "" || rel.startsWith("..")) {
+      // `..` is a PATH COMPONENT, not a byte prefix: a cwd in the real
+      // repository subdirectory `..foo` still has prefix `..foo/` and cdup
+      // `../`. Only the exact parent component or a component chain beginning
+      // with it means outside (RFC-0086 round 11). `path.relative` itself
+      // normalizes interior `a/../b` spelling before this test.
+      const outside = rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+      if (rel === "" || outside) {
         lines.push("");
       } else {
         const segs = rel.split(path.sep);
@@ -2415,6 +2454,7 @@ export type EvidenceGeometryDisposition =
   | { kind: "local" }
   | { kind: "structural-worktree-porcelain" }
   | { kind: "structural-rev-parse-git-path"; path: string }
+  | { kind: "structural-check-ignore-verbose" }
   | { kind: "refuse"; reason: string };
 
 function isPositivePorcelainWorktreeList(args: readonly string[]): boolean {
@@ -2562,12 +2602,90 @@ function classifyRevParseGeometry(args: readonly string[]): EvidenceGeometryDisp
   return { kind: "non-geometry" };
 }
 
+/** Conservative long-option matcher including git's unambiguous-prefix spelling. */
+function matchesConfigLongOption(arg: string, option: string): boolean {
+  if (!arg.startsWith("--")) return false;
+  const name = arg.slice(2).split("=", 1)[0]!;
+  return name.length > 0 && option.slice(2).startsWith(name);
+}
+
+/**
+ * Whether a config-read argv's effective type conversion is `path`. git
+ * accepts `--type=path`, the separate-value spelling `--type path`, and the
+ * historical `--path` alias; later type selectors replace earlier ones and
+ * `--no-type` resets the conversion. The bool/int/expiry selectors are the
+ * only non-path replacements. Unknown or valueless type spellings are treated
+ * as path-capable because classification uncertainty must fail closed.
+ */
+function configSelectsPathType(args: readonly string[]): boolean {
+  let selected = false;
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i]!;
+    if (matchesConfigLongOption(arg, "--no-type")) {
+      selected = false;
+      continue;
+    }
+    if (
+      matchesConfigLongOption(arg, "--bool") ||
+      matchesConfigLongOption(arg, "--int") ||
+      matchesConfigLongOption(arg, "--bool-or-int") ||
+      matchesConfigLongOption(arg, "--expiry-date")
+    ) {
+      selected = false;
+      continue;
+    }
+    if (matchesConfigLongOption(arg, "--path")) {
+      selected = true;
+      continue;
+    }
+    if (!matchesConfigLongOption(arg, "--type")) continue;
+    const eq = arg.indexOf("=");
+    if (eq >= 0) {
+      selected = arg.slice(eq + 1).toLowerCase() === "path";
+      continue;
+    }
+    const value = args[i + 1];
+    if (value !== undefined) {
+      i++;
+      selected = value.toLowerCase() === "path";
+    } else {
+      selected = true;
+    }
+  }
+  return selected;
+}
+
+function classifyConfigGeometry(args: readonly string[]): EvidenceGeometryDisposition {
+  const tail = args.slice(1);
+  if (tail.some((arg) => isForbiddenEvidenceArg(arg, ["--show-origin"]))) {
+    return {
+      kind: "refuse",
+      reason: "config --show-origin emits the verifier-owned config source path",
+    };
+  }
+  if (configSelectsPathType(args)) {
+    return {
+      kind: "refuse",
+      reason: "config path type conversion emits canonicalized filesystem paths outside the non-geometry inventory",
+    };
+  }
+  return { kind: "non-geometry" };
+}
+
+function classifyCheckIgnoreGeometry(args: readonly string[]): EvidenceGeometryDisposition {
+  if (args.slice(1).some((arg) => isForbiddenEvidenceArg(arg, CHECK_IGNORE_VERBOSE_FLAGS))) {
+    return { kind: "structural-check-ignore-verbose" };
+  }
+  return { kind: "non-geometry" };
+}
+
 /**
  * Classify caller-admitted argv before trusting any child output. The
  * non-geometry command inventory is justified command-by-command in the
  * RFC/trust-boundary documentation; this function encodes the boundary
- * mechanically for the two commands that can manufacture verifier-owned
- * path spellings (`worktree list` and `rev-parse`).
+ * mechanically for the commands whose flags can manufacture verifier-owned
+ * or canonicalized filesystem path spellings (`worktree list`, `rev-parse`,
+ * `config`, and verbose `check-ignore`).
  */
 export function evidenceGeometryDisposition(
   args: readonly string[],
@@ -2581,6 +2699,8 @@ export function evidenceGeometryDisposition(
         };
   }
   if (args[0] === "rev-parse") return classifyRevParseGeometry(args);
+  if (args[0] === "config") return classifyConfigGeometry(args);
+  if (args[0] === "check-ignore") return classifyCheckIgnoreGeometry(args);
   return { kind: "non-geometry" };
 }
 
@@ -2749,6 +2869,99 @@ function rewritePorcelainWorktreeOutput(
   };
 }
 
+function outputPathRemainder(value: string, base: string): string | null {
+  if (value === base) return "";
+  if (value.startsWith(`${base}/`)) return value.slice(base.length);
+  return null;
+}
+
+/**
+ * Rebind one check-ignore verbose SOURCE field (or the line prefix beginning
+ * with that field) when and only when it is the gitdir-owned `info/exclude`
+ * path. Worktree `.gitignore` sources are relative repository data and pass
+ * unchanged; a private/real root presenting any other source shape is outside
+ * the strict protocol and refuses. `lineMode` preserves all bytes after the
+ * source field's colon — line number, pattern, tab, and quoted pathname are
+ * attacker/repo data and are never substitution input.
+ */
+function rebindCheckIgnoreSource(
+  value: string,
+  mappings: readonly OverlayOutputPathMapping[],
+  lineMode: boolean,
+): string | null {
+  for (const mapping of mappings) {
+    for (const base of [mapping.token, mapping.replacement] as const) {
+      const remainder = outputPathRemainder(value, base);
+      if (remainder === null) continue;
+      const suffix = lineMode ? "/info/exclude:" : "/info/exclude";
+      if (lineMode ? !remainder.startsWith(suffix) : remainder !== suffix) return null;
+      return `${mapping.replacement}/info/exclude${remainder.slice("/info/exclude".length)}`;
+    }
+  }
+  return value;
+}
+
+function checkIgnoreUsesNulFormat(args: readonly string[]): boolean {
+  for (const arg of args.slice(1)) {
+    if (arg === "--") return false;
+    if (arg.startsWith("-") && !arg.startsWith("--") && arg.slice(1).includes("z")) return true;
+  }
+  return false;
+}
+
+function rewriteCheckIgnoreVerboseOutput(
+  stdout: string,
+  args: readonly string[],
+  mappings: readonly OverlayOutputPathMapping[],
+): OverlayGeometryOutputRewrite {
+  if (stdout.length === 0) return { ok: true, stdout };
+  if (checkIgnoreUsesNulFormat(args)) {
+    if (!stdout.endsWith("\0")) {
+      return { ok: false, reason: "verbose check-ignore NUL output lacks its terminating NUL" };
+    }
+    const fields = stdout.slice(0, -1).split("\0");
+    if (fields.length % 4 !== 0) {
+      return {
+        ok: false,
+        reason: "verbose check-ignore NUL output is not a sequence of source/line/pattern/pathname quadruplets",
+      };
+    }
+    const out = [...fields];
+    for (let i = 0; i < out.length; i += 4) {
+      const rebound = rebindCheckIgnoreSource(out[i]!, mappings, false);
+      if (rebound === null) {
+        return {
+          ok: false,
+          reason: "verbose check-ignore NUL source field is verifier geometry outside the owned info/exclude position",
+        };
+      }
+      out[i] = rebound;
+    }
+    return { ok: true, stdout: `${out.join("\0")}\0` };
+  }
+  if (!stdout.endsWith("\n")) {
+    return { ok: false, reason: "verbose check-ignore output lacks its terminating LF" };
+  }
+  const lines = stdout.slice(0, -1).split("\n");
+  const out: string[] = [];
+  for (const line of lines) {
+    // Valid verbose records always carry the pathname tab. Pathname bytes
+    // needing LF are C-quoted by git, so record starts remain line starts.
+    if (!line.includes("\t")) {
+      return { ok: false, reason: "verbose check-ignore output is outside the line record protocol" };
+    }
+    const rebound = rebindCheckIgnoreSource(line, mappings, true);
+    if (rebound === null) {
+      return {
+        ok: false,
+        reason: "verbose check-ignore source field is verifier geometry outside the owned info/exclude position",
+      };
+    }
+    out.push(rebound);
+  }
+  return { ok: true, stdout: `${out.join("\n")}\n` };
+}
+
 /**
  * Apply the positive disposition to a successful child. There is no negative
  * enumeration anywhere in this path: no token inventory is searched in the
@@ -2782,6 +2995,9 @@ export function substituteOverlayPaths(
   }
 
   const mappings = overlayOutputPathMappings(overlay, fp, fdEnv, indexEnvPath);
+  if (disposition.kind === "structural-check-ignore-verbose") {
+    return rewriteCheckIgnoreVerboseOutput(stdout, args, mappings);
+  }
   const rewritten = rewriteSinglePathAnswer(stdout, mappings);
   if (rewritten !== null) return { ok: true, stdout: rewritten };
   if (validSinglePathAnswer(stdout, mappings)) return { ok: true, stdout };
@@ -4727,7 +4943,23 @@ export function judgeEvidenceRepoSurface(
     // in-place rewrite could steer between capture and judgment.
     // Non-anchored callers without a fingerprint keep the live read.
     const capturedShape = fingerprint?.shapeFiles.find((sf) => sf.path === abs);
+    // Empirical git 2.53 shallow semantics leave no safe middle state to
+    // emulate: absence is false, a zero-byte shallow file is true, valid oid
+    // lines are true, malformed non-empty bytes are fatal, and even a
+    // directory-shaped node happens to read as absent. Because the flow
+    // channel operationally reads `--is-shallow-repository`, refuse ANY
+    // existing shallow node — even the zero-byte or directory forms raw git
+    // would tolerate — rather than answer a hardcoded false or half-parse the
+    // grammar (RFC-0086 round 11). Presence is positional evidence state, not
+    // dependent on whether the node is readable as a regular file.
     const buf = capturedShape !== undefined ? capturedShape.bytes : safeReadBytes(abs);
+    if (i < EVIDENCE_SHAPE_PATHS.length && name === "shallow") {
+      const present = capturedShape !== undefined ? capturedShape.present : existsSync(abs);
+      if (present || buf !== null) {
+        shapeViolations.push("shallow");
+        return;
+      }
+    }
     if (buf === null) {
       // Classify the non-capturable path: a vanished entry leaves stat
       // to fail identically (the fingerprint reprove reads drift), a

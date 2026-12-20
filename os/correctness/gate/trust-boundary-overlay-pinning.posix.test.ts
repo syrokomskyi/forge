@@ -17,6 +17,7 @@
   <item>RFC-0086 review round 8: positional skip-name closure across common/current/foreign refs (AC-24) and git-created non-UTF8 foreign worktree path refusal (AC-25), RED-verified against round 7.</item>
   <item>RFC-0086 review round 9: structural, position-aware overlay output correction — fd-sentinel literals in valid ref/path fields remain attacker data byte-exactly (AC-26), pure path-answer and mixed-geometry rev-parse channels are dispositioned explicitly (AC-27), and the flow evidence channel applies the same byte-exact UTF-8 gate (AC-28), RED-verified against round 8.</item>
   <item>RFC-0086 review round 10: positive structural-or-refuse argv classification — the canonicalizing claims-index consult answers the real index in-process (AC-29), symlinked TMPDIR alias presentations close at mint time (AC-30), and classification uncertainty has no scan-and-pass state.</item>
+  <item>RFC-0086 review round 11: non-rev-parse source/path display forms refuse or rebind positively (AC-31), any existing shallow node refuses rather than answering a hardcoded false (AC-32), symlinked repository entry anchors canonicalize (AC-33), and relative prefix boundaries are component-aware (AC-34).</item>
 </CHANGE_SUMMARY>
 */
 
@@ -1976,5 +1977,219 @@ subprocess.run([b'git',b'-C',main,b'worktree',b'add',b'-q',wt,b'-b',b'wtbranch']
       if (previousTmpdir === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = previousTmpdir;
     }
+  });
+
+  it("AC-31: source/path display forms refuse or rebind positively on both channels", async () => {
+    const { root } = initRepo("rfc0086-ac31-display-");
+    git(root, ["config", "test.tilde", "~/abc"]);
+    git(root, ["config", "test.bool", "yes"]);
+    mkdirSync(path.join(root, ".claude"), { recursive: true });
+    writeFileSync(path.join(root, ".claude", "state"), "state\n");
+    writeFileSync(path.join(root, ".gitignore"), "ignored\n");
+    writeGitdirFile(root, "info/exclude", "/.claude/state\n");
+
+    // Every one of these raw-git forms either prepends a filesystem source
+    // path (`--show-origin`) or canonicalizes/expands a filesystem path value
+    // (`--type=path` and its spellings). None has an operational consumer, so
+    // the positive disposition is refusal before spawn — never a scan of
+    // successful output.
+    const refusedForms = [
+      ["config", "--get", "--show-origin", "user.name"],
+      ["config", "--local", "--no-includes", "--list", "--show-origin"],
+      ["config", "--get", "--type=path", "test.tilde"],
+      ["config", "--get", "--type", "path", "test.tilde"],
+      ["config", "--get", "--t=path", "test.tilde"],
+      ["config", "--get", "--path", "test.tilde"],
+    ] as const;
+    for (const args of refusedForms) {
+      const r = await verifierGit(root, [...args]);
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        stdout: r.stdout,
+        refused: (r.stderr ?? "").includes("EVIDENCE-REFUSED"),
+      }).toEqual({ args: args.join(" "), exitCode: -1, stdout: "", refused: true });
+    }
+
+    // Positive controls remain byte-exact: scope/name display is fixed-token
+    // or config data, non-path type conversion is not filesystem geometry,
+    // and nonverbose check-ignore emits only the caller-named path.
+    for (const args of [
+      ["config", "--get", "--show-scope", "user.name"],
+      ["config", "--get", "--show-names", "user.name"],
+      ["config", "--get", "--type=bool", "test.bool"],
+      ["config", "--get", "--no-type", "test.tilde"],
+      ["check-ignore", ".claude/state"],
+    ] as const) {
+      const raw = spawnSync("git", ["-C", root, ...args]);
+      const r = await verifierGit(root, [...args]);
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        byteExact: Buffer.from(r.stdout ?? "", "utf8").equals(raw.stdout),
+      }).toEqual({ args: args.join(" "), exitCode: raw.status, byteExact: true });
+    }
+
+    // Verbose check-ignore is operationally needed (Compass uses its source
+    // column for provenance), and git's verbose record shapes are strict at
+    // the source position. The overlay-owned `info/exclude` source is rebound
+    // to the real absolute gitdir spelling the pinned channel contract uses;
+    // worktree `.gitignore` source bytes and every byte after the source field
+    // remain unchanged. Neither form may retain the fd transport spelling.
+    const expectedExclude = `${root}/.git/info/exclude:1:/.claude/state\t.claude/state\n`;
+    const verbose = await verifierGit(root, ["check-ignore", "-v", ".claude/state"]);
+    expect({ exitCode: verbose.exitCode, stdout: verbose.stdout }).toEqual({
+      exitCode: 0,
+      stdout: expectedExclude,
+    });
+    const mixed = await verifierGit(root, ["check-ignore", "-v", "--stdin"], {
+      input: "ignored\n.claude/state\n",
+    });
+    expect({ exitCode: mixed.exitCode, stdout: mixed.stdout }).toEqual({
+      exitCode: 0,
+      stdout: `.gitignore:1:ignored\tignored\n${expectedExclude}`,
+    });
+    const NUL = "\0";
+    const nul = await verifierGit(root, ["check-ignore", "-v", "-z", "--stdin"], {
+      input: `.claude/state${NUL}`,
+    });
+    expect({ exitCode: nul.exitCode, stdout: nul.stdout }).toEqual({
+      exitCode: 0,
+      stdout: `${root}/.git/info/exclude${NUL}1${NUL}/.claude/state${NUL}.claude/state${NUL}`,
+    });
+
+    // The flow evidence channel shares both the argv allowlist and the
+    // structural geometry disposition. Exercise representatives of each
+    // refusal family plus the structural positive control there too.
+    for (const args of [
+      ["config", "--get", "--show-origin", "user.name"],
+      ["config", "--get", "--type=path", "test.tilde"],
+    ] as const) {
+      const r = await gitEvidence(root, [...args]);
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        stdout: r.stdout,
+        refused: (r.stderr ?? "").toLowerCase().includes("refus"),
+      }).toEqual({ args: args.join(" "), exitCode: -1, stdout: "", refused: true });
+    }
+    const flowPositive = await gitEvidence(root, ["check-ignore", "-v", ".claude/state"]);
+    expect({ exitCode: flowPositive.exitCode, stdout: flowPositive.stdout }).toEqual({
+      exitCode: 0,
+      stdout: expectedExclude,
+    });
+  });
+
+  it("AC-32: any existing shallow node refuses instead of fabricating a shallow answer", async () => {
+    const { root } = initRepo("rfc0086-ac32-shallow-");
+    const shallow = path.join(root, ".git", "shallow");
+    for (const bytes of ["", "# comment only\n"] as const) {
+      writeFileSync(shallow, bytes);
+      const raw = spawnSync("git", ["-C", root, "rev-parse", "--is-shallow-repository"]);
+      const direct = await verifierGit(root, ["rev-parse", "--is-shallow-repository"]);
+      const flow = await gitEvidence(root, ["rev-parse", "--is-shallow-repository"]);
+      expect({
+        bytes,
+        rawExit: raw.status,
+        direct: { exitCode: direct.exitCode, stdout: direct.stdout },
+        flow: { exitCode: flow.exitCode, stdout: flow.stdout },
+      }).toEqual({
+        bytes,
+        // Zero-byte shallow is TRUE in raw git and malformed bytes are fatal;
+        // neither state may become a successful trusted answer.
+        rawExit: bytes.length === 0 ? 0 : 128,
+        direct: { exitCode: -1, stdout: "" },
+        flow: { exitCode: -1, stdout: "" },
+      });
+    }
+
+    // Even a directory-shaped node — which raw git happens to treat as absent —
+    // is existing shallow state on the judged surface. Round 11 refuses every
+    // node shape rather than reverse-engineering that tolerance.
+    rmSync(shallow, { force: true });
+    mkdirSync(shallow);
+    const dirRaw = spawnSync("git", ["-C", root, "rev-parse", "--is-shallow-repository"]);
+    const dirDirect = await verifierGit(root, ["rev-parse", "--is-shallow-repository"]);
+    const dirFlow = await gitEvidence(root, ["rev-parse", "--is-shallow-repository"]);
+    expect({
+      raw: { exit: dirRaw.status, stdout: dirRaw.stdout.toString() },
+      direct: { exitCode: dirDirect.exitCode, stdout: dirDirect.stdout },
+      flow: { exitCode: dirFlow.exitCode, stdout: dirFlow.stdout },
+    }).toEqual({
+      raw: { exit: 0, stdout: "false\n" },
+      direct: { exitCode: -1, stdout: "" },
+      flow: { exitCode: -1, stdout: "" },
+    });
+
+    rmSync(shallow, { recursive: true, force: true });
+    const direct = await verifierGit(root, ["rev-parse", "--is-shallow-repository"]);
+    const flow = await gitEvidence(root, ["rev-parse", "--is-shallow-repository"]);
+    expect({
+      direct: { exitCode: direct.exitCode, stdout: direct.stdout },
+      flow: { exitCode: flow.exitCode, stdout: flow.stdout },
+    }).toEqual({
+      direct: { exitCode: 0, stdout: "false\n" },
+      flow: { exitCode: 0, stdout: "false\n" },
+    });
+  });
+
+  it("AC-33: a symlinked repository entry stores and answers canonical worktree geometry", async () => {
+    const { root } = initRepo("rfc0086-ac33-entry-");
+    const link = `${root}-entry-link`;
+    symlinkSync(root, link, "dir");
+    tmpdirs.push(link);
+
+    const p = await evidenceRepoPreflight(link);
+    held.push(p);
+    expect(p?.fingerprint?.workTree).toBe(root);
+
+    const args = ["rev-parse", "--show-toplevel"] as const;
+    const raw = spawnSync("git", ["-C", link, ...args]);
+    const direct = await verifierGit(link, [...args]);
+    expect({
+      rawStdout: raw.stdout.toString(),
+      direct: { exitCode: direct.exitCode, stdout: direct.stdout },
+      byteExact: Buffer.from(direct.stdout ?? "", "utf8").equals(raw.stdout),
+    }).toEqual({
+      rawStdout: `${root}\n`,
+      direct: { exitCode: 0, stdout: `${root}\n` },
+      byteExact: true,
+    });
+
+    const flow = await gitEvidence(link, [...args]);
+    expect({ exitCode: flow.exitCode, stdout: flow.stdout }).toEqual({
+      exitCode: 0,
+      stdout: `${root}\n`,
+    });
+  });
+
+  it("AC-34: show-prefix/show-cdup treat dot-dot as a path component, not a byte prefix", async () => {
+    const { root } = initRepo("rfc0086-ac34-prefix-");
+    for (const sub of ["..foo", "..foo/bar", "a/b"] as const) {
+      mkdirSync(path.join(root, sub), { recursive: true });
+    }
+    const args = ["rev-parse", "--show-prefix", "--show-cdup"] as const;
+    for (const sub of ["..foo", "..foo/bar", "a/b", "."] as const) {
+      const cwd = sub === "." ? root : path.join(root, sub);
+      const raw = spawnSync("git", ["-C", cwd, ...args]);
+      const direct = await verifierGit(cwd, [...args]);
+      expect({
+        sub,
+        raw: raw.stdout.toString(),
+        direct: { exitCode: direct.exitCode, stdout: direct.stdout },
+        byteExact: Buffer.from(direct.stdout ?? "", "utf8").equals(raw.stdout),
+      }).toEqual({
+        sub,
+        raw: raw.stdout.toString(),
+        direct: { exitCode: 0, stdout: raw.stdout.toString() },
+        byteExact: true,
+      });
+    }
+    const dotdotCwd = path.join(root, "..foo");
+    const flow = await gitEvidence(dotdotCwd, [...args]);
+    expect({ exitCode: flow.exitCode, stdout: flow.stdout }).toEqual({
+      exitCode: 0,
+      stdout: "..foo/\n../\n",
+    });
   });
 });
