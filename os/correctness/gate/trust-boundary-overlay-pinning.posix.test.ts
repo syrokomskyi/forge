@@ -9,10 +9,12 @@
 <CHANGE_SUMMARY>
   <item>RFC-0086: initial content-hash pinning acceptance contour.</item>
   <item>RFC-0086 review round 3: cross-channel inversion regression probes — deterministic single-read invariant (AC-9), generation-churn inversion pressure (AC-8), post-capture flip detection on the fused generation (AC-10).</item>
+  <item>RFC-0086 review round 4: HEAD/indirection single-generation fusion probe (AC-11) and the hidden-VM_MAYWRITE smaps audit probes (AC-12) — the round-3 reviewer-critical findings.</item>
 </CHANGE_SUMMARY>
 */
 
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -29,8 +31,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  captureEvidenceSurface,
   closeEvidenceIndex,
   evidenceRepoPreflight,
+  execEvidenceGit,
   verifierGit,
   type EvidencePreflight,
 } from "../../../src/utils/verifier-git.ts";
@@ -675,5 +679,135 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     await new Promise((r) => setTimeout(r, 200));
     const flipCount = (buf.match(/flip-\d+/g) ?? []).length;
     expect(flipCount).toBeGreaterThan(0);
+  });
+
+  it("AC-11: the indirection byte-compare and the mint pin derive from ONE fused HEAD generation", async () => {
+    const { root } = initRepo("rfc0086-headfuse-");
+    // Review round 3 critical, deterministic structural probe. The
+    // unfused capture read HEAD at the indirection site AND AGAIN in
+    // the pin stream; an in-place flip landing between the two reads
+    // minted a generation the reprove byte-compare never saw — the
+    // reviewer demonstrated `rev-parse --verify HEAD` exiting 0 with
+    // the attacker's commit. The fusion invariant is mechanically
+    // observable WITHOUT oracle timing: flip HEAD exactly once,
+    // deterministically between the resolution spawn and the pin
+    // stream, by hooking the evidence git runner — after the
+    // `symbolic-ref` child exits the resolution phase is over and the
+    // pin stream has not begun. In the fused implementation every
+    // channel derives from the single memoized buffer, so the
+    // indirection bytes and the pin hash MUST agree even though the
+    // file moved mid-capture; in the unfused one they are two reads
+    // straddling the flip and disagree.
+    const gitDir = path.join(root, ".git");
+    const headPath = path.join(gitDir, "HEAD");
+    writeFileSync(headPath, "ref: refs/heads/evil\n");
+    let flipped = false;
+    const hookedRunner: typeof execEvidenceGit = async (cwd, args, opts) => {
+      const r = await execEvidenceGit(cwd, args, opts);
+      if (!flipped && args.includes("symbolic-ref")) {
+        writeFileSync(headPath, "ref: refs/heads/main\n");
+        flipped = true;
+      }
+      return r;
+    };
+    const surface = await captureEvidenceSurface(root, hookedRunner);
+    // Oracle self-validation: the flip must actually have landed inside
+    // the capture, or the probe exercises nothing.
+    expect(flipped).toBe(true);
+    const indirectionEntry = surface.fingerprint.indirection.find(
+      (i) => i.path === headPath,
+    );
+    expect(indirectionEntry).toBeDefined();
+    expect(indirectionEntry!.bytes).not.toBeNull();
+    const pin = surface.fingerprint.consultPins.get(headPath);
+    expect(pin).toBeDefined();
+    const indirectionSha = createHash("sha256")
+      .update(indirectionEntry!.bytes!)
+      .digest("hex");
+    // THE invariant: one generation feeds both channels.
+    expect(pin!.sha256).toBe(indirectionSha);
+    expect(pin!.size).toBe(indirectionEntry!.bytes!.length);
+  });
+
+  it("AC-12: a hidden VM_MAYWRITE shared mapping is caught by the smaps audit while an honest read-only mapping is not", async () => {
+    // Review round 3 critical, detection-layer probe. The fd-table
+    // audit missed write channels with no live fd: a pre-dirtied
+    // MAP_SHARED page hidden as `r--s` via mprotect(PROT_READ) keeps
+    // the kernel's VM_MAYWRITE (`mw`) capability — the attacker re-arms
+    // it post-audit with one mprotect and flips a barrier-covered file
+    // with timestamp-invisible shared-page writes. The remediation
+    // reads /proc/<pid>/smaps VmFlags for same-uid processes and treats
+    // `mw` on a file-backed shared VMA over a target inode as an armed
+    // channel EVEN WHEN the perms column is read-only. The honest
+    // control — an O_RDONLY shared mapping — must NOT false-positive:
+    // measured on this host, `mw` reflects the backing file
+    // description's write capability, so O_RDONLY mappings lack `mw`
+    // entirely.
+    const victimRel = path.join("objects", "info", "alternates");
+    const posture = [
+      "import mmap, os, sys, ctypes",
+      "victim, mode = sys.argv[1:3]",
+      "libc = ctypes.CDLL(None, use_errno=True)",
+      "if mode == 'hidden':",
+      "    f = open(victim, 'r+b')",
+      "    mm = mmap.mmap(f.fileno(), 0)",
+      "    mm[0:1] = mm[0:1]",
+      "    f.close()",
+      "    addr = ctypes.addressof(ctypes.c_char.from_buffer(mm))",
+      "    libc.mprotect(ctypes.c_void_p(addr), len(mm), 1)",
+      "else:",
+      "    f = open(victim, 'rb')",
+      "    mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ)",
+      "    f.close()",
+      "# CPython's mmap object duplicates the fd it maps — the stealth",
+      "# posture must close it (the VMA persists regardless), or the",
+      "# fd-table half of the audit sees a channel the exploit never",
+      "# needed and the probe tests nothing about the hidden VMA.",
+      "for fd in [int(x) for x in os.listdir('/proc/self/fd')]:",
+      "    try:",
+      "        if victim in os.readlink('/proc/self/fd/%d' % fd): os.close(fd)",
+      "    except OSError: pass",
+      "print('ready', flush=True)",
+      "sys.stdin.buffer.read(1)",
+    ].join("\n");
+    const run = async (mode: "hidden" | "honest") => {
+      const { root } = initRepo(`rfc0086-mw-${mode}-`);
+      mkdirSync(path.join(root, ".git", "objects", "info"), { recursive: true });
+      writeGitdirFile(root, victimRel, "# comment only\n");
+      const child = spawn("python3", ["-c", posture, path.join(root, ".git", victimRel), mode], {
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      let buf = "";
+      child.stdout?.on("data", (d: Buffer) => {
+        buf += d.toString();
+      });
+      try {
+        for (let i = 0; i < 200 && !buf.includes("ready"); i++) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        if (!buf.includes("ready")) throw new Error(`${mode} posture child never armed`);
+        const p = await evidenceRepoPreflight(root);
+        held.push(p);
+        return p;
+      } finally {
+        try { child.kill(); } catch { /* already exited */ }
+      }
+    };
+    // Detection half: the hidden `r--s`/`mw` posture MUST be flagged —
+    // pre-fix this audit dimension did not exist and the channel
+    // survived invisible (RED), post-fix the refusal is mandatory.
+    const hiddenP = await run("hidden");
+    expect(hiddenP).not.toBeNull();
+    expect(
+      hiddenP!.shapeViolations.some((v) => v.includes("armed write-channel")),
+    ).toBe(true);
+    // Honest half: an O_RDONLY shared mapping over the same victim MUST
+    // NOT be flagged — over-refusal here would degrade every consumer
+    // with incidental read-only mappings (locale caches, shared libs).
+    const honestP = await run("honest");
+    expect(honestP).not.toBeNull();
+    expect(
+      honestP!.shapeViolations.some((v) => v.includes("armed write-channel")),
+    ).toBe(false);
   });
 });

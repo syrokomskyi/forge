@@ -688,8 +688,16 @@ export async function evidencePreflight(
   // dump/claims derive from. `prior` is the previous capture on a drift
   // re-preflight — its resolution anchors pin this capture's resolves
   // so a mid-flight commondir/gitfile plant cannot steer them (CX-143).
-  const { objectsDir, shapePaths, headBranch, hazards, writeChannels, anyFailed, fingerprint } =
-    await captureEvidenceSurface(repoRoot, gitEvidence, prior);
+  const {
+    objectsDir,
+    shapePaths,
+    headBranch,
+    hazards,
+    writeChannels,
+    inconsistencies,
+    anyFailed,
+    fingerprint,
+  } = await captureEvidenceSurface(repoRoot, gitEvidence, prior);
   if (anyFailed) {
     if (!existsSync(repoRoot)) return null;
     const probe = await gitEvidence(repoRoot, ["--version"], { preflight: false });
@@ -751,6 +759,7 @@ export async function evidencePreflight(
   // Prepared silent write channels the capture's procfs audit found —
   // the bytes they could serve are unprovable (CX-r36/R37).
   preflight.shapeViolations.push(...writeChannels);
+  preflight.shapeViolations.push(...inconsistencies);
   // `.git/index` is session-writable — a forged stat tuple answers
   // status/diff clean on dirty bytes (CX-121). Every index-consulting
   // spawn below resolves this verifier-owned zero-stat claims index as

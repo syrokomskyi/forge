@@ -1093,7 +1093,21 @@ export type RepoTopology = "worktree" | "selfdir" | "unknown";
 function classifyTopology(
   repoRoot: string,
   gitDir: string,
-): { topology: RepoTopology; workTree: string | null } {
+  readBytes: (abs: string) => Buffer | null = safeReadBytes,
+): {
+  topology: RepoTopology;
+  workTree: string | null;
+  /**
+   * The resolution-governing `.git` gitfile the walk honored (first
+   * decisive gitfile node), carrying the bytes it was classified from.
+   * A capture that feeds the fused byte memo through `readBytes` pins
+   * this node into the indirection set, so the redirect chain of a
+   * parent-level worktree gitfile (subdirectory cwd, CX-143) is
+   * byte-proven against the same single generation the classification
+   * judged (RFC-0086 review round 3).
+   */
+  gitfileNode?: { path: string; bytes: Buffer | null };
+} {
   const real = (p: string) => {
     try {
       return realpathSync(p);
@@ -1132,6 +1146,7 @@ function classifyTopology(
   // pointing at a different gitdir would have steered discovery to THAT
   // repo, so a mismatch means the surface moved mid-resolution —
   // unprovable, answer `unknown`.
+  let gitfileNode: { path: string; bytes: Buffer | null } | undefined;
   const honoredNode = (level: string): boolean | null => {
     const p = path.join(level, ".git");
     let st;
@@ -1141,7 +1156,15 @@ function classifyTopology(
       return null;
     }
     if (st.isFile()) {
-      const b = safeReadBytes(p);
+      // Byte generation fusion (RFC-0086 review round 3, critical): the
+      // read rides the caller's capture-scoped memo, so a gitfile this
+      // walk shares with the indirection/pin channels is classified from
+      // the SAME buffer those channels proof — a live re-read here would
+      // be a third generation an in-place flip can steer independently
+      // (classify the innocent redirect while the resolution spawn
+      // already consumed the malicious one, or vice versa).
+      const b = readBytes(p);
+      if (gitfileNode === undefined) gitfileNode = { path: p, bytes: b };
       const m = b === null ? null : /^gitdir:\s*(.+)$/m.exec(b.toString("utf8").trim());
       if (m === null) return false;
       const target = m[1]!.trim();
@@ -1160,13 +1183,13 @@ function classifyTopology(
   };
   for (let level = path.resolve(repoRoot); ;) {
     const honored = honoredNode(level);
-    if (honored === true) return { topology: "worktree", workTree: level };
-    if (honored === false) return { topology: "unknown", workTree: null };
+    if (honored === true) return { topology: "worktree", workTree: level, gitfileNode };
+    if (honored === false) return { topology: "unknown", workTree: null, gitfileNode };
     if (level === gitDir || real(level) === gitDirReal) {
-      return { topology: "selfdir", workTree: null };
+      return { topology: "selfdir", workTree: null, gitfileNode };
     }
     const parent = path.dirname(level);
-    if (parent === level) return { topology: "unknown", workTree: null };
+    if (parent === level) return { topology: "unknown", workTree: null, gitfileNode };
     level = parent;
   }
 }
@@ -4720,7 +4743,13 @@ function discoverGitMetaHazards(repoRoot: string): string[] {
  * audit — every fd table and shared-writable mapping enumerable for
  * this uid is scanned for the barriered inodes, and a hit means the
  * file carried a prepared silent-flip channel: its bytes are
- * unprovable.
+ * unprovable. RFC-0086 review round 3 sharpened the mapping half:
+ * `VM_MAYWRITE` survives in a shared VMA after the fd closes AND after
+ * `mprotect` hides the VMA as `r--s`, so a perms-only `maps` scan
+ * certifies a channel the attacker re-arms post-audit — the audit
+ * therefore reads `smaps` `VmFlags` and treats `mw` on any target-
+ * backed shared VMA as armed whether or not the VMA is writable
+ * right now.
  *
  * Applied to the surfaces a judged child reads LIVE: the object store
  * (bound through `GIT_OBJECT_DIRECTORY` — it outsizes any mint bound),
@@ -4811,16 +4840,76 @@ function scanWriteChannels(targets: ReadonlySet<string>): WriteChannelScan {
     } catch {
       continue;
     }
+    // Hidden write-channel detection (RFC-0086 review round 3,
+    // critical): a `w`+`s` perms scan is not enough. `VM_MAYWRITE` is
+    // minted into a file-backed shared VMA at mmap time from the backing
+    // description's write mode and survives fd close, `mprotect` down to
+    // read-only, and even a chmod of the file itself — so the attacker
+    // can hold a pre-dirtied `MAP_SHARED` page over a target as `r--s`
+    // through this audit and re-arm it with `mprotect(PROT_WRITE)`
+    // afterward: invisible here, writable there. Empirically verified on
+    // this host (kernel 7.0, glibc): an `O_RDONLY`-opened shared
+    // read-only mapping carries NO `mw` flag (`rd mr me ms sd`) and the
+    // kernel refuses its `mprotect` upgrade with EACCES, while any
+    // VMA minted from a write-capable description keeps `mw`
+    // (`rd sh mr mw me ms sd`) even when never once writable in
+    // practice — the flag is the exact discriminator, never set for a
+    // genuinely read-only description, never cleared for a write-capable
+    // one. `mw` on PRIVATE mappings is ubiquitous and irrelevant (their
+    // stores copy-on-write, never reaching the file), so only perms-`s`
+    // file-backed VMAs are suspect. The `VmFlags` line exists only in
+    // `smaps`, but every VMA visible there is visible in `maps` first —
+    // the hidden VMA is only hidden in its FLAGS, never in its mapping —
+    // so the expensive per-block parse is gated on this process mapping
+    // a target inode in a shared, not-currently-writable VMA at all.
+    let needsSmaps = false;
     for (const line of maps.split("\n")) {
       const m = /^[0-9a-f]+-[0-9a-f]+\s+(\S+)\s+[0-9a-f]+\s+([0-9a-f]+:[0-9a-f]+)\s+(\d+)/i.exec(
         line,
       );
       if (m === null) continue;
       const perms = m[1]!;
-      if (perms[1] !== "w" || perms[3] !== "s") continue;
       const [maj, min] = m[2]!.split(":").map((h) => BigInt(`0x${h}`));
       const key = `${makedev(maj!, min!)}:${m[3]}`;
-      if (targets.has(key)) armed.add(key);
+      if (!targets.has(key)) continue;
+      if (perms[1] === "w" && perms[3] === "s") {
+        armed.add(key);
+        continue;
+      }
+      if (perms[3] === "s") needsSmaps = true;
+    }
+    if (!needsSmaps) continue;
+    let smaps: string;
+    try {
+      smaps = readFileSync(`/proc/${pid}/smaps`, "utf8");
+    } catch {
+      // Process exited (or procfs raced) between the maps and smaps
+      // reads — same treatment as a vanished fd table: its VMAs die
+      // with it, so there is nothing left to audit.
+      continue;
+    }
+    // smaps is a per-VMA block format: the `maps`-shaped header line
+    // followed by key-value pairs, `VmFlags:` among them. Only target-
+    // keyed shared headers arm the flag scan; a missing `VmFlags` line
+    // (kernel predating the format) leaves the conservative `w`+`s`
+    // answer above as the only signal — documented platform residual.
+    let suspectKey: string | null = null;
+    for (const line of smaps.split("\n")) {
+      const h = /^[0-9a-f]+-[0-9a-f]+\s+(\S+)\s+[0-9a-f]+\s+([0-9a-f]+:[0-9a-f]+)\s+(\d+)/i.exec(
+        line,
+      );
+      if (h !== null) {
+        suspectKey = null;
+        if (h[1]![3] === "s") {
+          const [maj, min] = h[2]!.split(":").map((x) => BigInt(`0x${x}`));
+          const key = `${makedev(maj!, min!)}:${h[3]}`;
+          if (targets.has(key)) suspectKey = key;
+        }
+        continue;
+      }
+      if (suspectKey === null || !line.startsWith("VmFlags:")) continue;
+      if (/(?:^|\s)mw(?:\s|$)/.test(line.slice("VmFlags:".length))) armed.add(suspectKey);
+      suspectKey = null;
     }
   }
   return { armed, complete: true };
@@ -4828,17 +4917,25 @@ function scanWriteChannels(targets: ReadonlySet<string>): WriteChannelScan {
 
 /**
  * `dev:ino` → post-barrier `ctimeNs` at the last audit that proved the
- * inode carried no writable description or shared-writable mapping.
- * While a file's mode stays non-writable NO new channel can form —
- * `open(O_RDWR|O_WRONLY)` fails EACCES, `mmap(MAP_SHARED, PROT_WRITE)`
- * needs a write-capable description (an fd mapping can only mint what
- * its fd allows), and an SCM_RIGHTS transfer has no source once every
- * same-uid table is proven empty. The only reopen is an owner
- * `chmodat`, which always bumps `i_ctime` — so a {dev,ino,ctimeNs}
- * memo miss means "the inode may have been writable since its audit"
- * and the sweep re-runs. Inodes that return to writable (armed extra
- * files restored at settle) churn their ctime and re-audit naturally.
- * Bounded: on overflow the map clears — worst case is one re-audit.
+ * inode carried no writable description, no shared-writable mapping,
+ * and no hidden `VM_MAYWRITE` shared VMA. While a file's mode stays
+ * non-writable no NEW channel can form — `open(O_RDWR|O_WRONLY)` fails
+ * EACCES, `mmap(MAP_SHARED)` of a fresh read-only description mints a
+ * VMA without `mw` (verified empirically: the kernel mints
+ * `VM_MAYWRITE` only when the backing description carried write mode,
+ * so a post-barrier mapping can never gain write through `mprotect`),
+ * and an SCM_RIGHTS transfer has no source once every same-uid table
+ * is proven empty. EXISTING channels are a different class: a VMA
+ * minted while the file was writable keeps `VM_MAYWRITE` across fd
+ * close, `mprotect` downgrade, and the barrier chmod itself — which is
+ * why the audit scans `smaps` flags rather than trusting the mode bits
+ * to confine what already exists (RFC-0086 review round 3). The only
+ * reopen is an owner `chmodat`, which always bumps `i_ctime` — so a
+ * {dev,ino,ctimeNs} memo miss means "the inode may have been writable
+ * since its audit" and the sweep re-runs. Inodes that return to
+ * writable (armed extra files restored at settle) churn their ctime
+ * and re-audit naturally. Bounded: on overflow the map clears — worst
+ * case is one re-audit.
  */
 const cleanChannelInos = new Map<string, bigint>();
 const CLEAN_CHANNEL_INO_CAP = 50_000;
@@ -4969,6 +5066,12 @@ export async function captureEvidenceSurface(
    * (CX-r36). The caller refuses through shapeViolations.
    */
   writeChannels: string[];
+  /**
+   * Mid-capture generation inconsistencies proven against the fused
+   * authority bytes (RFC-0086 review round 3) — the caller refuses
+   * through shapeViolations, same as writeChannels.
+   */
+  inconsistencies: string[];
   fingerprint: EvidenceFingerprint;
 }> {
   const dotGitAbs = path.join(repoRoot, ".git");
@@ -4993,6 +5096,7 @@ export async function captureEvidenceSurface(
       anyFailed: true,
       hazards,
       writeChannels: [],
+      inconsistencies: [],
       fingerprint: {
         dotGit,
         gitDir: null,
@@ -5028,14 +5132,53 @@ export async function captureEvidenceSurface(
       },
     };
   }
+  // Single-generation authority byte capture (RFC-0086 review round 3,
+  // critical): `HEAD`, `commondir`, `gitdir`, and the `.git` gitfile each
+  // carry MORE than one downstream byte consumer — the reprove compares
+  // live bytes against `fp.indirection`, judgment reads the same entries,
+  // and the mint/settle pair proofs the pin stream — so when the
+  // indirection channel and the pin channel read the file in two
+  // independent passes, an in-place flip BETWEEN the passes satisfies
+  // every check with a different generation: reprove validates the
+  // innocent one while the child is served the malicious mint. The
+  // inversion dies only when every proof binds ONE byte generation, so
+  // these files are read whole exactly once per capture — at their
+  // first (ordering-contract) capture point — and EVERY later consumer,
+  // the pin derivation included, draws from that single buffer through
+  // this memo. Keys are realpath-normalized at the parent: the resolved
+  // gitdir's spelling is physical while `<repoRoot>/.git` may ride a
+  // symlinked root, and the same file must memoize under one key in
+  // both spellings. Absence memoizes too — a file missing at the fused
+  // read must never produce a pin generation later in the same capture,
+  // or the pin would again describe bytes the indirection channel never
+  // saw.
+  const authorityBytesMap = new Map<string, Buffer>();
+  const authorityAbsentSet = new Set<string>();
+  const authorityKey = (abs: string): string => {
+    try {
+      return path.join(realpathSync(path.dirname(abs)), path.basename(abs));
+    } catch {
+      return abs;
+    }
+  };
+  const captureAuthorityBytes = (abs: string): Buffer | null => {
+    const key = authorityKey(abs);
+    const hit = authorityBytesMap.get(key);
+    if (hit !== undefined) return hit;
+    if (authorityAbsentSet.has(key)) return null;
+    const b = safeReadBytes(abs);
+    if (b === null) authorityAbsentSet.add(key);
+    else authorityBytesMap.set(key, b);
+    return b;
+  };
   try {
     const st = statSync(dotGitAbs);
     if (st.isDirectory()) {
       dotGit = { kind: "dir", ino: st.ino, ctimeMs: st.ctimeMs };
-      const cdBytes = safeReadBytes(path.join(dotGitAbs, "commondir"));
+      const cdBytes = captureAuthorityBytes(path.join(dotGitAbs, "commondir"));
       indirection.push({ path: path.join(dotGitAbs, "commondir"), bytes: cdBytes });
     } else if (st.isFile()) {
-      const bytes = safeReadBytes(dotGitAbs);
+      const bytes = captureAuthorityBytes(dotGitAbs);
       if (bytes !== null) {
         dotGit = { kind: "file", bytes };
         // gitfile → worktree metadir → commondir/gitdir pin the redirect chain.
@@ -5046,11 +5189,11 @@ export async function captureEvidenceSurface(
             : path.resolve(repoRoot, m[1]!.trim());
           indirection.push({
             path: path.join(meta, "gitdir"),
-            bytes: safeReadBytes(path.join(meta, "gitdir")),
+            bytes: captureAuthorityBytes(path.join(meta, "gitdir")),
           });
           indirection.push({
             path: path.join(meta, "commondir"),
-            bytes: safeReadBytes(path.join(meta, "commondir")),
+            bytes: captureAuthorityBytes(path.join(meta, "commondir")),
           });
         }
       }
@@ -5087,8 +5230,8 @@ export async function captureEvidenceSurface(
   const isMetadir =
     gitDir !== null &&
     path.basename(path.dirname(gitDir)) === "worktrees" &&
-    safeReadBytes(path.join(gitDir, "commondir")) !== null &&
-    safeReadBytes(path.join(gitDir, "gitdir")) !== null;
+    captureAuthorityBytes(path.join(gitDir, "commondir")) !== null &&
+    captureAuthorityBytes(path.join(gitDir, "gitdir")) !== null;
   // commonDir is derived STRUCTURALLY — a marker-proven metadir under
   // `<common>/worktrees/` belongs to `<common>`, anything else is its
   // own common dir. `commondir` file content is never honored: honoring
@@ -5114,7 +5257,7 @@ export async function captureEvidenceSurface(
   const topologyResult =
     gitDir === null
       ? { topology: "unknown" as RepoTopology, workTree: null }
-      : classifyTopology(repoRoot, gitDir);
+      : classifyTopology(repoRoot, gitDir, captureAuthorityBytes);
   const topology = topologyResult.topology;
   // The worktree toplevel is the level where the `.git` node was found
   // during discovery — a structural fact of the walk, never a spawned
@@ -5139,8 +5282,23 @@ export async function captureEvidenceSurface(
     for (const name of ["commondir", "gitdir", "HEAD"]) {
       const ap = path.join(gitDir, name);
       if (seen.has(ap)) continue;
-      indirection.push({ path: ap, bytes: safeReadBytes(ap) });
+      indirection.push({ path: ap, bytes: captureAuthorityBytes(ap) });
     }
+  }
+  // The resolution-governing gitfile the topology walk honored joins
+  // the indirection pin set when it sits outside the chain above —
+  // the linked-worktree `.git` at a PARENT level for a subdirectory
+  // cwd (CX-143), which neither `fp.dotGit` nor the resolved-anchor
+  // loop otherwise byte-pins. A post-capture rewrite then reads as
+  // drift instead of an unpinned free channel, and because the walk
+  // consumed the fused byte memo the classification itself already
+  // judged the generation this pin binds (RFC-0086 review round 3).
+  if (
+    topologyResult.gitfileNode !== undefined &&
+    topologyResult.gitfileNode.path !== dotGitAbs &&
+    !indirection.some((i) => i.path === topologyResult.gitfileNode!.path)
+  ) {
+    indirection.push(topologyResult.gitfileNode);
   }
   let gitDirStat: EvidenceFingerprint["gitDirStat"] = null;
   if (gitDir !== null) {
@@ -5376,9 +5534,10 @@ export async function captureEvidenceSurface(
   const consultBytes = new Map<string, Buffer>();
   const consultPins = new Map<string, { size: number; sha256: string; head: Buffer }>();
   let forgeConsultBytesTotal = 0;
-  // Byte-generation stashes for the authority channels — see the
-  // single-generation capture inside `pinConsult`.
-  const authorityBytesMap = new Map<string, Buffer>();
+  // Byte-generation stash for the authority channels — declared beside
+  // the FIRST capture reads at the top of this function; every key is
+  // `authorityKey`-normalized so the indirection chain, the topology
+  // walk, and the pin stream share one generation per file.
   const shapePathSet = new Set(
     shapeFiles.filter((sf) => sf.path !== "").map((sf) => sf.path),
   );
@@ -5452,6 +5611,36 @@ export async function captureEvidenceSurface(
         if (segments.slice(0, -1).some((seg) => OVERLAY_SKIP_DIRS.has(seg))) return;
       }
       if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) return;
+    }
+    // Indirection-channel fusion (RFC-0086 review round 3, critical):
+    // `HEAD`/`commondir`/`gitdir` at the resolved anchor, the `.git`
+    // gitfile chain, and the metadir markers were already read whole
+    // exactly once during the ordering-contract capture above — BEFORE
+    // this pin stream runs. Their pin MUST derive from that same
+    // buffer: a second read here would mint a generation the
+    // reprove/judgment byte-compares never saw, the exact split-brain
+    // the round-3 HEAD inversion rode (`rev-parse HEAD` answered the
+    // attacker's branch while reprove validated the innocent one).
+    // Memoized absence is pinned as absence too — a file missing at
+    // the fused read produces no pin, so the mint of a later-appearing
+    // file fails closed instead of binding bytes indirection never
+    // captured.
+    {
+      const key = authorityKey(abs);
+      const fused = authorityBytesMap.get(key);
+      if (fused !== undefined) {
+        if (consultHashBytesTotal + Math.min(fused.length, OVERLAY_BYTE_BOUND + 1) >
+          OVERLAY_BYTE_BOUND)
+          return;
+        consultHashBytesTotal += fused.length;
+        consultPins.set(abs, {
+          size: fused.length,
+          sha256: createHash("sha256").update(fused).digest("hex"),
+          head: fused.subarray(0, fused.length <= 4096 ? fused.length : 128),
+        });
+        return;
+      }
+      if (authorityAbsentSet.has(key)) return;
     }
     if (consultHashBytesTotal + Math.min(st.size, OVERLAY_BYTE_BOUND + 1) > OVERLAY_BYTE_BOUND)
       return;
@@ -5528,6 +5717,87 @@ export async function captureEvidenceSurface(
   for (const abs of rootFilesMap.keys()) {
     if (/^sharedindex\./.test(path.basename(abs))) {
       sharedIndexBytesMap.set(abs, authorityBytesMap.get(abs) ?? null);
+    }
+  }
+  // headBranch generation consistency (RFC-0086 review round 3 audit):
+  // the `symbolic-ref` spawn above read the LIVE HEAD file — a byte
+  // channel independent of the fused capture — and its answer decides
+  // which branch the upstream-lever pins neutralize. A HEAD flip
+  // landing between the fused read and that spawn would arm the pins
+  // for the branch the spawn saw while the minted overlay resolves
+  // another, so `status` prints the un-neutralized branch's verbatim
+  // tracking claims. The spawn cannot be fused away (git semantics
+  // must stay exact), so its answer is instead PROVEN against the
+  // fused generation: the pinned HEAD bytes are parsed and their
+  // symref chain resolved through the pinned loose-ref heads — every
+  // input the same single capture generation — and any disagreement
+  // means the surface moved mid-capture, which refuses. Honest
+  // resolution never diverges: same bytes, same answer. Chain walking
+  // is depth-bounded and ends at the first absent/non-symref target,
+  // matching `refs_resolve_ref_unsafe`; a symref-shaped loose ref at a
+  // non-root position is already a shape violation, so honest chains
+  // are depth one in every consultable repo. `--short` shortening is
+  // prefix-only (verified empirically: refs/heads/|tags/|remotes/|
+  // refs/ are stripped, never infix bytes), so the acceptable answer
+  // set is exact and the comparison cannot false-refuse a valid state.
+  const inconsistencies: string[] = [];
+  if (gitDir !== null) {
+    const parseSymref = (buf: Buffer): string | null => {
+      const text = buf.toString("utf8");
+      const nl = text.indexOf("\n");
+      const line = (nl === -1 ? text : text.slice(0, nl)).replace(/\r$/, "");
+      const m = /^ref:\s+(\S+?)\s*$/.exec(line);
+      if (m === null) return null;
+      // The tail past the first newline must be inert padding — git
+      // tolerates whitespace/NUL filler but dies on content bytes, so
+      // a generation carrying them never produced a successful spawn
+      // answer and needs no consistency proof either way.
+      const rest = nl === -1 ? "" : text.slice(nl + 1);
+      if (!/^[\s\0]*$/.test(rest)) return null;
+      return m[1]!;
+    };
+    const headBytesFused = authorityBytesMap.get(authorityKey(path.join(gitDir, "HEAD"))) ?? null;
+    const derived = (() => {
+      let target = headBytesFused === null ? null : parseSymref(headBytesFused);
+      if (target === null) return { final: null as string | null, indeterminate: false };
+      for (let depth = 0; depth < 8; depth++) {
+        if (!target!.startsWith("refs/") || refsAbs === null) break;
+        const looseAbs = path.join(refsAbs, target!.slice("refs/".length));
+        const pin = consultPins.get(looseAbs);
+        if (pin === undefined) {
+          // Absent from the pin set because the file does not exist —
+          // the chain ends here exactly like git's resolution — or
+          // because it could not be pinned, in which case nothing can
+          // be proven. The sweep's stat tuple discriminates: an entry
+          // in the refs tree means the file existed at capture.
+          const rel = path.relative(refsAbs, looseAbs);
+          if (refsFilesMap.has(rel)) return { final: null, indeterminate: true };
+          break;
+        }
+        const next = parseSymref(pin.head);
+        if (next === null) break;
+        target = next;
+      }
+      return { final: target, indeterminate: false };
+    })();
+    if (!derived.indeterminate) {
+      const finalRef = derived.final;
+      const acceptable = new Set<string>();
+      if (finalRef !== null) {
+        acceptable.add(finalRef);
+        for (const prefix of ["refs/heads/", "refs/tags/", "refs/remotes/", "refs/"]) {
+          if (finalRef.startsWith(prefix)) acceptable.add(finalRef.slice(prefix.length));
+        }
+      }
+      if (headBranch !== null && (finalRef === null || !acceptable.has(headBranch))) {
+        inconsistencies.push(
+          `HEAD branch resolution (${headBranch}) inconsistent with the captured HEAD generation`,
+        );
+      } else if (headBranch === null && finalRef !== null) {
+        inconsistencies.push(
+          "HEAD is a readable symref in the captured generation but the resolution spawn failed",
+        );
+      }
     }
   }
   // Write barrier + procfs audit (CX-r36/R37 — see scanWriteChannels):
@@ -5714,6 +5984,7 @@ export async function captureEvidenceSurface(
     anyFailed,
     hazards: [...hazards, ...unverifiableNodes],
     writeChannels,
+    inconsistencies,
     fingerprint,
   };
 }
@@ -7472,8 +7743,15 @@ export async function evidenceRepoPreflight(
   // the previous capture's fingerprint on a drift re-preflight — its
   // resolution anchors pin this capture's resolves so a mid-flight
   // commondir/gitfile plant cannot steer re-resolution (CX-143).
-  const { objectsDir, shapePaths, headBranch, hazards, writeChannels, fingerprint } =
-    await captureEvidenceSurface(repoRoot, execEvidenceGit, prior);
+  const {
+    objectsDir,
+    shapePaths,
+    headBranch,
+    hazards,
+    writeChannels,
+    inconsistencies,
+    fingerprint,
+  } = await captureEvidenceSurface(repoRoot, execEvidenceGit, prior);
   // Resolution pins for every internal subprocess — the judged surface
   // and the spawns it enumerates stay anchored to the captured gitdir.
   const internalEnv = resolutionEnv(fingerprint);
@@ -7556,6 +7834,9 @@ export async function evidenceRepoPreflight(
   // the bytes they could serve are unprovable, so the consult refuses
   // (CX-r36/R37).
   preflight.shapeViolations.push(...writeChannels);
+  // Mid-capture generation inconsistencies the fused authority bytes
+  // proved (RFC-0086 review round 3) — same refusal class.
+  preflight.shapeViolations.push(...inconsistencies);
   // `.git/index` is session-writable — a forged stat tuple answers
   // status/diff clean on dirty bytes (CX-121). Rebuild the index's claims
   // into a verifier-owned zero-stat index the trusted spawns inherit as
