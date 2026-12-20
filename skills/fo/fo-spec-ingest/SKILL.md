@@ -129,7 +129,7 @@ Present a compact summary in `aiLanguage`. **Translate all labels, headings, and
 ### Spec-level grilling: <N> findings, <N> pre-acceptance amendments
 ### Degraded: <none | list of skipped capabilities>
 ### Acceptance: accepted by human:<handle> | declined (status: vendored)
-### Next step: /fo-spec-materialize <id>
+### Next step: `pnpm exec forge spec.materialize --spec <id>`
 ```
 
 Ask the operator to accept or decline.
