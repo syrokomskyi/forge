@@ -37,6 +37,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>RFC-0086 review round 7: object-format-exact loose oid terminals, bracketed exact-ref witnesses, foreign-worktree refs pin/mint closure with pseudo-ref escape refusal, and byte-exact foreign HEAD scanning</item>
   <item>RFC-0086 review round 8: positional gitdir-structural skip semantics for refs/data namespaces, exact foreign gitdir path encoding refusal, and fail-closed non-UTF8 trusted child output</item>
   <item>RFC-0086 review round 9: structural position-aware geometry output correction with fail-closed mixed/columnar channels — no global substitution of fd/overlay literals in trusted evidence</item>
+  <item>RFC-0086 review round 10: positive structural-or-refuse argv disposition — local index/pure geometry answers, strict single-field protocols, canonical TMPDIR mint roots, and no negative scan-and-pass output state</item>
   <history>RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -2235,6 +2236,8 @@ const GEOMETRY_FLAGS = new Set([
   "--local-env-vars",
   "--shared-index-path",
   "--show-object-format",
+  "--show-superproject-working-tree",
+  "--path-format",
 ]);
 
 export function reportsRepoGeometry(args: readonly string[]): boolean {
@@ -2266,12 +2269,49 @@ const GEOMETRY_LOCAL_FLAGS: ReadonlySet<string> = new Set([
   "--git-common-dir",
 ]);
 
+const PATH_FORMAT_ABSOLUTE_FLAG = "--path-format=absolute";
+
+/**
+ * The claims-index answer is a pure function of the captured resolution.
+ * Answering it in-process keeps the fd-bound claims transport out of every
+ * output-visible path spelling — including git's realpath-canonicalizing
+ * `--path-format=absolute` presentation of an anonymous fd.
+ */
+function isIndexGitPathLocalAnswer(args: readonly string[]): boolean {
+  return (
+    (args.length === 3 && args[1] === "--git-path" && args[2] === "index") ||
+    (args.length === 4 &&
+      args[1] === PATH_FORMAT_ABSOLUTE_FLAG &&
+      args[2] === "--git-path" &&
+      args[3] === "index")
+  );
+}
+
+/**
+ * Pure local geometry is positive only in the order whose semantics the
+ * verifier owns: absolute-format modifiers first, then geometry flags.
+ * A modifier after an output flag would apply too late in raw git, so that
+ * ordering is classification uncertainty and refuses instead of guessing.
+ */
+function isPureLocalGeometryArgv(args: readonly string[]): boolean {
+  if (args[0] !== "rev-parse" || args.length < 2) return false;
+  let outputSeen = false;
+  for (const flag of args.slice(1)) {
+    if (flag === PATH_FORMAT_ABSOLUTE_FLAG) {
+      if (outputSeen) return false;
+      continue;
+    }
+    if (!GEOMETRY_LOCAL_FLAGS.has(flag)) return false;
+    outputSeen = true;
+  }
+  return true;
+}
+
 /**
  * Answers a pure-geometry `rev-parse` from the fingerprint — `null`
- * when the argv is not all-local flags (mixed flag+rev forms still
- * spawn through the overlay + path substitution below). The spawn
- * channel pins `GIT_DIR`/`GIT_WORK_TREE` absolutely, so `--git-dir` &
- * friends print absolute answers under the channel's own contract.
+ * when the argv is not a positive local form. The spawn channel pins
+ * `GIT_DIR`/`GIT_WORK_TREE` absolutely, so `--git-dir` & friends print
+ * absolute answers under the channel's own contract.
  */
 export function geometryLocalAnswer(
   args: readonly string[],
@@ -2279,10 +2319,15 @@ export function geometryLocalAnswer(
   cwd: string,
 ): VerifierGitResult | null {
   if (args[0] !== "rev-parse" || args.length < 2) return null;
-  const flags = args.slice(1);
-  if (!flags.every((a) => GEOMETRY_LOCAL_FLAGS.has(a))) return null;
   const fp = preflight?.fingerprint;
   if (fp === undefined || fp.gitDir === null) return null;
+  if (isIndexGitPathLocalAnswer(args)) {
+    return fp.indexPath === null
+      ? null
+      : { exitCode: 0, stdout: `${fp.indexPath}\n`, stderr: "" };
+  }
+  if (!isPureLocalGeometryArgv(args)) return null;
+  const flags = args.slice(1);
   const inside = (dir: string | null): boolean => {
     if (dir === null) return false;
     let c: string;
@@ -2350,7 +2395,193 @@ export function geometryLocalAnswer(
       lines.push(preflight?.objectFormat ?? "sha1");
     }
   }
-  return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+  return {
+    exitCode: 0,
+    stdout: lines.length === 0 ? "" : `${lines.join("\n")}\n`,
+    stderr: "",
+  };
+}
+
+/**
+ * Positive disposition for every argv the judged evidence channel admits.
+ * There is deliberately no "scan the output and pass when nothing known
+ * appears" state: either the command inventory proves the stdout cannot be
+ * verifier-generated geometry, the verifier answers the geometry itself,
+ * a strict single-field byte protocol is structurally corrected/validated,
+ * or the consult refuses before spawning.
+ */
+export type EvidenceGeometryDisposition =
+  | { kind: "non-geometry" }
+  | { kind: "local" }
+  | { kind: "structural-worktree-porcelain" }
+  | { kind: "structural-rev-parse-git-path"; path: string }
+  | { kind: "refuse"; reason: string };
+
+function isPositivePorcelainWorktreeList(args: readonly string[]): boolean {
+  if (args[0] !== "worktree" || args[1] !== "list") return false;
+  const tail = args.slice(2);
+  if (tail.length === 1) return tail[0] === "--porcelain";
+  return (
+    tail.length === 2 &&
+    tail.includes("--porcelain") &&
+    tail.includes("-z") &&
+    new Set(tail).size === 2
+  );
+}
+
+/**
+ * rev-parse long options whose output can be a verifier-influenced path or
+ * geometry fact. `--local-env-vars` is intentionally absent: it prints only
+ * variable NAMES, never their values, and therefore cannot disclose an fd or
+ * mint spelling. `--show-ref-format` likewise prints only `files`/`reftable`.
+ */
+const REV_PARSE_GEOMETRY_FLAG_NAMES: ReadonlySet<string> = new Set([
+  "--git-dir",
+  "--absolute-git-dir",
+  "--git-common-dir",
+  "--git-path",
+  "--resolve-git-dir",
+  "--show-toplevel",
+  "--show-superproject-working-tree",
+  "--show-prefix",
+  "--show-cdup",
+  "--is-inside-git-dir",
+  "--is-inside-work-tree",
+  "--is-bare-repository",
+  "--is-shallow-repository",
+  "--shared-index-path",
+  "--show-object-format",
+  "--path-format",
+]);
+
+/** Exact rev-parse options that transform revisions or select objects but never manufacture repository paths. */
+const REV_PARSE_NON_GEOMETRY_NO_VALUE: ReadonlySet<string> = new Set([
+  "--revs-only",
+  "--no-revs",
+  "--flags",
+  "--no-flags",
+  "--verify",
+  "--quiet",
+  "-q",
+  "--sq",
+  "--not",
+  "--symbolic",
+  "--symbolic-full-name",
+  "--short",
+  "--all",
+  "--branches",
+  "--tags",
+  "--remotes",
+  "--local-env-vars",
+  "--show-ref-format",
+]);
+
+/** Optional-value rev-parse options; git accepts their value only in `=value` form. */
+const REV_PARSE_NON_GEOMETRY_OPTIONAL_EQUALS: ReadonlySet<string> = new Set([
+  "--short",
+  "--abbrev-ref",
+  "--branches",
+  "--tags",
+  "--remotes",
+]);
+
+/** Required-value rev-parse options accepted positively only in `=value` form. */
+const REV_PARSE_NON_GEOMETRY_REQUIRED_EQUALS: ReadonlySet<string> = new Set([
+  "--glob",
+  "--exclude",
+  "--exclude-hidden",
+  "--disambiguate",
+  "--since",
+  "--after",
+  "--until",
+  "--before",
+  "--output-object-format",
+]);
+
+/** `--default` and `--prefix` genuinely consume the following argv token in git's parser. */
+const REV_PARSE_NON_GEOMETRY_SEPARATE_VALUE: ReadonlySet<string> = new Set([
+  "--default",
+  "--prefix",
+]);
+
+function longOptionName(arg: string): string {
+  return arg.split("=", 1)[0]!;
+}
+
+function exactGitPathStructuralAnswer(args: readonly string[]): boolean {
+  return args.length === 3 && args[1] === "--git-path" && args[2] !== "index";
+}
+
+function classifyRevParseGeometry(args: readonly string[]): EvidenceGeometryDisposition {
+  if (isIndexGitPathLocalAnswer(args) || isPureLocalGeometryArgv(args)) return { kind: "local" };
+  if (exactGitPathStructuralAnswer(args)) {
+    return { kind: "structural-rev-parse-git-path", path: args[2]! };
+  }
+  // `--parseopt` and `--sq-quote` are distinct operation modes when first:
+  // they transform caller-supplied text and never interrogate repository
+  // geometry. Elsewhere the same spelling is not positive evidence of that
+  // mode and falls into the unknown-option refusal below.
+  if (args[1] === "--parseopt" || args[1] === "--sq-quote") return { kind: "non-geometry" };
+
+  let endOfOptions = false;
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i]!;
+    if (endOfOptions) continue;
+    if (arg === "--" || arg === "--end-of-options") {
+      endOfOptions = true;
+      continue;
+    }
+    if (!arg.startsWith("-") || arg === "-") continue; // revision/path positional: caller bytes, not geometry
+    const name = longOptionName(arg);
+    if (REV_PARSE_GEOMETRY_FLAG_NAMES.has(name)) {
+      return {
+        kind: "refuse",
+        reason: `rev-parse geometry form ${arg} is outside the positive local/structural inventory`,
+      };
+    }
+    if (REV_PARSE_NON_GEOMETRY_NO_VALUE.has(arg)) continue;
+    if (REV_PARSE_NON_GEOMETRY_SEPARATE_VALUE.has(arg)) {
+      // Whether present or absent, git's parser treats the next token as
+      // this option's value; skipping it preserves the true option boundary.
+      i++;
+      continue;
+    }
+    if (
+      (REV_PARSE_NON_GEOMETRY_SEPARATE_VALUE.has(name) ||
+        REV_PARSE_NON_GEOMETRY_OPTIONAL_EQUALS.has(name) ||
+        REV_PARSE_NON_GEOMETRY_REQUIRED_EQUALS.has(name)) &&
+      arg.includes("=")
+    ) {
+      continue;
+    }
+    return {
+      kind: "refuse",
+      reason: `rev-parse option ${arg} is outside the positive non-geometry inventory`,
+    };
+  }
+  return { kind: "non-geometry" };
+}
+
+/**
+ * Classify caller-admitted argv before trusting any child output. The
+ * non-geometry command inventory is justified command-by-command in the
+ * RFC/trust-boundary documentation; this function encodes the boundary
+ * mechanically for the two commands that can manufacture verifier-owned
+ * path spellings (`worktree list` and `rev-parse`).
+ */
+export function evidenceGeometryDisposition(
+  args: readonly string[],
+): EvidenceGeometryDisposition {
+  if (args[0] === "worktree") {
+    return isPositivePorcelainWorktreeList(args)
+      ? { kind: "structural-worktree-porcelain" }
+      : {
+          kind: "refuse",
+          reason: "worktree list form is outside the positive porcelain byte protocol",
+        };
+  }
+  if (args[0] === "rev-parse") return classifyRevParseGeometry(args);
+  return { kind: "non-geometry" };
 }
 
 /** Result of correcting verifier-owned geometry tokens in trusted child output. */
@@ -2426,51 +2657,36 @@ function overlayOutputPathMappings(
   return mappings;
 }
 
-/**
- * Private spellings the child may emit because the verifier put them in its
- * environment or mint. Deliberately only fd roots actually bound for this
- * consult are included; refusing every `/proc/self/fd/N` substring would make
- * unrelated valid ref/path content unconsultable.
- */
-function activeOverlayPrivateTokens(
-  overlay: { gitDir: string; commonDir?: string },
-  fp: EvidenceFingerprint,
-  fdEnv?: Record<string, string>,
-  indexEnvPath?: string,
-): string[] {
-  const tokens = new Set<string>([overlay.gitDir]);
-  if (overlay.commonDir !== undefined) tokens.add(overlay.commonDir);
-  for (const mapping of overlayOutputPathMappings(overlay, fp, fdEnv, indexEnvPath)) {
-    tokens.add(mapping.token);
-  }
-  for (const fdPath of Object.keys(fdEnv ?? {})) {
-    const root = /^\/proc\/self\/fd\/\d+/.exec(fdPath)?.[0];
-    if (root !== undefined) tokens.add(root);
-  }
-  // Only the index spelling actually placed in this child's environment is
-  // private. In particular `/dev/fd/3` is not a blanket forbidden string when
-  // the path-form fallback or the real index is in use.
-  if (indexEnvPath !== undefined && indexEnvPath !== fp.indexPath) tokens.add(indexEnvPath);
-  return [...tokens].sort((a, b) => b.length - a.length);
-}
-
-function firstActivePrivateToken(stdout: string, tokens: readonly string[]): string | null {
-  return tokens.find((token) => token.length > 0 && stdout.includes(token)) ?? null;
-}
-
-/** Rewrite the whole stdout when the stdout grammar is exactly one path field plus optional LF. */
+/** Rewrite the whole stdout when the stdout grammar is exactly one path field plus its terminating LF. */
 function rewriteSinglePathAnswer(
   stdout: string,
   mappings: readonly OverlayOutputPathMapping[],
 ): string | null {
-  if (stdout.length === 0) return null;
-  const newline = stdout.endsWith("\n") ? "\n" : "";
-  const field = newline === "" ? stdout : stdout.slice(0, -1);
+  if (!stdout.endsWith("\n")) return null;
+  const field = stdout.slice(0, -1);
   for (const mapping of mappings) {
     const rewritten = replaceOutputPathPrefix(field, mapping.token, mapping.replacement);
-    if (rewritten !== null) return `${rewritten}${newline}`;
+    if (rewritten !== null) return `${rewritten}\n`;
   }
   return null;
+}
+
+/**
+ * Positive validation for the same single-path grammar when git already
+ * canonicalized an fd pin to the REAL repository spelling. The accepted
+ * prefix positions are recorded resolution roots, not a substring scan:
+ * caller-controlled suffix bytes behind the prefix remain byte-exact even
+ * when they contain private-looking literals. `/dev/null` is the public
+ * hooks-path pin (`hooks/foo` concatenates below it).
+ */
+function validSinglePathAnswer(
+  stdout: string,
+  mappings: readonly OverlayOutputPathMapping[],
+): boolean {
+  if (!stdout.endsWith("\n")) return false;
+  const field = stdout.slice(0, -1);
+  if (outputPathHasPrefix(field, "/dev/null")) return true;
+  return mappings.some((mapping) => outputPathHasPrefix(field, mapping.replacement));
 }
 
 function rewritePorcelainWorktreeOutput(
@@ -2479,13 +2695,23 @@ function rewritePorcelainWorktreeOutput(
   fp: EvidenceFingerprint,
   fdEnv?: Record<string, string>,
 ): OverlayGeometryOutputRewrite {
-  if (stdout.length === 0) return { ok: true, stdout };
+  if (stdout.length === 0) {
+    return {
+      ok: false,
+      reason: "porcelain worktree output is empty where the positive byte protocol requires a main-worktree record",
+    };
+  }
   const realCommon = fp.commonDir ?? fp.gitDir;
   const mainAnswer =
     realCommon !== null && realCommon.endsWith("/.git")
       ? realCommon.slice(0, -"/.git".length)
       : realCommon;
-  if (mainAnswer === null) return { ok: true, stdout };
+  if (mainAnswer === null) {
+    return {
+      ok: false,
+      reason: "porcelain worktree output cannot be validated without a real main-worktree answer",
+    };
+  }
 
   // Only the FIRST porcelain path field is verifier-owned. Linked entries are
   // already real paths because the minted foreign metadirs carry the original
@@ -2509,32 +2735,29 @@ function rewritePorcelainWorktreeOutput(
       return { ok: true, stdout: `worktree ${mainAnswer}${stdout.slice(childField.length)}` };
     }
   }
+  // A future or platform-specific git may canonicalize the fd-bound overlay
+  // all the way to the honest real answer. That complete first field is
+  // positively valid too; every following byte remains untouched.
+  const realField = `worktree ${mainAnswer}`;
+  const realNext = stdout[realField.length];
+  if (stdout.startsWith(realField) && (realNext === "\n" || realNext === "\0")) {
+    return { ok: true, stdout };
+  }
   return {
     ok: false,
-    reason: "porcelain worktree output lacks the verifier-owned main-worktree token as its complete first path field",
+    reason: "porcelain worktree output lacks the verifier-owned main-worktree token or its exact real answer as the complete first path field",
   };
 }
 
 /**
- * Geometry spawn output under the overlay `GIT_DIR` can embed verifier-private
- * fd or mint paths. Round-9 hard rule: correction is structural or absent —
- * never a global textual substitution across trusted evidence.
- *
- * Channel disposition:
- * - `worktree list --porcelain` (LF or `-z`): rewrite only the complete FIRST
- *   path field, which is the verifier-owned main-worktree answer. Every later
- *   byte, including valid refnames or foreign paths containing fd-looking
- *   literals, remains attacker data byte-exactly.
- * - human-oriented columnar `worktree list`: refuse when an active private
- *   token occurs. Its path column is ambiguous for paths containing spaces and
- *   its padding depends on all path widths, so no local rewrite can reproduce
- *   direct git output byte-exactly.
- * - exactly `rev-parse --git-path <arg>`: stdout is one complete path answer;
- *   rewrite only an active token at the path-prefix position.
- * - every other rev-parse geometry form: pass output unchanged when it carries
- *   no active private token, otherwise refuse. Mixed forms interleave geometry
- *   answers with caller/adversary-influenced rev output, so a token substring
- *   cannot be attributed to a verifier-generated answer position.
+ * Apply the positive disposition to a successful child. There is no negative
+ * enumeration anywhere in this path: no token inventory is searched in the
+ * whole output, and absence of a known-private substring is never a reason
+ * to pass. Non-geometry output is byte-exact caller/repo data by inventory;
+ * geometry output is either unnecessary (already answered in-process), one
+ * strict byte protocol corrected/validated at its owned prefix position, or
+ * refused before the spawn. This function reclassifies as defense in depth
+ * for callers of the exported correction primitive.
  */
 export function substituteOverlayPaths(
   stdout: string,
@@ -2546,34 +2769,26 @@ export function substituteOverlayPaths(
   indexEnvPath?: string,
 ): OverlayGeometryOutputRewrite {
   if (exitCode !== undefined && exitCode !== 0) return { ok: true, stdout };
+  if (args === undefined) {
+    return { ok: false, reason: "geometry disposition unavailable for child argv" };
+  }
+  const disposition = evidenceGeometryDisposition(args);
+  if (disposition.kind === "refuse") return { ok: false, reason: disposition.reason };
+  if (disposition.kind === "non-geometry" || disposition.kind === "local") {
+    return { ok: true, stdout };
+  }
+  if (disposition.kind === "structural-worktree-porcelain") {
+    return rewritePorcelainWorktreeOutput(stdout, overlay, fp, fdEnv);
+  }
+
   const mappings = overlayOutputPathMappings(overlay, fp, fdEnv, indexEnvPath);
-  const privateTokens = activeOverlayPrivateTokens(overlay, fp, fdEnv, indexEnvPath);
-  if (args?.[0] === "worktree") {
-    if ((args ?? []).includes("--porcelain")) {
-      return rewritePorcelainWorktreeOutput(stdout, overlay, fp, fdEnv);
-    }
-    const hit = firstActivePrivateToken(stdout, privateTokens);
-    return hit === null
-      ? { ok: true, stdout }
-      : {
-          ok: false,
-          reason: `unstructured worktree output carries verifier-private token ${JSON.stringify(hit)}`,
-        };
-  }
-  if (args?.[0] === "rev-parse") {
-    if (args.length === 3 && args[1] === "--git-path") {
-      const rewritten = rewriteSinglePathAnswer(stdout, mappings);
-      if (rewritten !== null) return { ok: true, stdout: rewritten };
-    }
-    const hit = firstActivePrivateToken(stdout, privateTokens);
-    return hit === null
-      ? { ok: true, stdout }
-      : {
-          ok: false,
-          reason: `geometry output carries verifier-private token ${JSON.stringify(hit)} outside a provable structural path field`,
-        };
-  }
-  return { ok: true, stdout };
+  const rewritten = rewriteSinglePathAnswer(stdout, mappings);
+  if (rewritten !== null) return { ok: true, stdout: rewritten };
+  if (validSinglePathAnswer(stdout, mappings)) return { ok: true, stdout };
+  return {
+    ok: false,
+    reason: "single-path rev-parse output does not begin at a recorded verifier transport or real resolution root",
+  };
 }
 
 /**
@@ -2916,15 +3131,37 @@ const O_TMPFILE_FLAG = (fsConstants as { O_TMPFILE?: number }).O_TMPFILE ?? 0o20
  * no writable foreign description can ever be acquired on a held
  * inode, which is the property `fchmod 0400` alone could not provide.
  */
-let evidencePrivateDir: { base: string; dir: string | null } | undefined;
+let evidencePrivateDir: { base: string; platform: NodeJS.Platform; dir: string | null } | undefined;
 function evidencePrivateTmpdir(): string | null {
   // Keyed on the ambient tmpdir: a changed TMPDIR must re-mint (and a
   // broken one must fail into index-unproven, never silently reuse a
   // dir minted under the previous environment — the unproven-index
   // refusal lever depends on minting honouring the live env).
-  const base = os.tmpdir();
-  if (evidencePrivateDir !== undefined && evidencePrivateDir.base === base)
+  const ambientBase = os.tmpdir();
+  const platform = verifierPlatform();
+  if (
+    evidencePrivateDir !== undefined &&
+    evidencePrivateDir.base === ambientBase &&
+    evidencePrivateDir.platform === platform
+  ) {
     return evidencePrivateDir.dir;
+  }
+  // POSIX procfs/fd canonicalization prints the PHYSICAL spelling of a
+  // verifier temp path. If TMPDIR itself is a symlink, minting under the
+  // symlink spelling creates two names for the same private root and no
+  // exact recorded transport can cover the physical presentation. Resolve
+  // the temp root once, before minting; failure is fail-closed scratch
+  // unavailability rather than a fallback to the aliased spelling. win32
+  // has no proc-fd canonicalization channel and keeps its name-form path.
+  let base = ambientBase;
+  if (platform !== "win32") {
+    try {
+      base = realpathSync(ambientBase);
+    } catch {
+      evidencePrivateDir = { base: ambientBase, platform, dir: null };
+      return null;
+    }
+  }
   let dir: string | null = null;
   try {
     dir = mkdtempSync(path.join(base, "forge-evidence-"));
@@ -2932,7 +3169,7 @@ function evidencePrivateTmpdir(): string | null {
   } catch {
     /* unmintable tmpdir — callers degrade to unproven */
   }
-  evidencePrivateDir = { base, dir };
+  evidencePrivateDir = { base: ambientBase, platform, dir };
   return dir;
 }
 
@@ -10134,7 +10371,7 @@ async function verifierGitSpawn(
     // fingerprint (CX-r36-B): no live consult runs, so no live surface
     // can be forged — and `--is-inside-git-dir` is ONLY answerable this
     // way (an overlay child would compare cwd to the mint path).
-    if (opts?.anchored === undefined && reportsRepoGeometry(args)) {
+    if (reportsRepoGeometry(args)) {
       const local = geometryLocalAnswer(args, preflight, cwd);
       if (local !== null) return local;
     }
@@ -10159,6 +10396,24 @@ async function verifierGitSpawn(
         stdout: "",
         stderr: `${EVIDENCE_REFUSED_PREFIX}: evidence unproven (${preflight?.indexUnproven ?? "gitdir overlay unmintable"}): git ${args.join(" ")}`,
       };
+    }
+    // Positive structural-or-refuse classification happens before the
+    // child exists. An uncertain argv never gets a post-hoc output scan:
+    // there is no output state in which a missing known-private substring
+    // would prove safety. When no overlay is bound (internal capture
+    // enumerations), there is likewise no verifier-private geometry
+    // transport to classify against; those internal spawns keep their own
+    // name-bound contract.
+    if (overlayRefs && preflight?.overlay != null) {
+      const disposition = evidenceGeometryDisposition(args);
+      if (disposition.kind === "refuse") {
+        closeSpawnFds(spawnState);
+        return {
+          exitCode: -1,
+          stdout: "",
+          stderr: `${EVIDENCE_REFUSED_PREFIX}: ${disposition.reason}: git ${args.join(" ")}`,
+        };
+      }
     }
     const r = await spawnCaptured(resolveGitBin(), evidenceSpawnArgs(args), {
       cwd,
@@ -10406,7 +10661,7 @@ async function verifierGitSpawn(
       };
     }
     let stdout = r.stdout.toString();
-    if (overlayRefs && reportsRepoGeometry(args) && preflight?.overlay != null) {
+    if (overlayRefs && preflight?.overlay != null) {
       const rewritten = substituteOverlayPaths(
         stdout,
         preflight.overlay,

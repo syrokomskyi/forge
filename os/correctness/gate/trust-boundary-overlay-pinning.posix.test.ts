@@ -16,6 +16,7 @@
   <item>RFC-0086 review round 7: object-format-exact post-witness oid-width refusals (AC-20), faithful foreign-worktree refs overlay closure (AC-21), foreign-metadir non-UTF8 refusal (AC-22), and foreign pseudo-ref escape refusal (AC-23).</item>
   <item>RFC-0086 review round 8: positional skip-name closure across common/current/foreign refs (AC-24) and git-created non-UTF8 foreign worktree path refusal (AC-25), RED-verified against round 7.</item>
   <item>RFC-0086 review round 9: structural, position-aware overlay output correction — fd-sentinel literals in valid ref/path fields remain attacker data byte-exactly (AC-26), pure path-answer and mixed-geometry rev-parse channels are dispositioned explicitly (AC-27), and the flow evidence channel applies the same byte-exact UTF-8 gate (AC-28), RED-verified against round 8.</item>
+  <item>RFC-0086 review round 10: positive structural-or-refuse argv classification — the canonicalizing claims-index consult answers the real index in-process (AC-29), symlinked TMPDIR alias presentations close at mint time (AC-30), and classification uncertainty has no scan-and-pass state.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -30,6 +31,7 @@ import {
   openSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -1844,5 +1846,135 @@ subprocess.run([b'git',b'-C',main,b'worktree',b'add',b'-q',wt,b'-b',b'wtbranch']
     // unaffected by the gate and still pass the object-hash proof.
     const good = await gitEvidence(root, ["cat-file", "blob", textOid]);
     expect({ exitCode: good.exitCode, stdout: good.stdout }).toEqual({ exitCode: 0, stdout: "seed\n" });
+  });
+
+  it("AC-29: canonicalizing index geometry is answered positively in-process and uncertain rev-parse forms refuse", async () => {
+    const { root, head } = initRepo("rfc0086-ac29-positive-");
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+
+    // The round-9 forgery argv canonicalized the anonymous claims fd into a
+    // procfs deleted-file spelling. The positive answer is computed from the
+    // judged resolution on both channels: no child output can point at the
+    // attacker-plantable transport spelling, and no refusal tax is imposed on
+    // this strict single-answer consult.
+    const indexArgs = ["rev-parse", "--path-format=absolute", "--git-path", "index"] as const;
+    const directIndex = await verifierGit(root, [...indexArgs], { preflight: p });
+    expect({
+      exitCode: directIndex.exitCode,
+      stdout: directIndex.stdout,
+      deletedTransport: (directIndex.stdout ?? "").includes("(deleted)"),
+    }).toEqual({
+      exitCode: 0,
+      stdout: `${root}/.git/index\n`,
+      deletedTransport: false,
+    });
+
+    // Operationally needed pure geometry remains available in-process —
+    // including the `--path-format=absolute --git-common-dir` form used by
+    // topology consumers — while ordinary rev evidence is byte-exact.
+    const common = await verifierGit(
+      root,
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { preflight: p },
+    );
+    expect({ exitCode: common.exitCode, stdout: common.stdout }).toEqual({
+      exitCode: 0,
+      stdout: `${root}/.git\n`,
+    });
+    const rawRev = spawnSync("git", ["-C", root, "rev-parse", "HEAD"]);
+    const rev = await verifierGit(root, ["rev-parse", "HEAD"], { preflight: p });
+    expect({
+      exitCode: rev.exitCode,
+      byteExact: Buffer.from(rev.stdout ?? "", "utf8").equals(rawRev.stdout),
+      stdout: rev.stdout,
+    }).toEqual({ exitCode: 0, byteExact: true, stdout: `${head}\n` });
+
+    // There is no third scan-and-pass disposition. Canonicalizing git-path
+    // forms other than the in-process index answer, mixed geometry, and even
+    // spellings that current git happens not to interpret all refuse as
+    // classification uncertainty instead of inheriting version-shaped luck.
+    for (const args of [
+      ["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
+      ["rev-parse", "--show-toplevel", "HEAD"],
+      ["rev-parse", "--shared-index-path"],
+      ["rev-parse", "--git-path=HEAD"],
+    ] as const) {
+      const r = await verifierGit(root, [...args], { preflight: p });
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        refused: (r.stderr ?? "").includes("EVIDENCE-REFUSED"),
+        stdoutEmpty: r.stdout === "",
+      }).toEqual({ args: args.join(" "), exitCode: -1, refused: true, stdoutEmpty: true });
+    }
+
+    // Flow evidence takes its own consult lock inside the repository, so it
+    // intentionally runs after every assertion anchored to the caller-held
+    // preflight above; reusing that older preflight across the lock write
+    // would correctly read as surface drift.
+    const flowIndex = await gitEvidence(root, [...indexArgs]);
+    expect({
+      exitCode: flowIndex.exitCode,
+      stdout: flowIndex.stdout,
+      deletedTransport: (flowIndex.stdout ?? "").includes("(deleted)"),
+    }).toEqual({
+      exitCode: 0,
+      stdout: `${root}/.git/index\n`,
+      deletedTransport: false,
+    });
+  });
+
+  it("AC-30: a symlinked TMPDIR mints only the canonical private-root spelling", async () => {
+    const previousTmpdir = process.env.TMPDIR;
+    const realBase = mkdtempSync(path.join(os.tmpdir(), "rfc0086-ac30-realtmp-"));
+    const linkBase = `${realBase}-link`;
+    symlinkSync(realBase, linkBase, "dir");
+    tmpdirs.push(linkBase, realBase);
+    process.env.TMPDIR = linkBase;
+    try {
+      const { root } = initRepo("rfc0086-ac30-repo-");
+      const p = await evidenceRepoPreflight(root);
+      held.push(p);
+      expect(p).not.toBeNull();
+
+      const porcelainArgs = ["worktree", "list", "--porcelain"] as const;
+      const raw = spawnSync("git", ["-C", root, ...porcelainArgs]);
+      expect(raw.status).toBe(0);
+      const porcelain = await verifierGit(root, [...porcelainArgs], { preflight: p });
+      expect({
+        exitCode: porcelain.exitCode,
+        byteExact: Buffer.from(porcelain.stdout ?? "", "utf8").equals(raw.stdout),
+        privateRootCanonical: p?.overlay?.gitDir.startsWith(`${realBase}/forge-evidence-`) === true,
+        symlinkAliasAbsent: !(p?.overlay?.gitDir ?? "").startsWith(linkBase),
+      }).toEqual({
+        exitCode: 0,
+        byteExact: true,
+        privateRootCanonical: true,
+        symlinkAliasAbsent: true,
+      });
+
+      // The columnar grammar is not owned, so it refuses even when its output
+      // happens not to contain one of the spellings round 9 knew to scan for.
+      const columnar = await verifierGit(root, ["worktree", "list"], { preflight: p });
+      const mixed = await verifierGit(root, ["rev-parse", "--absolute-git-dir", "HEAD"], {
+        preflight: p,
+      });
+      expect({
+        columnar: { exitCode: columnar.exitCode, stdout: columnar.stdout },
+        mixed: { exitCode: mixed.exitCode, stdout: mixed.stdout },
+        overlayPresentationLeaked:
+          (columnar.stdout ?? "").includes("forge-evidence-") ||
+          (mixed.stdout ?? "").includes("forge-evidence-"),
+      }).toEqual({
+        columnar: { exitCode: -1, stdout: "" },
+        mixed: { exitCode: -1, stdout: "" },
+        overlayPresentationLeaked: false,
+      });
+    } finally {
+      if (previousTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmpdir;
+    }
   });
 });

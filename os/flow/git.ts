@@ -24,6 +24,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>RFC-0086 review round 5: flow config judgment consumes capture-frozen bytes through stdin</item>
   <item>RFC-0086 review round 7: flow reuses the capture's single frozen-config parse for object format and key judgment</item>
   <item>RFC-0086 review round 9: flow evidence shares structural geometry-output refusal and applies the byte-exact UTF-8 output gate before string conversion</item>
+  <item>RFC-0086 review round 10: flow evidence shares the positive structural-or-refuse argv disposition before judged overlay spawns</item>
   <history>ADR-0124, RFC-1486, RFC-1487, RFC-1490, RFC-1491, RFC-1515, RFC-1531, RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -62,6 +63,7 @@ import {
   reproveEvidenceSurface,
   armEvidenceWindowWatch,
   geometryLocalAnswer,
+  evidenceGeometryDisposition,
   substituteOverlayPaths,
   utf8Roundtrips,
   catFileObjectRequest,
@@ -569,6 +571,20 @@ async function gitEvidenceAttempt(
         stderr: `${EVIDENCE_REFUSED_PREFIX}: evidence unproven (${preflight?.indexUnproven ?? "gitdir overlay unmintable"}): git ${args.join(" ")}`,
       };
     }
+    // Same positive structural-or-refuse geometry boundary as the direct
+    // verifier channel: classification uncertainty refuses before spawn;
+    // no negative whole-output scan can ever admit a consult.
+    if (overlayRefs && preflight?.overlay != null) {
+      const disposition = evidenceGeometryDisposition(args);
+      if (disposition.kind === "refuse") {
+        closeSpawnFds(spawnState);
+        return {
+          exitCode: -1,
+          stdout: "",
+          stderr: `${EVIDENCE_REFUSED_PREFIX}: ${disposition.reason}: git ${args.join(" ")}`,
+        };
+      }
+    }
     const r = await spawnCaptured(resolveGitBin(), ["-C", repoRoot, ...evidenceSpawnArgs(args)], {
       cwd: repoRoot,
       env: {
@@ -657,7 +673,7 @@ async function gitEvidenceAttempt(
       };
     }
     let stdout = r.stdout.toString();
-    if (overlayRefs && reportsRepoGeometry(args) && preflight?.overlay != null) {
+    if (overlayRefs && preflight?.overlay != null) {
       const rewritten = substituteOverlayPaths(
         stdout,
         preflight.overlay,
