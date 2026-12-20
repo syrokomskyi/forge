@@ -39,6 +39,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>RFC-0086 review round 9: structural position-aware geometry output correction with fail-closed mixed/columnar channels — no global substitution of fd/overlay literals in trusted evidence</item>
   <item>RFC-0086 review round 10: positive structural-or-refuse argv disposition — local index/pure geometry answers, strict single-field protocols, canonical TMPDIR mint roots, and no negative scan-and-pass output state</item>
   <item>RFC-0086 review round 11: refuse or positively rebind source/path-display forms outside the non-geometry inventory, refuse any existing shallow node, canonicalize worktree anchors, and make relative-prefix boundaries component-aware</item>
+  <item>RFC-0086 review round 12: model legacy config parse-options type state across short/long/abbreviated spellings, quote substituted check-ignore LF sources with git-exact C-style bytes, classify verbose/NUL state by ordered parse-options boundaries, and document shallow-clone contour exclusion</item>
   <history>RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -1970,19 +1971,16 @@ const CONFIG_SOURCE_FLAGS = [
   // `--show-origin` prepends the physical source filename to every emitted
   // value. Under the fd-bound overlay that source is verifier geometry
   // (`file:/proc/self/fd/N/config`), not repository content (RFC-0086 round
-  // 11). `--path` is git's historical alias for the path type conversion,
-  // whose output canonicalizes/expands filesystem paths.
+  // 11). The `--path` type alias is intentionally NOT a blanket forbidden
+  // spelling: parse-order classification must permit `--path` when a later
+  // `--no-type` resets the conversion while still refusing it when effective.
   "--show-origin",
-  "--path",
   "--add",
   "--unset",
   "--unset-all",
   "--rename-section",
   "--remove-section",
 ] as const;
-
-/** `check-ignore` verbose output prepends the rule source path/line. */
-const CHECK_IGNORE_VERBOSE_FLAGS = ["-v", "--verbose"] as const;
 
 /** Flags on `cat-file` that reach a repo-config program or bytes outside the object store. */
 const CAT_FILE_LEVER_FLAGS = [
@@ -2602,57 +2600,253 @@ function classifyRevParseGeometry(args: readonly string[]): EvidenceGeometryDisp
   return { kind: "non-geometry" };
 }
 
-/** Conservative long-option matcher including git's unambiguous-prefix spelling. */
-function matchesConfigLongOption(arg: string, option: string): boolean {
-  if (!arg.startsWith("--")) return false;
-  const name = arg.slice(2).split("=", 1)[0]!;
-  return name.length > 0 && option.slice(2).startsWith(name);
+type ConfigTypeName =
+  | "bool"
+  | "int"
+  | "bool-or-int"
+  | "bool-or-str"
+  | "path"
+  | "expiry-date"
+  | "color";
+
+interface ConfigLongOption {
+  name: string;
+  takesValue: boolean;
+  negatable: boolean;
+  /** Present exactly for the no-value type-alias callbacks. */
+  typeAlias?: ConfigTypeName;
 }
 
 /**
- * Whether a config-read argv's effective type conversion is `path`. git
- * accepts `--type=path`, the separate-value spelling `--type path`, and the
- * historical `--path` alias; later type selectors replace earlier ones and
- * `--no-type` resets the conversion. The bool/int/expiry selectors are the
- * only non-path replacements. Unknown or valueless type spellings are treated
- * as path-capable because classification uncertainty must fail closed.
+ * git 2.53's LEGACY `git config --get*` parse-options table. The modern
+ * `git config get` subcommand has a different table and is not admitted by
+ * the evidence read table; including the action/location/display names here
+ * matters because unambiguous-prefix resolution is a property of the whole
+ * table (`--bool-or-i` is operative, while `--b` is ambiguous and fatal).
+ * This inventory is empirical (`/tmp/r12-config-parse-options-matrix.*`) and
+ * source-checked against builtin/config.c v2.53.0.
+ */
+const CONFIG_LEGACY_LONG_OPTIONS: readonly ConfigLongOption[] = [
+  { name: "global", takesValue: false, negatable: true },
+  { name: "system", takesValue: false, negatable: true },
+  { name: "local", takesValue: false, negatable: true },
+  { name: "worktree", takesValue: false, negatable: true },
+  { name: "file", takesValue: true, negatable: true },
+  { name: "blob", takesValue: true, negatable: true },
+  { name: "get", takesValue: false, negatable: false },
+  { name: "get-all", takesValue: false, negatable: false },
+  { name: "get-regexp", takesValue: false, negatable: false },
+  { name: "get-urlmatch", takesValue: false, negatable: false },
+  { name: "replace-all", takesValue: false, negatable: false },
+  { name: "add", takesValue: false, negatable: false },
+  { name: "unset", takesValue: false, negatable: false },
+  { name: "unset-all", takesValue: false, negatable: false },
+  { name: "rename-section", takesValue: false, negatable: false },
+  { name: "remove-section", takesValue: false, negatable: false },
+  { name: "list", takesValue: false, negatable: false },
+  { name: "edit", takesValue: false, negatable: false },
+  { name: "get-color", takesValue: false, negatable: false },
+  { name: "get-colorbool", takesValue: false, negatable: false },
+  { name: "null", takesValue: false, negatable: true },
+  { name: "name-only", takesValue: false, negatable: true },
+  { name: "show-origin", takesValue: false, negatable: true },
+  { name: "show-scope", takesValue: false, negatable: true },
+  { name: "show-names", takesValue: false, negatable: true },
+  { name: "type", takesValue: true, negatable: true },
+  { name: "bool", takesValue: false, negatable: false, typeAlias: "bool" },
+  { name: "int", takesValue: false, negatable: false, typeAlias: "int" },
+  { name: "bool-or-int", takesValue: false, negatable: false, typeAlias: "bool-or-int" },
+  { name: "bool-or-str", takesValue: false, negatable: false, typeAlias: "bool-or-str" },
+  { name: "path", takesValue: false, negatable: false, typeAlias: "path" },
+  { name: "expiry-date", takesValue: false, negatable: false, typeAlias: "expiry-date" },
+  { name: "default", takesValue: true, negatable: true },
+  { name: "comment", takesValue: true, negatable: true },
+  { name: "fixed-value", takesValue: false, negatable: true },
+  { name: "includes", takesValue: false, negatable: true },
+];
+
+type ConfigLongResolution =
+  | { kind: "option"; option: ConfigLongOption; negated: boolean }
+  | { kind: "unknown" }
+  | { kind: "ambiguous" };
+
+/**
+ * Resolve a long option using git parse-options' exact-match-first and
+ * unambiguous-prefix rules, including `--no-<option>` for negatable options.
+ * Prefixes of the literal `no-` introducer itself (`--n`, `--no`) are the
+ * parser's "negated and abbreviated very much" form; in this option table
+ * they are ambiguous across multiple negatable options.
+ */
+function resolveConfigLongOption(input: string): ConfigLongResolution {
+  if (input.length > 0 && !input.startsWith("no-") && "no-".startsWith(input)) {
+    return { kind: "ambiguous" };
+  }
+  let negated = false;
+  let lookup = input;
+  if (input.startsWith("no-")) {
+    if (input.startsWith("no-no-")) return { kind: "unknown" };
+    negated = true;
+    lookup = input.slice("no-".length);
+  }
+  const exact = CONFIG_LEGACY_LONG_OPTIONS.find(
+    (option) => option.name === lookup && (!negated || option.negatable),
+  );
+  if (exact !== undefined) return { kind: "option", option: exact, negated };
+  const candidates = CONFIG_LEGACY_LONG_OPTIONS.filter(
+    (option) => option.name.startsWith(lookup) && (!negated || option.negatable),
+  );
+  if (candidates.length === 1) return { kind: "option", option: candidates[0]!, negated };
+  return { kind: candidates.length > 1 ? "ambiguous" : "unknown" };
+}
+
+function configTypeFromValue(value: string): ConfigTypeName | null {
+  // git's option_parse_type uses strcmp: type names are case-sensitive.
+  switch (value) {
+    case "bool":
+    case "int":
+    case "bool-or-int":
+    case "bool-or-str":
+    case "path":
+    case "expiry-date":
+    case "color":
+      return value;
+    default:
+      return null;
+  }
+}
+
+interface ConfigTypeParseState {
+  selected: ConfigTypeName | null;
+  uncertain: boolean;
+  conflictIsPath: boolean;
+  conflict: boolean;
+}
+
+function applyConfigTypeSelection(state: ConfigTypeParseState, type: ConfigTypeName): void {
+  if (state.conflict) return;
+  if (state.selected !== null && state.selected !== type) {
+    // option_parse_type exits before producing output when two DIFFERENT
+    // types are selected; repeating the same type is accepted. Preserve
+    // whether that fatal conflict involved path conversion — fail closed
+    // rather than reasoning about a parse-error-only state as evidence.
+    state.conflict = true;
+    state.conflictIsPath = state.selected === "path" || type === "path";
+    return;
+  }
+  state.selected = type;
+}
+
+/**
+ * Whether a legacy config-read argv can successfully finish with the `path`
+ * type conversion in effect. This is a small parse-options model rather than
+ * a spelling denylist:
+ *
+ * - long options are exact-or-unambiguous-abbreviations over the whole legacy
+ *   table, with `--no-type` and its proven abbreviations resetting type;
+ * - `--type`/`--t` consume `=value` or the next argv token, even when that
+ *   token itself starts with a dash;
+ * - short clusters are parsed left-to-right. `-tpath` is the attached value,
+ *   `-t path` the separate value, `-ztpath` is `-z` followed by `-t path`,
+ *   and `-tz` is `-t` whose value is exactly `z` (NOT bundled `-t -z`);
+ * - `--path` and its unambiguous abbreviations (`--p`/`--pa`/...) are the
+ *   historical no-value path selector; their `--no-*` forms do not exist;
+ * - parsing stops at the first non-option because legacy config uses
+ *   PARSE_OPT_STOP_AT_NON_OPTION, and at `--`/`--end-of-options`;
+ * - invalid/missing values, ambiguous/unknown options, and conflicting type
+ *   selectors are fatal in git. Type-state uncertainty is classified as
+ *   path-capable anyway: this boundary may narrow availability, never admit a
+ *   successful canonicalized filesystem path it cannot positively exclude.
  */
 function configSelectsPathType(args: readonly string[]): boolean {
-  let selected = false;
-  for (let i = 1; i < args.length; i++) {
+  const state: ConfigTypeParseState = {
+    selected: null,
+    uncertain: false,
+    conflictIsPath: false,
+    conflict: false,
+  };
+
+  const applyTypeValue = (value: string | undefined): void => {
+    if (value === undefined) {
+      state.uncertain = true;
+      return;
+    }
+    const type = configTypeFromValue(value);
+    if (type === null) {
+      state.uncertain = true;
+      return;
+    }
+    applyConfigTypeSelection(state, type);
+  };
+
+  for (let i = 1; i < args.length && !state.conflict; i++) {
     const arg = args[i]!;
-    if (matchesConfigLongOption(arg, "--no-type")) {
-      selected = false;
+    if (arg === "--" || arg === "--end-of-options") break;
+    if (!arg.startsWith("-") || arg === "-") break; // PARSE_OPT_STOP_AT_NON_OPTION
+
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const name = arg.slice(2, eq === -1 ? undefined : eq);
+      const resolution = resolveConfigLongOption(name);
+      if (resolution.kind !== "option") {
+        state.uncertain = true;
+        continue;
+      }
+      const { option, negated } = resolution;
+      if (option.name === "type") {
+        if (negated) {
+          if (eq !== -1) state.uncertain = true;
+          state.selected = null;
+          continue;
+        }
+        if (eq !== -1) {
+          applyTypeValue(arg.slice(eq + 1));
+        } else {
+          const value = args[i + 1];
+          if (value !== undefined) i++;
+          applyTypeValue(value);
+        }
+        continue;
+      }
+      if (option.typeAlias !== undefined) {
+        if (eq !== -1) state.uncertain = true;
+        else applyConfigTypeSelection(state, option.typeAlias);
+        continue;
+      }
+      if (option.takesValue && !negated && eq === -1) {
+        if (args[i + 1] === undefined) state.uncertain = true;
+        else i++;
+      } else if (eq !== -1 && (!option.takesValue || negated)) {
+        state.uncertain = true;
+      }
       continue;
     }
-    if (
-      matchesConfigLongOption(arg, "--bool") ||
-      matchesConfigLongOption(arg, "--int") ||
-      matchesConfigLongOption(arg, "--bool-or-int") ||
-      matchesConfigLongOption(arg, "--expiry-date")
-    ) {
-      selected = false;
-      continue;
-    }
-    if (matchesConfigLongOption(arg, "--path")) {
-      selected = true;
-      continue;
-    }
-    if (!matchesConfigLongOption(arg, "--type")) continue;
-    const eq = arg.indexOf("=");
-    if (eq >= 0) {
-      selected = arg.slice(eq + 1).toLowerCase() === "path";
-      continue;
-    }
-    const value = args[i + 1];
-    if (value !== undefined) {
-      i++;
-      selected = value.toLowerCase() === "path";
-    } else {
-      selected = true;
+
+    // Short parse-options cluster. `-f` and `-t` are the valued shorts in
+    // the legacy table; everything after one of them inside the same token
+    // is its value, not more flags. Unknown shorts are fatal in git, so mark
+    // the type-state proof uncertain rather than guessing past them.
+    const cluster = arg.slice(1);
+    for (let j = 0; j < cluster.length; j++) {
+      const c = cluster[j]!;
+      if (c === "t" || c === "f") {
+        let value: string | undefined;
+        if (j + 1 < cluster.length) {
+          value = cluster.slice(j + 1);
+        } else {
+          value = args[i + 1];
+          if (value !== undefined) i++;
+        }
+        if (c === "t") applyTypeValue(value);
+        else if (value === undefined) state.uncertain = true;
+        break;
+      }
+      if (c === "z" || c === "l" || c === "e") continue;
+      state.uncertain = true;
+      break;
     }
   }
-  return selected;
+
+  return state.selected === "path" || state.conflictIsPath || state.uncertain;
 }
 
 function classifyConfigGeometry(args: readonly string[]): EvidenceGeometryDisposition {
@@ -2673,7 +2867,7 @@ function classifyConfigGeometry(args: readonly string[]): EvidenceGeometryDispos
 }
 
 function classifyCheckIgnoreGeometry(args: readonly string[]): EvidenceGeometryDisposition {
-  if (args.slice(1).some((arg) => isForbiddenEvidenceArg(arg, CHECK_IGNORE_VERBOSE_FLAGS))) {
+  if (checkIgnoreUsesVerbose(args)) {
     return { kind: "structural-check-ignore-verbose" };
   }
   return { kind: "non-geometry" };
@@ -2876,6 +3070,123 @@ function outputPathRemainder(value: string, base: string): string | null {
 }
 
 /**
+ * git's C-style path quoting, byte-exact for the evidence channel's pinned
+ * `core.quotepath=false` contract (and parametric for the `true` behavior so
+ * the table is explicit rather than folk knowledge). Empirical git 2.53 rows
+ * (`/tmp/r12-git-cquoting-matrix.out`) and quote.c agree: bytes 0x00-0x1f and
+ * 0x7f force double-quote wrapping; bell/backspace/tab/LF/VT/FF/CR use their
+ * one-letter escapes, other controls use exactly three octal digits; double
+ * quote and backslash escape themselves; spaces/colons/single quotes are raw;
+ * bytes >= 0x80 are octal-escaped only when quote_path_fully is true. With the
+ * pinned `false`, valid UTF-8 path bytes remain raw.
+ */
+function quoteGitCStylePath(value: string, quotePathFully: boolean): string {
+  const input = Buffer.from(value, "utf8");
+  const out: number[] = [];
+  let needsQuotes = false;
+  const octal = (byte: number): number[] => [
+    0x5c,
+    0x30 + ((byte >> 6) & 0x03),
+    0x30 + ((byte >> 3) & 0x07),
+    0x30 + (byte & 0x07),
+  ];
+  for (const byte of input) {
+    let escaped: number[] | null = null;
+    if (byte === 0x07) escaped = [0x5c, 0x61]; // \a
+    else if (byte === 0x08) escaped = [0x5c, 0x62]; // \b
+    else if (byte === 0x09) escaped = [0x5c, 0x74]; // \t
+    else if (byte === 0x0a) escaped = [0x5c, 0x6e]; // \n
+    else if (byte === 0x0b) escaped = [0x5c, 0x76]; // \v
+    else if (byte === 0x0c) escaped = [0x5c, 0x66]; // \f
+    else if (byte === 0x0d) escaped = [0x5c, 0x72]; // \r
+    else if (byte === 0x22) escaped = [0x5c, 0x22]; // \"
+    else if (byte === 0x5c) escaped = [0x5c, 0x5c]; // \\
+    else if (
+      byte <= 0x06 ||
+      (byte >= 0x0e && byte <= 0x1f) ||
+      byte === 0x7f ||
+      (byte >= 0x80 && quotePathFully)
+    ) {
+      escaped = octal(byte);
+    }
+    if (escaped === null) {
+      out.push(byte);
+    } else {
+      needsQuotes = true;
+      out.push(...escaped);
+    }
+  }
+  if (!needsQuotes) return value;
+  return `"${Buffer.from(out).toString("utf8")}"`;
+}
+
+function decodeGitCStyleEscape(bytes: Buffer, offset: number): { byte: number; width: number } | null {
+  const first = bytes[offset];
+  if (first === undefined) return null;
+  const named: ReadonlyMap<number, number> = new Map([
+    [0x61, 0x07],
+    [0x62, 0x08],
+    [0x74, 0x09],
+    [0x6e, 0x0a],
+    [0x76, 0x0b],
+    [0x66, 0x0c],
+    [0x72, 0x0d],
+    [0x22, 0x22],
+    [0x5c, 0x5c],
+  ]);
+  const direct = named.get(first);
+  if (direct !== undefined) return { byte: direct, width: 1 };
+  if (first < 0x30 || first > 0x37) return null;
+  const digits = [first, bytes[offset + 1], bytes[offset + 2]];
+  if (digits.some((digit) => digit === undefined || digit < 0x30 || digit > 0x37)) return null;
+  const byte =
+    ((digits[0]! - 0x30) << 6) |
+    ((digits[1]! - 0x30) << 3) |
+    (digits[2]! - 0x30);
+  // git-generated path quoting encodes single bytes, so anything above
+  // \377 is malformed rather than a wide integer to truncate.
+  if (byte > 0xff) return null;
+  return { byte, width: 3 };
+}
+
+/**
+ * Decode the leading double-quoted C-style field git emits. This is a
+ * validator for git-generated output, not a general unquoting API: malformed
+ * escapes, missing terminators, and non-three-digit octal forms all fail.
+ * Byte offsets are used throughout so raw valid UTF-8 inside quotes survives
+ * exactly; the returned strings are then converted back at UTF-8 boundaries.
+ */
+function decodeGitCQuotedPrefix(value: string): { decoded: string; rest: string } | null {
+  const bytes = Buffer.from(value, "utf8");
+  if (bytes[0] !== 0x22) return null;
+  const out: number[] = [];
+  for (let i = 1; i < bytes.length;) {
+    const byte = bytes[i]!;
+    if (byte === 0x22) {
+      return {
+        decoded: Buffer.from(out).toString("utf8"),
+        rest: bytes.subarray(i + 1).toString("utf8"),
+      };
+    }
+    if (byte !== 0x5c) {
+      out.push(byte);
+      i++;
+      continue;
+    }
+    const escaped = decodeGitCStyleEscape(bytes, i + 1);
+    if (escaped === null) return null;
+    out.push(escaped.byte);
+    i += 1 + escaped.width;
+  }
+  return null;
+}
+
+function encodedCheckIgnoreInfoExcludeSource(base: string, lineMode: boolean): string {
+  const source = `${base}/info/exclude`;
+  return lineMode ? quoteGitCStylePath(source, false) : source;
+}
+
+/**
  * Rebind one check-ignore verbose SOURCE field (or the line prefix beginning
  * with that field) when and only when it is the gitdir-owned `info/exclude`
  * path. Worktree `.gitignore` sources are relative repository data and pass
@@ -2883,27 +3194,94 @@ function outputPathRemainder(value: string, base: string): string | null {
  * the strict protocol and refuses. `lineMode` preserves all bytes after the
  * source field's colon — line number, pattern, tab, and quoted pathname are
  * attacker/repo data and are never substitution input.
+ *
+ * Round 12 closes the representation half of that contract: in LF mode the
+ * REAL inserted source is re-encoded with git's exact C-style quoting before
+ * splicing. The child spelling is recognized in whichever representation git
+ * actually emitted (raw or quoted), rather than assuming fd paths are the
+ * only possible transport spellings. NUL mode deliberately does not quote:
+ * its four-field framing carries LF/TAB bytes safely inside the source field.
  */
 function rebindCheckIgnoreSource(
   value: string,
   mappings: readonly OverlayOutputPathMapping[],
   lineMode: boolean,
 ): string | null {
+  if (lineMode && value.startsWith("\"")) {
+    const quoted = decodeGitCQuotedPrefix(value);
+    if (quoted === null || !quoted.rest.startsWith(":")) return null;
+    for (const mapping of mappings) {
+      for (const base of [mapping.token, mapping.replacement] as const) {
+        const remainder = outputPathRemainder(quoted.decoded, base);
+        if (remainder === null) continue;
+        if (remainder !== "/info/exclude") return null;
+        return `${encodedCheckIgnoreInfoExcludeSource(mapping.replacement, true)}${quoted.rest}`;
+      }
+    }
+    return value;
+  }
   for (const mapping of mappings) {
     for (const base of [mapping.token, mapping.replacement] as const) {
-      const remainder = outputPathRemainder(value, base);
-      if (remainder === null) continue;
-      const suffix = lineMode ? "/info/exclude:" : "/info/exclude";
-      if (lineMode ? !remainder.startsWith(suffix) : remainder !== suffix) return null;
-      return `${mapping.replacement}/info/exclude${remainder.slice("/info/exclude".length)}`;
+      const encoded = encodedCheckIgnoreInfoExcludeSource(base, lineMode);
+      if (lineMode) {
+        if (!value.startsWith(`${encoded}:`)) {
+          // Preserve the strict root-shape refusal for unquoted prefixes:
+          // any path below the verifier root other than info/exclude is not
+          // caller/repository data merely because it failed the exact match.
+          const rawRemainder = outputPathRemainder(value, base);
+          if (rawRemainder !== null) return null;
+          continue;
+        }
+        return `${encodedCheckIgnoreInfoExcludeSource(mapping.replacement, true)}${value.slice(encoded.length)}`;
+      }
+      if (value !== encoded) {
+        const rawRemainder = outputPathRemainder(value, base);
+        if (rawRemainder !== null) return null;
+        continue;
+      }
+      return encodedCheckIgnoreInfoExcludeSource(mapping.replacement, false);
     }
   }
   return value;
 }
 
+/**
+ * Ordered verbose state for check-ignore's small parse-options table. Long
+ * `--verbose` accepts unambiguous abbreviations (`--v`, `--verb`, ...), while
+ * `--no-verbose` and its unambiguous negated abbreviations reset it. The
+ * short flags are all no-value booleans, so any `v` inside a pre-end short
+ * cluster is operative; only `--`/`--end-of-options` stop option recognition.
+ * Invalid spellings are fatal before output and need no conservative verbose
+ * guess here: treating them as verbose cannot admit extra bytes because the
+ * strict LF/NUL validator either matches the actual frame or fails closed.
+ */
+function checkIgnoreUsesVerbose(args: readonly string[]): boolean {
+  let verbose = false;
+  for (const arg of args.slice(1)) {
+    if (arg === "--" || arg === "--end-of-options") break;
+    if (arg.startsWith("--")) {
+      const name = arg.slice(2).split("=", 1)[0]!;
+      if (name.length > 0 && "verbose".startsWith(name)) {
+        verbose = true;
+        continue;
+      }
+      if (name.startsWith("no-")) {
+        const positive = name.slice("no-".length);
+        if (positive.length > 0 && "verbose".startsWith(positive)) verbose = false;
+      }
+      continue;
+    }
+    if (arg.startsWith("-") && arg !== "-" && arg.slice(1).includes("v")) verbose = true;
+  }
+  return verbose;
+}
+
 function checkIgnoreUsesNulFormat(args: readonly string[]): boolean {
   for (const arg of args.slice(1)) {
-    if (arg === "--") return false;
+    // parse-options treats both markers as the end of option recognition.
+    // Unlike legacy config, check-ignore does NOT stop at ordinary
+    // non-options: it permutes later flags, so only these markers end scan.
+    if (arg === "--" || arg === "--end-of-options") return false;
     if (arg.startsWith("-") && !arg.startsWith("--") && arg.slice(1).includes("z")) return true;
   }
   return false;
@@ -2957,9 +3335,36 @@ function rewriteCheckIgnoreVerboseOutput(
         reason: "verbose check-ignore source field is verifier geometry outside the owned info/exclude position",
       };
     }
+    // Post-substitution validation: the rewritten value, not merely the
+    // child input line, must remain one LF record. This is the invariant the
+    // round-11 raw splice violated when repository geometry contained valid
+    // LF/TAB filename bytes. A leading quoted source must decode and end at
+    // its source-field colon; the line-count equality below catches any raw
+    // LF that somehow survived in an unquoted tail.
+    if (
+      rebound.includes("\n") ||
+      !rebound.includes("\t") ||
+      (rebound.startsWith("\"") &&
+        (() => {
+          const quoted = decodeGitCQuotedPrefix(rebound);
+          return quoted === null || !quoted.rest.startsWith(":");
+        })())
+    ) {
+      return {
+        ok: false,
+        reason: "verbose check-ignore post-substitution record is outside the line record protocol",
+      };
+    }
     out.push(rebound);
   }
-  return { ok: true, stdout: `${out.join("\n")}\n` };
+  const rewrittenStdout = `${out.join("\n")}\n`;
+  if (rewrittenStdout.slice(0, -1).split("\n").length !== lines.length) {
+    return {
+      ok: false,
+      reason: "verbose check-ignore post-substitution output changed the LF record count",
+    };
+  }
+  return { ok: true, stdout: rewrittenStdout };
 }
 
 /**
@@ -4946,12 +5351,16 @@ export function judgeEvidenceRepoSurface(
     // Empirical git 2.53 shallow semantics leave no safe middle state to
     // emulate: absence is false, a zero-byte shallow file is true, valid oid
     // lines are true, malformed non-empty bytes are fatal, and even a
-    // directory-shaped node happens to read as absent. Because the flow
-    // channel operationally reads `--is-shallow-repository`, refuse ANY
-    // existing shallow node — even the zero-byte or directory forms raw git
-    // would tolerate — rather than answer a hardcoded false or half-parse the
-    // grammar (RFC-0086 round 11). Presence is positional evidence state, not
-    // dependent on whether the node is readable as a regular file.
+    // directory-shaped node happens to read as absent. Round 12 explicitly
+    // accepts the compatibility decision: shallow clones are outside the
+    // supported trusted-evidence contour because history-dependent answers
+    // there are materially incomplete. The often-cited flow.version consumer
+    // uses the ordinary session git channel, not gitEvidence, so it is not an
+    // evidence-channel need. Refuse ANY existing shallow node — even the
+    // zero-byte or directory forms raw git would tolerate — rather than
+    // answer a hardcoded false or half-parse the grammar (RFC-0086 rounds
+    // 11-12). Presence is positional evidence state, not dependent on whether
+    // the node is readable as a regular file.
     const buf = capturedShape !== undefined ? capturedShape.bytes : safeReadBytes(abs);
     if (i < EVIDENCE_SHAPE_PATHS.length && name === "shallow") {
       const present = capturedShape !== undefined ? capturedShape.present : existsSync(abs);

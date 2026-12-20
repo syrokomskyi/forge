@@ -18,6 +18,7 @@
   <item>RFC-0086 review round 9: structural, position-aware overlay output correction — fd-sentinel literals in valid ref/path fields remain attacker data byte-exactly (AC-26), pure path-answer and mixed-geometry rev-parse channels are dispositioned explicitly (AC-27), and the flow evidence channel applies the same byte-exact UTF-8 gate (AC-28), RED-verified against round 8.</item>
   <item>RFC-0086 review round 10: positive structural-or-refuse argv classification — the canonicalizing claims-index consult answers the real index in-process (AC-29), symlinked TMPDIR alias presentations close at mint time (AC-30), and classification uncertainty has no scan-and-pass state.</item>
   <item>RFC-0086 review round 11: non-rev-parse source/path display forms refuse or rebind positively (AC-31), any existing shallow node refuses rather than answering a hardcoded false (AC-32), symlinked repository entry anchors canonicalize (AC-33), and relative prefix boundaries are component-aware (AC-34).</item>
+  <item>RFC-0086 review round 12: parse-options-exact config path-type refusal (AC-35) and git-C-quoted check-ignore source rebinding with NUL-framing controls (AC-36).</item>
 </CHANGE_SUMMARY>
 */
 
@@ -63,16 +64,20 @@ afterEach(() => {
 const git = (root: string, args: string[]) =>
   execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 
-function initRepo(prefix: string): { root: string; head: string } {
-  const root = mkdtempSync(path.join(os.tmpdir(), prefix));
-  tmpdirs.push(root);
+function initRepoAt(root: string): string {
   execFileSync("git", ["init", "-q", "-b", "main", root]);
   git(root, ["config", "user.email", "t@t"]);
   git(root, ["config", "user.name", "t"]);
   writeFileSync(path.join(root, "seed.txt"), "seed\n");
   git(root, ["add", "seed.txt"]);
   git(root, ["commit", "-qm", "seed"]);
-  return { root, head: git(root, ["rev-parse", "HEAD"]) };
+  return git(root, ["rev-parse", "HEAD"]);
+}
+
+function initRepo(prefix: string): { root: string; head: string } {
+  const root = mkdtempSync(path.join(os.tmpdir(), prefix));
+  tmpdirs.push(root);
+  return { root, head: initRepoAt(root) };
 }
 
 function foreignTip(root: string): string {
@@ -2191,5 +2196,218 @@ subprocess.run([b'git',b'-C',main,b'worktree',b'add',b'-q',wt,b'-b',b'wtbranch']
       exitCode: 0,
       stdout: "..foo/\n../\n",
     });
+  });
+
+  it("AC-35: config path type conversion refuses across git parse-options spellings", async () => {
+    const { root } = initRepo("rfc0086-ac35-config-");
+    git(root, ["config", "test.tilde", "~/abc"]);
+    git(root, ["config", "test.bool", "yes"]);
+    git(root, ["config", "test.int", "42"]);
+
+    // git 2.53 parse-options matrix (source-checked and empirically probed):
+    // `-t` is a valued short option whose attached cluster tail is the value;
+    // `-ztpath` is `-z` then `-tpath`, while `-tz` is type `z` and fatal;
+    // long type spellings include exact, separate, `=`, unambiguous
+    // abbreviations, negated type reset abbreviations, and the `--path` alias.
+    const refusedForms = [
+      ["config", "--get", "-t", "path", "test.tilde"],
+      ["config", "--get", "-tpath", "test.tilde"],
+      ["config", "--get", "-ztpath", "test.tilde"],
+      ["config", "--get", "-zt", "path", "test.tilde"],
+      ["config", "--get", "-z", "-tpath", "test.tilde"],
+      ["config", "--get", "--no-type", "-tpath", "test.tilde"],
+      ["config", "--get", "--type=path", "test.tilde"],
+      ["config", "--get", "--type", "path", "test.tilde"],
+      ["config", "--get", "--t=path", "test.tilde"],
+      ["config", "--get", "--ty", "path", "test.tilde"],
+      ["config", "--get", "--path", "test.tilde"],
+      ["config", "--get", "--p", "test.tilde"],
+      ["config", "--get", "--pa", "test.tilde"],
+      ["config", "--get", "--type=path", "--", "test.tilde"],
+      ["config", "--get", "--type=path", "--type=bool", "test.tilde"],
+      ["config", "--get", "--type=bool", "--type=path", "test.tilde"],
+      ["config", "--get", "--type=PATH", "test.tilde"],
+      ["config", "--get", "-tz", "test.tilde"],
+    ] as const;
+    for (const args of refusedForms) {
+      const r = await verifierGit(root, [...args]);
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        stdout: r.stdout,
+        refused: (r.stderr ?? "").includes("EVIDENCE-REFUSED"),
+      }).toEqual({ args: args.join(" "), exitCode: -1, stdout: "", refused: true });
+    }
+    for (const args of [
+      ["config", "--get", "-t", "path", "test.tilde"],
+      ["config", "--get", "-tpath", "test.tilde"],
+    ] as const) {
+      const r = await gitEvidence(root, [...args]);
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        stdout: r.stdout,
+        refused: (r.stderr ?? "").toLowerCase().includes("refus"),
+      }).toEqual({ args: args.join(" "), exitCode: -1, stdout: "", refused: true });
+    }
+
+    // Positive controls: non-path conversions, an explicit post-path
+    // `--no-type` reset, unambiguous non-path abbreviations, and options after
+    // the first positional remain byte-exact under legacy STOP_AT_NON_OPTION
+    // semantics. Same-type repetition is accepted by git and stays available.
+    for (const args of [
+      ["config", "--get", "-tbool", "test.bool"],
+      ["config", "--get", "-t", "bool", "test.bool"],
+      ["config", "--get", "--type=bool", "test.bool"],
+      ["config", "--get", "--type", "bool", "test.bool"],
+      ["config", "--get", "--type=bool", "--bool", "test.bool"],
+      ["config", "--get", "--bool-or-i", "test.int"],
+      ["config", "--get", "--type=path", "--no-type", "test.tilde"],
+      ["config", "--get", "--type=path", "--no-t", "test.tilde"],
+      ["config", "--get", "--path", "--no-type", "test.tilde"],
+      ["config", "--get", "--p", "--no-t", "test.tilde"],
+      ["config", "--get", "--", "--type=path", "test.tilde"],
+      ["config", "--get", "test.tilde", "--type=path"],
+    ] as const) {
+      const raw = spawnSync("git", ["-C", root, ...args]);
+      const r = await verifierGit(root, [...args]);
+      expect({
+        args: args.join(" "),
+        exitCode: r.exitCode,
+        byteExact: Buffer.from(r.stdout ?? "", "utf8").equals(raw.stdout),
+      }).toEqual({ args: args.join(" "), exitCode: raw.status, byteExact: true });
+    }
+  });
+
+  it("AC-36: check-ignore LF source substitution is git-C-quoted and NUL framing remains byte-exact", async () => {
+    const fixtures = [
+      {
+        label: "compass-injection",
+        rootParts: ["lead", "\n.gitignore:99:fake\tvictim\n tail"],
+        forgedLine: ".gitignore:99:fake\tvictim",
+        exerciseNul: true,
+      },
+      {
+        label: "mixed-quoting",
+        rootParts: ["repo\ttab\"quote\\backü\x01ctl\x7fdel\a\vb\fcr\r"],
+        forgedLine: null,
+        exerciseNul: false,
+      },
+    ] as const;
+
+    for (const fixture of fixtures) {
+      const base = mkdtempSync(path.join(os.tmpdir(), `rfc0086-ac36-${fixture.label}-`));
+      tmpdirs.push(base);
+      const root = path.join(base, ...fixture.rootParts);
+      mkdirSync(root, { recursive: true });
+      initRepoAt(root);
+      mkdirSync(path.join(root, ".claude"), { recursive: true });
+      writeFileSync(path.join(root, ".claude", "state"), "state\n");
+      writeGitdirFile(root, "info/exclude", "/.claude/state\n");
+
+      const pinnedEnv = {
+        ...process.env,
+        GIT_DIR: `${root}/.git`,
+        GIT_WORK_TREE: root,
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "core.quotepath",
+        GIT_CONFIG_VALUE_0: "false",
+      };
+      const args = ["check-ignore", "-v", ".claude/state"] as const;
+      const raw = spawnSync("git", ["-C", root, ...args], { env: pinnedEnv });
+      const direct = await verifierGit(root, [...args]);
+      const flow = await gitEvidence(root, [...args]);
+      const directBytes = Buffer.from(direct.stdout ?? "", "utf8");
+      const flowBytes = Buffer.from(flow.stdout ?? "", "utf8");
+      const physicalLines = (direct.stdout ?? "").slice(0, -1).split("\n");
+      expect({
+        label: fixture.label,
+        rawExit: raw.status,
+        direct: { exitCode: direct.exitCode, byteExact: directBytes.equals(raw.stdout) },
+        flow: { exitCode: flow.exitCode, byteExact: flowBytes.equals(raw.stdout) },
+        physicalLineCount: physicalLines.length,
+        forgedLinePresent: physicalLines.includes(fixture.forgedLine ?? "\u0000never"),
+      }).toEqual({
+        label: fixture.label,
+        rawExit: 0,
+        direct: { exitCode: 0, byteExact: true },
+        flow: { exitCode: 0, byteExact: true },
+        physicalLineCount: 1,
+        forgedLinePresent: false,
+      });
+
+      if (!fixture.exerciseNul) continue;
+
+      // parse-options' universal --end-of-options boundary makes a later -z
+      // positional data, not NUL mode; frame classification must not scan
+      // through the marker merely because -z is a valid short flag earlier.
+      const endArgs = ["check-ignore", "-v", "--end-of-options", "-z", ".claude/state"] as const;
+      const rawEnd = spawnSync("git", ["-C", root, ...endArgs], { env: pinnedEnv });
+      const directEnd = await verifierGit(root, [...endArgs]);
+      const flowEnd = await gitEvidence(root, [...endArgs]);
+      expect({
+        direct: {
+          exitCode: directEnd.exitCode,
+          byteExact: Buffer.from(directEnd.stdout ?? "", "utf8").equals(rawEnd.stdout),
+        },
+        flow: {
+          exitCode: flowEnd.exitCode,
+          byteExact: Buffer.from(flowEnd.stdout ?? "", "utf8").equals(rawEnd.stdout),
+        },
+      }).toEqual({
+        direct: { exitCode: rawEnd.status, byteExact: true },
+        flow: { exitCode: rawEnd.status, byteExact: true },
+      });
+
+      for (const orderedArgs of [
+        ["check-ignore", "--verbose", "--no-verbose", ".claude/state"],
+        ["check-ignore", "--v", ".claude/state"],
+        ["check-ignore", "--end-of-options", "-v", ".claude/state"],
+      ] as const) {
+        const rawOrdered = spawnSync("git", ["-C", root, ...orderedArgs], { env: pinnedEnv });
+        const directOrdered = await verifierGit(root, [...orderedArgs]);
+        const flowOrdered = await gitEvidence(root, [...orderedArgs]);
+        expect({
+          args: orderedArgs.join(" "),
+          direct: {
+            exitCode: directOrdered.exitCode,
+            byteExact: Buffer.from(directOrdered.stdout ?? "", "utf8").equals(rawOrdered.stdout),
+          },
+          flow: {
+            exitCode: flowOrdered.exitCode,
+            byteExact: Buffer.from(flowOrdered.stdout ?? "", "utf8").equals(rawOrdered.stdout),
+          },
+        }).toEqual({
+          args: orderedArgs.join(" "),
+          direct: { exitCode: rawOrdered.status, byteExact: true },
+          flow: { exitCode: rawOrdered.status, byteExact: true },
+        });
+      }
+
+      const nulArgs = ["check-ignore", "-v", "-z", "--stdin"] as const;
+      const input = `.claude/state\0`;
+      const rawNul = spawnSync("git", ["-C", root, ...nulArgs], { env: pinnedEnv, input });
+      const directNul = await verifierGit(root, [...nulArgs], { input });
+      const flowNul = await gitEvidence(root, [...nulArgs], { input });
+      const directNulBytes = Buffer.from(directNul.stdout ?? "", "utf8");
+      const flowNulBytes = Buffer.from(flowNul.stdout ?? "", "utf8");
+      expect({
+        rawExit: rawNul.status,
+        direct: {
+          exitCode: directNul.exitCode,
+          byteExact: directNulBytes.equals(rawNul.stdout),
+          fields: (directNul.stdout ?? "").split("\0").length - 1,
+        },
+        flow: {
+          exitCode: flowNul.exitCode,
+          byteExact: flowNulBytes.equals(rawNul.stdout),
+          fields: (flowNul.stdout ?? "").split("\0").length - 1,
+        },
+      }).toEqual({
+        rawExit: 0,
+        direct: { exitCode: 0, byteExact: true, fields: 4 },
+        flow: { exitCode: 0, byteExact: true, fields: 4 },
+      });
+    }
   });
 });

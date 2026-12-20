@@ -25,6 +25,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>RFC-0086 review round 7: flow reuses the capture's single frozen-config parse for object format and key judgment</item>
   <item>RFC-0086 review round 9: flow evidence shares structural geometry-output refusal and applies the byte-exact UTF-8 output gate before string conversion</item>
   <item>RFC-0086 review round 10: flow evidence shares the positive structural-or-refuse argv disposition before judged overlay spawns</item>
+  <item>RFC-0086 review round 12: expose caller-supplied stdin on the public flow evidence channel consistently with verifierGit</item>
   <history>ADR-0124, RFC-1486, RFC-1487, RFC-1490, RFC-1491, RFC-1515, RFC-1531, RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -220,6 +221,9 @@ export async function gitEvidence(
     timeoutMs?: number;
     extraEnv?: Record<string, string>;
     internalEnv?: Record<string, string>;
+    /** Caller-supplied stdin for read forms such as `check-ignore --stdin`.
+     * Mirrors the internal `verifierGit` channel contract. */
+    input?: string | Buffer;
     preflight?: boolean;
     /** Extra file inodes folded into the spawn-window watch (see `verifierGit`). */
     extraWatchPaths?: readonly string[];
@@ -261,6 +265,7 @@ export async function gitEvidence(
       },
       timeoutMs: opts?.timeoutMs ?? 60_000,
       maxBuffer: 64 * 1024 * 1024,
+      input: opts?.input,
     });
     return {
       exitCode: r.exitCode,
@@ -398,6 +403,9 @@ async function gitEvidenceAttempt(
     timeoutMs?: number;
     extraEnv?: Record<string, string>;
     internalEnv?: Record<string, string>;
+    /** Caller-supplied stdin for read forms such as `check-ignore --stdin`.
+     * Mirrors the internal `verifierGit` channel contract. */
+    input?: string | Buffer;
     preflight?: boolean;
     /** Extra file inodes folded into the spawn-window watch (see `verifierGit`). */
     extraWatchPaths?: readonly string[];
@@ -610,6 +618,7 @@ async function gitEvidenceAttempt(
       // a hanging child (r12 hunt note).
       timeoutMs: opts?.timeoutMs ?? 60_000,
       maxBuffer: 64 * 1024 * 1024,
+      input: opts?.input,
       indexFd: spawnState.indexFd,
       boundRoots: spawnState.bindRoots,
       heldRoots: windowWatch?.heldRoots,
