@@ -13,6 +13,7 @@
   <item>RFC-0086 review round 4: HEAD/indirection single-generation fusion probe (AC-11) and the hidden-VM_MAYWRITE smaps audit probes (AC-12) — the round-3 reviewer-critical findings.</item>
   <item>RFC-0086 review round 5: exact full-ref chain consistency, frozen flow-config generation, reftable/non-UTF8 fail-closed contracts, and documented nondumpable-residual scope.</item>
   <item>RFC-0086 review round 6: git-exact symref whitespace refusal (AC-19), packed-refs tab-separator and overlong truncated-symref non-UTF8 probes (AC-15), all RED-verified against the round-5 implementation.</item>
+  <item>RFC-0086 review round 7: object-format-exact post-witness oid-width refusals (AC-20), faithful foreign-worktree refs overlay closure (AC-21), foreign-metadir non-UTF8 refusal (AC-22), and foreign pseudo-ref escape refusal (AC-23).</item>
 </CHANGE_SUMMARY>
 */
 
@@ -1140,7 +1141,10 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
       .filter(Boolean)
       .map((line) => JSON.parse(line) as { argv: string[]; stdinSha256: string; stdinLength: number });
     const configLists = entries.filter((e) => e.argv.includes("config") && e.argv.includes("--list"));
-    expect(configLists.length).toBeGreaterThan(0);
+    // Exactly one parse serves both object-format detection and config-key
+    // judgment; a second invocation would be another parser generation even
+    // when its stdin bytes happen to hash identically.
+    expect(configLists.length).toBe(1);
     expect(configLists.some((e) => e.argv.includes("--local"))).toBe(false);
     const frozen = configLists.find((e) => {
       const i = e.argv.indexOf("--file");
@@ -1213,5 +1217,311 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     expect(r!.exitCode).not.toBe(0);
     expect(r!.stderr ?? "").toContain("HEAD symref chain unproven");
     expect(r!.stdout ?? "").not.toContain("No commits yet");
+  });
+
+  it("AC-20: post-witness oid-width inversion refuses in both object formats", async () => {
+    const cases = [
+      {
+        label: "sha1",
+        objectFormatArgs: [] as string[],
+        mutate: (head: string) => `${head}${"f".repeat(24)}\n`,
+        reason: "sha1 object format",
+      },
+      {
+        label: "sha256",
+        objectFormatArgs: ["--object-format=sha256"],
+        mutate: (head: string) => `${head.slice(0, 40)}\n`,
+        reason: "sha256 object format",
+      },
+    ];
+    const outcomes: Array<{
+      label: string;
+      preflight: boolean;
+      widthViolation: boolean;
+      refused: boolean;
+      noUnbornView: boolean;
+    }> = [];
+    for (const tc of cases) {
+      const root = mkdtempSync(path.join(os.tmpdir(), `rfc0086-oidwidth-${tc.label}-`));
+      tmpdirs.push(root);
+      execFileSync("git", ["init", "-q", "-b", "main", ...tc.objectFormatArgs, root]);
+      git(root, ["config", "user.email", "t@t"]);
+      git(root, ["config", "user.name", "t"]);
+      writeFileSync(path.join(root, "x"), "x\n");
+      git(root, ["add", "x"]);
+      git(root, ["commit", "-qm", "x"]);
+      const head = git(root, ["rev-parse", "HEAD"]);
+      expect(head).toMatch(tc.label === "sha1" ? /^[0-9a-f]{40}$/ : /^[0-9a-f]{64}$/);
+      git(root, ["update-ref", "refs/heads/goal", head]);
+      writeGitdirFile(root, "HEAD", "ref: refs/heads/link\n");
+      writeGitdirFile(root, path.join("refs", "heads", "link"), "ref: refs/heads/goal\n");
+      const goalAbs = path.join(root, ".git", "refs", "heads", "goal");
+      const aux = mkdtempSync(path.join(os.tmpdir(), `rfc0086-oidwidth-${tc.label}-aux-`));
+      tmpdirs.push(aux);
+      const markerPath = path.join(aux, "proxy-state.json");
+      const proxyPath = path.join(aux, "git-proxy.py");
+      const realGit = resolveGitBin();
+      const mutated = tc.mutate(head);
+      // Same deterministic race shape as AC-19: the exact-ref witness sees
+      // the honest width first, then the terminal loose oid becomes the
+      // width of the other object format. A width-agnostic parser accepts
+      // that post-witness generation as a valid terminal and false-equals
+      // the stale witness; an object-format-exact parser must refuse it.
+      const proxy = [
+        "#!/usr/bin/env python3",
+        "import json,os,subprocess,sys",
+        "argv=sys.argv[1:]",
+        "data=sys.stdin.buffer.read()",
+        `p=subprocess.run([${JSON.stringify(realGit)}]+argv,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,close_fds=False)`,
+        "sys.stdout.buffer.write(p.stdout);sys.stderr.buffer.write(p.stderr)",
+        `if 'symbolic-ref' in argv and 'HEAD' in argv and not os.path.exists(${JSON.stringify(markerPath)}):`,
+        `    open(${JSON.stringify(markerPath)},'w').write(json.dumps({'argv':argv,'exit':p.returncode,'stdoutHex':p.stdout.hex()}))`,
+        `    open(${JSON.stringify(goalAbs)},'wb').write(${JSON.stringify(mutated)}.encode())`,
+        "sys.exit(p.returncode)",
+      ].join("\n");
+      writeFileSync(proxyPath, proxy);
+      chmodSync(proxyPath, 0o755);
+      setVerifierGitBinForTests(proxyPath);
+      let p: EvidencePreflight | null = null;
+      let r: Awaited<ReturnType<typeof verifierGit>> | null = null;
+      try {
+        p = await evidenceRepoPreflight(root);
+        held.push(p);
+        r = p === null ? null : await verifierGit(root, ["status"], { preflight: p });
+      } finally {
+        setVerifierGitBinForTests(undefined);
+      }
+      expect(existsSync(markerPath)).toBe(true);
+      const witness = JSON.parse(readFileSync(markerPath, "utf8")) as {
+        exit: number;
+        stdoutHex: string;
+      };
+      expect(witness.exit).toBe(0);
+      expect(witness.stdoutHex).toBe(Buffer.from("refs/heads/goal\n", "utf8").toString("hex"));
+      expect(readFileSync(goalAbs, "utf8")).toBe(mutated);
+      outcomes.push({
+        label: tc.label,
+        preflight: p !== null,
+        widthViolation:
+          p?.shapeViolations.some(
+            (v) => v.includes("HEAD symref chain unproven") && v.includes(`malformed loose ref for ${tc.reason}`),
+          ) ?? false,
+        refused: r !== null && r.exitCode !== 0,
+        noUnbornView: !(r?.stdout ?? "").includes("No commits yet"),
+      });
+    }
+    expect(outcomes).toEqual([
+      { label: "sha1", preflight: true, widthViolation: true, refused: true, noUnbornView: true },
+      { label: "sha256", preflight: true, widthViolation: true, refused: true, noUnbornView: true },
+    ]);
+  });
+
+  it("AC-21: foreign worktree refs/** chains are pinned and minted byte-faithfully", async () => {
+    const setup = (label: string) => {
+      const { root, head } = initRepo(`rfc0086-foreign-${label}-main-`);
+      const wtParent = mkdtempSync(path.join(os.tmpdir(), `rfc0086-foreign-${label}-wt-`));
+      tmpdirs.push(wtParent);
+      const wt = path.join(wtParent, "wt");
+      git(root, ["worktree", "add", "-q", wt, "-b", "wtbranch", head]);
+      const metadir = readFileSync(path.join(wt, ".git"), "utf8").trim().replace(/^gitdir: /, "");
+      mkdirSync(path.join(metadir, "refs", "worktree"), { recursive: true });
+      return { root, head, wt, metadir };
+    };
+    const cases = ["direct-oid", "direct-symref", "indirect-common-symref"] as const;
+    const outcomes: Array<{
+      kind: (typeof cases)[number];
+      preflight: boolean;
+      noViolations: boolean;
+      exit: number | null;
+      stdoutEqualsRaw: boolean;
+      trustedCarriesRealHead: boolean;
+      trustedAvoidsZeroOid: boolean;
+    }> = [];
+    for (const kind of cases) {
+      const fx = setup(kind);
+      const linkAbs = path.join(fx.metadir, "refs", "worktree", "link");
+      if (kind === "direct-oid") {
+        writeFileSync(path.join(fx.metadir, "HEAD"), "ref: refs/worktree/link\n");
+        writeFileSync(linkAbs, `${fx.head}\n`);
+      } else if (kind === "direct-symref") {
+        writeFileSync(path.join(fx.metadir, "HEAD"), "ref: refs/worktree/link\n");
+        writeFileSync(linkAbs, "ref: refs/heads/wtbranch\n");
+      } else {
+        // Entry into the per-worktree namespace need not begin in the
+        // foreign HEAD itself: a common loose symref can continue into
+        // refs/worktree/**, and raw git then resolves the FOREIGN metadir
+        // file. A shallow foreign-HEAD spelling check cannot cover this.
+        writeFileSync(
+          path.join(fx.root, ".git", "refs", "heads", "wtbranch"),
+          "ref: refs/worktree/link\n",
+        );
+        writeFileSync(linkAbs, `${fx.head}\n`);
+      }
+      const raw = execFileSync("git", ["-C", fx.root, "worktree", "list", "--porcelain"], {
+        encoding: "utf8",
+      });
+      const foreignBlock = (text: string): string =>
+        text.split("\n\n").find((block) => block.startsWith(`worktree ${fx.wt}\n`)) ?? "";
+      // Non-vacuous raw behavior in the FOREIGN entry specifically: each
+      // fixture really resolves through the foreign loose ref. Matching the
+      // main entry would be vacuous because both worktrees use the same
+      // commit in this fixture. Without that file the foreign block prints
+      // the zero oid and retains the intermediate refs/worktree/link.
+      expect(foreignBlock(raw)).not.toBe("");
+      expect(foreignBlock(raw)).not.toContain("HEAD 0000000000000000000000000000000000000000");
+      expect(foreignBlock(raw)).toContain(`HEAD ${fx.head}`);
+      const p = await evidenceRepoPreflight(fx.root);
+      held.push(p);
+      expect(p).not.toBeNull();
+      expect(p!.shapeViolations).toEqual([]);
+      const r = await verifierGit(fx.root, ["worktree", "list", "--porcelain"], { preflight: p });
+      outcomes.push({
+        kind,
+        preflight: p !== null,
+        noViolations: p?.shapeViolations.length === 0,
+        exit: r.exitCode,
+        stdoutEqualsRaw: r.stdout === raw,
+        trustedCarriesRealHead: foreignBlock(r.stdout ?? "").includes(`HEAD ${fx.head}`),
+        trustedAvoidsZeroOid: !foreignBlock(r.stdout ?? "").includes(
+          "HEAD 0000000000000000000000000000000000000000",
+        ),
+      });
+    }
+    expect(outcomes).toEqual([
+      {
+        kind: "direct-oid",
+        preflight: true,
+        noViolations: true,
+        exit: 0,
+        stdoutEqualsRaw: true,
+        trustedCarriesRealHead: true,
+        trustedAvoidsZeroOid: true,
+      },
+      {
+        kind: "direct-symref",
+        preflight: true,
+        noViolations: true,
+        exit: 0,
+        stdoutEqualsRaw: true,
+        trustedCarriesRealHead: true,
+        trustedAvoidsZeroOid: true,
+      },
+      {
+        kind: "indirect-common-symref",
+        preflight: true,
+        noViolations: true,
+        exit: 0,
+        stdoutEqualsRaw: true,
+        trustedCarriesRealHead: true,
+        trustedAvoidsZeroOid: true,
+      },
+    ]);
+  });
+
+  it("AC-22: a foreign metadir HEAD non-UTF8 symref target refuses byte-exactly", async () => {
+    const { root, head } = initRepo("rfc0086-foreign-nonutf8-main-");
+    const wtParent = mkdtempSync(path.join(os.tmpdir(), "rfc0086-foreign-nonutf8-wt-"));
+    tmpdirs.push(wtParent);
+    const wt = path.join(wtParent, "wt");
+    git(root, ["worktree", "add", "-q", wt, "-b", "wtbranch", head]);
+    const metadir = readFileSync(path.join(wt, ".git"), "utf8").trim().replace(/^gitdir: /, "");
+    writeFileSync(
+      path.join(metadir, "HEAD"),
+      Buffer.concat([
+        Buffer.from("ref: refs/heads/f", "utf8"),
+        Buffer.from([0xff]),
+        Buffer.from("o\n", "utf8"),
+      ]),
+    );
+    const raw = spawnSync("git", ["-C", root, "worktree", "list", "--porcelain"]);
+    expect(raw.status).toBe(0);
+    expect(raw.stdout.includes(Buffer.from([0xff]))).toBe(true);
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(
+      p!.shapeViolations.some(
+        (v) => v.includes("non-UTF8 symref target unsupported") && v.includes("worktrees/"),
+      ),
+    ).toBe(true);
+    const r = await verifierGit(root, ["worktree", "list", "--porcelain"], { preflight: p });
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stderr ?? "").toContain("non-UTF8 symref target unsupported");
+    expect(r.stdout ?? "").not.toContain("�");
+    expect(Buffer.from(r.stdout ?? "", "utf8").includes(Buffer.from([0xff]))).toBe(false);
+  });
+
+  it("AC-23: foreign worktree chains leaving refs/** refuse instead of serving unminted pseudo-refs", async () => {
+    const cases = ["direct", "indirect-common-entry"] as const;
+    const outcomes: Array<{
+      kind: (typeof cases)[number];
+      rawResolvesPseudoRef: boolean;
+      escapeViolation: boolean;
+      refused: boolean;
+      noZeroOidAnswer: boolean;
+    }> = [];
+    for (const kind of cases) {
+      const { root, head } = initRepo(`rfc0086-foreign-pseudo-${kind}-main-`);
+      const wtParent = mkdtempSync(path.join(os.tmpdir(), `rfc0086-foreign-pseudo-${kind}-wt-`));
+      tmpdirs.push(wtParent);
+      const wt = path.join(wtParent, "wt");
+      git(root, ["worktree", "add", "-q", wt, "-b", "wtbranch", head]);
+      const metadir = readFileSync(path.join(wt, ".git"), "utf8").trim().replace(/^gitdir: /, "");
+      mkdirSync(path.join(metadir, "refs", "worktree"), { recursive: true });
+      writeFileSync(path.join(metadir, "MERGE_HEAD"), `${head}\n`);
+      const linkAbs = path.join(metadir, "refs", "worktree", "link");
+      if (kind === "direct") {
+        writeFileSync(path.join(metadir, "HEAD"), "ref: refs/worktree/link\n");
+      } else {
+        // The pseudo-ref escape need not begin in foreign HEAD: a common
+        // loose symref can enter the foreign refs/worktree namespace first,
+        // and only that foreign file then leaves refs/**.
+        writeFileSync(path.join(metadir, "HEAD"), "ref: refs/heads/wtbranch\n");
+        writeFileSync(path.join(root, ".git", "refs", "heads", "wtbranch"), "ref: refs/worktree/link\n");
+      }
+      writeFileSync(linkAbs, "ref: MERGE_HEAD\n");
+      const raw = execFileSync("git", ["-C", root, "worktree", "list", "--porcelain"], {
+        encoding: "utf8",
+      });
+      const foreignBlock = raw.split("\n\n").find((block) => block.startsWith(`worktree ${wt}\n`)) ?? "";
+      // Non-vacuous exploit shape: raw git really resolves the foreign
+      // metadir's MERGE_HEAD. The overlay deliberately does not mint deep
+      // foreign administrative state, so admitting this chain would serve
+      // the zero oid instead.
+      expect(foreignBlock).toContain(`HEAD ${head}`);
+      expect(foreignBlock).toContain("branch MERGE_HEAD");
+      const p = await evidenceRepoPreflight(root);
+      held.push(p);
+      expect(p).not.toBeNull();
+      const r = await verifierGit(root, ["worktree", "list", "--porcelain"], { preflight: p });
+      outcomes.push({
+        kind,
+        rawResolvesPseudoRef: foreignBlock.includes(`HEAD ${head}`),
+        escapeViolation:
+          p?.shapeViolations.some(
+            (v) =>
+              v.includes("foreign worktree symref chain outside refs/** unsupported") &&
+              v.includes("MERGE_HEAD"),
+          ) ?? false,
+        refused: r.exitCode !== 0,
+        noZeroOidAnswer: !(r.stdout ?? "").includes("HEAD 0000000000000000000000000000000000000000"),
+      });
+    }
+    expect(outcomes).toEqual([
+      {
+        kind: "direct",
+        rawResolvesPseudoRef: true,
+        escapeViolation: true,
+        refused: true,
+        noZeroOidAnswer: true,
+      },
+      {
+        kind: "indirect-common-entry",
+        rawResolvesPseudoRef: true,
+        escapeViolation: true,
+        refused: true,
+        noZeroOidAnswer: true,
+      },
+    ]);
   });
 });

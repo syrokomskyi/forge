@@ -22,6 +22,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
   <item>RFC-1644: skip the worktree-surface capture for consults whose arm consumes none</item>
   <item>RFC-0086 review round 5: flow config judgment consumes capture-frozen bytes through stdin</item>
+  <item>RFC-0086 review round 7: flow reuses the capture's single frozen-config parse for object format and key judgment</item>
   <history>ADR-0124, RFC-1486, RFC-1487, RFC-1490, RFC-1491, RFC-1515, RFC-1531, RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -698,6 +699,7 @@ export async function evidencePreflight(
     inconsistencies,
     contractViolations,
     anyFailed,
+    configListedStdout,
     fingerprint,
   } = await captureEvidenceSurface(repoRoot, gitEvidence, prior);
   if (anyFailed) {
@@ -743,18 +745,15 @@ export async function evidencePreflight(
   // direct channel's repo-shape discriminator so non-repos remain a true
   // empty rather than becoming a fabricated evidence surface.
   if (!repoShaped(repoRoot)) return null;
-  const listed =
-    configUnproven === undefined
-      ? await execEvidenceGit(
-          repoRoot,
-          ["config", "--file", "-", "--no-includes", "--list", "--null"],
-          { internalEnv, input: fingerprint.configBytes ?? Buffer.alloc(0) },
-        )
-      : { exitCode: 0, stdout: "", stderr: "" };
-  if (listed.exitCode !== 0) return null;
+  // Reuse the capture's single frozen-byte parse: object-format detection
+  // and config key judgment must not split into independent parser
+  // invocations. configUnproven is still represented as empty solely
+  // because that flag independently refuses every downstream spawn.
+  const listedStdout = configUnproven === undefined ? configListedStdout : "";
+  if (listedStdout === null) return null;
   const preflight = judgeEvidenceRepoSurface(
     repoRoot,
-    listed.stdout,
+    listedStdout,
     shapePaths,
     objectsDir,
     headBranch,

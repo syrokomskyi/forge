@@ -34,6 +34,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>RFC-1616: status cluster walk treats -M as optarg — -Muno's tail is a similarity value, not a -u mode</item>
   <item>RFC-1644: skip the worktree-surface capture for consults whose arm consumes none</item>
   <item>RFC-0086 review round 5: exact full-ref HEAD consistency, pinned-byte chain resolution, and fail-closed reftable/non-UTF8 ref contracts</item>
+  <item>RFC-0086 review round 7: object-format-exact loose oid terminals, bracketed exact-ref witnesses, foreign-worktree refs pin/mint closure with pseudo-ref escape refusal, and byte-exact foreign HEAD scanning</item>
   <history>RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -932,12 +933,13 @@ export interface EvidenceFingerprint {
   /**
    * This worktree's OWN metadir — `gitDir` when it sits directly under
    * `worktreesDir`, else null. Sibling `<common>/worktrees/<other-id>`
-   * metadirs are a CONCURRENT session's write surface (rebases, index
-   * refreshes, reflog appends) that no consult of ours resolves
-   * through, so pinning/watching them turned sibling activity into
-   * systematic mid-window refuses; only the own metadir (and loose
-   * container files) stays judged (FLOW-INT flake under parallel
-   * session worktrees).
+   * metadirs remain a CONCURRENT session's write surface (rebases, index
+   * refreshes, reflog appends), so their deep administrative churn is not
+   * watched as ours. The narrow slice `worktree list` itself resolves —
+   * flat HEAD/gitdir/commondir/locked members plus foreign `refs/**` — is
+   * nevertheless captured, pinned, minted, and encoding-scanned; anything
+   * else foreign stays outside the canonical served surface rather than
+   * being half-modeled (FLOW-INT flake avoidance plus round-7 correction).
    */
   worktreeMetadir: string | null;
   worktreeFiles: ReadonlyMap<string, EvidenceSurfaceFile>;
@@ -2974,9 +2976,11 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
   const authorityCacheRoots = opaqueAuthorityCacheRoots(fp.gitDir, fp.commonDir);
   const isOpaqueAuthorityCacheDir = (candidate: string): boolean =>
     authorityCacheRoots.some((root) => candidate === root);
-  // Sibling `worktrees/<other-id>` metadirs are a foreign session's
-  // write surface — never consulted for OUR verdicts — so only the own
-  // metadir (when this cwd is a linked worktree) is overlaid.
+  // Sibling `worktrees/<other-id>` metadirs are foreign sessions' write
+  // surfaces, but `worktree list` DOES consult their flat geometry members
+  // and their per-worktree refs trees. The overlay therefore mints exactly
+  // that narrow consulted slice while the own metadir (when this cwd is a
+  // linked worktree) remains fully overlaid.
   const ownWtId = fp.worktreeMetadir === null ? null : path.basename(fp.worktreeMetadir);
   // `level`: "gitdir" marks a gitdir/metadir's own file level (where a
   // literal `index` IS the index — skipped); "worktrees" marks the
@@ -3019,18 +3023,17 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
           isForgeNamespacePath(sp, fp.gitDir, fp.commonDir)
         )
           continue;
-        // A foreign metadir's consultable set is flat — {HEAD, gitdir,
-        // commondir, locked} and nothing deeper (CX-r28/r29-D:
-        // `worktrees/<id>/rebase-merge/rewritten/evil` dwims as a ref).
-        // Its subdirs never mint, or a planted pseudo-ref answers.
-        if (level === "metadir") continue;
+        // A foreign metadir admits its flat worktree-list members and the
+        // per-worktree `refs/` tree foreign HEAD resolution enters. Every
+        // other subdir stays unminted: rebase/index/reflog churn is outside
+        // the canonical surface this overlay serves and is never half-modeled.
+        if (level === "metadir" && e.name !== "refs") continue;
         // Sibling metadir dirs pass — `worktree list` consults their
-        // head-level members (CX-r36-B1). `level` narrows to "metadir"
-        // so only the consultable set mints; deeper members stay out.
+        // head-level members and foreign refs trees (CX-r36-B1, round-7
+        // correction). `level` narrows to "metadir" so only that
+        // consultable slice mints; unrelated deeper members stay out.
         // Positional narrowing (RFC-0086 review round 1): the metadir
-        // level exists for the REAL worktree container alone — sibling
-        // `<common>/worktrees/<id>` metadirs are concurrent-session churn
-        // surfaces whose consultable set is flat. A noise tree that
+        // level exists for the REAL worktree container alone. A noise tree that
         // merely happens to be named `worktrees` inside evidence data is
         // not gitdir structure; treating it as one made mint eligibility
         // depend on a name coincidence the capture-time pin oracle does
@@ -3055,7 +3058,7 @@ function mintEvidenceGitdirOverlay(fp: EvidenceFingerprint): EvidenceGitdirOverl
       } else if (e.isFile()) {
         if (
           (level === "gitdir" && OVERLAY_SKIP_FILES.has(e.name)) ||
-          (level === "metadir" && !METADIR_CONSULT_FILES.has(e.name)) ||
+          (level === "metadir" && !METADIR_CONSULT_FILES.has(e.name) && e.name !== "refs") ||
           e.name.endsWith(".lock") ||
           isForgeLockBookkeepingPath(sp, fp.gitDir, fp.commonDir)
         )
@@ -3978,14 +3981,67 @@ type CapturedLooseRef =
   | { kind: "oid" }
   | { kind: "invalid"; reason: string };
 
+type CapturedRepoObjectFormat =
+  | { kind: "format"; name: "sha1" | "sha256"; hexLen: 40 | 64 }
+  | { kind: "invalid"; reason: string };
+
+/**
+ * Resolve the repository object format from the capture-frozen config-list
+ * generation. Empirical git 2.53 rules: absent `extensions.objectformat`
+ * means sha1 (even at repositoryformatversion=1); `objectformat` is a v1-only
+ * extension, so version 0 (or absent) plus the extension is not a usable
+ * repository at all; sha256 is active only when the LAST objectformat value
+ * is exactly lowercase `sha256` and the LAST repositoryformatversion is 1.
+ * Last-value-wins is git's own multi-key semantics. Anything else is not
+ * approximated: loose oid widths cannot be proven, so the surface refuses.
+ */
+function repoObjectFormatFromConfigList(listedStdout: string | null): CapturedRepoObjectFormat {
+  if (listedStdout === null) {
+    return { kind: "invalid", reason: "capture-frozen config list unavailable" };
+  }
+  let versionText: string | undefined;
+  let objectFormat: string | undefined;
+  for (const entry of listedStdout.split("\0")) {
+    if (entry.length === 0) continue;
+    const nl = entry.indexOf("\n");
+    const key = (nl === -1 ? entry : entry.slice(0, nl)).toLowerCase();
+    const value = nl === -1 ? "" : entry.slice(nl + 1);
+    if (key === "core.repositoryformatversion") versionText = value;
+    if (key === "extensions.objectformat") objectFormat = value;
+  }
+  if (versionText !== undefined && !/^\d+$/.test(versionText)) {
+    return {
+      kind: "invalid",
+      reason: `core.repositoryformatversion is not numeric (${versionText})`,
+    };
+  }
+  const version = versionText === undefined ? 0 : Number(versionText);
+  if (version > 1) {
+    return { kind: "invalid", reason: `unsupported repositoryformatversion ${versionText}` };
+  }
+  if (objectFormat === undefined) return { kind: "format", name: "sha1", hexLen: 40 };
+  if (version === 0) {
+    return {
+      kind: "invalid",
+      reason: "extensions.objectformat present without repositoryformatversion=1",
+    };
+  }
+  if (objectFormat === "sha1") return { kind: "format", name: "sha1", hexLen: 40 };
+  if (objectFormat === "sha256") return { kind: "format", name: "sha256", hexLen: 64 };
+  return { kind: "invalid", reason: `unsupported extensions.objectformat ${objectFormat}` };
+}
+
 /**
  * Classify pinned loose-ref bytes for HEAD chain resolution. Non-UTF8
- * targets are invalid, never lossy strings; oid detection intentionally
- * accepts both 40- and 64-hex forms because backend object-format config is
- * judged later — accepting the wrong width can only produce a consistency
- * refusal when git rejects it, never a false equality.
+ * targets are invalid, never lossy strings. Object-id recognition is exact
+ * for the object format of the SAME frozen config generation: a 64-hex line
+ * in a sha1 repository (or a 40-hex line in a sha256 repository) is malformed
+ * repository state, not an alternative valid terminal. The first LF ends the
+ * object-id line just as in git's loose parser; trailing tab/CR/space on that
+ * line are tolerated, while leading bytes, width mismatches, VT/FF, and
+ * non-whitespace junk are malformed.
  */
-function parseCapturedLooseRef(buf: Buffer): CapturedLooseRef {
+function parseCapturedLooseRef(buf: Buffer, hexLen: 40 | 64 | null): CapturedLooseRef {
   const sym = parseSymrefTargetBytes(buf);
   if (sym.kind === "symref") {
     if (!utf8Roundtrips(sym.targetBytes)) {
@@ -3998,12 +4054,24 @@ function parseCapturedLooseRef(buf: Buffer): CapturedLooseRef {
     return { kind: "symref", target };
   }
   if (sym.kind === "malformed") return { kind: "invalid", reason: "malformed symref" };
-  const nl = buf.indexOf(0x0a);
-  const line = buf.subarray(0, nl === -1 ? buf.length : nl).toString("latin1");
-  if (/^[0-9a-fA-F]{40}(?:[ \t\r]*)$/.test(line) || /^[0-9a-fA-F]{64}(?:[ \t\r]*)$/.test(line)) {
-    return { kind: "oid" };
+  if (hexLen === null) {
+    return { kind: "invalid", reason: "repository object format unproven" };
   }
-  return { kind: "invalid", reason: "malformed loose ref" };
+  const nl = buf.indexOf(0x0a);
+  const line = buf.subarray(0, nl === -1 ? buf.length : nl);
+  let hex = 0;
+  while (hex < line.length && isHexDigitByte(line[hex]!)) hex++;
+  if (hex === hexLen) {
+    let tail = hex;
+    while (tail < line.length && (line[tail] === 0x20 || line[tail] === 0x09 || line[tail] === 0x0d)) {
+      tail++;
+    }
+    if (tail === line.length) return { kind: "oid" };
+  }
+  return {
+    kind: "invalid",
+    reason: `malformed loose ref for ${hexLen === 40 ? "sha1" : "sha256"} object format`,
+  };
 }
 
 /**
@@ -4094,13 +4162,18 @@ export function judgeEvidenceRepoSurface(
   const refusedKeys: string[] = [];
   const shapeViolations: string[] = [];
   const warnedShape: string[] = [];
-  let objectFormat: string | undefined;
+  const repoObjectFormat = repoObjectFormatFromConfigList(listedStdout);
+  if (repoObjectFormat.kind === "invalid") {
+    shapeViolations.push(`repository object format unproven (${repoObjectFormat.reason})`);
+  }
+  const looseOidHexLen = repoObjectFormat.kind === "format" ? repoObjectFormat.hexLen : null;
+  const objectFormat: string | undefined =
+    repoObjectFormat.kind === "format" ? repoObjectFormat.name : undefined;
   for (const entry of listedStdout.split("\0")) {
     if (entry.length === 0) continue;
     const nl = entry.indexOf("\n");
     const key = (nl === -1 ? entry : entry.slice(0, nl)).toLowerCase();
     const value = nl === -1 ? "" : entry.slice(nl + 1);
-    if (key === "extensions.objectformat") objectFormat = value.toLowerCase();
     // The loose-file pin/chain proof is backend-specific. A declared
     // reftable backend is an explicit fail-closed contract violation even
     // when it arrives via reinjected config — binary tables are minted but
@@ -4404,8 +4477,19 @@ export function judgeEvidenceRepoSurface(
         };
         const gd = memberBytes("gitdir")?.toString("utf8").trim();
         const cd = memberBytes("commondir")?.toString("utf8").trim();
-        const hd = memberBytes("HEAD")?.toString("utf8").trim();
+        const hdBytes = memberBytes("HEAD");
+        const hdParsed = hdBytes === null ? null : parseCapturedLooseRef(hdBytes, looseOidHexLen);
         const ix = memberBytes("index");
+        // HEAD is classified as BYTES before any UTF-8 string conversion:
+        // lossy conversion manufactures U+FFFD, which a string regex would
+        // mistake for a non-space refname byte. The accepted symref shape is
+        // the strict parser's git-written form and must stay inside refs/**;
+        // pseudo-ref HEAD targets are outside this verifier's canonical
+        // repository contract and refuse rather than being half-modeled.
+        const headWellFormed =
+          hdParsed !== null &&
+          (hdParsed.kind === "oid" ||
+            (hdParsed.kind === "symref" && hdParsed.target.startsWith("refs/")));
         wellFormed =
           gd !== undefined &&
           gd.length > 0 &&
@@ -4413,8 +4497,7 @@ export function judgeEvidenceRepoSurface(
           cd !== undefined &&
           cd.length > 0 &&
           path.resolve(meta, cd) === commonDir &&
-          hd !== undefined &&
-          /^(?:ref: refs\/\S+|[0-9a-f]{40,64})$/.test(hd) &&
+          headWellFormed &&
           (ix === null || (ix.length >= 4 && ix.subarray(0, 4).toString("latin1") === "DIRC"));
       }
       if (!wellFormed) shapeViolations.push(`worktrees/${e.name}`);
@@ -5288,6 +5371,13 @@ export async function captureEvidenceSurface(
    * availability warnings.
    */
   contractViolations: string[];
+  /**
+   * `git config --list --null` parsed from the capture-frozen config bytes,
+   * or null when those bytes/the parse are unproven. Consumers must reuse
+   * this one parse so object-format detection and key judgment cannot split
+   * into independent config generations or parser invocations.
+   */
+  configListedStdout: string | null;
   fingerprint: EvidenceFingerprint;
 }> {
   const dotGitAbs = path.join(repoRoot, ".git");
@@ -5314,6 +5404,7 @@ export async function captureEvidenceSurface(
       writeChannels: [],
       inconsistencies: [],
       contractViolations: [],
+      configListedStdout: null,
       fingerprint: {
         dotGit,
         gitDir: null,
@@ -5553,14 +5644,14 @@ export async function captureEvidenceSurface(
     internalEnv,
   });
   const [results, headRefResult] = await Promise.all([Promise.all(pending), headRefPending]);
-  const headRefOutput =
-    headRefResult.exitCode === 0 && headRefResult.stdout.endsWith("\n")
-      ? headRefResult.stdout.slice(0, -1)
-      : null;
-  const headRefWitness =
-    headRefOutput !== null && headRefOutput.length > 0 && !headRefOutput.includes("\n")
-      ? headRefOutput
-      : null;
+  const normalizeHeadRefWitness = (
+    result: { exitCode: number | null; stdout: string; stderr: string } | null,
+  ): string | null => {
+    if (result === null || result.exitCode !== 0 || !result.stdout.endsWith("\n")) return null;
+    const output = result.stdout.slice(0, -1);
+    return output.length > 0 && !output.includes("\n") ? output : null;
+  };
+  const headRefWitness = normalizeHeadRefWitness(headRefResult);
   let anyFailed = false;
   const resolved: (string | null)[] = [];
   for (const r of results) {
@@ -5689,19 +5780,20 @@ export async function captureEvidenceSurface(
   }
   const objectFilesMap = objectsAbs === null ? new Map() : enumerateTreeFiles(objectsAbs);
   // The OWN metadir's whole subtree is evidence; sibling
-  // `worktrees/<other-id>` subtrees narrow to exactly the members
-  // `worktree list` consults (CX-r36-B1 — strace-verified:
-  // `HEAD`/`gitdir`/`commondir`/`locked` at the metadir's own level).
-  // Everything deeper in a foreign metadir stays a concurrent
-  // session's churn surface no consult resolves through. Loose files
-  // directly inside `worktrees/` (no separator — plants, registry
-  // junk) stay pinned: `rev-parse worktrees/<name>` still dwims them.
+  // `worktrees/<other-id>` subtrees narrow to the members `worktree
+  // list` consults: the flat HEAD/gitdir/commondir/locked set plus the
+  // per-worktree `refs/**` tree foreign HEAD resolution recursively
+  // enters. Other deep foreign members stay concurrent-session churn
+  // outside the canonical surface this verifier serves; they are not
+  // half-modeled. Loose files directly inside `worktrees/` (no
+  // separator — plants, registry junk) stay pinned: `rev-parse
+  // worktrees/<name>` still dwims them.
   const worktreeFilesMap = (() => {
     if (worktreesDir === null) return new Map<string, EvidenceSurfaceFile>();
     const m = enumerateTreeFiles(worktreesDir);
-    const ownId = worktreeMetadir === null ? null : `${path.basename(worktreeMetadir)}${path.sep}`;
+    const ownId = worktreeMetadir === null ? null : `${path.basename(worktreeMetadir)}/`;
     for (const k of m.keys()) {
-      if (!k.includes(path.sep)) continue;
+      if (!k.includes("/")) continue;
       if (ownId !== null && k.startsWith(ownId)) {
         // The own metadir enters through THIS channel in a linked
         // layout — the nested-tree sweep never sees it because the
@@ -5717,8 +5809,7 @@ export async function captureEvidenceSurface(
         else if (isForgeLockBookkeepingPath(abs, gitDir, commonDir)) m.delete(k);
         continue;
       }
-      const leaf = k.slice(k.indexOf(path.sep) + 1);
-      if (leaf.includes(path.sep) || !METADIR_CONSULT_FILES.has(leaf)) m.delete(k);
+      if (!foreignMetadirConsultMember(k)) m.delete(k);
     }
     return m;
   })();
@@ -5930,6 +6021,22 @@ export async function captureEvidenceSurface(
   for (const [rel, st] of worktreeFilesMap) {
     if (worktreesDir !== null) pinConsult(path.join(worktreesDir, rel), st);
   }
+  // Bracket the ref-pin stream with a second exact-full-ref witness. The
+  // pre-pin witness alone cannot model-check the generation the pin stream
+  // later freezes: a post-witness/pre-pin rewrite is exactly the inversion
+  // shape RFC-0086 rounds 5-7 keep closing one parser dimension at a time.
+  // The post-pin witness cannot make filesystem capture atomic either, but
+  // requiring BOTH witnesses to equal the pinned-byte resolution removes
+  // that ordering as a generic escape hatch for any residual parser
+  // divergence; a legitimate concurrent ref mutation becomes an explicit
+  // inconsistency (fail-closed) rather than freshness theater.
+  const postPinHeadRefPending =
+    gitDir === null
+      ? null
+      : runGit(repoRoot, ["symbolic-ref", "-q", "HEAD"], {
+          preflight: false,
+          internalEnv,
+        });
   // Split-index siblings: the claims enumeration's `link` extension
   // reaches `<index-dir>/sharedindex.<sha>` — byte-captured like the
   // index so the held enumeration dir can mint them (CX-r36-E). The
@@ -5947,13 +6054,41 @@ export async function captureEvidenceSurface(
       sharedIndexBytesMap.set(abs, authorityBytesMap.get(abs) ?? null);
     }
   }
-  // headRef generation consistency (RFC-0086 review round 5): the
-  // `symbolic-ref` spawn is ONLY a witness. It runs without `--short`, so
-  // git itself recursively resolves the chain and prints the exact final
+  // Object format and config judgment share ONE parse of the frozen config
+  // generation. The bytes were captured in the pin stream above; feeding them
+  // to git's own config parser through stdin preserves git's config grammar
+  // without a second filesystem read. The parse is not a live-repository
+  // consult: its entire byte input is verifier memory. An existing but
+  // unpinned config is unproven, so no empty fallback may masquerade as its
+  // contents; an absent config parses as empty exactly like git's local file.
+  let configListedStdout: string | null = null;
+  const configPresentAtCapture =
+    configAbs !== null && (rootFilesMap.has(configAbs) || rootDirSet.has(configAbs));
+  const frozenConfigBytes =
+    configAbs === null ? Buffer.alloc(0) : (authorityBytesMap.get(configAbs) ?? null);
+  if (gitDir !== null && (!configPresentAtCapture || frozenConfigBytes !== null)) {
+    const listedConfig = await execEvidenceGit(
+      repoRoot,
+      ["config", "--file", "-", "--no-includes", "--list", "--null"],
+      { internalEnv, input: frozenConfigBytes ?? Buffer.alloc(0) },
+    );
+    if (listedConfig.exitCode === 0) configListedStdout = listedConfig.stdout;
+  }
+  const postPinHeadRefWitness = normalizeHeadRefWitness(
+    postPinHeadRefPending === null ? null : await postPinHeadRefPending,
+  );
+  const repoObjectFormat = repoObjectFormatFromConfigList(configListedStdout);
+  const looseOidHexLen = repoObjectFormat.kind === "format" ? repoObjectFormat.hexLen : null;
+
+  // headRef generation consistency (RFC-0086 review rounds 5/7): the
+  // `symbolic-ref` spawns are ONLY witnesses. They run without `--short`,
+  // so git itself recursively resolves the chain and prints the exact final
   // full target; no ambiguity-dependent shortened spelling ever enters the
-  // comparison. The trusted branch identity is derived independently from
-  // the pinned byte generation below, so even a witness-handling defect
-  // cannot key upstream neutralization on the stale chain.
+  // comparison. One witness brackets each side of the loose-ref pin stream,
+  // and both must agree with the pinned-byte derivation. The trusted branch
+  // identity is derived independently from the pinned byte generation below,
+  // so even a witness-handling defect cannot key upstream neutralization on
+  // the stale chain.
   const inconsistencies: string[] = [];
   const contractViolations: string[] = [];
   // Reftable is a different, binary ref backend. Its files may be minted
@@ -6017,6 +6152,124 @@ export async function captureEvidenceSurface(
   };
   if (refsAbs !== null) scanLooseSymrefEncoding(refsFilesMap, refsAbs, "refs");
   if (wtRefsDir !== null) scanLooseSymrefEncoding(wtRefsFiles, wtRefsDir, "worktree-refs");
+  if (worktreesDir !== null) {
+    // Foreign metadir HEAD files and foreign per-worktree refs are consulted
+    // by `worktree list`; they belong to exactly the same byte-exact contract
+    // as the common/current refs trees. Without this scan a 0xff target byte
+    // survived as lossy U+FFFD trusted porcelain output.
+    const foreignByteFiles = new Map<string, EvidenceSurfaceFile>();
+    const ownPrefix = worktreeMetadir === null ? null : `${path.basename(worktreeMetadir)}/`;
+    for (const [rel, st] of worktreeFilesMap) {
+      if (!rel.includes("/")) continue;
+      if (ownPrefix !== null && rel.startsWith(ownPrefix)) continue;
+      const rest = rel.slice(rel.indexOf("/") + 1);
+      if (rest === "HEAD" || rest === "refs" || rest.startsWith("refs/")) {
+        foreignByteFiles.set(rel, st);
+      }
+    }
+    scanLooseSymrefEncoding(foreignByteFiles, worktreesDir, "worktrees");
+    // Refnames are byte strings too. Scan each foreign refs tree with Buffer
+    // dirents; Node's lossy string enumeration cannot prove these names.
+    try {
+      for (const entry of readdirSync(worktreesDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        if (worktreeMetadir !== null && entry.name === path.basename(worktreeMetadir)) continue;
+        const bad = findNonUtf8Dirent(path.join(worktreesDir, entry.name, "refs"));
+        if (bad !== null) contractViolations.push(`non-UTF8 refname unsupported (${bad})`);
+      }
+    } catch {
+      /* absent/unreadable worktree registry — ordinary surface checks refuse */
+    }
+
+    // The copied foreign refs closure is faithful only while every reachable
+    // chain stays inside `refs/**`. A foreign chain can leave that namespace
+    // indirectly (`HEAD -> refs/worktree/link`, then `link -> MERGE_HEAD`):
+    // raw git resolves the foreign metadir's pseudo-ref, while deep foreign
+    // administrative state is deliberately outside the minted surface. Do
+    // not half-model that second backend. Walk only the pinned loose-ref
+    // graph far enough to prove the chain cannot escape; any malformed or
+    // noncanonical reachable link refuses instead of approximating git's
+    // C-string edge grammar. Absent loose targets terminate the proof —
+    // packed entries are never symrefs — and cycles terminate it as well
+    // because git and the overlay then observe the same unresolvable cycle.
+    if (looseOidHexLen !== null) {
+      const failForeignChain = (message: string) => {
+        if (!contractViolations.includes(message)) contractViolations.push(message);
+      };
+      const foreignHeads = new Map<string, { rel: string; pin: { head: Buffer; size: number } }>();
+      for (const [rel] of worktreeFilesMap) {
+        if (!rel.includes("/")) continue;
+        if (ownPrefix !== null && rel.startsWith(ownPrefix)) continue;
+        const firstSep = rel.indexOf("/");
+        if (rel.slice(firstSep + 1) !== "HEAD") continue;
+        const abs = path.join(worktreesDir, rel);
+        const pin = consultPins.get(abs);
+        if (pin !== undefined) foreignHeads.set(rel.slice(0, firstSep), { rel, pin });
+      }
+      for (const [worktreeId, headFile] of foreignHeads) {
+        if (headFile.pin.size !== headFile.pin.head.length && hasRefColonPrefix(headFile.pin.head)) {
+          failForeignChain(`overlong symref unsupported/unprovable (worktrees/${headFile.rel})`);
+          continue;
+        }
+        const headParsed = parseCapturedLooseRef(headFile.pin.head, looseOidHexLen);
+        if (headParsed.kind !== "symref") continue;
+        let target = headParsed.target;
+        const seen = new Set<string>();
+        let depth = 0;
+        while (depth < 64 && !seen.has(target)) {
+          seen.add(target);
+          depth++;
+          if (!target.startsWith("refs/")) {
+            failForeignChain(
+              `foreign worktree symref chain outside refs/** unsupported (worktrees/${headFile.rel} -> ${target})`,
+            );
+            break;
+          }
+          if (refsAbs === null) {
+            failForeignChain(
+              `foreign worktree symref chain unproven without a common refs root (worktrees/${headFile.rel})`,
+            );
+            break;
+          }
+          const refRel = target.slice("refs/".length);
+          const perWorktree = /^(?:worktree|bisect|rewritten)\//.test(refRel);
+          const looseAbs = perWorktree
+            ? path.join(worktreesDir, worktreeId, "refs", refRel)
+            : path.join(refsAbs, refRel);
+          const loosePin = consultPins.get(looseAbs);
+          if (loosePin === undefined) {
+            const captured = perWorktree
+              ? worktreeFilesMap.has(`${worktreeId}/refs/${refRel}`)
+              : refsFilesMap.has(refRel);
+            if (captured) {
+              failForeignChain(
+                `foreign worktree symref chain ref captured without a pin (${target})`,
+              );
+            }
+            break;
+          }
+          if (loosePin.size !== loosePin.head.length && hasRefColonPrefix(loosePin.head)) {
+            failForeignChain(`overlong symref unsupported/unprovable in foreign chain (${target})`);
+            break;
+          }
+          const parsed = parseCapturedLooseRef(loosePin.head, looseOidHexLen);
+          if (parsed.kind === "invalid") {
+            failForeignChain(
+              `foreign worktree symref chain unproven (${target}: ${parsed.reason})`,
+            );
+            break;
+          }
+          if (parsed.kind === "oid") break;
+          target = parsed.target;
+        }
+        if (depth >= 64) {
+          failForeignChain(
+            `foreign worktree symref chain exceeds the pinned proof depth bound (worktrees/${headFile.rel})`,
+          );
+        }
+      }
+    }
+  }
 
   type DerivedHead =
     | { state: "detached" }
@@ -6029,7 +6282,7 @@ export async function captureEvidenceSurface(
     if (headBytesFused === null) {
       derivedHead = { state: "unproven", reason: "HEAD bytes absent or unreadable in the fused capture" };
     } else {
-      const headParsed = parseCapturedLooseRef(headBytesFused);
+      const headParsed = parseCapturedLooseRef(headBytesFused, looseOidHexLen);
       if (headParsed.kind === "oid") {
         derivedHead = { state: "detached" };
       } else if (headParsed.kind === "invalid") {
@@ -6077,7 +6330,7 @@ export async function captureEvidenceSurface(
             outcome = { state: "unproven", reason: `overlong symref ${target} not wholly captured` };
             break;
           }
-          const parsed = parseCapturedLooseRef(pin.head);
+          const parsed = parseCapturedLooseRef(pin.head, looseOidHexLen);
           if (parsed.kind === "invalid") {
             outcome = { state: "invalid", reason: `${target}: ${parsed.reason}` };
           } else if (parsed.kind === "oid") {
@@ -6094,18 +6347,26 @@ export async function captureEvidenceSurface(
   if (derivedHead.state === "invalid" && derivedHead.reason.includes("non-UTF8")) {
     contractViolations.push(`non-UTF8 symref target unsupported (${derivedHead.reason})`);
   }
+  const witnessPair = `pre-pin ${headRefWitness ?? "unresolved"}, post-pin ${postPinHeadRefWitness ?? "unresolved"}`;
   if (derivedHead.state === "resolved") {
-    if (headRefWitness !== derivedHead.final) {
+    if (headRefWitness !== derivedHead.final || postPinHeadRefWitness !== derivedHead.final) {
       inconsistencies.push(
-        `HEAD branch resolution (${headRefWitness ?? "unresolved"}) inconsistent with the captured HEAD generation (${derivedHead.final})`,
+        `HEAD branch resolution (${witnessPair}) inconsistent with the captured HEAD generation (${derivedHead.final})`,
       );
     }
   } else if (derivedHead.state === "detached") {
-    if (headRefWitness !== null) {
+    if (headRefWitness !== null || postPinHeadRefWitness !== null) {
       inconsistencies.push(
-        `HEAD branch resolution (${headRefWitness}) inconsistent with the captured detached HEAD generation`,
+        `HEAD branch resolution (${witnessPair}) inconsistent with the captured detached HEAD generation`,
       );
     }
+  } else if (repoObjectFormat.kind === "invalid") {
+    // Do not launder an unproven config into a HEAD-chain inconsistency:
+    // the object-format judgment (or the caller's independent
+    // configUnproven refusal when the config bytes themselves could not be
+    // pinned) owns that refusal. Reporting it as a HEAD rewrite both
+    // duplicates the cause and misclassifies an unreadable config as ref
+    // mutation evidence.
   } else {
     inconsistencies.push(`HEAD symref chain unproven against the captured generation: ${derivedHead.reason}`);
   }
@@ -6301,6 +6562,7 @@ export async function captureEvidenceSurface(
     writeChannels,
     inconsistencies,
     contractViolations,
+    configListedStdout,
     fingerprint,
   };
 }
@@ -6359,11 +6621,15 @@ interface EvidenceWindowWatch {
 const EVIDENCE_WATCH_DIR_BOUND = 4096;
 
 /**
- * The members `worktree list` consults inside each `<common>/worktrees/<id>`
- * metadir (CX-r36-B1, strace-verified): HEAD for the branch field,
- * gitdir for the worktree path, commondir for the common re-point,
- * locked for the locked field. Deeper members (index, logs/, refs/,
- * MERGE_*) stay foreign churn — no consult reaches them.
+ * The flat members `worktree list` consults inside each
+ * `<common>/worktrees/<id>` metadir (CX-r36-B1, strace-verified): HEAD for
+ * the branch field, gitdir for the worktree path, commondir for the common
+ * re-point, locked for the locked field. The per-worktree `refs/**` tree is
+ * equally consultable because HEAD resolution recursively enters it
+ * (RFC-0086 round 7); it is handled positionally by
+ * `foreignMetadirConsultMember` rather than by this flat-name set. Other
+ * deep members (index, logs/, MERGE_*, rebase state) stay foreign churn and
+ * are not half-modeled.
  */
 const METADIR_CONSULT_FILES: ReadonlySet<string> = new Set([
   "HEAD",
@@ -6371,6 +6637,23 @@ const METADIR_CONSULT_FILES: ReadonlySet<string> = new Set([
   "commondir",
   "locked",
 ]);
+
+/**
+ * Whether a path below `<common>/worktrees/` belongs to the foreign-metadir
+ * consult surface. Keys from `enumerateTreeFiles` always use `/` separators.
+ * The flat members above are verdict inputs to `worktree list`; the
+ * per-worktree `refs/**` tree is likewise verdict input because foreign HEAD
+ * resolution recursively enters it. No other deep foreign member is admitted:
+ * rebase/index/reflog churn stays outside the canonical surface this overlay
+ * serves instead of being half-modeled.
+ */
+function foreignMetadirConsultMember(rel: string): boolean {
+  const firstSep = rel.indexOf("/");
+  if (firstSep === -1) return false;
+  const rest = rel.slice(firstSep + 1);
+  if (rest === "refs" || rest.startsWith("refs/")) return true;
+  return !rest.includes("/") && METADIR_CONSULT_FILES.has(rest);
+}
 
 function collectTreeDirs(
   root: string,
@@ -6444,10 +6727,10 @@ function evidenceWindowDirs(repoRoot: string, fp: EvidenceFingerprint): string[]
   // parallel worktree activity into systematic mid-window refuses. The
   // `worktrees/` container itself stays watched (a foreign worktree
   // add/remove is honest registry drift); only per-sibling subtrees drop.
-  // Their consultable members ({HEAD,gitdir,commondir,locked} —
-  // CX-r36-B1) stay bound through the fingerprint's stat+byte pins and
-  // the overlay mint — a mid-window write to one still reads as settle
-  // drift, just not as a live inotify event.
+  // Their consultable members (flat {HEAD,gitdir,commondir,locked} plus
+  // the per-worktree refs/** closure) stay bound through the fingerprint's
+  // stat+byte pins and the overlay mint — a mid-window write to one still
+  // reads as settle drift, just not as a live inotify event.
   if (fp.worktreesDir !== null) {
     const wtRoot = `${fp.worktreesDir}${path.sep}`;
     const ownId = fp.worktreeMetadir === null ? null : path.basename(fp.worktreeMetadir);
@@ -7824,10 +8107,10 @@ export function reproveEvidenceSurface(
     // foreign metadir churn stays a concurrent session's writes.
     const cur = enumerateTreeFiles(fp.worktreesDir);
     const ownId =
-      fp.worktreeMetadir === null ? null : `${path.basename(fp.worktreeMetadir)}${path.sep}`;
+      fp.worktreeMetadir === null ? null : `${path.basename(fp.worktreeMetadir)}/`;
     const wtAuthorityRoots = opaqueAuthorityCacheRoots(fp.gitDir, fp.commonDir);
     for (const k of cur.keys()) {
-      if (!k.includes(path.sep)) continue;
+      if (!k.includes("/")) continue;
       if (ownId !== null && k.startsWith(ownId)) {
         // Mirror the capture's own-metadir exclusions exactly — the
         // opaque authority cache and the lock-bookkeeping churn family
@@ -7839,8 +8122,7 @@ export function reproveEvidenceSurface(
         else if (isForgeLockBookkeepingPath(abs, fp.gitDir, fp.commonDir)) cur.delete(k);
         continue;
       }
-      const leaf = k.slice(k.indexOf(path.sep) + 1);
-      if (leaf.includes(path.sep) || !METADIR_CONSULT_FILES.has(leaf)) cur.delete(k);
+      if (!foreignMetadirConsultMember(k)) cur.delete(k);
     }
     if (cur.size !== fp.worktreeFiles.size) return false;
     for (const [rel, st] of fp.worktreeFiles) {
@@ -8067,6 +8349,7 @@ export async function evidenceRepoPreflight(
     writeChannels,
     inconsistencies,
     contractViolations,
+    configListedStdout,
     fingerprint,
   } = await captureEvidenceSurface(repoRoot, execEvidenceGit, prior);
   // Resolution pins for every internal subprocess — the judged surface
@@ -8116,20 +8399,20 @@ export async function evidenceRepoPreflight(
   // exactly the upward `.git`-node/bare-signature walk `--local`
   // discovery performed, fabricated-shape-tolerant in the same way.
   if (!repoShaped(repoRoot)) return null;
-  const listed =
-    configUnproven === undefined
-      ? await execEvidenceGit(
-          repoRoot,
-          ["config", "--file", "-", "--no-includes", "--list", "--null"],
-          { internalEnv, input: fingerprint.configBytes ?? Buffer.alloc(0) },
-        )
-      : { exitCode: 0, stdout: "", stderr: "" };
-  if (listed.exitCode !== 0) {
+  // The capture already performed exactly one parser invocation against
+  // the frozen bytes (see captureEvidenceSurface). Reusing that output is
+  // not merely an optimization: object-format detection, key judgment, and
+  // the frozen-list evidence contract must all describe the same config
+  // parse generation. A config that exists but cannot be pinned is still
+  // represented as empty here solely because configUnproven itself refuses
+  // every downstream spawn before any key can be trusted.
+  const listedStdout = configUnproven === undefined ? configListedStdout : "";
+  if (listedStdout === null) {
     return null;
   }
   const preflight = judgeEvidenceRepoSurface(
     repoRoot,
-    listed.stdout,
+    listedStdout,
     shapePaths,
     objectsDir,
     headBranch,
