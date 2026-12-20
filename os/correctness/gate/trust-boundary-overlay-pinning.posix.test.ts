@@ -12,6 +12,7 @@
   <item>RFC-0086 review round 3: cross-channel inversion regression probes — deterministic single-read invariant (AC-9), generation-churn inversion pressure (AC-8), post-capture flip detection on the fused generation (AC-10).</item>
   <item>RFC-0086 review round 4: HEAD/indirection single-generation fusion probe (AC-11) and the hidden-VM_MAYWRITE smaps audit probes (AC-12) — the round-3 reviewer-critical findings.</item>
   <item>RFC-0086 review round 5: exact full-ref chain consistency, frozen flow-config generation, reftable/non-UTF8 fail-closed contracts, and documented nondumpable-residual scope.</item>
+  <item>RFC-0086 review round 6: git-exact symref whitespace refusal (AC-19), packed-refs tab-separator and overlong truncated-symref non-UTF8 probes (AC-15), all RED-verified against the round-5 implementation.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -881,8 +882,9 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     // the chain; the exact final target remains refs/heads/föö.
     git(root, ["branch", "föö", head]);
     git(root, ["pack-refs", "--all"]);
-    // The intermediate uses git's full isspace-run symref grammar
-    // (newline/tab padding and a CRLF tail), not merely `ref: <name>\n`.
+    // The intermediate uses git's whitespace-run symref grammar
+    // (newline/tab padding and a CRLF tail — tab/LF/CR/space, not C
+    // `isspace`'s VT/FF), not merely `ref: <name>\n`.
     writeGitdirFile(root, path.join("refs", "heads", "link-b"), "ref:\n\trefs/heads/föö\r\n");
     writeGitdirFile(root, path.join("refs", "heads", "link-a"), "ref: refs/heads/link-b\n");
     writeGitdirFile(root, "HEAD", "ref: refs/heads/link-a\n");
@@ -919,7 +921,7 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     expect((r.stdout ?? "").trim()).toBe("refs/heads/wtx");
   });
 
-  it("AC-15: non-UTF8 HEAD symref targets and loose-ref names fail closed instead of lossy U+FFFD evidence", async () => {
+  it("AC-15: non-UTF8 HEAD symref targets and loose/packed ref bytes fail closed instead of lossy U+FFFD evidence", async () => {
     // Unborn/non-committed case from the round-4 review: the ref target
     // exists only as bytes inside HEAD, so filename enumeration alone can
     // never protect the lossy stdout path.
@@ -969,6 +971,96 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     held.push(p3);
     expect(p3).not.toBeNull();
     expect(p3!.shapeViolations.some((v) => v.includes("non-UTF8"))).toBe(true);
+
+    // Round-5 gap, separator half: git 2.53 accepts exactly one tab (as
+    // well as CR or space) between a packed oid and its refname. The raw
+    // non-UTF8 output proof is non-vacuous only if bytes enumerate with
+    // 0xff intact; the trusted channel must refuse instead of lossy U+FFFD.
+    const packedTab = initRepo("rfc0086-nonutf8-packedtab-");
+    writeFileSync(
+      path.join(packedTab.root, ".git", "packed-refs"),
+      Buffer.concat([
+        Buffer.from("# pack-refs with: peeled fully-peeled sorted \n", "utf8"),
+        Buffer.from(`${packedTab.head}\trefs/heads/f`, "utf8"),
+        Buffer.from([0xff]),
+        Buffer.from("o\n", "utf8"),
+      ]),
+    );
+    const rawTab = execFileSync("git", [
+      "-C",
+      packedTab.root,
+      "for-each-ref",
+      "--format=%(refname)",
+      "refs/heads",
+    ]);
+    expect(rawTab.includes(Buffer.from([0xff]))).toBe(true);
+    const pTab = await evidenceRepoPreflight(packedTab.root);
+    held.push(pTab);
+    const rTab = pTab === null
+      ? null
+      : await verifierGit(
+          packedTab.root,
+          ["for-each-ref", "--format=%(refname)", "refs/heads"],
+          { preflight: pTab },
+        );
+
+    // Round-5 gap, truncation half: the target starts beyond the retained
+    // 128-byte prefix of a 5020-byte loose symref. Size plus the `ref:`
+    // introducer must already fail closed as overlong/unprovable; whether
+    // that truncated prefix parses as a complete symref is irrelevant.
+    const overlong = initRepo("rfc0086-nonutf8-overlong-");
+    const overlongTarget = Buffer.concat([
+      Buffer.from("refs/heads/f", "utf8"),
+      Buffer.from([0xff]),
+      Buffer.from("o", "utf8"),
+    ]);
+    writeFileSync(
+      path.join(overlong.root, ".git", "refs", "heads", "link"),
+      Buffer.concat([
+        Buffer.from("ref: ", "utf8"),
+        Buffer.alloc(5000, 0x20),
+        overlongTarget,
+        Buffer.from("\n", "utf8"),
+      ]),
+    );
+    const rawOverlong = execFileSync("git", [
+      "-C",
+      overlong.root,
+      "symbolic-ref",
+      "refs/heads/link",
+    ]);
+    expect(rawOverlong.includes(Buffer.from([0xff]))).toBe(true);
+    const pOverlong = await evidenceRepoPreflight(overlong.root);
+    held.push(pOverlong);
+    const rOverlong = pOverlong === null
+      ? null
+      : await verifierGit(overlong.root, ["symbolic-ref", "refs/heads/link"], { preflight: pOverlong });
+
+    // Keep the two round-5 gaps in one object so a RED run reports both
+    // missing refusals rather than stopping at the first one.
+    expect({
+      packedTabPreflight: pTab !== null,
+      packedTabViolation:
+        pTab?.shapeViolations.some((v) => v.includes("non-UTF8") && v.includes("packed-refs")) ?? false,
+      packedTabRefused: rTab !== null && rTab.exitCode !== 0,
+      packedTabNotLossy: !(rTab?.stdout ?? "").includes("�"),
+      overlongPreflight: pOverlong !== null,
+      overlongViolation:
+        pOverlong?.shapeViolations.some((v) => v.includes("overlong symref unsupported/unprovable")) ?? false,
+      overlongRefused: rOverlong !== null && rOverlong.exitCode !== 0,
+      overlongNotLossy: !(rOverlong?.stdout ?? "").includes("�"),
+    }).toEqual({
+      packedTabPreflight: true,
+      packedTabViolation: true,
+      packedTabRefused: true,
+      packedTabNotLossy: true,
+      overlongPreflight: true,
+      overlongViolation: true,
+      overlongRefused: true,
+      overlongNotLossy: true,
+    });
+    expect(rTab?.stderr ?? "").toContain("non-UTF8");
+    expect(rOverlong?.stderr ?? "").toContain("overlong symref unsupported/unprovable");
   });
 
   it("AC-16: reftable-backed repositories refuse explicitly as unprovable ref storage", async () => {
@@ -1057,5 +1149,69 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     expect(frozen).toBeDefined();
     expect(frozen!.stdinLength).toBe(configBytes.length);
     expect(frozen!.stdinSha256).toBe(createHash("sha256").update(configBytes).digest("hex"));
+  });
+
+  it("AC-19: a post-witness VT/FF symref rewrite refuses instead of serving the unborn-repository view", async () => {
+    const { root, head } = initRepo("rfc0086-vtffinv-");
+    git(root, ["update-ref", "refs/heads/goal", head]);
+    writeGitdirFile(root, "HEAD", "ref: refs/heads/link\n");
+    const linkAbs = writeGitdirFile(
+      root,
+      path.join("refs", "heads", "link"),
+      "ref: refs/heads/goal\n",
+    );
+    const aux = mkdtempSync(path.join(os.tmpdir(), "rfc0086-vtffinv-aux-"));
+    tmpdirs.push(aux);
+    const markerPath = path.join(aux, "proxy-state.json");
+    const proxyPath = path.join(aux, "git-proxy.py");
+    const realGit = resolveGitBin();
+    // Deterministic race oracle from the round-5 review harness: the
+    // internal `symbolic-ref -q HEAD` witness first resolves the honest
+    // chain, then the intermediate loose symref is rewritten to bytes using
+    // VT/FF padding. Git 2.53 rejects VT/FF as whitespace, so the pinned
+    // generation must not parse-equal the witness merely because the target
+    // text between those bytes is unchanged.
+    const proxy = [
+      "#!/usr/bin/env python3",
+      "import json,os,subprocess,sys",
+      "argv=sys.argv[1:]",
+      "data=sys.stdin.buffer.read()",
+      `p=subprocess.run([${JSON.stringify(realGit)}]+argv,input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,close_fds=False)`,
+      "sys.stdout.buffer.write(p.stdout);sys.stderr.buffer.write(p.stderr)",
+      `if 'symbolic-ref' in argv and 'HEAD' in argv and not os.path.exists(${JSON.stringify(markerPath)}):`,
+      `    open(${JSON.stringify(markerPath)},'w').write(json.dumps({'argv':argv,'exit':p.returncode,'stdoutHex':p.stdout.hex()}))`,
+      `    open(${JSON.stringify(linkAbs)},'wb').write(b'ref:\\x0b\\x0crefs/heads/goal\\x0b\\x0c\\x0a')`,
+      "sys.exit(p.returncode)",
+    ].join("\n");
+    writeFileSync(proxyPath, proxy);
+    chmodSync(proxyPath, 0o755);
+    setVerifierGitBinForTests(proxyPath);
+    let p: EvidencePreflight | null = null;
+    let r: Awaited<ReturnType<typeof verifierGit>> | null = null;
+    try {
+      p = await evidenceRepoPreflight(root);
+      held.push(p);
+      r = p === null ? null : await verifierGit(root, ["status"], { preflight: p });
+    } finally {
+      setVerifierGitBinForTests(undefined);
+    }
+    // Non-vacuous race evidence: the witness really saw the exact honest
+    // final target, and the bytes the pin stream captured really are the
+    // post-witness VT/FF generation.
+    expect(existsSync(markerPath)).toBe(true);
+    const witness = JSON.parse(readFileSync(markerPath, "utf8")) as { exit: number; stdoutHex: string };
+    expect(witness.exit).toBe(0);
+    expect(witness.stdoutHex).toBe(Buffer.from("refs/heads/goal\n", "utf8").toString("hex"));
+    expect(readFileSync(linkAbs).toString("hex")).toBe("7265663a0b0c726566732f68656164732f676f616c0b0c0a");
+    expect(p).not.toBeNull();
+    expect(
+      p!.shapeViolations.some(
+        (v) => v.includes("HEAD symref chain unproven") && v.includes("malformed symref"),
+      ),
+    ).toBe(true);
+    expect(r).not.toBeNull();
+    expect(r!.exitCode).not.toBe(0);
+    expect(r!.stderr ?? "").toContain("HEAD symref chain unproven");
+    expect(r!.stdout ?? "").not.toContain("No commits yet");
   });
 });

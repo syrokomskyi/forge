@@ -1035,11 +1035,13 @@ export interface EvidenceFingerprint {
   consultBytes: ReadonlyMap<string, Buffer>;
   /**
    * RFC-0086: content-hash pin of every overlay-mintable non-forge
-   * regular file — `{size, sha256}` of the whole capture-time content.
+   * regular file — `{size, sha256}` of the whole capture-time content
+   * plus a bounded `head` captured in the same stream for judgment.
    * Whole-byte pins were the only reason the historical 64 KiB/4 MiB
-   * budgets existed; a fixed-size hash pin costs ~72 bytes per file
-   * regardless of file size, so EVERY mintable file is pinned with no
-   * cap, no budget, and no enumeration-order dependence. The mint
+   * budgets existed; streaming hash metadata is size-independent and the
+   * retained head is bounded (whole content up to 4096 bytes, otherwise
+   * 128 bytes), so EVERY mintable file is pinned with no cap, no budget,
+   * and no enumeration-order dependence. The mint
    * re-reads, re-hashes, and fails closed on absence or mismatch — the
    * pre-dirtied page-cache mmap flip that rides every stat tuple can
    * never be served as baseline. Forge-namespace projections keep their
@@ -3858,23 +3860,31 @@ function safeHashFile(
 /**
  * How `refs_read_raw_ref`/`parse_loose_ref_contents` would parse the
  * leading bytes: `"symref"` when they begin `ref:` — git then skips an
- * arbitrary `isspace` run (any mix of space/tab/CR/LF) for the refname,
- * with no small fixed byte cap, so ANY `ref:` head is consultable at a
- * position where git never writes symref form (CX-r27-A). The verifier
+ * arbitrary whitespace run (git's locale-independent space/tab/CR/LF
+ * byte set, NOT C `isspace`'s VT/FF) for the refname, with no small
+ * fixed byte cap, so ANY `ref:` head is consultable at a position where
+ * git never writes symref form (CX-r27-A). The verifier
  * does not need to find that target: non-root symref form is a violation
- * regardless of where the target lands. `"oid"` when ≥40 hex chars lead —
- * `get_oid_hex` consumes exactly hashlen from byte 0 and never checks
- * the byte after, so `<40hex>junk` parses too. `null` for anything
- * else.
+ * regardless of where the target lands. `"oid"` when ≥40 hex chars lead.
+ * This is a deliberate conservative over-approximation of git's exact oid
+ * acceptance boundary — git 2.53 rejects non-whitespace junk immediately
+ * after the object-id width, but non-root ref-shaped bytes are violations
+ * even in malformed forms, so the classifier does not need to carve that
+ * boundary out. `null` for anything else.
  */
-function refContentShape(prefix: Buffer): "symref" | "oid" | null {
-  if (
+/** True when the leading bytes are the loose-symref `ref:` introducer. */
+function hasRefColonPrefix(prefix: Buffer): boolean {
+  return (
     prefix.length >= 4 &&
     prefix[0] === 0x72 && // r
     prefix[1] === 0x65 && // e
     prefix[2] === 0x66 && // f
     prefix[3] === 0x3a // :
-  ) {
+  );
+}
+
+function refContentShape(prefix: Buffer): "symref" | "oid" | null {
+  if (hasRefColonPrefix(prefix)) {
     return "symref";
   }
   const nl = prefix.indexOf(0x0a);
@@ -3888,17 +3898,29 @@ function utf8Roundtrips(bytes: Buffer): boolean {
   return Buffer.from(text, "utf8").equals(bytes);
 }
 
-/** C `isspace` as git's loose symref parser uses it (newline included). */
+/**
+ * Git's locale-independent `isspace` byte set (sane ctype): tab, LF, CR,
+ * and space. This deliberately does NOT include C `isspace`'s VT/FF —
+ * empirically git 2.53 rejects both bytes in loose-symref padding, and
+ * accepting them let the pinned-byte resolver prove a chain raw git could
+ * not resolve (RFC-0086 review round 5, critical).
+ */
 function isGitSpaceByte(b: number): boolean {
-  return b === 0x20 || (b >= 0x09 && b <= 0x0d);
+  return b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
 }
 
 /**
- * Extract a loose symref target byte string using git's whole-file grammar:
- * `ref:`, arbitrary ASCII whitespace, the non-whitespace target, then only
- * whitespace to EOF. Newlines are whitespace in every position — empirically
- * `ref:\nrefs/heads/x` resolves on git 2.53 while any non-whitespace tail
- * invalidates the ref. No encoding or refname validation happens here.
+ * Extract a loose symref target byte string using the verifier's strict
+ * whole-file grammar: `ref:`, arbitrary git whitespace, the non-whitespace
+ * target, then only git whitespace to EOF. Newlines are whitespace in
+ * every position — empirically `ref:\nrefs/heads/x` resolves on git 2.53
+ * while any non-whitespace tail invalidates the ref. This is deliberately
+ * a conservative subset of every C-string accident git tolerates (for
+ * example NUL truncation or no whitespace after the colon): git never
+ * writes those forms, so they are malformed/unproven here rather than
+ * approximated. The security direction is strict — the verifier must
+ * never resolve padding bytes git itself rejects. No encoding or refname
+ * validation happens here.
  */
 function parseSymrefTargetBytes(
   buf: Buffer,
@@ -3928,7 +3950,11 @@ function parseSymrefTargetBytes(
  * The documented git refname rules, with one-level names allowed because a
  * symref may legally denote pseudo-refs as well as `refs/**`. This is a
  * syntactic path-safety gate for the pinned resolver; invalid names are not
- * looked up (git's own resolution fails on them too).
+ * looked up (git's own resolution fails on them too). The final-dot rule is
+ * whole-refname-only, matching git 2.53: `refs/heads/a/b.` is invalid and
+ * rejected below, while the intermediate dot-ending component in
+ * `refs/heads/a./b` is empirically valid, so there is no separate
+ * dot-ending-component rule to add here.
  */
 function validSymbolicRefTarget(name: string): boolean {
   if (name.length === 0 || name === "@") return false;
@@ -4007,20 +4033,49 @@ function findNonUtf8Dirent(root: string): string | null {
   return null;
 }
 
-/** True when any packed-refs refname field is not exact UTF-8. */
+/** ASCII hex digit predicate for packed-refs object-id prefixes. */
+function isHexDigitByte(b: number): boolean {
+  return (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66);
+}
+
+/**
+ * Start of the refname byte field in one packed-refs line, or null when
+ * the line is not an entry of the given object-id width. Git 2.53's
+ * packed-ref iterator consumes exactly the repository hash width, then
+ * requires exactly one whitespace byte at that fixed position and treats
+ * every following byte through LF as the refname. There is no separator
+ * run and no trailing whitespace stripping: a second space/tab or a CR
+ * before LF becomes part of the refname and makes it invalid. LF is in
+ * git's whitespace byte set but can never occur inside one LF-delimited
+ * line, so the effective separator set here is tab/CR/space.
+ */
+function packedRefnameStart(line: Buffer, hexLen: 40 | 64): number | null {
+  if (line.length < hexLen + 2) return null;
+  for (let i = 0; i < hexLen; i++) {
+    if (!isHexDigitByte(line[i]!)) return null;
+  }
+  if (!isGitSpaceByte(line[hexLen]!)) return null;
+  return hexLen + 1;
+}
+
+/**
+ * True when any packed-refs refname field is not exact UTF-8. Capture scans
+ * run before config judgment knows the repository hash width, so both
+ * object-id widths are recognized; the wrong-width shape is already a line
+ * git cannot iterate, and scanning it too can only fail closed.
+ */
 function packedRefsHasNonUtf8Refname(bytes: Buffer): boolean {
   let pos = 0;
   while (pos < bytes.length) {
     let end = bytes.indexOf(0x0a, pos);
     if (end === -1) end = bytes.length;
-    let lineEnd = end;
-    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd--;
-    const line = bytes.subarray(pos, lineEnd);
+    const line = bytes.subarray(pos, end);
     pos = end + 1;
     if (line.length === 0 || line[0] === 0x23 || line[0] === 0x5e) continue;
-    const sp = line.indexOf(0x20);
-    if (sp <= 0 || sp + 1 >= line.length) continue;
-    if (!utf8Roundtrips(line.subarray(sp + 1))) return true;
+    for (const hexLen of [40, 64] as const) {
+      const start = packedRefnameStart(line, hexLen);
+      if (start !== null && !utf8Roundtrips(line.subarray(start))) return true;
+    }
   }
   return false;
 }
@@ -5750,10 +5805,12 @@ export async function captureEvidenceSurface(
     // RFC-0086: every non-forge file the sweep surfaces AND the overlay
     // could mint is content-hash pinned — no per-file size cap, no byte
     // budget, no enumeration-order dependence. Whole-byte pins were the
-    // only reason those budgets existed; a fixed ~72-byte `{size,
-    // sha256}` pin makes the worst case the sweep size times a trivial
-    // constant, so pollution cannot starve a victim in principle and the
-    // large-file pin gap closes by construction. Pin eligibility mirrors
+    // only reason those budgets existed; streaming `{size, sha256}`
+    // metadata is size-independent and the fused classification head is
+    // bounded, so the worst case is the sweep size times that bounded
+    // record rather than victim file size. Pollution therefore cannot
+    // starve a victim in principle, and the large-file pin gap closes by
+    // construction. Pin eligibility mirrors
     // the mint's universal file-level rules exactly — `.lock` leaves,
     // basename-skipped trees (`objects`/`hooks`/`logs`/`modules`/`lfs`/
     // `rr-cache`/`.git`), and gitdir-root skip files never consume even
@@ -5930,7 +5987,12 @@ export async function captureEvidenceSurface(
   // symref, not merely HEAD's chain: `branch --list`/`symbolic-ref` evidence
   // may print targets outside the current branch chain, and U+FFFD loss is
   // not byte-faithful evidence. A symref large enough that the pin retained
-  // only a prefix is unprovable under this contract and fails closed.
+  // only a prefix is unprovable under this contract and fails closed BEFORE
+  // parsing the truncated prefix: a long `ref:` padding run can otherwise
+  // make the prefix look malformed and skip the very overlong check that
+  // must fire (RFC-0086 review round 5). The introducer plus exact pin size
+  // is enough to prove truncation; the complete target is not provable from
+  // the retained head.
   const scanLooseSymrefEncoding = (
     files: ReadonlyMap<string, EvidenceSurfaceFile>,
     root: string,
@@ -5941,11 +6003,14 @@ export async function captureEvidenceSurface(
       const abs = path.join(root, rel);
       const pin = consultPins.get(abs);
       if (pin === undefined) continue;
-      const sym = parseSymrefTargetBytes(pin.head);
-      if (sym.kind !== "symref") continue;
       if (pin.size !== pin.head.length) {
-        contractViolations.push(`overlong symref unsupported/unprovable (${label}/${rel})`);
-      } else if (!utf8Roundtrips(sym.targetBytes)) {
+        if (hasRefColonPrefix(pin.head)) {
+          contractViolations.push(`overlong symref unsupported/unprovable (${label}/${rel})`);
+        }
+        continue;
+      }
+      const sym = parseSymrefTargetBytes(pin.head);
+      if (sym.kind === "symref" && !utf8Roundtrips(sym.targetBytes)) {
         contractViolations.push(`non-UTF8 symref target unsupported (${label}/${rel})`);
       }
     }
@@ -6008,7 +6073,7 @@ export async function captureEvidenceSurface(
             }
             break;
           }
-          if (pin.size !== pin.head.length && pin.head.subarray(0, 4).toString("latin1") === "ref:") {
+          if (pin.size !== pin.head.length && hasRefColonPrefix(pin.head)) {
             outcome = { state: "unproven", reason: `overlong symref ${target} not wholly captured` };
             break;
           }
