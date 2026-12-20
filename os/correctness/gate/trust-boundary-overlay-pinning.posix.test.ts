@@ -4,18 +4,21 @@
 <non-goals>
   <item>Never touches the enclosing repository — all fixtures are mkdtemp repos.</item>
   <item>No re-proof of RFC-0085 forge projection semantics — the overlay-projection suite owns that contour.</item>
+  <item>The nondumpable same-uid hidden-writer posture is deliberately NOT asserted as a refusal test. `prctl(PR_SET_DUMPABLE, 0)` makes `/proc/<pid>/fd`, `maps`, and `smaps` unreadable even to a same-uid verifier (and same-uid ptrace is blocked too), so userspace cannot distinguish an attacker with a hidden writable description from an unrelated legitimate nondumpable daemon. RFC-0086 round 5 records that posture as an accepted architectural residual: AC-12 remains defense-in-depth evidence for the visible/dumpable posture only, and adding a nondumpable "detection" assertion here would be vacuous or false.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0086: initial content-hash pinning acceptance contour.</item>
   <item>RFC-0086 review round 3: cross-channel inversion regression probes — deterministic single-read invariant (AC-9), generation-churn inversion pressure (AC-8), post-capture flip detection on the fused generation (AC-10).</item>
   <item>RFC-0086 review round 4: HEAD/indirection single-generation fusion probe (AC-11) and the hidden-VM_MAYWRITE smaps audit probes (AC-12) — the round-3 reviewer-critical findings.</item>
+  <item>RFC-0086 review round 5: exact full-ref chain consistency, frozen flow-config generation, reftable/non-UTF8 fail-closed contracts, and documented nondumpable-residual scope.</item>
 </CHANGE_SUMMARY>
 */
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -35,9 +38,13 @@ import {
   closeEvidenceIndex,
   evidenceRepoPreflight,
   execEvidenceGit,
+  judgeEvidenceRepoSurface,
+  resolveGitBin,
+  setVerifierGitBinForTests,
   verifierGit,
   type EvidencePreflight,
 } from "../../../src/utils/verifier-git.ts";
+import { evidencePreflight as flowEvidencePreflight } from "../../flow/git.ts";
 
 const tmpdirs: string[] = [];
 const held: Array<EvidencePreflight | null> = [];
@@ -809,5 +816,246 @@ describe("RFC-0086 content-hash pinning of non-forge overlay consult files", () 
     expect(
       honestP!.shapeViolations.some((v) => v.includes("armed write-channel")),
     ).toBe(false);
+  });
+
+  it("AC-13: the round-4 cross-target symref spelling inversion refuses, and upstream pins derive from the pinned final ref", async () => {
+    const { root, head } = initRepo("rfc0086-spellinv-");
+    // Exact review-round-4 chain shape. At the independent resolution
+    // spawn the chain is HEAD -> link -> refs/heads/heads/foo. With
+    // refs/heads/foo still absent, `symbolic-ref --short HEAD` honestly
+    // prints `heads/foo` — the same string the old acceptable-set also
+    // manufactured for the DIFFERENT final ref refs/heads/foo. After the
+    // spawn the intermediate symref moves to refs/heads/foo; every pinned
+    // downstream byte then belongs to the second generation.
+    git(root, ["update-ref", "refs/heads/heads/foo", head]);
+    writeGitdirFile(root, "HEAD", "ref: refs/heads/link\n");
+    const linkAbs = writeGitdirFile(
+      root,
+      path.join("refs", "heads", "link"),
+      "ref: refs/heads/heads/foo\n",
+    );
+    let flipped = false;
+    const hookedRunner: typeof execEvidenceGit = async (cwd, args, opts) => {
+      const r = await execEvidenceGit(cwd, args, opts);
+      if (!flipped && args.includes("symbolic-ref")) {
+        writeFileSync(linkAbs, "ref: refs/heads/foo\n");
+        writeGitdirFile(root, path.join("refs", "heads", "foo"), `${head}\n`);
+        flipped = true;
+      }
+      return r;
+    };
+    const surface = await captureEvidenceSurface(root, hookedRunner);
+    expect(flipped).toBe(true);
+    // The exact-full-ref equality proof must see refs/heads/heads/foo
+    // != refs/heads/foo. Pre-fix this assertion was RED: the stale
+    // shortened witness `heads/foo` was accepted as a verbose spelling
+    // of the pinned final ref.
+    expect(
+      surface.inconsistencies.some((v) => v.includes("HEAD branch resolution")),
+    ).toBe(true);
+    // Even apart from the refusal witness, trusted neutralization must
+    // key on the pinned consulted branch (`foo`), never the stale live
+    // spelling (`heads/foo`) whose upstream config the attacker armed.
+    expect(surface.headBranch).toBe("foo");
+    const judged = judgeEvidenceRepoSurface(
+      root,
+      "",
+      surface.shapePaths,
+      surface.objectsDir,
+      surface.headBranch,
+      surface.fingerprint,
+    );
+    const pinKeys = judged.envPins.map((p) => p.key);
+    expect(pinKeys).toContain("branch.foo.remote");
+    expect(pinKeys).toContain("branch.foo.merge");
+    expect(pinKeys).not.toContain("branch.heads/foo.remote");
+  });
+
+  it("AC-14: multi-level symref chains across packed and loose refs prove by exact final full refname", async () => {
+    const { root, head } = initRepo("rfc0086-chainmix-");
+    // A valid UTF-8 branch is the positive encoding control: exact bytes
+    // are evidence, unlike invalid bytes which AC-15 refuses. `föö`
+    // exists only packed. The chain itself is loose and multi-level:
+    // HEAD -> link-a -> link-b -> refs/heads/föö. Packed entries cannot
+    // be symrefs, so the packed terminal neither truncates nor rewrites
+    // the chain; the exact final target remains refs/heads/föö.
+    git(root, ["branch", "föö", head]);
+    git(root, ["pack-refs", "--all"]);
+    // The intermediate uses git's full isspace-run symref grammar
+    // (newline/tab padding and a CRLF tail), not merely `ref: <name>\n`.
+    writeGitdirFile(root, path.join("refs", "heads", "link-b"), "ref:\n\trefs/heads/föö\r\n");
+    writeGitdirFile(root, path.join("refs", "heads", "link-a"), "ref: refs/heads/link-b\n");
+    writeGitdirFile(root, "HEAD", "ref: refs/heads/link-a\n");
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(p!.shapeViolations.filter((v) => v.includes("HEAD branch resolution"))).toEqual([]);
+    const r = await verifierGit(root, ["symbolic-ref", "HEAD"], { preflight: p });
+    expect(r.exitCode).toBe(0);
+    expect((r.stdout ?? "").trim()).toBe("refs/heads/föö");
+  });
+
+  it("AC-18: linked-worktree refs/worktree chains resolve through the pinned metadir generation", async () => {
+    const { root, head } = initRepo("rfc0086-wtchain-main-");
+    const wtParent = mkdtempSync(path.join(os.tmpdir(), "rfc0086-wtchain-wt-"));
+    tmpdirs.push(wtParent);
+    const wt = path.join(wtParent, "wt");
+    git(root, ["worktree", "add", "-q", wt, "-b", "wtx", head]);
+    const metadir = readFileSync(path.join(wt, ".git"), "utf8").trim().replace(/^gitdir: /, "");
+    mkdirSync(path.join(metadir, "refs", "worktree"), { recursive: true });
+    // refs/worktree/** is positional per-worktree namespace state: this
+    // multi-level chain never exists in the common refs tree, so a positive
+    // exact-ref proof demonstrates the metadir mapping rather than merely
+    // re-proving common loose refs.
+    writeFileSync(path.join(metadir, "refs", "worktree", "link-b"), "ref: refs/heads/wtx\n");
+    writeFileSync(path.join(metadir, "refs", "worktree", "link-a"), "ref: refs/worktree/link-b\n");
+    writeFileSync(path.join(metadir, "HEAD"), "ref: refs/worktree/link-a\n");
+    const p = await evidenceRepoPreflight(wt);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(p!.shapeViolations.filter((v) => v.includes("HEAD"))).toEqual([]);
+    const r = await verifierGit(wt, ["symbolic-ref", "HEAD"], { preflight: p });
+    expect(r.exitCode).toBe(0);
+    expect((r.stdout ?? "").trim()).toBe("refs/heads/wtx");
+  });
+
+  it("AC-15: non-UTF8 HEAD symref targets and loose-ref names fail closed instead of lossy U+FFFD evidence", async () => {
+    // Unborn/non-committed case from the round-4 review: the ref target
+    // exists only as bytes inside HEAD, so filename enumeration alone can
+    // never protect the lossy stdout path.
+    const unborn = initRepo("rfc0086-nonutf8-head-");
+    writeFileSync(
+      path.join(unborn.root, ".git", "HEAD"),
+      Buffer.concat([Buffer.from("ref: refs/heads/f", "utf8"), Buffer.from([0xff]), Buffer.from("o\n", "utf8")]),
+    );
+    const p1 = await evidenceRepoPreflight(unborn.root);
+    held.push(p1);
+    expect(p1).not.toBeNull();
+    expect(p1!.shapeViolations.some((v) => v.includes("non-UTF8"))).toBe(true);
+    const r1 = await verifierGit(unborn.root, ["status"], { preflight: p1 });
+    expect(r1.exitCode).not.toBe(0);
+    expect(r1.stderr ?? "").toContain("non-UTF8");
+    expect(r1.stdout ?? "").not.toContain("�");
+
+    // A raw non-UTF8 dirent anywhere in the loose-ref namespace is also
+    // unprovable even when HEAD never names it: branch-listing evidence
+    // would otherwise print it lossily. Node strings cannot carry the
+    // byte name, so the fixture writes through a Buffer path.
+    const loose = initRepo("rfc0086-nonutf8-loose-");
+    const rawRefPath = Buffer.concat([
+      Buffer.from(`${loose.root}/.git/refs/heads/f`, "utf8"),
+      Buffer.from([0xff]),
+      Buffer.from("o", "utf8"),
+    ]);
+    writeFileSync(rawRefPath, `${loose.head}\n`);
+    const p2 = await evidenceRepoPreflight(loose.root);
+    held.push(p2);
+    expect(p2).not.toBeNull();
+    expect(p2!.shapeViolations.some((v) => v.includes("non-UTF8"))).toBe(true);
+
+    // Packed refs carry byte-string refnames too; a non-UTF8 entry is
+    // unprovable even though no loose filename exposes the encoding.
+    const packed = initRepo("rfc0086-nonutf8-packed-");
+    writeFileSync(
+      path.join(packed.root, ".git", "packed-refs"),
+      Buffer.concat([
+        Buffer.from("# pack-refs with: peeled fully-peeled sorted \n", "utf8"),
+        Buffer.from(`${packed.head} refs/heads/f`, "utf8"),
+        Buffer.from([0xff]),
+        Buffer.from("o\n", "utf8"),
+      ]),
+    );
+    const p3 = await evidenceRepoPreflight(packed.root);
+    held.push(p3);
+    expect(p3).not.toBeNull();
+    expect(p3!.shapeViolations.some((v) => v.includes("non-UTF8"))).toBe(true);
+  });
+
+  it("AC-16: reftable-backed repositories refuse explicitly as unprovable ref storage", async () => {
+    const help = spawnSync("git", ["init", "-h"], { encoding: "utf8" });
+    if (!`${help.stdout}${help.stderr}`.includes("--ref-format")) {
+      throw new Error("host git lacks --ref-format; reftable contract probe cannot run non-vacuously");
+    }
+    const root = mkdtempSync(path.join(os.tmpdir(), "rfc0086-reftable-"));
+    tmpdirs.push(root);
+    execFileSync("git", ["init", "-q", "--ref-format=reftable", root]);
+    git(root, ["config", "user.email", "t@t"]);
+    git(root, ["config", "user.name", "t"]);
+    writeFileSync(path.join(root, "seed.txt"), "seed\n");
+    git(root, ["add", "seed.txt"]);
+    git(root, ["commit", "-qm", "seed"]);
+    // Empirical host layout (git 2.53): extensions.refstorage=reftable in
+    // config plus binary tables under .git/reftable; linked worktrees add a
+    // per-worktree reftable dir. Neither is a loose-file backend the
+    // pinned resolver can faithfully model.
+    expect(existsSync(path.join(root, ".git", "reftable"))).toBe(true);
+    const p = await evidenceRepoPreflight(root);
+    held.push(p);
+    expect(p).not.toBeNull();
+    expect(p!.shapeViolations.some((v) => v.includes("reftable"))).toBe(true);
+    const r = await verifierGit(root, ["status"], { preflight: p });
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stderr ?? "").toContain("reftable");
+
+    // The config declaration alone is sufficient to activate the backend
+    // on a v1 extension repo even before any `.git/reftable` node exists;
+    // the judged config generation must therefore refuse independently of
+    // the filesystem presence probe.
+    const declared = initRepo("rfc0086-reftable-conf-");
+    const declaredConfig = path.join(declared.root, ".git", "config");
+    writeFileSync(
+      declaredConfig,
+      `${readFileSync(declaredConfig, "utf8").replace("repositoryformatversion = 0", "repositoryformatversion = 1")}[extensions]\n\trefstorage = reftable\n`,
+    );
+    const pd = await evidenceRepoPreflight(declared.root);
+    held.push(pd);
+    expect(pd).not.toBeNull();
+    expect(pd!.shapeViolations.some((v) => v.includes("extensions.refstorage=reftable"))).toBe(true);
+  });
+
+  it("AC-17: the flow evidence channel parses the capture-frozen config bytes through stdin, never a live --local re-read", async () => {
+    const { root } = initRepo("rfc0086-flowfrozen-");
+    const configPath = path.join(root, ".git", "config");
+    writeFileSync(configPath, Buffer.concat([readFileSync(configPath), Buffer.from("[flowprobe]\n\tfrozen = yes\n", "utf8")]));
+    const configBytes = readFileSync(configPath);
+    const realGit = resolveGitBin();
+    const logPath = path.join(root, "git-proxy-log.jsonl");
+    const proxyPath = path.join(root, "git-proxy.py");
+    const proxy = [
+      "#!/usr/bin/env python3",
+      "import hashlib,json,os,subprocess,sys",
+      "data=sys.stdin.buffer.read()",
+      "entry={'argv':sys.argv[1:],'stdinSha256':hashlib.sha256(data).hexdigest(),'stdinLength':len(data)}",
+      `with open(${JSON.stringify(logPath)},'a',encoding='utf8') as log: log.write(json.dumps(entry)+'\\n')`,
+      `p=subprocess.run([${JSON.stringify(realGit)}]+sys.argv[1:],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE)`,
+      "sys.stdout.buffer.write(p.stdout); sys.stdout.buffer.flush()",
+      "sys.stderr.buffer.write(p.stderr); sys.stderr.buffer.flush()",
+      "sys.exit(p.returncode)",
+    ].join("\n");
+    writeFileSync(proxyPath, proxy);
+    chmodSync(proxyPath, 0o755);
+    setVerifierGitBinForTests(proxyPath);
+    try {
+      const p = await flowEvidencePreflight(root);
+      held.push(p);
+      expect(p).not.toBeNull();
+    } finally {
+      setVerifierGitBinForTests(undefined);
+    }
+    const entries = readFileSync(logPath, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { argv: string[]; stdinSha256: string; stdinLength: number });
+    const configLists = entries.filter((e) => e.argv.includes("config") && e.argv.includes("--list"));
+    expect(configLists.length).toBeGreaterThan(0);
+    expect(configLists.some((e) => e.argv.includes("--local"))).toBe(false);
+    const frozen = configLists.find((e) => {
+      const i = e.argv.indexOf("--file");
+      return i !== -1 && e.argv[i + 1] === "-";
+    });
+    expect(frozen).toBeDefined();
+    expect(frozen!.stdinLength).toBe(configBytes.length);
+    expect(frozen!.stdinSha256).toBe(createHash("sha256").update(configBytes).digest("hex"));
   });
 });

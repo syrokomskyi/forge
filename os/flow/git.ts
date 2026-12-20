@@ -21,6 +21,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
   <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
   <item>RFC-1644: skip the worktree-surface capture for consults whose arm consumes none</item>
+  <item>RFC-0086 review round 5: flow config judgment consumes capture-frozen bytes through stdin</item>
   <history>ADR-0124, RFC-1486, RFC-1487, RFC-1490, RFC-1491, RFC-1515, RFC-1531, RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -695,6 +696,7 @@ export async function evidencePreflight(
     hazards,
     writeChannels,
     inconsistencies,
+    contractViolations,
     anyFailed,
     fingerprint,
   } = await captureEvidenceSurface(repoRoot, gitEvidence, prior);
@@ -733,12 +735,21 @@ export async function evidencePreflight(
           existsSync(fingerprint.configPath)
         ? ".git/config exists but could not be captured — spawn would read unjudged config"
         : undefined;
+  // RFC-0086 review round 5: this channel must consume the capture-frozen
+  // config byte generation, exactly like evidenceRepoPreflight. A live
+  // `--local` re-read is an independent filesystem channel and can disagree
+  // with both judgment and the minted overlay. `git config --file -` keeps
+  // git's own parser while stdin carries only verifier memory. Preserve the
+  // direct channel's repo-shape discriminator so non-repos remain a true
+  // empty rather than becoming a fabricated evidence surface.
+  if (!repoShaped(repoRoot)) return null;
   const listed =
     configUnproven === undefined
-      ? await gitEvidence(repoRoot, ["config", "--local", "--no-includes", "--list", "--null"], {
-          preflight: false,
-          internalEnv,
-        })
+      ? await execEvidenceGit(
+          repoRoot,
+          ["config", "--file", "-", "--no-includes", "--list", "--null"],
+          { internalEnv, input: fingerprint.configBytes ?? Buffer.alloc(0) },
+        )
       : { exitCode: 0, stdout: "", stderr: "" };
   if (listed.exitCode !== 0) return null;
   const preflight = judgeEvidenceRepoSurface(
@@ -760,6 +771,7 @@ export async function evidencePreflight(
   // the bytes they could serve are unprovable (CX-r36/R37).
   preflight.shapeViolations.push(...writeChannels);
   preflight.shapeViolations.push(...inconsistencies);
+  preflight.shapeViolations.push(...contractViolations);
   // `.git/index` is session-writable — a forged stat tuple answers
   // status/diff clean on dirty bytes (CX-121). Every index-consulting
   // spawn below resolves this verifier-owned zero-stat claims index as

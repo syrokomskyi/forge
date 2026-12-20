@@ -33,6 +33,7 @@ substituted object, a redirected repository, or a shim binary's output
   <item>RFC-1616: close r42 trust-boundary counterexamples — classifier parses spawned argv (last-wins/OPTARG/valued-consumption), envPins carry =-bearing config keys</item>
   <item>RFC-1616: status cluster walk treats -M as optarg — -Muno's tail is a similarity value, not a -u mode</item>
   <item>RFC-1644: skip the worktree-surface capture for consults whose arm consumes none</item>
+  <item>RFC-0086 review round 5: exact full-ref HEAD consistency, pinned-byte chain resolution, and fail-closed reftable/non-UTF8 ref contracts</item>
   <history>RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -3881,6 +3882,149 @@ function refContentShape(prefix: Buffer): "symref" | "oid" | null {
   return /^[0-9a-fA-F]{40,}/.test(line) ? "oid" : null;
 }
 
+/** True exactly when `bytes` round-trips through UTF-8 without U+FFFD loss. */
+function utf8Roundtrips(bytes: Buffer): boolean {
+  const text = bytes.toString("utf8");
+  return Buffer.from(text, "utf8").equals(bytes);
+}
+
+/** C `isspace` as git's loose symref parser uses it (newline included). */
+function isGitSpaceByte(b: number): boolean {
+  return b === 0x20 || (b >= 0x09 && b <= 0x0d);
+}
+
+/**
+ * Extract a loose symref target byte string using git's whole-file grammar:
+ * `ref:`, arbitrary ASCII whitespace, the non-whitespace target, then only
+ * whitespace to EOF. Newlines are whitespace in every position — empirically
+ * `ref:\nrefs/heads/x` resolves on git 2.53 while any non-whitespace tail
+ * invalidates the ref. No encoding or refname validation happens here.
+ */
+function parseSymrefTargetBytes(
+  buf: Buffer,
+): { kind: "not-symref" } | { kind: "malformed" } | { kind: "symref"; targetBytes: Buffer } {
+  if (
+    buf.length < 4 ||
+    buf[0] !== 0x72 ||
+    buf[1] !== 0x65 ||
+    buf[2] !== 0x66 ||
+    buf[3] !== 0x3a
+  ) {
+    return { kind: "not-symref" };
+  }
+  let pos = 4;
+  if (pos >= buf.length || !isGitSpaceByte(buf[pos]!)) return { kind: "malformed" };
+  while (pos < buf.length && isGitSpaceByte(buf[pos]!)) pos++;
+  const start = pos;
+  while (pos < buf.length && !isGitSpaceByte(buf[pos]!)) pos++;
+  if (pos === start) return { kind: "malformed" };
+  const targetBytes = buf.subarray(start, pos);
+  while (pos < buf.length && isGitSpaceByte(buf[pos]!)) pos++;
+  if (pos !== buf.length) return { kind: "malformed" };
+  return { kind: "symref", targetBytes };
+}
+
+/**
+ * The documented git refname rules, with one-level names allowed because a
+ * symref may legally denote pseudo-refs as well as `refs/**`. This is a
+ * syntactic path-safety gate for the pinned resolver; invalid names are not
+ * looked up (git's own resolution fails on them too).
+ */
+function validSymbolicRefTarget(name: string): boolean {
+  if (name.length === 0 || name === "@") return false;
+  if (name.includes("..") || name.includes("@{")) return false;
+  if (name.startsWith("/") || name.endsWith("/") || name.includes("//")) return false;
+  if (name.endsWith(".")) return false;
+  for (const component of name.split("/")) {
+    if (component.length === 0 || component.startsWith(".") || component.endsWith(".lock")) {
+      return false;
+    }
+  }
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f || " ~^:?*[\\".includes(name[i]!)) return false;
+  }
+  return true;
+}
+
+type CapturedLooseRef =
+  | { kind: "symref"; target: string }
+  | { kind: "oid" }
+  | { kind: "invalid"; reason: string };
+
+/**
+ * Classify pinned loose-ref bytes for HEAD chain resolution. Non-UTF8
+ * targets are invalid, never lossy strings; oid detection intentionally
+ * accepts both 40- and 64-hex forms because backend object-format config is
+ * judged later — accepting the wrong width can only produce a consistency
+ * refusal when git rejects it, never a false equality.
+ */
+function parseCapturedLooseRef(buf: Buffer): CapturedLooseRef {
+  const sym = parseSymrefTargetBytes(buf);
+  if (sym.kind === "symref") {
+    if (!utf8Roundtrips(sym.targetBytes)) {
+      return { kind: "invalid", reason: "non-UTF8 symref target" };
+    }
+    const target = sym.targetBytes.toString("utf8");
+    if (!validSymbolicRefTarget(target)) {
+      return { kind: "invalid", reason: "malformed symref target" };
+    }
+    return { kind: "symref", target };
+  }
+  if (sym.kind === "malformed") return { kind: "invalid", reason: "malformed symref" };
+  const nl = buf.indexOf(0x0a);
+  const line = buf.subarray(0, nl === -1 ? buf.length : nl).toString("latin1");
+  if (/^[0-9a-fA-F]{40}(?:[ \t\r]*)$/.test(line) || /^[0-9a-fA-F]{64}(?:[ \t\r]*)$/.test(line)) {
+    return { kind: "oid" };
+  }
+  return { kind: "invalid", reason: "malformed loose ref" };
+}
+
+/**
+ * Return a diagnostic for the first raw non-UTF8 dirent name beneath `root`.
+ * The scan uses Buffer dirents deliberately: Node's default string readdir is
+ * lossy on POSIX and cannot distinguish the original bytes from U+FFFD.
+ * Symlinked directories are not traversed; linkDir shapes already refuse
+ * independently, so the conservative contract loses nothing.
+ */
+function findNonUtf8Dirent(root: string): string | null {
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    let entries: Dirent<Buffer>[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true, encoding: "buffer" });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!utf8Roundtrips(entry.name)) {
+        return `${dir}/<0x${entry.name.toString("hex")}>`;
+      }
+      if (entry.isDirectory()) stack.push(path.join(dir, entry.name.toString("utf8")));
+    }
+  }
+  return null;
+}
+
+/** True when any packed-refs refname field is not exact UTF-8. */
+function packedRefsHasNonUtf8Refname(bytes: Buffer): boolean {
+  let pos = 0;
+  while (pos < bytes.length) {
+    let end = bytes.indexOf(0x0a, pos);
+    if (end === -1) end = bytes.length;
+    let lineEnd = end;
+    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd--;
+    const line = bytes.subarray(pos, lineEnd);
+    pos = end + 1;
+    if (line.length === 0 || line[0] === 0x23 || line[0] === 0x5e) continue;
+    const sp = line.indexOf(0x20);
+    if (sp <= 0 || sp + 1 >= line.length) continue;
+    if (!utf8Roundtrips(line.subarray(sp + 1))) return true;
+  }
+  return false;
+}
+
 export function judgeEvidenceRepoSurface(
   repoRoot: string,
   listedStdout: string,
@@ -3902,6 +4046,14 @@ export function judgeEvidenceRepoSurface(
     const key = (nl === -1 ? entry : entry.slice(0, nl)).toLowerCase();
     const value = nl === -1 ? "" : entry.slice(nl + 1);
     if (key === "extensions.objectformat") objectFormat = value.toLowerCase();
+    // The loose-file pin/chain proof is backend-specific. A declared
+    // reftable backend is an explicit fail-closed contract violation even
+    // when it arrives via reinjected config — binary tables are minted but
+    // cannot be faithfully resolved by this loose-file judgment.
+    if (key === "extensions.refstorage" && value.toLowerCase() === "reftable") {
+      shapeViolations.push("reftable ref storage unsupported (extensions.refstorage=reftable)");
+      continue;
+    }
     if (EVIDENCE_CONFIG_REFUSE.some((r) => r.key.test(key) && (r.value?.test(value) ?? true))) {
       if (!refusedKeys.includes(key)) refusedKeys.push(key);
       continue;
@@ -5053,8 +5205,10 @@ export async function captureEvidenceSurface(
   indexPath: string | null;
   objectsDir: string | null;
   shapePaths: (string | null)[];
-  /** `symbolic-ref --short HEAD` — the current branch name for the
-   * upstream-lever pin, or null (detached/absent/failed). */
+  /** The branch name derived from the PINNED final HEAD symref target
+   * (`refs/heads/<name>`), or null when detached/outside heads/unproven.
+   * The live `symbolic-ref` child is only an exact full-ref consistency
+   * witness — its string never keys trusted upstream neutralization. */
   headBranch: string | null;
   anyFailed: boolean;
   /** Non-regular `.git` metadata that would block git's own startup
@@ -5072,6 +5226,13 @@ export async function captureEvidenceSurface(
    * through shapeViolations, same as writeChannels.
    */
   inconsistencies: string[];
+  /**
+   * Explicitly unsupported/lossy ref-backend contracts detected in the
+   * capture generation (RFC-0086 review round 5): reftable state and
+   * non-UTF8 ref bytes. These are fail-closed contract violations, not
+   * availability warnings.
+   */
+  contractViolations: string[];
   fingerprint: EvidenceFingerprint;
 }> {
   const dotGitAbs = path.join(repoRoot, ".git");
@@ -5097,6 +5258,7 @@ export async function captureEvidenceSurface(
       hazards,
       writeChannels: [],
       inconsistencies: [],
+      contractViolations: [],
       fingerprint: {
         dotGit,
         gitDir: null,
@@ -5323,18 +5485,27 @@ export async function captureEvidenceSurface(
       runGit(repoRoot, ["rev-parse", "--git-path", p], { preflight: false, internalEnv }),
     );
   }
-  // The current branch name feeds the upstream-lever pin — `status`'s
-  // long format displays `branch.<cur>.{remote,merge}` claims verbatim,
-  // so the judge pins those keys for HEAD's branch (R13-D). Kept OUT of
-  // the resolve results: detached HEAD/fresh-repo exits non-zero and
-  // must not count as surface failure.
-  const headBranchPending = runGit(repoRoot, ["symbolic-ref", "-q", "--short", "HEAD"], {
+  // The exact FINAL full symref target is a consistency witness only.
+  // `--short` is never security evidence: shortening is ambiguity-dependent
+  // (`refs/heads/heads/foo` can shorten to the same `heads/foo` string that
+  // is also a verbose spelling of `refs/heads/foo`, the round-4 inversion).
+  // Without `--short`, git resolves the chain recursively and prints one
+  // exact full target; the pinned-byte resolver below must equal it byte
+  // for byte. Kept OUT of the resolve results: detached HEAD/fresh-repo
+  // exits non-zero and must not count as surface failure.
+  const headRefPending = runGit(repoRoot, ["symbolic-ref", "-q", "HEAD"], {
     preflight: false,
     internalEnv,
   });
-  const [results, headBranchResult] = await Promise.all([Promise.all(pending), headBranchPending]);
-  const headBranch =
-    headBranchResult.exitCode === 0 ? headBranchResult.stdout.trim() || null : null;
+  const [results, headRefResult] = await Promise.all([Promise.all(pending), headRefPending]);
+  const headRefOutput =
+    headRefResult.exitCode === 0 && headRefResult.stdout.endsWith("\n")
+      ? headRefResult.stdout.slice(0, -1)
+      : null;
+  const headRefWitness =
+    headRefOutput !== null && headRefOutput.length > 0 && !headRefOutput.includes("\n")
+      ? headRefOutput
+      : null;
   let anyFailed = false;
   const resolved: (string | null)[] = [];
   for (const r of results) {
@@ -5719,87 +5890,166 @@ export async function captureEvidenceSurface(
       sharedIndexBytesMap.set(abs, authorityBytesMap.get(abs) ?? null);
     }
   }
-  // headBranch generation consistency (RFC-0086 review round 3 audit):
-  // the `symbolic-ref` spawn above read the LIVE HEAD file — a byte
-  // channel independent of the fused capture — and its answer decides
-  // which branch the upstream-lever pins neutralize. A HEAD flip
-  // landing between the fused read and that spawn would arm the pins
-  // for the branch the spawn saw while the minted overlay resolves
-  // another, so `status` prints the un-neutralized branch's verbatim
-  // tracking claims. The spawn cannot be fused away (git semantics
-  // must stay exact), so its answer is instead PROVEN against the
-  // fused generation: the pinned HEAD bytes are parsed and their
-  // symref chain resolved through the pinned loose-ref heads — every
-  // input the same single capture generation — and any disagreement
-  // means the surface moved mid-capture, which refuses. Honest
-  // resolution never diverges: same bytes, same answer. Chain walking
-  // is depth-bounded and ends at the first absent/non-symref target,
-  // matching `refs_resolve_ref_unsafe`; a symref-shaped loose ref at a
-  // non-root position is already a shape violation, so honest chains
-  // are depth one in every consultable repo. `--short` shortening is
-  // prefix-only (verified empirically: refs/heads/|tags/|remotes/|
-  // refs/ are stripped, never infix bytes), so the acceptable answer
-  // set is exact and the comparison cannot false-refuse a valid state.
+  // headRef generation consistency (RFC-0086 review round 5): the
+  // `symbolic-ref` spawn is ONLY a witness. It runs without `--short`, so
+  // git itself recursively resolves the chain and prints the exact final
+  // full target; no ambiguity-dependent shortened spelling ever enters the
+  // comparison. The trusted branch identity is derived independently from
+  // the pinned byte generation below, so even a witness-handling defect
+  // cannot key upstream neutralization on the stale chain.
   const inconsistencies: string[] = [];
+  const contractViolations: string[] = [];
+  // Reftable is a different, binary ref backend. Its files may be minted
+  // byte-for-byte, but this resolver can model only the loose-file backend;
+  // half-admitting it produced both false refusals and unproven comparisons
+  // in round 4. Presence in either the common or per-worktree gitdir is an
+  // explicit fail-closed contract violation. Config declaration is also
+  // refused in judgeEvidenceRepoSurface.
+  for (const root of new Set([gitDir, commonDir].filter((r): r is string => r !== null))) {
+    const reftablePath = path.join(root, "reftable");
+    try {
+      lstatSync(reftablePath);
+      contractViolations.push(`reftable ref storage unsupported (${reftablePath} present)`);
+    } catch {
+      /* absent */
+    }
+  }
+  // Raw filename encoding scan. Node's string readdir is lossy on POSIX,
+  // so the scan deliberately uses Buffer dirents; any invalid UTF-8 name
+  // in a ref namespace makes byte-faithful evidence impossible.
+  for (const root of new Set([refsAbs, wtRefsDir].filter((r): r is string => r !== null))) {
+    const bad = findNonUtf8Dirent(root);
+    if (bad !== null) contractViolations.push(`non-UTF8 refname unsupported (${bad})`);
+  }
+  const packedRefsCapture =
+    packedRefsAbs === null ? null : (authorityBytesMap.get(packedRefsAbs) ?? null);
+  if (packedRefsCapture !== null && packedRefsHasNonUtf8Refname(packedRefsCapture)) {
+    contractViolations.push(`non-UTF8 refname unsupported (${packedRefsAbs}: packed-refs)`);
+  }
+  // Loose symref TARGETS are byte strings too. Scan every captured loose
+  // symref, not merely HEAD's chain: `branch --list`/`symbolic-ref` evidence
+  // may print targets outside the current branch chain, and U+FFFD loss is
+  // not byte-faithful evidence. A symref large enough that the pin retained
+  // only a prefix is unprovable under this contract and fails closed.
+  const scanLooseSymrefEncoding = (
+    files: ReadonlyMap<string, EvidenceSurfaceFile>,
+    root: string,
+    label: string,
+  ) => {
+    for (const [rel, st] of files) {
+      if (st.kind !== undefined || st.link !== undefined || rel.endsWith(".lock")) continue;
+      const abs = path.join(root, rel);
+      const pin = consultPins.get(abs);
+      if (pin === undefined) continue;
+      const sym = parseSymrefTargetBytes(pin.head);
+      if (sym.kind !== "symref") continue;
+      if (pin.size !== pin.head.length) {
+        contractViolations.push(`overlong symref unsupported/unprovable (${label}/${rel})`);
+      } else if (!utf8Roundtrips(sym.targetBytes)) {
+        contractViolations.push(`non-UTF8 symref target unsupported (${label}/${rel})`);
+      }
+    }
+  };
+  if (refsAbs !== null) scanLooseSymrefEncoding(refsFilesMap, refsAbs, "refs");
+  if (wtRefsDir !== null) scanLooseSymrefEncoding(wtRefsFiles, wtRefsDir, "worktree-refs");
+
+  type DerivedHead =
+    | { state: "detached" }
+    | { state: "resolved"; final: string }
+    | { state: "invalid"; reason: string }
+    | { state: "unproven"; reason: string };
+  let derivedHead: DerivedHead = { state: "detached" };
   if (gitDir !== null) {
-    const parseSymref = (buf: Buffer): string | null => {
-      const text = buf.toString("utf8");
-      const nl = text.indexOf("\n");
-      const line = (nl === -1 ? text : text.slice(0, nl)).replace(/\r$/, "");
-      const m = /^ref:\s+(\S+?)\s*$/.exec(line);
-      if (m === null) return null;
-      // The tail past the first newline must be inert padding — git
-      // tolerates whitespace/NUL filler but dies on content bytes, so
-      // a generation carrying them never produced a successful spawn
-      // answer and needs no consistency proof either way.
-      const rest = nl === -1 ? "" : text.slice(nl + 1);
-      if (!/^[\s\0]*$/.test(rest)) return null;
-      return m[1]!;
-    };
     const headBytesFused = authorityBytesMap.get(authorityKey(path.join(gitDir, "HEAD"))) ?? null;
-    const derived = (() => {
-      let target = headBytesFused === null ? null : parseSymref(headBytesFused);
-      if (target === null) return { final: null as string | null, indeterminate: false };
-      for (let depth = 0; depth < 8; depth++) {
-        if (!target!.startsWith("refs/") || refsAbs === null) break;
-        const looseAbs = path.join(refsAbs, target!.slice("refs/".length));
-        const pin = consultPins.get(looseAbs);
-        if (pin === undefined) {
-          // Absent from the pin set because the file does not exist —
-          // the chain ends here exactly like git's resolution — or
-          // because it could not be pinned, in which case nothing can
-          // be proven. The sweep's stat tuple discriminates: an entry
-          // in the refs tree means the file existed at capture.
-          const rel = path.relative(refsAbs, looseAbs);
-          if (refsFilesMap.has(rel)) return { final: null, indeterminate: true };
-          break;
+    if (headBytesFused === null) {
+      derivedHead = { state: "unproven", reason: "HEAD bytes absent or unreadable in the fused capture" };
+    } else {
+      const headParsed = parseCapturedLooseRef(headBytesFused);
+      if (headParsed.kind === "oid") {
+        derivedHead = { state: "detached" };
+      } else if (headParsed.kind === "invalid") {
+        derivedHead = { state: "invalid", reason: `HEAD ${headParsed.reason}` };
+      } else {
+        let target = headParsed.target;
+        const seen = new Set<string>();
+        let outcome: DerivedHead | null = null;
+        for (let depth = 0; depth < 64 && outcome === null; depth++) {
+          if (seen.has(target)) {
+            outcome = { state: "invalid", reason: `symref cycle at ${target}` };
+            break;
+          }
+          seen.add(target);
+          // Chains leaving the refs namespace enter pseudo-ref lookup
+          // semantics with worktree-specific exceptions. Rather than
+          // half-modeling that second backend contract, the verifier
+          // refuses it explicitly; ordinary branch heads never use it.
+          if (!target.startsWith("refs/") || refsAbs === null) {
+            outcome = {
+              state: "invalid",
+              reason: `symref target outside refs/** unsupported for pinned proof (${target})`,
+            };
+            break;
+          }
+          const rel = target.slice("refs/".length);
+          const perWorktree = /^(?:worktree|bisect|rewritten)\//.test(rel);
+          const root = perWorktree && wtRefsDir !== null ? wtRefsDir : refsAbs;
+          const filesMap = perWorktree && wtRefsDir !== null ? wtRefsFiles : refsFilesMap;
+          const looseAbs = path.join(root, rel);
+          const pin = consultPins.get(looseAbs);
+          if (pin === undefined) {
+            // Absent loose ref: the chain terminates at this target whether
+            // or not a packed oid exists — packed entries cannot be symrefs.
+            // A captured-but-unpinned file is different: nothing is proven.
+            const mapRel = path.relative(root, looseAbs);
+            if (filesMap.has(mapRel)) {
+              outcome = { state: "unproven", reason: `loose ref ${target} captured without a pin` };
+            } else {
+              outcome = { state: "resolved", final: target };
+            }
+            break;
+          }
+          if (pin.size !== pin.head.length && pin.head.subarray(0, 4).toString("latin1") === "ref:") {
+            outcome = { state: "unproven", reason: `overlong symref ${target} not wholly captured` };
+            break;
+          }
+          const parsed = parseCapturedLooseRef(pin.head);
+          if (parsed.kind === "invalid") {
+            outcome = { state: "invalid", reason: `${target}: ${parsed.reason}` };
+          } else if (parsed.kind === "oid") {
+            outcome = { state: "resolved", final: target };
+          } else {
+            target = parsed.target;
+          }
         }
-        const next = parseSymref(pin.head);
-        if (next === null) break;
-        target = next;
-      }
-      return { final: target, indeterminate: false };
-    })();
-    if (!derived.indeterminate) {
-      const finalRef = derived.final;
-      const acceptable = new Set<string>();
-      if (finalRef !== null) {
-        acceptable.add(finalRef);
-        for (const prefix of ["refs/heads/", "refs/tags/", "refs/remotes/", "refs/"]) {
-          if (finalRef.startsWith(prefix)) acceptable.add(finalRef.slice(prefix.length));
-        }
-      }
-      if (headBranch !== null && (finalRef === null || !acceptable.has(headBranch))) {
-        inconsistencies.push(
-          `HEAD branch resolution (${headBranch}) inconsistent with the captured HEAD generation`,
-        );
-      } else if (headBranch === null && finalRef !== null) {
-        inconsistencies.push(
-          "HEAD is a readable symref in the captured generation but the resolution spawn failed",
-        );
+        derivedHead =
+          outcome ?? { state: "invalid", reason: "symref chain exceeds the pinned proof depth bound" };
       }
     }
   }
+  if (derivedHead.state === "invalid" && derivedHead.reason.includes("non-UTF8")) {
+    contractViolations.push(`non-UTF8 symref target unsupported (${derivedHead.reason})`);
+  }
+  if (derivedHead.state === "resolved") {
+    if (headRefWitness !== derivedHead.final) {
+      inconsistencies.push(
+        `HEAD branch resolution (${headRefWitness ?? "unresolved"}) inconsistent with the captured HEAD generation (${derivedHead.final})`,
+      );
+    }
+  } else if (derivedHead.state === "detached") {
+    if (headRefWitness !== null) {
+      inconsistencies.push(
+        `HEAD branch resolution (${headRefWitness}) inconsistent with the captured detached HEAD generation`,
+      );
+    }
+  } else {
+    inconsistencies.push(`HEAD symref chain unproven against the captured generation: ${derivedHead.reason}`);
+  }
+  // Trusted neutralization derives ONLY from the pinned final ref. The
+  // independent witness can refuse the capture, but it never keys config.
+  const headBranch =
+    derivedHead.state === "resolved" && derivedHead.final.startsWith("refs/heads/")
+      ? derivedHead.final.slice("refs/heads/".length)
+      : null;
   // Write barrier + procfs audit (CX-r36/R37 — see scanWriteChannels):
   // strip the owner write bit on every live-consulted file — the
   // object store (children read it through GIT_OBJECT_DIRECTORY; the
@@ -5985,6 +6235,7 @@ export async function captureEvidenceSurface(
     hazards: [...hazards, ...unverifiableNodes],
     writeChannels,
     inconsistencies,
+    contractViolations,
     fingerprint,
   };
 }
@@ -7750,6 +8001,7 @@ export async function evidenceRepoPreflight(
     hazards,
     writeChannels,
     inconsistencies,
+    contractViolations,
     fingerprint,
   } = await captureEvidenceSurface(repoRoot, execEvidenceGit, prior);
   // Resolution pins for every internal subprocess — the judged surface
@@ -7837,6 +8089,9 @@ export async function evidenceRepoPreflight(
   // Mid-capture generation inconsistencies the fused authority bytes
   // proved (RFC-0086 review round 3) — same refusal class.
   preflight.shapeViolations.push(...inconsistencies);
+  // Ref-backend encodings this verifier cannot faithfully model refuse
+  // explicitly (reftable, non-UTF8 names/targets) — never lossy evidence.
+  preflight.shapeViolations.push(...contractViolations);
   // `.git/index` is session-writable — a forged stat tuple answers
   // status/diff clean on dirty bytes (CX-121). Rebuild the index's claims
   // into a verifier-owned zero-stat index the trusted spawns inherit as
