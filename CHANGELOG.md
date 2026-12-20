@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [11.7.5] — 2026-12-20
+
+_Trust-boundary security hardening: the evidence verifier's gitdir overlay now binds every minted consult file to one capture byte generation, and forge-owned operational evidence no longer exhausts the overlay's availability budget._
+
+### Fixed
+
+- Close the verifier trust-boundary availability failure in forge-owned evidence (RFC-0085). Files beneath `.git/forge` remain enumerated, watched, and shape-judged, while consultable ref-shaped content still refuses; the overlay mints only a policy-equivalent leading 256-byte projection rather than copying multi-megabyte evidence payloads whole. Capture-pin and mint eligibility are aligned exactly for never-minted lock-bookkeeping noise and evidence trees named `worktrees`, so ordinary lifecycle, journal, gate-report, and telemetry growth can no longer consume the 128 MiB overlay budget and freeze governance commands; durable evidence itself is retained.
+- Close timestamp-invisible evidence-substitution channels in every non-forge minted consult file (RFC-0086). Capture records the whole-content size and SHA-256 plus a bounded classification head in one fused byte generation for every overlay-mintable file, independent of file size or enumeration order; mint re-reads and re-hashes the bytes it is about to serve and fails closed on a missing or mismatched pin. Authority indirection bytes (`HEAD`, `commondir`, `gitdir`, `.git`) are consumed from that same captured generation. The reproduced large-file and pin-budget-exhaustion mmap-flip attacks therefore refuse instead of resolving attacker-chosen object ids.
+- Bind verdict-bearing git evidence to byte-exact authority geometry (RFC-0086): exact full-target HEAD symref witnesses bracket the loose-ref pin sweep; loose ref chains, object-id width, foreign-worktree `refs/**`, packed refs, encoding, reftable, non-UTF8, shallow-state, and output-transformation surfaces are either positively modeled byte-for-byte or fail closed. Trusted output no longer rewrites private fd/overlay substrings wherever attacker-controlled data can contain them; strict structural protocols correct only verifier-owned positions, and uncertain geometry forms refuse before the child spawns.
+- Encode the verdict-bearing consult-name invariant mechanically (RFC-0086): judged child consults address authority-owned names (`HEAD`, `refs/**`, `config`, `packed-refs`, `commondir`/`gitdir`) rather than payload-arbitrary or authored-oid positions such as `lost-found/**`.
+
+### Scope
+
+- This is a fail-closed security and availability tightening of the judged evidence boundary, not a command or programmatic API addition. Honest stable repositories keep trusted consults available; concurrent mutation or unproven bytes now refuse rather than serve stale or substituted evidence.
+- Shallow checkouts and trusted-evidence forms outside the positively modeled git 2.53 output grammar — including mixed geometry/revision `rev-parse`, columnar `worktree list`, path-converting `config`, reftable storage, and output-bearing byte sequences that cannot round-trip as UTF-8 — are outside the supported trusted-evidence contour and refuse explicitly. Ordinary untrusted git execution is unchanged.
+- The Linux write-channel audit remains defense-in-depth, not a proof against a same-uid process that hides an already armed write channel by making itself nondumpable; that architectural residual is documented in the trust-boundary reference. Frozen configuration judgment likewise covers the explicit judged byte channel, not every startup read a git child may perform.
+- The payload-arbitrary `lost-found` provenance residual documented in RFC-0085 remains outside this release's semantic change; the release adds the mechanical invariant that verdict-bearing consults never resolve through those positions.
+
 ## [11.7.4] — 2026-12-18
 
 ### Fixed
