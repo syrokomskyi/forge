@@ -22,6 +22,7 @@ released with no mutation.</purpose>
   <item>`git add -u` folds hook edits; untracked leftovers remove as FLOW-CUT-14 — pre-tag verification extracts lines at commit.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>F-0065: preflight FLOW-CUT-20 — cutting the forge core to a version a workspace plugin manifest does not admit ships the lockstep load refusal to consumers; every publishable line carrying forge.plugin.yaml must admit the core target under the loader grammar before the cut may proceed</item>
   <item>F-0067: preflight FLOW-CUT-19 — a cut line depending on another in-cut line through workspace:* is a structural chicken-egg (the mirror lockfile cannot resolve the sibling unpublished in-flight version at extraction time); refuse early naming the dependency-order trains instead of dying mid-extraction behind a truncated package-manager error</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
   <item>RFC-1528: close review findings — manifest-union command inventory for regen/preflight</item>
@@ -45,7 +46,7 @@ import { join } from "node:path";
 
 import { parse as yamlParse } from "yaml";
 
-import { coreVersion } from "../../../src/sdk/loader.ts";
+import { coreVersion, semverSatisfies } from "../../../src/sdk/loader.ts";
 
 import type {
   CommandRegistry,
@@ -592,6 +593,54 @@ async function planOrdinaryCut(
       `release requires a major bump on: ${majorDemands.join("; ")}`,
       "re-run with ALLOW_MAJOR_BUMP=1 in the environment — major cuts are operator-only",
     );
+  }
+
+  // F-0065: cutting the forge core to a version the workspace plugin manifests
+  // do not admit ships the lockstep breakage — it surfaced only at consumer
+  // upgrade time as a plugin load refusal (12.0.0 vs forge-system ^11.0.0).
+  // Every publishable workspace line carrying forge.plugin.yaml must admit
+  // the core target; the loader grammar is the evaluation contract.
+  {
+    const coreTargets: string[] = [];
+    for (const c of cutLines) {
+      if (c.line.versionFile === null) continue;
+      try {
+        const pkg = JSON.parse(await io.readFile(join(primary, c.line.versionFile))) as { name?: unknown };
+        if (pkg.name === "@warpgogol/forge") coreTargets.push(c.nextVersion);
+      } catch {
+        // Unreadable manifests surface through their own per-line rows.
+      }
+    }
+    if (coreTargets.length > 0) {
+      for (const candidate of lines) {
+        const dir = candidate.paths[0];
+        if (dir === undefined) continue;
+        const manifestPath = join(primary, dir, "forge.plugin.yaml");
+        if (!(await io.exists(manifestPath))) continue;
+        let range: unknown;
+        try {
+          range = (yamlParse(await io.readFile(manifestPath)) as { forgeRange?: unknown } | null)?.forgeRange;
+        } catch {
+          range = undefined;
+        }
+        if (typeof range !== "string" || range.length === 0) continue;
+        for (const target of coreTargets) {
+          let admits = false;
+          try {
+            admits = semverSatisfies(target, range);
+          } catch {
+            admits = false;
+          }
+          if (!admits) {
+            blocker(
+              "FLOW-CUT-20",
+              `plugin manifest ${dir}/forge.plugin.yaml declares forgeRange ${range}, which does not admit the core target ${target} — the cut would ship a plugin load refusal to consumers`,
+              "widen the range to an open floor (>=<oldest supported core>) validated against the workspace build, land it on develop, then re-run the cut; release the plugin line in its own train afterwards",
+            );
+          }
+        }
+      }
+    }
   }
 
   const primaryBranch = await currentBranch(primary, io);

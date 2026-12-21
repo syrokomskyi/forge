@@ -82,6 +82,8 @@ async function adoptedRepo(opts?: {
   changelog?: boolean;
   /** packageLine only: a second line whose manifest depends on lib through workspace:* (F-0067). */
   dependentLine?: boolean;
+  /** packageLine only: name lib @warpgogol/forge and add a plugin line carrying forge.plugin.yaml with this forgeRange (F-0065). */
+  pluginRange?: string;
   /** Extra files committed on develop before the guard install. */
   seedFiles?: Record<string, string>;
   /** Optional forge.syncedVersion written into the initial forge.yaml. */
@@ -101,9 +103,23 @@ async function adoptedRepo(opts?: {
     await mkdir(join(repo, "packages/lib"), { recursive: true });
     await writeFile(
       join(repo, "packages/lib/package.json"),
-      '{\n  "name": "lib",\n  "version": "2.0.0"\n}\n',
+      opts?.pluginRange === undefined
+        ? '{\n  "name": "lib",\n  "version": "2.0.0"\n}\n'
+        : '{\n  "name": "@warpgogol/forge",\n  "version": "2.0.0"\n}\n',
     );
     await writeFile(join(repo, "packages/lib/extract.config.yaml"), "schema: extract\n");
+    if (opts?.pluginRange !== undefined) {
+      await mkdir(join(repo, "packages/plugin"), { recursive: true });
+      await writeFile(
+        join(repo, "packages/plugin/package.json"),
+        '{\n  "name": "plugin",\n  "version": "1.0.0"\n}\n',
+      );
+      await writeFile(join(repo, "packages/plugin/extract.config.yaml"), "schema: extract\n");
+      await writeFile(
+        join(repo, "packages/plugin/forge.plugin.yaml"),
+        `schema: forge:plugin-manifest/v1\nid: plugin\nforgeRange: "${opts.pluginRange}"\n`,
+      );
+    }
     if (opts?.dependentLine) {
       await mkdir(join(repo, "packages/app"), { recursive: true });
       await writeFile(
@@ -150,6 +166,7 @@ async function adoptedRepo(opts?: {
   await gitExec(repo, ["tag", "-a", "v0.1.0", "main", "-m", "release v0.1.0"]);
   if (opts?.packageLine) {
     if (opts?.dependentLine) await gitExec(repo, ["tag", "-a", "app@1.0.0", "main", "-m", "release app@1.0.0"]);
+    if (opts?.pluginRange !== undefined) await gitExec(repo, ["tag", "-a", "plugin@1.0.0", "main", "-m", "release plugin@1.0.0"]);
     await gitExec(repo, ["tag", "-a", "lib@2.0.0", "main", "-m", "release lib@2.0.0"]);
     // The lib line carries extract.config.yaml — RFC-1502's pre-tag verify
     // runs repo-extract on it, so the fixture links the fake binary.
@@ -667,5 +684,45 @@ describe("flow.cut — inter-line workspace dependency detection (F-0067)", () =
     const data = await runOrdinaryCut(repo, ambientIo, { lines: ["lib", "app"], dryRun: true });
 
     expect((data.preflight?.blockers ?? []).map((b) => b.code)).not.toContain("FLOW-CUT-19");
+  }, 20_000);
+});
+
+describe("flow.cut — plugin range admission at core cuts (F-0065)", () => {
+  it("dry-run refuses FLOW-CUT-20 when a workspace plugin manifest excludes the core target", async () => {
+    const repo = await adoptedRepo({ packageLine: true, pluginRange: "^1.0.0" });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["lib"], dryRun: true });
+
+    const codes = (data.preflight?.blockers ?? []).map((b) => b.code);
+    expect(codes).toContain("FLOW-CUT-20");
+    const blocker = (data.preflight?.blockers ?? []).find((b) => b.code === "FLOW-CUT-20");
+    expect(blocker?.message).toContain("packages/plugin/forge.plugin.yaml");
+    expect(blocker?.message).toContain("^1.0.0");
+    expect(blocker?.message).toContain("2.0.1");
+    expect(blocker?.fixHint).toContain("open floor");
+  }, 20_000);
+
+  it("admits the cut when the plugin range covers the core target", async () => {
+    const repo = await adoptedRepo({ packageLine: true, pluginRange: "^2.0.0" });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["lib"], dryRun: true });
+
+    expect((data.preflight?.blockers ?? []).map((b) => b.code)).not.toContain("FLOW-CUT-20");
+  }, 20_000);
+
+  it("admits open-floor ranges across a major boundary", async () => {
+    const repo = await adoptedRepo({ packageLine: true, pluginRange: ">=1.0.0" });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["lib"], dryRun: true });
+
+    expect((data.preflight?.blockers ?? []).map((b) => b.code)).not.toContain("FLOW-CUT-20");
+  }, 20_000);
+
+  it("does not scan plugin manifests when the core line is absent from the cut", async () => {
+    const repo = await adoptedRepo({ packageLine: true, pluginRange: "^1.0.0" });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["plugin"], dryRun: true });
+
+    expect((data.preflight?.blockers ?? []).map((b) => b.code)).not.toContain("FLOW-CUT-20");
   }, 20_000);
 });

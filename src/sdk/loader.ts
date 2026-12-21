@@ -9,7 +9,8 @@ Public npm and project-local plugins are the same species — one code path.
 </purpose>
 <non-goals><item>No compile cache in v1 — plugins ship compiled dist or plain-JS.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-1648 (WP-5): initial loader.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY>
+  <item>F-0065: export semverSatisfies so the cut preflight evaluates plugin ranges under the same deliberately minimal grammar the loader enforces</item><item>RFC-1648 (WP-5): initial loader.</item></CHANGE_SUMMARY>
 */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -41,7 +42,7 @@ export function coreVersion(): string {
   return "10.0.0";
 }
 
-function semverSatisfies(version: string, range: string): boolean {
+export function semverSatisfies(version: string, range: string): boolean {
   // REVIEW-RFC-0026 round-1 F-5: correct npm caret semantics — ^x.y.z admits
   // <(x+1).0.0 for x>0, <0.(y+1).0 for y>0, exactly 0.0.z otherwise. Anchored
   // parsing — trailing garbage and prerelease suffixes never silently strip.
