@@ -59,9 +59,10 @@ Use only the machine output. Confirm the proposal exists, is actionable, and the
 ### 2. Verify operator authority
 
 - Low risk: a current digest-bound `proposal-selected` event is sufficient.
-- Medium/high risk: the latest selection for the same digest must also bind `--plan <path>` and its SHA-256.
+- Medium/high risk: the latest selection for the same digest must also bind `--plan <path>` and its SHA-256. The approved plan must carry `forge/remediation-plan@1` YAML frontmatter with the approved `blastRadius` list. Before any mutation, reread the current plan bytes and compare their SHA-256 with the selection event; a mismatch is a hard stop, not a close-time discovery.
 - The operator may raise risk at selection; execution never treats an override as lowering the deterministic floor.
-- A stale digest, missing selection, or missing plan approval is a hard stop. Do not ask the agent runtime to improvise approval.
+- A stale digest, missing selection, missing plan approval, or edited plan content is a hard stop. Do not ask the agent runtime to improvise approval. Commit the approved plan artifact before creating the implementation candidate so post-candidate freshness proof can distinguish plan governance from later mutation.
+- Classify the selected finding evidence before mutation. If the needed correction touches a contract, schema, generated/public API, trust/policy boundary, security/privacy/data-integrity boundary, migration, or multi-repository blast radius, `fo-remediate` refuses execution: route the work through the ordinary RFC/ADR governance lane. High-risk execution inside this skill is only for high-risk work outside those escalation classes.
 
 ### 3. Acquire the repository execution lease
 
@@ -87,16 +88,21 @@ Run the narrowest meaningful validation first, then broader scoped validation wa
 schema: forge/remediation-closure-evidence@1
 proposalId: <proposal-id>
 executionId: <execution-id>
+blastRadius:  # approved plan scope; required for medium/high risk
+  - <workspace-relative file-or-directory>
 validation:
   - command: <exact validation command>
     exitCode: 0
+    artifact:
+      path: <captured-validation-output-or-log>
+      sha256: <artifact bytes sha256>
 independentReview:  # required for medium/high risk
   path: <workspace-relative-review-report>
   sha256: <report bytes sha256>
 ---
 ```
 
-The body records proposal digest, approved plan reference when present, mutations and commits produced, exact validation output or artifact references, and remaining risk or the failure signature when validation did not pass. Evidence must exist and satisfy the machine-readable closure contract before closure. A commit landing is never by itself closure evidence.
+The body records proposal digest, approved plan reference when present, mutations and commits produced, validation context, and remaining risk or the failure signature when validation did not pass. Evidence must exist and satisfy the machine-readable closure contract before closure. A commit landing is never by itself closure evidence.
 
 ### 6. Close or reopen through the deterministic command
 
@@ -111,7 +117,7 @@ Invoke:
   --json
 ```
 
-Use `--outcome reopened --reason "<failure>"` when validation fails, the approved plan cannot be followed, or execution must stop after partial mutation. `remediation.close` validates the digest-bound selection, risk/plan gate, fresh matching lease, and evidence SHA-256; it appends the execution-linkage and terminal facts and releases the lease. never hand-edit canonical events, event files, or the lock to simulate closure.
+Use `--outcome reopened --reason "<failure>"` when validation fails, the approved plan cannot be followed, or execution must stop after partial mutation. `remediation.close` validates the digest-bound selection, risk/plan gate, fresh matching lease, evidence SHA-256, validation artifact hashes, independent-review freshness, and review scope; it appends the execution-linkage and terminal facts and releases the lease in a finally path. If close fails after lease acquisition, correct the evidence or execution state and acquire a fresh lease before retrying; existing linkage truth is reused rather than duplicated. The rule is simple: never hand-edit canonical events, event files, or the lock to simulate closure.
 
 ### 7. Commit truth atomically
 

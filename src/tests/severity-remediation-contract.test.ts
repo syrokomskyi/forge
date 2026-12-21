@@ -18,6 +18,8 @@ describe("RFC-0087 agent-facing severity contract", () => {
     expect(fix).toContain("fix all");
     expect(fix).toContain("every recorded `open` or `deferred` finding");
     expect(fix).toContain("Notes remain outside the worklist");
+    expect(fix).toContain("not operational fix input");
+    expect(fix).not.toContain("legacy format, still supported");
   });
 
   it("documents deferred observation capture and warning as non-final evidence", () => {
@@ -38,5 +40,9 @@ describe("RFC-0087 agent-facing severity contract", () => {
     expect(reference).toContain("proposalDigest");
     expect(remediate).toContain("remediation-execution.lock");
     expect(remediate).toContain("never hand-edit canonical events");
+    expect(remediate).toContain("Before any mutation");
+    expect(remediate).toContain("ordinary RFC/ADR governance lane");
+    expect(remediate).toContain("forge/remediation-plan@1");
+    expect(remediate).toContain("finally path");
   });
 });

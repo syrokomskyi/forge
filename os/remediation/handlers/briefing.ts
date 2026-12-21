@@ -143,7 +143,8 @@ export async function runRemediationBriefing(
       const reopenedCount = stored.events.filter((e) => e.event.eventType === "proposal-reopened").length;
       const terminalCount = stored.events.filter((e) => e.event.eventType === "proposal-closed" || e.event.eventType === "proposal-reopened").length;
       const openDeferred = [...state.findings.values()].filter((f) => f.status === "deferred").length;
-      const captureTimes = stored.events.filter((e) => e.event.eventType === "finding-captured").map((e) => Date.parse(e.event.occurredAt)).filter(Number.isFinite);
+      const deferredFindingIds = new Set([...state.findings.values()].filter((f) => f.status === "deferred").map((f) => f.findingId));
+      const captureTimes = stored.events.filter((e) => e.event.eventType === "finding-captured" && deferredFindingIds.has(String(e.event.payload["findingId"] ?? ""))).map((e) => Date.parse(e.event.occurredAt)).filter(Number.isFinite);
       const byFinding = new Map<string, typeof stored.events>();
       for (const event of stored.events) {
         const findingId = typeof event.event.payload["findingId"] === "string" ? event.event.payload["findingId"] as string : undefined;

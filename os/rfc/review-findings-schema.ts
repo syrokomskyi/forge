@@ -75,6 +75,9 @@ export function analyzeReviewFindingsV2(input: unknown): ReviewFindingsV2Analysi
     if (entry.kind === "note" && entry.fix !== undefined) {
       errors.push(`forge/review-findings@2 note ${entry.id} must not carry fix`);
     }
+    if ((entry.status === "disputed" || entry.status === "waived") && (entry.resolution === undefined || entry.resolution.trim() === "")) {
+      errors.push(`forge/review-findings@2 entry ${entry.id} requires attributable resolution when disputed or waived`);
+    }
     entries.push(entry);
   }
   const openEntries = entries.filter((entry) => entry.status === "open");

@@ -54,7 +54,8 @@ export async function runRemediationFleetBriefing(
       const derived = deriveRemediationProposals(valid);
       const state = deriveRemediationState(valid);
       const openDeferred = [...state.findings.values()].filter((f) => f.status === "deferred").length;
-      const captureTimes = valid.filter((e) => e.event.eventType === "finding-captured").map((e) => Date.parse(e.event.occurredAt)).filter(Number.isFinite);
+      const deferredFindingIds = new Set([...state.findings.values()].filter((f) => f.status === "deferred").map((f) => f.findingId));
+      const captureTimes = valid.filter((e) => e.event.eventType === "finding-captured" && deferredFindingIds.has(String(e.event.payload["findingId"] ?? ""))).map((e) => Date.parse(e.event.occurredAt)).filter(Number.isFinite);
       products.push({
         product: basename(root), root: `${fleetRootFlag}/${entry.name}`, head: head.stdout.trim(), eventCount, proposalCount: derived.proposals.filter((p) => p.lifecycle !== "closed").length, malformed: error, inputEventDigests: digests,
         actionableProposalDigests: derived.proposals.filter((p) => p.lifecycle !== "closed").map((p) => ({ proposalId: p.proposal.proposalId, digest: p.digest, riskTier: p.proposal.riskTier, findingCount: p.proposal.findingIds.length })),

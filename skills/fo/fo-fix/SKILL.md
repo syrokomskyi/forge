@@ -73,27 +73,25 @@ Before starting the fix workflow, check the working tree for foreign uncommitted
 Scan the current session for evidence of a review:
 
 - A persisted review report in `docs/reviews/code/**/*.md` (written by `/fo-review`).
-- A previous `/fo-review` invocation or its output in the current session — look for axis sections like `### Axis A — Structural correctness`, `### Axis B — DNA alignment`, etc.
-- Markdown sections like `[Critical errors]`, `[Warnings / architectural notes]`, or `[Concrete refactor]` (legacy format, still supported).
-- A user statement such as "fix the issues from the review".
+- A user statement such as "fix the issues from the review" that identifies the review chain.
 
-If no review is found, run `/fo-review` (or execute its process inline) on the artifact, wait for the review output, and use that as the fix list.
+A prior `/fo-review` transcript, axis-section prose, or a report without `findingsSchema: forge/review-findings@2` is only a discovery hint, never an operational fix worklist. If no persisted schema-valid v2 review is found, run `/fo-review` on the artifact, persist its v2 report, and use that structured report as the fix list.
 
 ### 1a. Machine-canonical findings consumption (`forge/review-findings@2`)
 
 When the persisted review report declares `findingsSchema: forge/review-findings@2` in its frontmatter:
 
-- Consumption is tri-state and fail-closed: absent marker means permanent pre-contract archaeology (heading parsing); exact `forge/review-findings@2` means structured consumption; any other `findingsSchema` value is an error checkpoint — the runtime cannot validate what it does not know.
+- Consumption is tri-state and fail-closed: absent marker means permanent pre-contract archaeology and is not operational fix input; exact `forge/review-findings@2` means structured consumption; any other `findingsSchema` value is an error checkpoint — the runtime cannot validate what it does not know.
 - fo-fix enumerates findings exclusively from the structured entries in the frontmatter `observations[]` array — never from heading scanning or body prose. The **default worklist** is exactly `kind: finding` with `status: open` whose severity is `critical` or `warning`; entries with `kind: note` carry no fix obligation; resolved/waived/disputed entries and `deferred` observation entries are not default work items; deferred observations are already captured remediation backlog truth.
 - An explicit operator invocation of `fix all` expands the worklist to every recorded `open` or `deferred` finding. Notes remain outside the worklist in both modes.
 - "No discretionary skipping" is checkable inside the selected mode: every default-mode serious open finding must end the fix loop either `resolved` (verified in a follow-up round) or reclassified `disputed`/`waived` with attribution recorded. The reviewer's severity calibration decides what became serious; Fix never re-filters or demotes a warning to an observation to avoid work.
 - A preference omitted by the reviewer has no entry at all, so a preferences-only diff arrives as `blockLevel: pass` with `observations: []` and produces zero edits. A note that argues for an edit is still a note, not a work item.
 - A malformed structured entry (missing required field, out-of-enum value, duplicate id, `fix` missing on a finding or present on a note) is an error checkpoint: stop and report — never fall back to prose parsing of that report, since silent fallback would void the canonicalness the contract creates.
-- Reports without the marker (pre-contract artifacts) are consumed by the existing heading-based parsing unchanged — persisted reports are immutable evidence and heading parsing for them is permanent.
+- Reports without the marker (pre-contract artifacts) remain immutable historical evidence. Do not parse their prose as an operational worklist; run a fresh independent v2 review when current fix work is needed.
 
 ### 2. Apply fixes
 
-Use the review findings as the fix list. The verdict is **not** a stop signal — even an `Approved` review (legacy or lax criteria) may contain findings that must be fixed. For reports declaring `findingsSchema: forge/review-findings@2`, the default fix list is the structured serious open findings (per §1a); `fix all` adds deferred observation findings — axis-section prose is non-operative elaboration, read it only when an entry’s `fix` instruction needs context. For pre-contract reports, read every axis section and process every finding, regardless of what the verdict line says.
+Use the review findings as the fix list. The verdict is **not** a stop signal — even an `Approved` review may contain findings that must be fixed. For reports declaring `findingsSchema: forge/review-findings@2`, the default fix list is the structured serious open findings (per §1a); `fix all` adds deferred observation findings — axis-section prose is non-operative elaboration, read it only when an entry’s `fix` instruction needs context.
 
 **Before removing anything, read `_shared/fo-pipeline-conventions.md` §Removal discipline.** A fix that removes a field, prop, function, or config entry without investigating its origin is a contract violation. Validation errors often mean the schema hasn't caught up with the intended model — the fix is to extend the schema, not to strip the content.
 
@@ -105,8 +103,6 @@ Process findings by axis severity:
 4. **Spec compliance gaps** — missing or partial requirements from the original spec. Fix in order of importance.
 
 **No discretionary skipping.** Every selected serious open finding must end the fix loop either `resolved` (verified in a follow-up round) or with an attributable disposition the contract allows — `disputed` or `waived` with the reason recorded and operator approval where the contract requires it. Reclassifying a recorded finding as cosmetic is not a disposition. If a finding is truly a false positive, the agent MUST explain why in the session output and get explicit user approval before disputing it — but the default is to fix, not to skip.
-
-If the review used the legacy format (`[Critical errors]`, `[Warnings]`, `[Concrete refactor]`), map: Critical → priority 1, Warnings → priority 2, Refactor → priority 3.
 
 For each finding:
 

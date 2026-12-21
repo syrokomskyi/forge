@@ -23,7 +23,7 @@ forge remediation.close --proposal <id> --execution <id> --evidence <path> --out
 
 `fo-remediate` is the only agent execution lane. It consumes an operator-selected current proposal digest, acquires the repository-scoped execution heartbeat lease, performs the minimum sufficient change, writes targeted evidence, and invokes `remediation.close`. Agents never hand-edit canonical events.
 
-Closure evidence is machine-targeted: the evidence artifact carries `forge/remediation-closure-evidence@1` frontmatter bound to the proposal and execution, records exact validation command results, and for medium/high risk binds a final-pass `forge/review-findings@2` independent review report by path and SHA-256. `remediation.close` revalidates the approved plan digest before recording closure.
+Closure evidence is machine-targeted: the evidence artifact carries `forge/remediation-closure-evidence@1` frontmatter bound to the proposal and execution, declares the approved blast radius, and records exact validation command results with each command's output artifact bound by path and SHA-256. For medium/high risk it additionally binds a final-pass `forge/review-findings@2` independent review report by path and SHA-256. `remediation.close` revalidates the approved plan digest before recording closure, verifies every evidence artifact hash, requires honest reviewer isolation and a schema-valid zero-open-finding pass report, proves that the reviewed candidate is committed ancestry without later implementation-surface mutation, and checks that the review's `filesReviewed` stays inside the declared blast radius.
 
 ## Topology and records
 
@@ -33,4 +33,4 @@ Control-plane fleet projection is read-only inside product repositories. It read
 
 ## Proposal vocabulary
 
-A remediation proposal groups deferred findings by deterministic root-cause shape. `proposalId` is stable for the same deterministic group; `proposalDigest` changes when membership, risk, evidence, estimates, or grouping rationale change. Selection is valid only for the digest visible to the operator. Medium/high-risk execution additionally requires digest-bound plan approval.
+A remediation proposal groups deferred findings by deterministic root-cause shape. `proposalId` is stable for the same deterministic group; `proposalDigest` changes when membership, risk, evidence, estimates, or grouping rationale change. Selection is valid only for the digest visible to the operator. Medium/high-risk execution additionally requires digest-bound plan approval. The approved plan carries `forge/remediation-plan@1` frontmatter with the approved `blastRadius` list; closure evidence must repeat exactly that scope, and the final independent review may not inspect files outside it.
