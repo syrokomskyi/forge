@@ -17,6 +17,7 @@ path.</purpose>
   <item>Publication failures are FLOW-PUSH-05 per tag; the command continues with the next tag and exits non-zero at the end.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>F-0064: export publicationDependencyOverrides for flow.publication.retry and point the FLOW-PUSH-05 fixHint at the governed republication surface</item>
   <item>RFC-0047: pre-push business export destination preflight</item>
 <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
 <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
@@ -1251,7 +1252,7 @@ export async function pushFlow(
         severity: "error",
         message: `publication of ${tag} (${line.id}) failed: ${row.error ?? "unknown"}`,
         fixHint:
-          "fix the extract or destination; the tag is already on origin and suppressed from digest.tags — republish it via repo-extract directly or retire it with flow.publication.retire",
+          "fix the extract or destination, then republish through flow.publication.retry --tag <tag> — the tag is already on origin and suppressed from digest.tags; never hand-replicate the reconcile/journal algorithm; retire with flow.publication.retire when the tag can never publish",
       });
       continue;
     }
@@ -1298,7 +1299,7 @@ export async function pushFlow(
  * publish. Dependent verification may resolve those instead of in-flight
  * versions that extraction rewrites into scratch package manifests.
  */
-async function publicationDependencyOverrides(
+export async function publicationDependencyOverrides(
   primary: string,
   io: WorkspaceIO,
   lines: ReleaseLine[],

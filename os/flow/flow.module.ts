@@ -9,6 +9,7 @@ the idempotent two-phase repository adoption (FLOW-ADOPT-01..06, -08).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-0064: register flow.publication.retry — the governed republication surface for pushed-but-unpublished tags</item>
   <item>RFC-0083: declare --no-phase-reuse for flow.integrate</item>
   <item>RFC-0047: declare FLOW-PUSH-18 metadata</item>
   <item>RFC-0047 review r2: declare business export-topology reads for flow.push</item>
@@ -37,6 +38,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
   const { runFlowOpen } = await import("./handlers/flow-open.ts");
   const { runFlowPush } = await import("./handlers/flow-push.ts");
   const { runFlowPublicationRetire } = await import("./handlers/flow-publication-retire.ts");
+  const { runFlowPublicationRetry } = await import("./handlers/flow-publication-retry.ts");
   const { runFlowStatus } = await import("./handlers/flow-status.ts");
   const { runFlowPeers } = await import("./handlers/flow-peers.ts");
   const { runFlowSweptList, runFlowSweptGc } = await import("./handlers/flow-swept.ts");
@@ -1139,6 +1141,51 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           },
         },
         execute: runFlowPublicationRetire,
+      },
+      {
+        name: "flow.publication.retry",
+        description:
+          "Republish a pending publication tag (F-0064) — operator-only. " +
+          "Re-runs the publish pipeline (extract at the tag ref, verify " +
+          "hook, destination push with reconcile-once) for one " +
+          "pushed-but-unpublished tag and appends the same publish " +
+          "journal record flow.push would have written, so recovery from " +
+          "a failed publication never requires hand-replicating the " +
+          "reconcile/journal algorithm. Refuses FLOW-RETRY-01 when the " +
+          "tag is not pending and FLOW-RETRY-02 when it resolves to no " +
+          "publishable release line.",
+        scope: "workspace",
+        contract: "flow",
+        rules: [
+          { id: "FLOW-RETRY-01", severity: "error" },
+          { id: "FLOW-RETRY-02", severity: "error" },
+          { id: "FLOW-PUSH-05", severity: "error" },
+          { id: "FLOW-07", severity: "error" },
+        ],
+        mutatesState: true,
+        idempotency: "not-idempotent",
+        execOnReadOnly: false,
+        mutatingFlags: [],
+        writes: [".git/**"],
+        generates: [],
+        coverage: "operator",
+        coverageNote: "outbound publication + journal mutation — operator command only (F-0064)",
+        reads: [
+          "forge.yaml",
+          ".git/**",
+          "pnpm-workspace.yaml",
+          "package.json",
+          "packages/*/package.json",
+        ],
+        cacheable: false,
+        flags: {
+          tag: {
+            kind: "string",
+            required: true,
+            description: "The pending publication tag to republish (e.g. lib@1.2.3).",
+          },
+        },
+        execute: runFlowPublicationRetry,
       },
       {
         name: "flow.status",
