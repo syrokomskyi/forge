@@ -51,6 +51,12 @@ export function deriveRemediationProposals(events: StoredRemediationEvent[]): { 
     groups.set(key, [...(groups.get(key) ?? []), fact]);
   }
   const proposals: DerivedProposal[] = [];
+  const deferredAgainAt = new Map<string, string>();
+  for (const stored of events) {
+    if (stored.event.eventType !== "finding-captured" && stored.event.eventType !== "finding-reconfirmed") continue;
+    const findingId = typeof stored.event.payload["findingId"] === "string" ? stored.event.payload["findingId"] as string : undefined;
+    if (findingId) deferredAgainAt.set(findingId, stored.event.occurredAt > (deferredAgainAt.get(findingId) ?? "") ? stored.event.occurredAt : deferredAgainAt.get(findingId)!);
+  }
   for (const [key, group] of groups) {
     const proposal = makeProposal(key, group);
     const parsed = remediationProposalSchema.safeParse(proposal);
@@ -60,7 +66,11 @@ export function deriveRemediationProposals(events: StoredRemediationEvent[]): { 
     }
     const digest = proposalDigest(parsed.data);
     const state = prior.get(proposal.proposalId);
-    if (state?.status === "closed" && state.digest === digest) continue;
+    if (state?.status === "closed" && state.digest === digest) {
+      const closedAt = events.filter((stored) => stored.event.eventType === "proposal-closed" && stored.event.payload["proposalId"] === proposal.proposalId && stored.event.payload["proposalDigest"] === digest).map((stored) => stored.event.occurredAt).sort().at(-1) ?? "";
+      const redeferred = group.some((fact) => (deferredAgainAt.get(fact.findingId) ?? "") > closedAt);
+      if (!redeferred) continue;
+    }
     const selected = state?.selectedDigest !== undefined;
     proposals.push({
       proposal: parsed.data,

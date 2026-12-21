@@ -89,6 +89,18 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         if (!Array.isArray(validation) || validation.length === 0 || validation.some((row) => row === null || typeof row !== "object" || typeof (row as Record<string, unknown>)["command"] !== "string" || typeof (row as Record<string, unknown>)["exitCode"] !== "number")) {
           return fail("evidence artifact lacks a machine-readable validation command result", "REM-CLOSE-14");
         }
+        const validationRows = validation.map((row) => row as Record<string, unknown>);
+        const coveredFindings = new Set<string>();
+        for (const row of validationRows) {
+          const ids = row["findingIds"];
+          if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || !current.proposal.findingIds.includes(id)) || typeof row["assertion"] !== "string" || row["assertion"].trim() === "") {
+            return fail("validation rows must bind proposal findingIds and a non-empty defect-absence assertion", "REM-CLOSE-24");
+          }
+          for (const id of ids) coveredFindings.add(id as string);
+        }
+        if (current.proposal.findingIds.some((id) => !coveredFindings.has(id))) {
+          return fail("validation contract does not cover every finding in the proposal", "REM-CLOSE-24");
+        }
         for (const row of validation) {
           const artifact = (row as Record<string, unknown>)["artifact"];
           if (artifact === null || typeof artifact !== "object" || Array.isArray(artifact) ||
@@ -117,12 +129,17 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
               const parsed: unknown = earlyPlanFmMatch ? parseYaml(earlyPlanFmMatch[1]!) : null;
               if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) earlyPlanFm = parsed as Record<string, unknown>;
             } catch { earlyPlanFm = {}; }
-            const planned = Array.isArray(earlyPlanFm["validation"]) ? earlyPlanFm["validation"].filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
-            if (earlyPlanFm["schema"] !== "forge/remediation-plan@1" || planned.length === 0) return fail("approved medium/high-risk plan must declare forge/remediation-plan@1 validation commands", "REM-CLOSE-21");
-            if (planned.length !== evidenceCommands.length || planned.some((command, index) => command !== evidenceCommands[index])) {
-              return fail("closure evidence validation commands do not match the digest-bound approved plan", "REM-CLOSE-21");
+            const plannedRows = Array.isArray(earlyPlanFm["validation"]) ? earlyPlanFm["validation"] as unknown[] : [];
+            const plannedObjects = plannedRows.map((row) => row !== null && typeof row === "object" && !Array.isArray(row) ? row as Record<string, unknown> : undefined);
+            if (earlyPlanFm["schema"] !== "forge/remediation-plan@1" || plannedObjects.length === 0 || plannedObjects.some((row) => row === undefined || typeof row["command"] !== "string" || typeof row["assertion"] !== "string" || !Array.isArray(row["findingIds"]))) return fail("approved medium/high-risk plan must declare proposal-bound forge/remediation-plan@1 validation contracts", "REM-CLOSE-21");
+            const exact = plannedObjects.every((row, index) => {
+              const evidenceRow = validationRows[index];
+              return row !== undefined && evidenceRow !== undefined && row["command"] === evidenceRow["command"] && row["assertion"] === evidenceRow["assertion"] && JSON.stringify(row["findingIds"]) === JSON.stringify(evidenceRow["findingIds"]);
+            });
+            if (plannedObjects.length !== validationRows.length || !exact) {
+              return fail("closure evidence validation contracts do not match the digest-bound approved plan", "REM-CLOSE-21");
             }
-            commands = planned;
+            commands = plannedObjects.map((row) => String(row?.["command"]));
           }
           for (const command of commands) {
             const result = await io.exec("sh", ["-c", command], { cwd: context.workspaceRoot, timeoutMs: 120000 });

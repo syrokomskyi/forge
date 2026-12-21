@@ -36,7 +36,7 @@ describe("remediation execution gate", () => {
     const noPlan = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "selected" }), context));
     expect(noPlan.exitCode).toBe(0);
     const io = resolveIo(undefined);
-    const planText = `---\nschema: forge/remediation-plan@1\nblastRadius:\n  - src\nvalidation:\n  - test -f src/runtime.ts\n---\n\n# Approved implementation plan\n`;
+    const planText = `---\nschema: forge/remediation-plan@1\nblastRadius:\n  - src\nvalidation:\n  - command: test -f src/runtime.ts\n    findingIds:\n      - finding-a\n    assertion: runtime implementation exists\n---\n\n# Approved implementation plan\n`;
     await mkdir(join(root, "src"), { recursive: true });
     await writeFile(join(root, "src/runtime.ts"), "export const runtime = true;\n");
     await writeFile(join(root, "plan.md"), planText);
@@ -54,7 +54,7 @@ describe("remediation execution gate", () => {
     const validationLog = "src/runtime.test.ts passed\n";
     await mkdir(join(root, "docs/remediation/evidence"), { recursive: true });
     await writeFile(join(root, "docs/remediation/evidence/validation.log"), validationLog);
-    const evidenceText = `---\nschema: forge/remediation-closure-evidence@1\nproposalId: ${proposal.proposalId}\nexecutionId: exec-1\nblastRadius:\n  - src\nvalidation:\n  - command: test -f src/runtime.ts\n    exitCode: 0\n    artifact:\n      path: docs/remediation/evidence/validation.log\n      sha256: ${sha256Text(validationLog)}\nindependentReview:\n  path: docs/reviews/code/forge/review-2026-12-21-01-00-forge.md\n  sha256: ${sha256Text(independentReview)}\n---\n\n# Remediation evidence\n`;
+    const evidenceText = `---\nschema: forge/remediation-closure-evidence@1\nproposalId: ${proposal.proposalId}\nexecutionId: exec-1\nblastRadius:\n  - src\nvalidation:\n  - command: test -f src/runtime.ts\n    findingIds:\n      - finding-a\n    assertion: runtime implementation exists\n    exitCode: 0\n    artifact:\n      path: docs/remediation/evidence/validation.log\n      sha256: ${sha256Text(validationLog)}\nindependentReview:\n  path: docs/reviews/code/forge/review-2026-12-21-01-00-forge.md\n  sha256: ${sha256Text(independentReview)}\n---\n\n# Remediation evidence\n`;
     await writeFile(join(root, "docs/remediation/evidence/evidence.txt"), evidenceText);
     await writeExecutionLock(root, resolveIo(undefined), { schema: "forge/remediation-execution-lock@1", proposalId: proposal.proposalId, proposalDigest: proposal.proposalDigest, executionId: "exec-1", agent: "test", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pid: process.pid });
     const missingEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "missing-evidence.txt", outcome: "closed" }), context);
