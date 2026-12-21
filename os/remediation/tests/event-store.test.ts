@@ -77,4 +77,28 @@ payload:
     };
     expect(remediationEventSchema.safeParse(event).success).toBe(false);
   });
+
+
+  it("rejects inconsistent report status and transition target", () => {
+    const event = {
+      schema: "forge/remediation-event@1",
+      eventId: "rme-123e4567-e89b-42d3-a456-426614174001",
+      eventType: "finding-reconciled",
+      occurredAt: "2026-12-21T00:00:00.000Z",
+      actor: "command:remediation.capture",
+      payload: {
+        reportPath: "docs/reviews/code/pkg/review.md",
+        reportSha256: "a".repeat(64),
+        reviewId: "REVIEW",
+        candidateSha: "b".repeat(40),
+        findingId: "finding-inconsistent",
+        reportLocalId: "OBS-1",
+        status: "deferred",
+        toStatus: "open",
+        severity: "observation",
+        claimSha256: "c".repeat(64),
+      },
+    };
+    expect(remediationEventSchema.safeParse(event).success).toBe(false);
+  });
 });

@@ -1079,12 +1079,24 @@ export async function evaluateIndependentReviewGate(input: {
   if (contractFailures.length > 0) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} does not satisfy the persisted fo-review report contract (${contractFailures.slice(0, 3).join("; ")})`, fixHint: "persist the complete fo-review frontmatter exactly as the review contract requires, including verdict consistency and non-empty filesReviewed" }] };
   }
-  const capture = await missingDeferredCaptures(input.git, latest);
-  if (capture.unverifiable || capture.malformed.length > 0 || capture.missing.length > 0) {
-    const detail = capture.unverifiable ? "remediation capture evidence is unverifiable" :
-      capture.malformed.length > 0 ? `malformed remediation event evidence: ${capture.malformed.slice(0, 2).join("; ")}` :
-      `deferred finding(s) lack exact capture events: ${capture.missing.join(", ")}`;
-    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} is not capture-complete — ${detail}`, fixHint: "run remediation.capture --review <report> and commit the report plus capture event artifacts in the same evidence commit" }] };
+  const captureFailures: string[] = [];
+  for (const review of bound) {
+    if (review.findingsSchema !== REVIEW_FINDINGS_V2_SCHEMA) continue;
+    const analysis = analyzeReviewFindingsV2(review.observations);
+    if (analysis.errors.length > 0) {
+      captureFailures.push(`${review.reviewId}: malformed forge/review-findings@2 entries (${analysis.errors[0]})`);
+      continue;
+    }
+    const capture = await missingDeferredCaptures(input.git, review);
+    if (capture.unverifiable || capture.malformed.length > 0 || capture.missing.length > 0) {
+      const detail = capture.unverifiable ? "remediation capture evidence is unverifiable" :
+        capture.malformed.length > 0 ? `malformed remediation event evidence: ${capture.malformed.slice(0, 2).join("; ")}` :
+        `deferred finding(s) lack exact capture events: ${capture.missing.join(", ")}`;
+      captureFailures.push(`${review.reviewId}: ${detail}`);
+    }
+  }
+  if (captureFailures.length > 0) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: persisted v2 review evidence is not capture-complete — ${captureFailures.slice(0, 3).join("; ")}`, fixHint: "run remediation.capture --review <report> for every persisted v2 report and commit the report plus capture event artifacts in the same evidence commit" }] };
   }
   // RFC-0081: reviewer cost is a mechanical order, not executor habit. A
   // platform-native report closes a gate only when it answers a mechanical

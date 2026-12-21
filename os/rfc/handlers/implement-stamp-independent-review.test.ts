@@ -138,6 +138,41 @@ function report(opts: {
   return `${lines.join("\n")}\n`;
 }
 
+function deferredPassReport(id: string, findingId = "finding-deferred-debt"): string {
+  return report({ id, isolation: "subagent", blockLevel: "pass", semantics: "none" }).replace("observations: []", `observations:
+  - id: OBS-E-1
+    findingId: ${findingId}
+    kind: finding
+    axis: E
+    severity: observation
+    status: deferred
+    claim: deferred observation debt
+    fix: repair deferred observation debt`);
+}
+
+function captureEventFor(reportPath: string, reportContent: string, findingId = "finding-deferred-debt"): { path: string; content: string } {
+  const eventId = "rme-123e4567-e89b-42d3-a456-426614174000";
+  const claim = "deferred observation debt";
+  const content = `schema: forge/remediation-event@1
+eventId: ${eventId}
+eventType: finding-captured
+occurredAt: 2026-12-21T00:00:00.000Z
+actor: command:remediation.capture
+payload:
+  reportPath: ${reportPath}
+  reportSha256: ${createHash("sha256").update(reportContent).digest("hex")}
+  reviewId: REVIEW-CAPTURE-TEST
+  candidateSha: 0123456789abcdef0123456789abcdef01234567
+  findingId: ${findingId}
+  reportLocalId: OBS-E-1
+  status: deferred
+  toStatus: deferred
+  severity: observation
+  claimSha256: ${createHash("sha256").update(claim).digest("hex")}
+`;
+  return { path: `docs/remediation/events/2026/12/finding-captured-${eventId}.yaml`, content };
+}
+
 const gate = (files: Record<string, string>, reviewsDir: string | null = REVIEWS_DIR) =>
   evaluateIndependentReviewGate({ rfcId: RFC_ID, git: fakeGit(files), reviewsDir });
 
@@ -1263,4 +1298,31 @@ acceptance: []
     expect(res.errors[0]!.message).toContain("unparseable or malformed report");
   });
 
+
+
+  it("refuses a v2 pass review whose deferred observation lacks exact capture evidence", async () => {
+    const reviewPath = "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md";
+    const res = await gate({ [reviewPath]: deferredPassReport("REVIEW-CAPTURE-TEST") });
+    expect(res.errors[0]!.message).toContain("persisted v2 review evidence is not capture-complete");
+    expect(res.errors[0]!.message).toContain("finding-deferred-debt");
+  });
+
+  it("accepts exact capture evidence for a deferred observation in the closing review", async () => {
+    const reviewPath = "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md";
+    const review = deferredPassReport("REVIEW-CAPTURE-TEST");
+    const capture = captureEventFor(reviewPath, review);
+    const res = await gate({ [reviewPath]: review, [capture.path]: capture.content });
+    expect(res.errors).toEqual([]);
+  });
+
+  it("requires capture evidence for intermediate v2 reports as well as the latest review", async () => {
+    const olderPath = "docs/reviews/code/packages-forge/review-2026-12-04-11-00-packages-forge.md";
+    const newerPath = "docs/reviews/code/packages-forge/review-2026-12-04-12-00-packages-forge.md";
+    const older = deferredPassReport("REVIEW-OLDER-CAPTURE", "finding-older-debt");
+    const newer = deferredPassReport("REVIEW-CAPTURE-TEST", "finding-newer-debt");
+    const newerCapture = captureEventFor(newerPath, newer, "finding-newer-debt");
+    const res = await gate({ [olderPath]: older, [newerPath]: newer, [newerCapture.path]: newerCapture.content });
+    expect(res.errors[0]!.message).toContain("REVIEW-OLDER-CAPTURE");
+    expect(res.errors[0]!.message).toContain("finding-older-debt");
+  });
 });

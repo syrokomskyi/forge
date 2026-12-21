@@ -61,7 +61,7 @@ export async function missingDeferredCaptures(
         p["status"] === entry.status &&
         p["severity"] === entry.severity &&
         p["claimSha256"] === createHash("sha256").update(entry.claim).digest("hex") &&
-        (p["toStatus"] === "deferred" || p["status"] === "deferred");
+        p["toStatus"] === "deferred" && p["status"] === "deferred";
       if (exact) matched.add(entry.findingId);
     } catch {
       malformed.push(`${path}: invalid YAML`);
