@@ -23,6 +23,7 @@ triggerPhrases: ["проверим всё ли сделали правильно
 <item>RFC-0048: mechanical review dispatch — rfc.review.dispatch receipts, no hand-rolled OpenCode invocation, receipt-bound fallback truth</item>
 <item>RFC-0081: reviewer selection order — mechanical dispatch first, justified platform-native, closing-evidence rule</item>
 <item>RFC-0046: machine-canonical findings — forge/review-findings@1 schema, producer discipline, verdict consistency</item>
+<item>RFC-0087: severity-aware closure — forge/review-findings@2, deferred observation capture, warning non-final</item>
 <item>RFC-1250: review wave — QUEUE-07 gates un-parked opens only, ledger binding checks, fail-closed loader
 
 REVIEW-RFC-1250-01 findings: QUEUE-07 no longer fires on parked entries
@@ -82,7 +83,7 @@ Before a multi-round evidence program, check the selected backend's allowance th
 
 Concrete OpenCode dispatch mechanics (validated 2026-12-09):
 
-1. Write the reviewer prompt to a scratch file. The prompt carries artifact paths only: the diff range (`git diff develop...HEAD` / `git log develop..HEAD` in the target worktree), the rubric (this skill file), anchors (AGENTS.md files, DNA invariants, the RFC under implementation), and the required output shape (structured `forge/review-findings@1` observation entries — id/kind/axis/severity/status/claim/fix per the schema section below — plus the verdict line and contract-impact surfaces; on round N+1 the prompt includes the prior report’s open-entry ids and claims so persisting findings keep their ids). Never embed the executor's session narrative or self-assessment.
+1. Write the reviewer prompt to a scratch file. The prompt carries artifact paths only: the diff range (`git diff develop...HEAD` / `git log develop..HEAD` in the target worktree), the rubric (this skill file), anchors (AGENTS.md files, DNA invariants, the RFC under implementation), and the required output shape (structured `forge/review-findings@2` observation entries — id/findingId/kind/axis/severity/status/claim/fix per the schema section below — plus the verdict line and contract-impact surfaces; on round N+1 the prompt includes the prior report’s open-entry ids and claims so persisting findings keep their ids). Never embed the executor's session narrative or self-assessment.
 2. **Authority context is supplied mechanically in managed-product territory.** `rfc.review.dispatch` authenticates the business topology and prepends the central read-only reviewer scope before invoking OpenCode. The receipt hashes the complete dispatched prompt, including this preamble; the input prompt file is unchanged. For a platform-native subagent, include the same central authorization and read-only scope explicitly. A malformed authority declaration refuses dispatch instead of granting authority from an unverified claim.
 3. Dispatch mechanically from the review target checkout through `rfc.review.dispatch`; never hand-roll `opencode run` in the review procedure. Resolve the Forge invocation honestly for the checkout: in the Forge authoring repository use the workspace-built `node packages/forge/dist/bin/cli.js`; in a managed product use the authority-bearing control-plane runtime recorded in `business.businessRoot` with `--product <id>` once that runtime carries this command, never a product-local install; in a standalone authority workspace use its pinned `pnpm exec forge`. Choose scratch paths for raw stdout/stderr and a committed receipt path under `docs/reviews/dispatch/`, then run the equivalent of:
 
@@ -97,7 +98,7 @@ Concrete OpenCode dispatch mechanics (validated 2026-12-09):
    ```
 
    The command resolves OpenCode mechanically, uses a standalone OpenCode process with the edit/write tool family denied, captures raw output, detects worktree mutation, writes a `forge/review-dispatch@1` receipt even on failure, and exits zero only for `outcome: success`. Treat `spawn-failed`, `execution-failed`, `timeout`, and `reviewer-mutated` as retry/park outcomes — never as evidence that no primitive exists.
-4. The reviewer is read-only and returns structured entries plus verdict. The dispatcher validates every entry against `forge/review-findings@1` (malformed entries are an assembly failure — retry once, then park; never written through) and assembles the persisted report itself, as serialization rather than prose authoring: canonical filename `review-<YYYY-MM-DD>-<HH>-<MM>-<moduleFolder>.md` inside `docs/reviews/code/<moduleFolder>/`, YAML frontmatter with `reviewer.isolation` recording the dispatch mode actually used (`subagent` for a clean-context OpenCode or platform-subagent dispatch), `reviewer.model` recording the model actually used, full 40-hex `candidateSha` of the reviewed HEAD — never a `<sha>+worktree` shape, which the integration contract refuses as unverifiable. If the worktree state was reviewed, commit first and review the commit. For OpenCode dispatch, record `reviewer.backend: opencode`, copy `reviewer.dispatchReceipt` and `reviewer.dispatchReceiptSha256` exactly from the command result, and commit the receipt with the report. Platform-native subagent reports may record `reviewer.backend: platform-native` and do not require a dispatch receipt — but reviewer cost is mechanically ordered: such a report closes a gate only when it answers a recorded mechanical dispatch failure (a bound receipt whose outcome is `binary-missing`, `spawn-failed`, `execution-failed`, or `timeout`) or carries `reviewer.selection.source: operator-override` recording that the operator explicitly directed the primitive for that review; otherwise it is non-closing evidence. Never record an external dispatch backend or OpenCode model on `isolated-inline`/`inline` evidence; that combination is contradictory and malformed.
+4. The reviewer is read-only and returns structured entries plus verdict. The dispatcher validates every entry against `forge/review-findings@2` (malformed entries are an assembly failure — retry once, then park; never written through) and assembles the persisted report itself, as serialization rather than prose authoring: canonical filename `review-<YYYY-MM-DD>-<HH>-<MM>-<moduleFolder>.md` inside `docs/reviews/code/<moduleFolder>/`, YAML frontmatter with `reviewer.isolation` recording the dispatch mode actually used (`subagent` for a clean-context OpenCode or platform-subagent dispatch), `reviewer.model` recording the model actually used, full 40-hex `candidateSha` of the reviewed HEAD — never a `<sha>+worktree` shape, which the integration contract refuses as unverifiable. If the worktree state was reviewed, commit first and review the commit. For OpenCode dispatch, record `reviewer.backend: opencode`, copy `reviewer.dispatchReceipt` and `reviewer.dispatchReceiptSha256` exactly from the command result, and commit the receipt with the report. Platform-native subagent reports may record `reviewer.backend: platform-native` and do not require a dispatch receipt — but reviewer cost is mechanically ordered: such a report closes a gate only when it answers a recorded mechanical dispatch failure (a bound receipt whose outcome is `binary-missing`, `spawn-failed`, `execution-failed`, or `timeout`) or carries `reviewer.selection.source: operator-override` recording that the operator explicitly directed the primitive for that review; otherwise it is non-closing evidence. Never record an external dispatch backend or OpenCode model on `isolated-inline`/`inline` evidence; that combination is contradictory and malformed.
 5. Platform subagent primitives (where they exist) are an equivalent clean-context dispatch; record `isolation` truthfully either way. A spawn failure is an environment fact, not a fallback license — retry, switch to the other primitive, or park; `isolated-inline` remains valid only for `no-subagent-primitive` / `policy-forbids-dispatch`. `no-subagent-primitive` may be claimed only when a mechanically written dispatch receipt with `outcome: binary-missing` is bound in the report.
 
 Where the platform exposes no subagent primitive (or policy forbids dispatch), run an `isolated-inline` pass instead: re-derive conclusions only from the artifacts, deliberately ignoring the session's accumulated narrative, and record the fallback. **Never claim `subagent` isolation that did not happen** — the persisted report's `reviewer.isolation` field records the mode actually used (`subagent` | `isolated-inline` | `inline`), so independence is auditable rather than asserted. An `isolated-inline` report must also record `reviewer.isolationFallback` as `no-subagent-primitive` or `policy-forbids-dispatch`. A `no-subagent-primitive` report must bind a schema-valid `forge/review-dispatch@1` receipt whose outcome is exactly `binary-missing`; execution failure, timeout, spawn failure, and reviewer mutation are retry/park evidence, not fallback proof. Capacity pressure, rate limits, deadlines, and convenience are **not** valid fallbacks: park the item or wait for a clean reviewer instead.
@@ -326,7 +327,7 @@ The filter runs before the independent reviewer emits structured entries, and th
 
 ### Schema
 
-The report declares `findingsSchema: forge/review-findings@1` at frontmatter top level, and every entry in `observations[]` is an object — never mixed with strings:
+The report declares `findingsSchema: forge/review-findings@2` at frontmatter top level, and every entry in `observations[]` is an object — never mixed with strings:
 
 ```yaml
 observations:
@@ -334,7 +335,8 @@ observations:
     kind: finding          # finding | note
     axis: A                # A | B | C | D | E | F | G | H
     severity: warning      # critical | warning | observation
-    status: open           # open | resolved | disputed | waived
+    status: open           # open | deferred | resolved | disputed | waived; deferred only on observations
+    findingId: finding-<stable-slug>  # durable across rounds; required on every entry
     location:              # optional
       path: path/to/file.ts
       line: 42             # optional
@@ -349,7 +351,9 @@ interface ReviewObservation {
   kind: "finding" | "note";
   axis: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
   severity: "critical" | "warning" | "observation";
-  status: "open" | "resolved" | "disputed" | "waived";
+  status: "open" | "deferred" | "resolved" | "disputed" | "waived";
+  findingId: string;
+  rootCause?: string;
   location?: { path: string; line?: number };
   claim: string;
   fix?: string;        // required iff kind === "finding"
@@ -360,10 +364,13 @@ interface ReviewObservation {
 - `kind: finding` is actionable and carries `fix`; `kind: note` records accepted residuals, scope boundaries, trust-basis remarks — no fix obligation.
 - `id` is unique within the report. When reviewing round N+1, the dispatcher includes the prior report's open-entry ids and claims in the review dispatch prompt; a finding that persists keeps its id — round diffs become mechanical.
 
+
+Before persistence the dispatcher normalizes identity: every object entry carries a collision-free durable `findingId`. Mint a fresh id for a new finding; carry forward the exact existing `findingId` and report-local `id` when the dispatch prompt supplied that finding as still open or deferred. Never duplicate a reconfirmed debt under a new identity.
+
 ### Producer discipline
 
 - In `independent` mode the dispatch prompt asks the reviewer for structured entries in this schema directly, carrying the actionability filter: a candidate that cannot name a violated requirement and a checkable consequence is omitted rather than downgraded to a note.
-- The dispatcher validates every entry before persisting: required fields present, enums exact (`open | resolved | disputed | waived`, `critical | warning | observation`, `finding | note`), ids unique, `fix` present on findings and absent on notes. A malformed entry is an assembly failure — retry the round once, then park per review-blocking semantics; never write a malformed entry through.
+- The dispatcher validates every entry before persisting: required fields present, enums exact (`open | deferred | resolved | disputed | waived`, `critical | warning | observation`, `finding | note`), report-local ids and durable `findingId` values unique, `deferred` used only for observation entries, `fix` present on findings and absent on notes. A malformed entry is an assembly failure — retry the round once, then park per review-blocking semantics; never write a malformed entry through.
 - Assembly is serialization, not prose authoring: frontmatter plus a thin body. Body prose per observation is optional elaboration derived from the entries, never the reverse.
 
 ### Verdict consistency (validated mechanically at the stamping gate)
@@ -375,8 +382,20 @@ The table is uniform across kinds — severity and status drive verdict arithmet
 | any entry with `severity: critical` + `status: open` | blockLevel MUST be `hard-block` or `soft-block` |
 | `hard-block` | requires at least one open critical entry — otherwise inconsistent |
 | `soft-block` | requires `escalation: operator` (pre-existing enforced rule); open entries may accompany it but never substitute for escalation |
-| `warning` | requires at least one open entry of any severity or kind |
-| `pass` | requires zero open entries; an empty observations array is consistent only with `pass` |
+| `warning` | requires at least one open entry of any severity or kind; it is intermediate evidence and never final implementation-closing evidence |
+| `pass` | requires zero open entries; entries whose only residual state is captured `deferred` observation evidence do not disqualify pass |
+
+
+### Severity calibration and deferred observations
+
+- `critical` and `warning` are serious findings: they start `open` and remain synchronous implementation-loop work.
+- An evidence-backed observation whose consequence is real but not material enough for synchronous work is recorded directly as `status: deferred`. It still carries evidence, `fix`, a durable `findingId`, and optional `rootCause` text for deterministic grouping.
+- `status: open` on an observation is malformed. If the consequence is material, classify it `warning` or `critical` instead. Security, privacy, truthfulness, reliability, data integrity, accessibility, inclusivity, and constitutional-floor consequences must not be under-classified because the patch looks small.
+- Pure taste remains unrecorded. Deferral is not a waiver, dispute, or permission to forget: capture creates remediation backlog truth.
+
+### Capture at report persistence
+
+When the dispatcher persists a v2 report, it invokes `remediation.capture --review <workspace-relative-report-path> --json` in the target workspace before committing the evidence. The report plus every capture event artifact travel in the same evidence commit whenever capture mutates the repository. There is no pre-v2/prose fallback. If capture fails, the evidence round is invalid: repair the structured report or capture input and rerun; never hand-edit canonical remediation events.
 
 ### 6. Produce the report
 
@@ -439,8 +458,8 @@ Every verdict carries a `blockLevel` — the blocking semantics downstream pipel
 | `soft-block` | `needs-revision` + `escalation: operator` | Directional deviation or process violation — suspends the item for operator arbitration (queue mode: item parked, arbitration question appended to the decision ledger as `open`/`stage: review`/`parked: true`, batch continues) |
 | `hard-block` | `rejected` | Fundamental flaw — fix, then **full** re-review (not a delta on the flagged point) before the item may proceed to stamping |
 
-- **Approved (`pass`)** — zero recorded findings across all eight axes. A preference between compliant choices is not a recorded finding (§Actionability filter), so a diff whose only candidates were preferences may pass with `observations: []` after every axis was checked. Any recorded finding, regardless of severity, disqualifies Approved and forces Needs revision. The rationale: downstream agents treat Approved as a stop signal and stop reading the findings — so a real defect left under Approved gets silently ignored. If there is anything to fix, the verdict must say so.
-- **Needs revision (`warning` | `soft-block`)** — one or more recorded findings on any axis, regardless of severity: a one-character fix is still a fix. A taste preference is never enough because it is never recorded. Escalate to `soft-block` when the deviation is directional or the review process itself was compromised (e.g. narrowed inputs). The agent must not downgrade to Approved based on severity — a finding is a finding.
+- **Approved (`pass`)** — zero open entries across all eight axes. A preference between compliant choices is not a recorded finding (§Actionability filter), so a diff whose only candidates were preferences may pass with `observations: []` after every axis was checked. A pass may carry captured `deferred` observation entries; any open finding or open note, regardless of severity, disqualifies Approved and forces Needs revision. The rationale: downstream agents treat Approved as a stop signal and stop reading the findings — so a real defect left under Approved gets silently ignored. If there is synchronous work to fix, the verdict must say so.
+- **Needs revision (`warning` | `soft-block`)** — one or more open entries on any axis, regardless of severity: a one-character fix is still a fix. A taste preference is never enough because it is never recorded. Escalate to `soft-block` when the deviation is directional or the review process itself was compromised (e.g. narrowed inputs). The agent must not downgrade to Approved based on severity — a finding is a finding. A warning is intermediate evidence, not final implementation closure.
 - **Rejected (`hard-block`)** — fundamental flaw: the diff contradicts a DNA invariant, introduces a backward compatibility layer, or bypasses the storage policy.
 
 The `blockLevel` → pipeline semantics (full re-review on `hard-block`, queue parking on `soft-block`, warning escalation at T3) are declared in `_shared/fo-pipeline-conventions.md` §Review blocking semantics.
@@ -471,8 +490,8 @@ reviewer:
 blockLevel: <pass | warning | soft-block | hard-block>  # blocking semantics
 verdict: <approved | needs-revision | rejected>          # derived from blockLevel
 escalation: <none | operator>                            # set when blockLevel = soft-block
-findingsSchema: forge/review-findings@1                   # machine-canonical contract marker
-observations: []                                          # object entries per forge/review-findings@1 — never mixed strings
+findingsSchema: forge/review-findings@2                   # machine-canonical contract marker
+observations: []                                          # object entries per forge/review-findings@2 — never mixed strings
 diffRange: <fixed-point>...HEAD
 candidateSha: <full reviewed HEAD sha>  # mandatory freshness anchor
 filesReviewed:
@@ -480,6 +499,9 @@ filesReviewed:
 rfcId: RFC-NNNN                    # required when the diff implements one RFC
 rfcIds:                            # optional when one independent review covers an RFC batch
   - RFC-NNNN
+adrId: ADR-NNNN                    # required when the diff implements one ADR
+adrIds:                            # optional when one independent review covers an ADR batch
+  - ADR-NNNN
 contractSemantics: <none | reviewed>  # explicit semantic-impact declaration, always required
 contractImpactSurfaces:            # required when contractSemantics=reviewed; omit or [] when none
   - <producer/consumer/fixture/spec/copy/index/test path inspected>

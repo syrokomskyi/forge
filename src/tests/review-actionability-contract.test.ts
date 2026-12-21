@@ -84,7 +84,7 @@ describe("producer discipline — evidence before entries", () => {
 
   it("the installed shared blocking semantics carry the same boundary", () => {
     expect(sharedConventions).toContain("**Actionability.**");
-    expect(sharedConventions).toContain("zero recorded findings");
+    expect(sharedConventions).toContain("zero open entries");
     expect(sharedConventions).toContain("never weakens the rule that any open finding blocks a `pass`");
   });
 });

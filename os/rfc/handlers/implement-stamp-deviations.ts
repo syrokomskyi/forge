@@ -42,6 +42,8 @@ import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootVali
 import { parseRfcFile } from "../frontmatter-io.ts";
 import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
 import { programManifestSchema, programPacketCompletionSchema } from "../../program/schemas.ts";
+import { REVIEW_FINDINGS_V2_SCHEMA, analyzeReviewFindingsV2, reviewFindingsV2VerdictFailures } from "../review-findings-schema.ts";
+import { missingDeferredCaptures } from "../../remediation/capture-gate.ts";
 
 export interface ReviewDeviation {
   id?: string;
@@ -61,6 +63,8 @@ export interface CommittedReview {
   legacy?: boolean;
   rfcId?: string;
   rfcIds?: string[];
+  adrId?: string;
+  adrIds?: string[];
   isolation?: string;
   isolationFallback?: string;
   blockLevel?: string;
@@ -78,6 +82,7 @@ export interface CommittedReview {
   date?: string;
   observations?: unknown[];
   findingsSchema?: string;
+  reportSha256?: string;
   verdict?: string;
   escalation?: string;
   diffRange?: string;
@@ -151,6 +156,8 @@ export async function collectCommittedReviews(
       (reviewerRecord !== null && "backend" in reviewerRecord && typeof reviewerRecord["backend"] !== "string") ||
       ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || !/^RFC-\d{4}$/.test(fm["rfcId"]))) ||
       ("rfcIds" in fm && (!Array.isArray(fm["rfcIds"]) || (fm["rfcIds"] as unknown[]).length === 0 || (fm["rfcIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^RFC-\d{4}$/.test(entry)))) ||
+      ("adrId" in fm && (typeof fm["adrId"] !== "string" || !/^ADR-\d{4}$/.test(fm["adrId"]))) ||
+      ("adrIds" in fm && (!Array.isArray(fm["adrIds"]) || (fm["adrIds"] as unknown[]).length === 0 || (fm["adrIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^ADR-\d{4}$/.test(entry)))) ||
       stringArrayFieldMalformed("filesReviewed") ||
       stringArrayFieldMalformed("contractImpactSurfaces") ||
       ("observations" in fm && !Array.isArray(fm["observations"])) ||
@@ -218,6 +225,10 @@ export async function collectCommittedReviews(
       rfcIds: fm && Array.isArray(fm["rfcIds"])
         ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
         : undefined,
+      adrId: fm && typeof fm["adrId"] === "string" ? fm["adrId"] : undefined,
+      adrIds: fm && Array.isArray(fm["adrIds"])
+        ? (fm["adrIds"] as unknown[]).filter((x): x is string => typeof x === "string")
+        : undefined,
       isolation:
         reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolation"] === "string"
           ? ((reviewer as Record<string, unknown>)["isolation"] as string)
@@ -261,6 +272,7 @@ export async function collectCommittedReviews(
           : undefined,
       date: fm && typeof fm["date"] === "string" ? fm["date"] : undefined,
       observations: fm && Array.isArray(fm["observations"]) ? (fm["observations"] as unknown[]) : undefined,
+      reportSha256: content === null ? undefined : createHash("sha256").update(content).digest("hex"),
       findingsSchema: fm && typeof fm["findingsSchema"] === "string" ? fm["findingsSchema"] : undefined,
       verdict: fm && typeof fm["verdict"] === "string" ? fm["verdict"] : undefined,
       escalation: fm && typeof fm["escalation"] === "string" ? fm["escalation"] : undefined,
@@ -818,8 +830,14 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   if (!Array.isArray(review.filesReviewed) || review.filesReviewed.length === 0 || review.filesReviewed.some((f) => typeof f !== "string" || f.trim() === "")) failures.push("filesReviewed missing, empty, or blank");
   if (!Array.isArray(review.observations)) failures.push("observations missing");
   else if (review.observations.some((observation) => observation === null || (typeof observation === "string" && observation.trim() === "") || (typeof observation !== "string" && typeof observation !== "object"))) failures.push("observations contains malformed entries");
-  if (review.findingsSchema !== undefined && review.findingsSchema !== "forge/review-findings@1") {
+  if (review.findingsSchema !== undefined && review.findingsSchema !== "forge/review-findings@1" && review.findingsSchema !== REVIEW_FINDINGS_V2_SCHEMA) {
     failures.push(`unknown findingsSchema ${review.findingsSchema} — this runtime cannot validate it`);
+  }
+  const schemaV2Declared = review.findingsSchema === REVIEW_FINDINGS_V2_SCHEMA;
+  if (schemaV2Declared) {
+    const analysis = analyzeReviewFindingsV2(review.observations);
+    failures.push(...analysis.errors);
+    failures.push(...reviewFindingsV2VerdictFailures(analysis, review.blockLevel));
   }
   const schemaDeclared = review.findingsSchema === "forge/review-findings@1";
   if (schemaDeclared && Array.isArray(review.observations)) {
@@ -892,10 +910,10 @@ export function persistedReviewContractFailures(review: CommittedReview): string
     ((review.blockLevel === "warning" || review.blockLevel === "soft-block") && review.verdict === "needs-revision") ||
     (review.blockLevel === "hard-block" && review.verdict === "rejected");
   if (!consistent) failures.push("verdict inconsistent with blockLevel");
-  if (!schemaDeclared && (review.blockLevel === "warning" || review.blockLevel === "soft-block") && (review.observations === undefined || review.observations.length === 0)) {
+  if (!schemaDeclared && !schemaV2Declared && (review.blockLevel === "warning" || review.blockLevel === "soft-block") && (review.observations === undefined || review.observations.length === 0)) {
     failures.push(`${review.blockLevel} verdict carries no tracked observations`);
   }
-  if (!schemaDeclared && review.blockLevel === "pass" && Array.isArray(review.observations) && review.observations.length > 0) {
+  if (!schemaDeclared && !schemaV2Declared && review.blockLevel === "pass" && Array.isArray(review.observations) && review.observations.length > 0) {
     failures.push("pass verdict carries observations");
   }
   if (review.blockLevel === "soft-block" && review.escalation !== "operator") failures.push("soft-block requires escalation: operator");
@@ -945,11 +963,12 @@ async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview, r
 /**
  * RFC-0029 / RFC-IMP-17 — implementation stamping may not rely on narrative
  * review claims. The newest committed code review bound to the RFC must be an
- * independent pass/warning verdict; absent, inline, malformed, soft-block, or
- * hard-block latest reports refuse the stamp.
+ * independent final pass verdict; absent, inline, malformed, warning, soft-block,
+ * or hard-block latest reports refuse the stamp. RFC-0087 makes warning non-final.
  */
 export async function evaluateIndependentReviewGate(input: {
-  rfcId: string;
+  rfcId?: string;
+  adrId?: string;
   git: OriginGit;
   reviewsDir: string | null;
   /** Develop tip used by flow.integrate after rebase; omitted for stamp-time raw freshness. */
@@ -957,16 +976,19 @@ export async function evaluateIndependentReviewGate(input: {
   /** Generated artifact paths re-rendered by the current integration owner run. */
   provenGeneratedPaths?: ReadonlySet<string>;
 }): Promise<{ errors: Array<{ rule: "RFC-IMP-17"; message: string; fixHint?: string }> }> {
+  const targetId = input.adrId ?? input.rfcId;
+  if (targetId === undefined) throw new Error("evaluateIndependentReviewGate requires rfcId or adrId");
+  const targetIsAdr = input.adrId !== undefined;
   if (!input.reviewsDir) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: no reviewsDir binding — independent review evidence cannot be resolved`, fixHint: "bind paths.reviewsDir and commit the fo-review report" }] };
   }
   if (!reviewEvidenceRootValid(input.reviewsDir)) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: reviewsDir ${input.reviewsDir} overlaps implementation trees — review evidence cannot be distinguished from reviewed source`, fixHint: "move paths.reviewsDir to a documentation-only root such as docs/reviews and commit a fresh independent review" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: reviewsDir ${input.reviewsDir} overlaps implementation trees — review evidence cannot be distinguished from reviewed source`, fixHint: "move paths.reviewsDir to a documentation-only root such as docs/reviews and commit a fresh independent review" }] };
   }
   const reviews = await collectCommittedReviews(input.git, input.reviewsDir);
   const unparseable = reviews.filter((r) => r.malformed === true || (r.noncanonical === true && r.legacy !== true));
   if (unparseable.length > 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence contains unparseable or malformed report(s): ${unparseable.map((r) => r.path).join(", ")}`, fixHint: "repair or remove the malformed committed review report(s); corrupt or wrongly shaped evidence cannot grant a closable verdict" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: committed review evidence contains unparseable or malformed report(s): ${unparseable.map((r) => r.path).join(", ")}`, fixHint: "repair or remove the malformed committed review report(s); corrupt or wrongly shaped evidence cannot grant a closable verdict" }] };
   }
   const reviewOrderKey = (path: string): string => {
     const name = path.split("/").pop() ?? path;
@@ -974,14 +996,16 @@ export async function evaluateIndependentReviewGate(input: {
     return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}` : "0000";
   };
   const boundUnordered = reviews.filter(
-    (r) => r.rfcId === input.rfcId || r.rfcIds?.includes(input.rfcId),
+    (r) => targetIsAdr
+      ? r.adrId === targetId || r.adrIds?.includes(targetId) === true
+      : r.rfcId === targetId || r.rfcIds?.includes(targetId) === true,
   );
   const modernBound = boundUnordered.filter((r) => r.legacy !== true);
   if (modernBound.length === 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed independent fo-review report binds this RFC (pre-contract legacy artifacts do not count)`, fixHint: "run fo-review in independent mode and commit the persisted modern report before stamping" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: no committed independent fo-review report binds this target (pre-contract legacy artifacts do not count)`, fixHint: "run fo-review in independent mode and commit the persisted modern report before stamping" }] };
   }
   if (modernBound.some((r) => reviewOrderKey(r.path) === "0000")) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: committed review evidence has a nonconforming filename and cannot be ordered`, fixHint: "persist reviews as review-<YYYY-MM-DD>-<HH-mm>-<module>.md or remove/repair nonconforming evidence" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: committed review evidence has a nonconforming filename and cannot be ordered`, fixHint: "persist reviews as review-<YYYY-MM-DD>-<HH-mm>-<module>.md or remove/repair nonconforming evidence" }] };
   }
   const revList = await input.git.run(["rev-list", "--topo-order", "HEAD"]);
   const commitOrder = new Map(
@@ -1013,10 +1037,10 @@ export async function evaluateIndependentReviewGate(input: {
     return b.path.localeCompare(a.path);
   });
   if (bound.length === 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: no committed independent fo-review report carries rfcId: ${input.rfcId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: no committed independent fo-review report carries target id: ${targetId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
   }
   if (orderingUnverifiable) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: same-minute committed reviews cannot be ordered by commit evidence`, fixHint: "commit the deciding independent review in a later commit or use distinct minute-precision review filenames; ambiguous newest evidence cannot close the gate" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: same-minute committed reviews cannot be ordered by commit evidence`, fixHint: "commit the deciding independent review in a later commit or use distinct minute-precision review filenames; ambiguous newest evidence cannot close the gate" }] };
   }
   const newerLegacy = boundUnordered.find((review) =>
     review.legacy === true &&
@@ -1025,7 +1049,7 @@ export async function evaluateIndependentReviewGate(input: {
     review.commitOrder < bound[0]!.commitOrder
   );
   if (newerLegacy !== undefined || boundUnordered.some((review) => review.legacy === true && review.commitOrder === undefined)) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest committed review evidence is a pre-contract legacy artifact or cannot be ordered against it; legacy evidence is non-closing`, fixHint: "commit a fresh modern independent fo-review report newer than the legacy artifact" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest committed review evidence is a pre-contract legacy artifact or cannot be ordered against it; legacy evidence is non-closing`, fixHint: "commit a fresh modern independent fo-review report newer than the legacy artifact" }] };
   }
   const latest = bound[0]!;
   const independent = latest.isolation === "subagent" || latest.isolation === "isolated-inline";
@@ -1033,24 +1057,31 @@ export async function evaluateIndependentReviewGate(input: {
     latest.isolation !== "isolated-inline" ||
     latest.isolationFallback === "no-subagent-primitive" ||
     latest.isolationFallback === "policy-forbids-dispatch";
-  const closable = latest.blockLevel === "pass" || latest.blockLevel === "warning";
+  const closable = latest.blockLevel === "pass";
   if (!independent || !fallbackHonest || !closable) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is not a closable independent verdict (isolation=${latest.isolation ?? "missing"}, isolationFallback=${latest.isolationFallback ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass or warning" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} is not a final independent verdict (isolation=${latest.isolation ?? "missing"}, isolationFallback=${latest.isolationFallback ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass; warning verdicts are non-final evidence under RFC-0087" }] };
   }
   const receiptFailure = await dispatchReceiptFailure(input.git, latest, input.reviewsDir);
   if (receiptFailure !== null) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not satisfy dispatch evidence truth: ${receiptFailure}`, fixHint: "dispatch OpenCode through rfc.review.dispatch and bind the committed receipt, or retry/park instead of claiming fallback" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} does not satisfy dispatch evidence truth: ${receiptFailure}`, fixHint: "dispatch OpenCode through rfc.review.dispatch and bind the committed receipt, or retry/park instead of claiming fallback" }] };
   }
   const semanticsDeclared = latest.contractSemantics === "none" || latest.contractSemantics === "reviewed";
   const surfacesComplete =
     latest.contractSemantics !== "reviewed" ||
     (Array.isArray(latest.contractImpactSurfaces) && latest.contractImpactSurfaces.length > 0);
   if (!semanticsDeclared || !surfacesComplete) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not declare contract-semantics impact truthfully (contractSemantics=${latest.contractSemantics ?? "missing"})`, fixHint: "record contractSemantics: none, or contractSemantics: reviewed with contractImpactSurfaces listing the semantic cone inspected" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} does not declare contract-semantics impact truthfully (contractSemantics=${latest.contractSemantics ?? "missing"})`, fixHint: "record contractSemantics: none, or contractSemantics: reviewed with contractImpactSurfaces listing the semantic cone inspected" }] };
   }
   const contractFailures = persistedReviewContractFailures(latest);
   if (contractFailures.length > 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} does not satisfy the persisted fo-review report contract (${contractFailures.slice(0, 3).join("; ")})`, fixHint: "persist the complete fo-review frontmatter exactly as the review contract requires, including verdict consistency and non-empty filesReviewed" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} does not satisfy the persisted fo-review report contract (${contractFailures.slice(0, 3).join("; ")})`, fixHint: "persist the complete fo-review frontmatter exactly as the review contract requires, including verdict consistency and non-empty filesReviewed" }] };
+  }
+  const capture = await missingDeferredCaptures(input.git, latest);
+  if (capture.unverifiable || capture.malformed.length > 0 || capture.missing.length > 0) {
+    const detail = capture.unverifiable ? "remediation capture evidence is unverifiable" :
+      capture.malformed.length > 0 ? `malformed remediation event evidence: ${capture.malformed.slice(0, 2).join("; ")}` :
+      `deferred finding(s) lack exact capture events: ${capture.missing.join(", ")}`;
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} is not capture-complete — ${detail}`, fixHint: "run remediation.capture --review <report> and commit the report plus capture event artifacts in the same evidence commit" }] };
   }
   // RFC-0081: reviewer cost is a mechanical order, not executor habit. A
   // platform-native report closes a gate only when it answers a mechanical
@@ -1076,16 +1107,16 @@ export async function evaluateIndependentReviewGate(input: {
       }
     }
     if (!operatorOverride && !answersDispatchFailure) {
-      return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} is platform-native without a fallback-answering dispatch receipt or an operator-override selection — reviewer cost is mechanically ordered, so this report is non-closing evidence`, fixHint: "dispatch the review through rfc.review.dispatch with the configured default model, or record reviewer.selection.source: operator-override when the operator explicitly directs the primitive" }] };
+      return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} is platform-native without a fallback-answering dispatch receipt or an operator-override selection — reviewer cost is mechanically ordered, so this report is non-closing evidence`, fixHint: "dispatch the review through rfc.review.dispatch with the configured default model, or record reviewer.selection.source: operator-override when the operator explicitly directs the primitive" }] };
     }
   }
   if (!latest.candidateSha || !/^[0-9a-f]{40}$/i.test(latest.candidateSha)) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: newest review ${latest.reviewId} lacks a full reviewed candidateSha`, fixHint: "re-run fo-review against the final implementation HEAD and record candidateSha as that exact 40-character commit" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} lacks a full reviewed candidateSha`, fixHint: "re-run fo-review against the final implementation HEAD and record candidateSha as that exact 40-character commit" }] };
   }
   if (input.integrationBase && input.git.runExit) {
     const landedInBase = await input.git.runExit(["merge-base", "--is-ancestor", latest.candidateSha, input.integrationBase]);
     if (landedInBase !== null && landedInBase.code === 0) {
-      return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: reviewed candidate ${latest.candidateSha} is already contained in the integration base — landed history is outside freshness evaluation`, fixHint: "treat terminal lifecycle bookkeeping as non-implementation evidence, or commit a fresh independent review for genuinely new implementation work" }] };
+      return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: reviewed candidate ${latest.candidateSha} is already contained in the integration base — landed history is outside freshness evaluation`, fixHint: "treat terminal lifecycle bookkeeping as non-implementation evidence, or commit a fresh independent review for genuinely new implementation work" }] };
     }
   }
   const ancestry = input.git.runExit
@@ -1094,7 +1125,7 @@ export async function evaluateIndependentReviewGate(input: {
   let unchanged = false;
   let stalePaths: string[] = [];
   let unverifiable = false;
-  const allowedRfcIds = new Set([input.rfcId, ...(latest.rfcIds ?? [])]);
+  const allowedRfcIds = new Set(targetIsAdr ? [] : [targetId, ...(latest.rfcIds ?? [])]);
   if (input.git.runExit === undefined) {
     unverifiable = true;
   } else if (ancestry === null) {
@@ -1112,10 +1143,10 @@ export async function evaluateIndependentReviewGate(input: {
     unverifiable = true;
   }
   if (unverifiable) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: cannot verify whether implementation changed after reviewed candidate ${latest.candidateSha}`, fixHint: "repair the git evidence surface or re-run fo-review against current HEAD" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: cannot verify whether implementation changed after reviewed candidate ${latest.candidateSha}`, fixHint: "repair the git evidence surface or re-run fo-review against current HEAD" }] };
   }
   if (!unchanged) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${input.rfcId}: implementation surface changed after reviewed candidate ${latest.candidateSha}${stalePaths.length > 0 ? `: ${stalePaths.slice(0, 5).join(", ")}` : ""}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: implementation surface changed after reviewed candidate ${latest.candidateSha}${stalePaths.length > 0 ? `: ${stalePaths.slice(0, 5).join(", ")}` : ""}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
   }
   return { errors: [] };
 }

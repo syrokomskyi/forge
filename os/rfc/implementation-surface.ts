@@ -13,6 +13,7 @@ and which are proven process or generated evidence.</purpose>
   <item>RFC-0029: implementation surface classifier for review freshness</item>
   <item>RFC-0048: schema-proven dispatch receipts are canonical review process evidence</item>
   <item>RFC-0081: friction bookkeeping leaves the implementation signal surface</item>
+  <item>RFC-0087: remediation lifecycle records leave the implementation freshness surface</item>
 </CHANGE_SUMMARY>
 */
 
@@ -215,6 +216,10 @@ export function implementationSurface(path: string, reviewsDir?: string): boolea
   // alike, and exempting them cannot smuggle behavior into a candidate.
   // The exemption list stays enumerated; additions require amending RFC-0081.
   if (/^docs\/frictions\//.test(path)) return false;
+  // RFC-0087: remediation events, briefings, measurements, and fleet
+  // projections are governance process data. Trailing capture events must
+  // accompany a review report without invalidating its reviewed candidate.
+  if (/^docs\/remediation\//.test(path)) return false;
   // Exact generated paths are exemption candidates only. Unknown or
   // wrong-extension `.generated.*` files can carry contract semantics and
   // therefore remain implementation surface.

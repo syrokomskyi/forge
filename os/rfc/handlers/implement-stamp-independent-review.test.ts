@@ -282,7 +282,7 @@ diffRange: base..HEAD
         id: "REVIEW-1",
         isolation: "isolated-inline",
         fallback: "no-subagent-primitive",
-        blockLevel: "warning",
+        blockLevel: "pass",
         semantics: "none",
       }), receipt),
     });
@@ -300,7 +300,7 @@ diffRange: base..HEAD
         id: "REVIEW-1",
         isolation: "isolated-inline",
         fallback: "no-subagent-primitive",
-        blockLevel: "warning",
+        blockLevel: "pass",
         semantics: "none",
       }), receipt),
     });
@@ -359,7 +359,7 @@ diffRange: base..HEAD
         id: "REVIEW-CONTRADICTION",
         isolation: "isolated-inline",
         fallback: "policy-forbids-dispatch",
-        blockLevel: "warning",
+        blockLevel: "pass",
         semantics: "none",
         model: "opencode-go/gpt-6-luna",
         backend: "opencode",
@@ -408,7 +408,7 @@ diffRange: base..HEAD
         id: "REVIEW-TIMEOUT-ZERO",
         isolation: "isolated-inline",
         fallback: "no-subagent-primitive",
-        blockLevel: "warning",
+        blockLevel: "pass",
         semantics: "none",
       }), receipt),
     });
@@ -500,7 +500,7 @@ diffRange: base..HEAD
         id: "REVIEW-1",
         isolation: "isolated-inline",
         fallback: "no-subagent-primitive",
-        blockLevel: "warning",
+        blockLevel: "pass",
         semantics: "none",
       }), receipt),
     });
@@ -515,7 +515,7 @@ diffRange: base..HEAD
         id: "REVIEW-1",
         isolation: "isolated-inline",
         fallback: "no-subagent-primitive",
-        blockLevel: "warning",
+        blockLevel: "pass",
         semantics: "none",
       }), receipt),
     });
@@ -541,7 +541,7 @@ diffRange: base..HEAD
     expect(res.errors[0]!.message).toContain("blockLevel=hard-block");
   });
 
-  it("a newer independent warning closes an older hard-block", async () => {
+  it("refuses a newer independent warning as non-final evidence even after an older hard-block", async () => {
     const res = await gate({
       "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": report({
         id: "REVIEW-OLD",
@@ -556,7 +556,8 @@ diffRange: base..HEAD
         semantics: "none",
       }),
     });
-    expect(res.errors).toEqual([]);
+    expect(res.errors[0]!.message).toContain("not a final independent verdict");
+    expect(res.errors[0]!.message).toContain("blockLevel=warning");
   });
 
   it("refuses reviewed contract semantics without the inspected impact surfaces", async () => {
@@ -995,7 +996,7 @@ acceptance: []
     expect(res.errors[0]!.message).toContain("implementation surface changed after reviewed candidate");
   });
 
-  it("refuses a contradictory warning report that claims approval", async () => {
+  it("refuses a warning report as non-final before downstream verdict-consistency inspection", async () => {
     const warningApproved = report({
       id: "REVIEW-1",
       isolation: "subagent",
@@ -1005,7 +1006,7 @@ acceptance: []
     const res = await gate({
       "docs/reviews/code/packages-forge/review-2026-12-04-10-00-packages-forge.md": warningApproved,
     });
-    expect(res.errors[0]!.message).toContain("persisted fo-review report contract");
+    expect(res.errors[0]!.message).toContain("not a final independent verdict");
   });
 
   it("refuses a report that reviewed zero files", async () => {
@@ -1188,7 +1189,7 @@ acceptance: []
       reviewsDir: REVIEWS_DIR,
       git: fakeGit(
         { [reviewPath]: report({ id: "REVIEW-1", isolation: "subagent", blockLevel: "pass", semantics: "none" }) },
-        `M ${reviewPath} `,
+        `M\x00${reviewPath}\x00`,
       ),
     });
     expect(res.errors[0]!.message).toContain("implementation surface changed");

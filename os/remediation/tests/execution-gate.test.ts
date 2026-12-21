@@ -1,0 +1,44 @@
+/* RFC-0087 AC-13 execution gate/lock/evidence-binding probe. */
+import { access, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { runRemediationBriefing } from "../handlers/briefing.ts";
+import { runRemediationCapture } from "../handlers/capture.ts";
+import { runRemediationClose } from "../handlers/close.ts";
+import { runRemediationSelect } from "../handlers/select.ts";
+import { executionLockPath, writeExecutionLock } from "../execution-lock.ts";
+import { resolveIo } from "../../../src/utils/io.ts";
+import { remediationFixture, writeReview, flags } from "./helpers.ts";
+
+describe("remediation execution gate", () => {
+  it("requires plan approval for medium risk, matches a fresh digest-bound lock, and closes with sha256 evidence", async () => {
+    const { context } = await remediationFixture("forge-rem-exec-");
+    const root = context.workspaceRoot;
+    const review = await writeReview(root, "review.md", [{ id: "OBS-1", findingId: "finding-a", claim: "runtime validation duplicated", fix: "centralize validation", path: "src/runtime.ts" }]);
+    expect((await runRemediationCapture(flags({ review }), context)).exitCode).toBe(0);
+    const briefing = await runRemediationBriefing(flags({ write: true }), context);
+    const proposal = briefing.data?.proposals?.[0] as { proposalId: string; proposalDigest: string; riskTier: string };
+    expect(proposal.riskTier).toBe("medium");
+    const noPlan = await runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "selected" }), context);
+    expect(noPlan.exitCode).toBe(0);
+    await writeFile(join(root, "evidence.txt"), "verification evidence\n");
+    await writeExecutionLock(root, resolveIo(undefined), { schema: "forge/remediation-execution-lock@1", proposalId: proposal.proposalId, proposalDigest: proposal.proposalDigest, executionId: "exec-1", agent: "test", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pid: process.pid });
+    const missingEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "missing-evidence.txt", outcome: "closed" }), context);
+    expect(missingEvidence.exitCode).toBe(1);
+    expect(missingEvidence.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-03");
+    const blocked = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "evidence.txt", outcome: "closed" }), context);
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-06");
+
+    await writeFile(join(root, "plan.md"), "approved implementation plan\n");
+    const approved = await runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "plan approved", plan: "plan.md" }), context);
+    expect(approved.exitCode).toBe(0);
+    const closed = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "evidence.txt", outcome: "closed" }), context);
+    expect(closed.exitCode).toBe(0);
+    expect(closed.data?.artifacts.length).toBe(2);
+    await expect(access(await executionLockPath(root, resolveIo(undefined)))).rejects.toMatchObject({ code: "ENOENT" });
+    const afterClose = await runRemediationBriefing(flags({}), context);
+    expect((afterClose.data?.proposals ?? []).some((p) => (p as { proposalId?: string }).proposalId === proposal.proposalId)).toBe(false);
+  });
+});

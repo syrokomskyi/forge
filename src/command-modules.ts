@@ -22,6 +22,7 @@ export async function loadForgeCommandModules(): Promise<ForgeModule[]> {
     await import("../os/business/business.module.ts").then((m) => m.createForgeBusinessModule()),
     await import("../os/rfc/rfc.module.ts").then((m) => m.createForgeRfcModule()),
     await import("../os/adr/adr.module.ts").then((m) => m.createForgeAdrModule()),
+    await import("../os/remediation/remediation.module.ts").then((m) => m.createForgeRemediationModule()),
     await import("../os/plan/plan.module.ts").then((m) => m.createForgePlanModule()),
     await import("../os/audit/audit.module.ts").then((m) => m.createForgeAuditModule()),
     await import("../os/spec/spec.module.ts").then((m) => m.createForgeSpecModule()),

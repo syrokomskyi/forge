@@ -57,6 +57,9 @@ follow-up port commit.</item>
 */
 
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
+import { createOriginGit } from "../../rfc/verification-origin.ts";
+import { evaluateIndependentReviewGate } from "../../rfc/handlers/implement-stamp-deviations.ts";
+import { loadForgeConfig } from "../../../src/config/forge-config.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 
 import { join } from "node:path";
@@ -149,6 +152,32 @@ async function releaseAdrLock(lockPath: string, held?: StampLockHeld): Promise<v
   if (held?.token !== undefined) {
     await markLockReleased(lockPath, { pid: held.pid, token: held.token }, new Date().toISOString());
   }
+}
+
+
+// ─── RFC-0087 implementation-bearing classification ─────────────────────────
+
+function inertAdrProcessPath(path: string): boolean {
+  if (/^docs\/.*\.md$/.test(path)) return true;
+  if (/^docs\/(audits|plans|reviews|frictions|sessions|remediation)\//.test(path)) return true;
+  if (path === "docs/rfcs/index.yaml") return true;
+  if (/^docs\/rfcs\/verification\/rfc-\d{4}\.generated\.yaml$/.test(path)) return true;
+  return false;
+}
+
+/** Fail-closed diff classifier: behavioral or ambiguous non-prose surfaces are implementation-bearing. */
+export async function classifyAdrImplementationCommit(
+  workspaceRoot: string,
+  commitSha: string,
+): Promise<{ implementationBearing: boolean; files: string[]; unverifiable: boolean }> {
+  const r = await verifierGit(workspaceRoot, ["show", "--name-only", "--format=", commitSha]);
+  if (r.exitCode !== 0) return { implementationBearing: true, files: [], unverifiable: true };
+  const files = r.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  return {
+    implementationBearing: files.some((path) => !inertAdrProcessPath(path)),
+    files,
+    unverifiable: false,
+  };
 }
 
 // ─── Frontmatter mutation ────────────────────────────────────────────────────
@@ -287,6 +316,37 @@ export async function runAdrImplementStamp(
         message: `Implementation commit ${implementationCommit} does not reference ${targetId} in its message or changed files.`,
         fixHint: `The message check is case-sensitive on the uppercase id (${targetId}, not a lowercase scope like "docs(adr-xxxx):"). For post-hoc ADRs whose historic implementation commit never mentions the id, pass the "adr: accept" or "trace:" commit instead — both qualify; a commit whose changed-file list contains the adr-xxxx-* slug also qualifies.`,
       });
+    }
+  }
+
+  // ── ADR-IMP-06 / RFC-0087: implementation-bearing ADRs need final-pass review ──
+  if (reachable) {
+    const classification = await classifyAdrImplementationCommit(workspaceRoot, implementationCommit);
+    if (classification.implementationBearing) {
+      let reviewsDir: string | null = null;
+      try {
+        reviewsDir = loadForgeConfig(workspaceRoot).bindings?.paths?.reviewsDir ?? "docs/reviews";
+      } catch {
+        reviewsDir = null;
+      }
+      const review = await evaluateIndependentReviewGate({
+        adrId: targetId,
+        git: createOriginGit(workspaceRoot),
+        reviewsDir,
+      });
+      for (const error of review.errors) {
+        violations.push({
+          rule: "ADR-IMP-06",
+          message: error.message,
+          ...(error.fixHint !== undefined ? { fixHint: error.fixHint } : {}),
+        });
+      }
+      if (classification.unverifiable) {
+        violations.push({
+          rule: "ADR-IMP-06",
+          message: `Implementation commit ${implementationCommit} could not be classified; ambiguous diffs are implementation-bearing and require independent final-pass review evidence.`,
+        });
+      }
     }
   }
 

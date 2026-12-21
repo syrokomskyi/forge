@@ -1,0 +1,76 @@
+/*
+<MODULE_CONTRACT>
+<purpose>RFC-0087 remediation.close — evidence-bound closure/reopening and execution linkage.</purpose>
+</MODULE_CONTRACT>
+<CHANGE_SUMMARY><item>RFC-0087: initial close handler.</item></CHANGE_SUMMARY>
+*/
+
+import { join } from "node:path";
+
+import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../../src/types.ts";
+import { resolveIo } from "../../../src/utils/io.ts";
+import { deriveRemediationProposals } from "../derive.ts";
+import { executionLockFresh, readExecutionLock, releaseExecutionLock } from "../execution-lock.ts";
+import { appendRemediationEvent, loadRemediationEvents, sha256Text, withRemediationWriteLock } from "../store.ts";
+import { deriveProposalStates } from "../state.ts";
+
+export interface RemediationCloseResult { command: "remediation.close"; status: "pass" | "fail"; artifacts: string[]; counts: Record<string, number>; diagnostics: Array<{ rule: string; message: string; fixHint?: string }> }
+function fail(msg: string, rule = "REM-CLOSE-01"): ForgeCommandResult<RemediationCloseResult> { return { data: { command: "remediation.close", status: "fail", artifacts: [], counts: {}, diagnostics: [{ rule, message: msg }] }, exitCode: 1, summary: msg }; }
+const rank = { low: 0, medium: 1, high: 2 } as const;
+
+export async function runRemediationClose(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult<RemediationCloseResult>> {
+  const io = resolveIo(context.io);
+  const proposalId = input.flags["proposal"];
+  const executionId = input.flags["execution"];
+  const evidence = input.flags["evidence"];
+  const outcome = input.flags["outcome"];
+  if (typeof proposalId !== "string" || typeof executionId !== "string" || typeof evidence !== "string" || (outcome !== "closed" && outcome !== "reopened")) {
+    return fail("close requires --proposal, --execution, --evidence, and --outcome closed|reopened");
+  }
+  const reason = input.flags["reason"];
+  if (outcome === "reopened" && (typeof reason !== "string" || reason.trim() === "")) return fail("reopened outcome requires --reason", "REM-CLOSE-02");
+  const evidenceRef = evidence.replaceAll("\\", "/");
+  if (evidenceRef.startsWith("/") || evidenceRef.includes("..")) return fail("--evidence must be workspace-relative and non-escaping");
+  let evidenceSha256: string;
+  try { evidenceSha256 = sha256Text(await io.readFile(join(context.workspaceRoot, evidenceRef))); }
+  catch (error) { return fail(`evidence artifact cannot be read: ${(error as Error).message}`, "REM-CLOSE-03"); }
+  try {
+    return await withRemediationWriteLock(context.workspaceRoot, io, async () => {
+      const stored = await loadRemediationEvents(context.workspaceRoot, io);
+      if (stored.malformed.length > 0) return fail(`malformed remediation event store: ${stored.malformed[0]}`, "REM-STORE-01");
+      const derived = deriveRemediationProposals(stored.events);
+      const current = derived.proposals.find((p) => p.proposal.proposalId === proposalId);
+      if (!current) return fail(`proposal ${proposalId} is not current/actionable`, "REM-CLOSE-04");
+      const states = deriveProposalStates(stored.events);
+      const selection = states.get(proposalId);
+      if (selection?.selectedDigest !== current.digest) return fail(`proposal ${proposalId} lacks current digest-bound selection`, "REM-CLOSE-05");
+      const effectiveRisk = selection.selectionRiskTier ?? current.proposal.riskTier;
+      if (rank[effectiveRisk as keyof typeof rank] >= rank.medium && (selection.selectionPlanRef === undefined || selection.selectionPlanSha256 === undefined)) {
+        return fail(`${effectiveRisk}-risk proposal requires digest-bound plan approval before execution`, "REM-CLOSE-06");
+      }
+      const lockRead = await readExecutionLock(context.workspaceRoot, io);
+      if (lockRead.malformed !== undefined) return fail(`execution lock malformed: ${lockRead.malformed}`, "REM-CLOSE-07");
+      const lock = lockRead.lock;
+      if (!lock || lock.proposalId !== proposalId || lock.proposalDigest !== current.digest || lock.executionId !== executionId) {
+        return fail("execution lock does not match proposal digest and execution id", "REM-CLOSE-08");
+      }
+      const fresh = executionLockFresh(lock);
+      if (!fresh && outcome === "closed") return fail("execution lock heartbeat is stale; a closed outcome requires a fresh execution lease", "REM-CLOSE-09");
+      const artifacts: string[] = [];
+      const linkage = await appendRemediationEvent(context.workspaceRoot, "proposal-execution-linked", "agent:fo-remediate", {
+        proposalId, proposalDigest: current.digest, executionId, selectionEventId: selection.selectionEventId,
+        lock: { startedAt: lock.startedAt, heartbeatAt: lock.heartbeatAt, agent: lock.agent },
+        ...(selection.selectionPlanRef !== undefined ? { planRef: selection.selectionPlanRef, planSha256: selection.selectionPlanSha256 } : {}),
+      }, io);
+      artifacts.push(linkage.path);
+      const terminal = await appendRemediationEvent(context.workspaceRoot, outcome === "closed" ? "proposal-closed" : "proposal-reopened", "agent:fo-remediate", {
+        proposalId, proposalDigest: current.digest, executionId,
+        evidenceRef: { path: evidenceRef, sha256: evidenceSha256 },
+        ...(outcome === "reopened" ? { reason } : {}),
+      }, io);
+      artifacts.push(terminal.path);
+      await releaseExecutionLock(context.workspaceRoot, io);
+      return { data: { command: "remediation.close", status: "pass", artifacts, counts: { events: artifacts.length }, diagnostics: [] }, exitCode: 0, summary: `${proposalId} ${outcome}` };
+    });
+  } catch (error) { return fail((error as Error).message, "REM-CLOSE-10"); }
+}

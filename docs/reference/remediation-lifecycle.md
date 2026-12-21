@@ -1,0 +1,34 @@
+# Remediation lifecycle
+
+RFC-0087 establishes the severity-aware closure and remediation lane.
+
+## Fixed severity scope
+
+- `critical` and `warning` findings are serious synchronous implementation work. They start `open` and are fixed through the ordinary review/fix loop before final implementation closure.
+- Evidence-backed `observation` findings may be recorded as `deferred`. Deferral is not a waiver: capture creates canonical remediation backlog truth.
+- Pure taste is not recorded as a finding or note.
+- `fo-fix` uses the default worklist `critical + warning`. An explicit operator `fix all` invocation expands the worklist to every recorded open or deferred finding. Notes remain outside both modes.
+- A newest independent review with `blockLevel: warning` is intermediate evidence, never final implementation-closing evidence. Final closure requires `pass` and complete capture of deferred observations.
+
+## Commands and agent lane
+
+The deterministic command surface is exactly:
+
+```sh
+forge remediation.capture --review <workspace-relative-review-report> --json
+forge remediation.briefing [--write] --json
+forge remediation.select --proposal <id> --digest <digest> --by human:<handle> --reason <reason> [--plan <path>] --json
+forge remediation.close --proposal <id> --execution <id> --evidence <path> --outcome closed|reopened --json
+```
+
+`fo-remediate` is the only agent execution lane. It consumes an operator-selected current proposal digest, acquires the repository-scoped execution heartbeat lease, performs the minimum sufficient change, writes targeted evidence, and invokes `remediation.close`. Agents never hand-edit canonical events.
+
+## Topology and records
+
+Remediation truth is per-repository and canonical under `docs/remediation/events/<YYYY>/<MM>/`. Every lifecycle fact is one immutable `forge/remediation-event@1` YAML file. Derived briefings, measurements, and fleet projections bind the exact input event paths and SHA-256 digests; they are projections, never a second source of truth.
+
+Control-plane fleet projection is read-only inside product repositories. It reads committed product-local artifacts and writes only in the invoking control-plane workspace when `--write` is explicit.
+
+## Proposal vocabulary
+
+A remediation proposal groups deferred findings by deterministic root-cause shape. `proposalId` is stable for the same deterministic group; `proposalDigest` changes when membership, risk, evidence, estimates, or grouping rationale change. Selection is valid only for the digest visible to the operator. Medium/high-risk execution additionally requires digest-bound plan approval.

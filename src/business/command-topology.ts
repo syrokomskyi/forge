@@ -123,6 +123,10 @@ const ALLOW = [
   "trajectory.recall",
   "workflow.lint",
   "workflow.list",
+  "remediation.briefing",
+  "remediation.capture",
+  "remediation.close",
+  "remediation.select",
   "yaml.scalars.validate",
 ];
 

@@ -25,7 +25,9 @@ triggerPhrases: ["implement this RFC", "execute the implementation plan", "reali
   <item>RFC-1522: defer mid-session rule-file edits and add handoff state checkpoint
 
 fo-idea-implement + fo-idea-plan: rule-file edits collect during plan steps and apply in one pass before rfc.verification.emit (F-0002 — every save re-arms IDE rules re-resolution). fo-handoff: every handoff carries a compact state: YAML block (goal/constraints/verified/changed/validation/rejected/next); dying sessions write it to .agents/memory/daily/<date>.md.</item>
-  <item>RFC-1580: digest trail, manifest review export, operating model and skills
+  <item>RFC-0087: severity-aware review/fix closure — serious findings synchronous, captured observations deferred
+</item>
+<item>RFC-1580: digest trail, manifest review export, operating model and skills
 
 flow.digest lists X-Correctness-Weakening trailers and verifier-trailer commits (correctnessTrail, part of digestId); rfc.verify.workspace --manifest exports the oracle-review surface with MANIFEST-REVIEW-BUNDLE.md hashes; operating model §7 product tiers and §8 'a self oracle never covers an anchor of a product correctness manifest'; fo-review oracle review mode producing forge/oracle-review@1; fo-idea-implement step 4.4c; correctness-gate reference page; forge AGENTS.md gate rules.</item>
   <item>RFC-1590: store append-only shared ledgers as one file per record</item>
@@ -326,7 +328,7 @@ After the documentation audit, invoke `fo-review` via the `skill` tool. It perfo
 2. Invoke `fo-review` with the diff range **in `independent` mode** (pipeline-invoked reviews default to clean-context dispatch; artifacts-only inputs). Wait for it to complete (persist + commit the review report in `docs/reviews/code/`).
 3. Read the review report. **Check `blockLevel` first, before the generic findings→fix routing:** a `blockLevel: hard-block` report requires the fix and then a **full** re-review before stamping — not a delta re-check of the flagged point (queue mode: park the item before stamping — fix + full re-review happen on resume); a `blockLevel: soft-block` report pauses the item for operator arbitration (interactive: structured question; queue mode: park + continue, per `_shared/fo-pipeline-conventions.md` §Review blocking semantics).
 4. If the verdict is `approved` (`blockLevel: pass`) **and** the report contains zero open entries across all axes, proceed to step 4.12.
-5. If the review carries **any open finding** — for `forge/review-findings@1` reports, `kind: finding` with `status: open`; for pre-contract reports, any heading-recorded finding regardless of severity — proceed to step 4.11 (fix). Do not interpret an `approved` verdict as "no findings" for a pre-contract report; for a structured report a `pass` has zero open entries. An omitted preference has no entry and needs no fix.
+5. If the review carries **any open finding** — for `forge/review-findings@2` reports, `kind: finding` with `status: open` and severity `critical` or `warning`; for pre-contract reports, any heading-recorded finding regardless of severity — proceed to step 4.11 (fix). Do not interpret an `approved` verdict as "no findings" for a pre-contract report; for a structured report a `pass` has zero open entries (captured deferred observations are not open). An omitted preference has no entry and needs no fix.
 6. If the report carries no open finding but does carry open notes (for example a `warning` whose open entries are all `kind: note`), run one follow-up review round that answers them — each note ends `resolved` with its resolution recorded, or becomes a `finding` if answering it exposes a defect. If notes remain open after that round at T3, escalate to `soft-block` and pause for operator arbitration; never stamp with unanswered open notes.
 
 **This step is MANDATORY.** Do not skip it, even if the implementation seems clean. The review is the quality gate that catches DNA misalignment, forward-only violations, Compass drift, and agent clarity issues that implementation authors miss.
@@ -342,18 +344,18 @@ A T2 review that returns `pass`/`warning` is recorded and the step continues; `s
 
 #### 4.11. Fix review findings (fo-fix)
 
-If `fo-review` (step 4.10) reported **any open finding** — structured `kind: finding` with `status: open`, or any heading-recorded finding in a pre-contract report, regardless of severity — invoke `fo-fix` via the `skill` tool. It applies the review findings iteratively: fix → typecheck → commit → re-check.
+If `fo-review` (step 4.10) reported **any serious open finding** — structured `kind: finding` with `status: open` and severity `critical`/`warning`, or any heading-recorded finding in a pre-contract report — invoke `fo-fix` via the `skill` tool. It applies the review findings iteratively: fix → typecheck → commit → re-check.
 
 1. Invoke `fo-fix` with the review report. Wait for it to complete.
 2. After `fo-fix` returns, re-run `fo-review` to confirm all findings are resolved.
 3. If new findings appear, repeat the fix cycle. Maximum 3 iterations (a `hard-block` caps at 2 cycles, then escalates to the operator regardless).
 4. If findings persist after 3 iterations, stop and report to the operator.
 
-If `fo-review` returned `blockLevel: pass` with zero open entries, skip this step — a structured `pass` may legitimately carry closed observations, and body prose is non-operative elaboration. Enter Fix for every open `kind: finding` entry routed here by step 4.10.5; for a pre-contract report, enter Fix whenever any axis section records a finding and skip only when every axis states no issues.
+If `fo-review` returned `blockLevel: pass` with zero open entries, skip this step — a structured `pass` may legitimately carry closed observations, and body prose is non-operative elaboration. Enter Fix for every serious open `kind: finding` entry routed here by step 4.10.5; use explicit `fix all` only when the operator asks to include deferred observations; for a pre-contract report, enter Fix whenever any axis section records a finding and skip only when every axis states no issues.
 
 #### 4.11a. Stamp implemented — after review evidence
 
-Only after the mandatory independent review is committed, all open findings are resolved, and the work view (when present) returns `stamp`, transition the RFC to `implemented` using `rfc.implement.stamp`. If the work view instead returns `review`, `repair`, or `blocked`, follow that diagnostic — never bypass the underlying gate.
+Only after the mandatory independent review is committed, all serious open findings are resolved, every deferred observation is captured, and the work view (when present) returns `stamp`, transition the RFC to `implemented` using `rfc.implement.stamp`. If the work view instead returns `review`, `repair`, or `blocked`, follow that diagnostic — never bypass the underlying gate.
 
 1. Run the stamp command with `--check-criteria` (the default repair invocation):
 
@@ -564,21 +566,21 @@ After the documentation audit, invoke `fo-review` via the `skill` tool. It perfo
 2. Invoke `fo-review` with the diff range **in `independent` mode** (pipeline-invoked reviews default to clean-context dispatch; artifacts-only inputs). Wait for it to complete (persist + commit the review report).
 3. Read the review report. **Check `blockLevel` first, before the generic findings→fix routing:** `hard-block` → fix then **full** re-review (2-cycle cap, then escalate; queue mode: park before stamping, fix + re-review on resume); `soft-block` → pause for operator arbitration per `_shared/fo-pipeline-conventions.md` §Review blocking semantics.
 4. If the verdict is `approved` (`blockLevel: pass`) **and** the report contains zero open entries across all axes, proceed to step 5.9.
-5. If the review carries **any open finding** — for `forge/review-findings@1` reports, `kind: finding` with `status: open`; for pre-contract reports, any heading-recorded finding regardless of severity — proceed to step 5.8 (fix). Do not interpret an `approved` verdict as "no findings" for a pre-contract report; for a structured report a `pass` has zero open entries.
+5. If the review carries **any open finding** — for `forge/review-findings@2` reports, `kind: finding` with `status: open` and severity `critical` or `warning`; for pre-contract reports, any heading-recorded finding regardless of severity — proceed to step 5.8 (fix). Do not interpret an `approved` verdict as "no findings" for a pre-contract report; for a structured report a `pass` has zero open entries (captured deferred observations are not open).
 6. If the report carries no open finding but does carry open notes (for example a `warning` whose open entries are all `kind: note`), run one follow-up review round that answers them — each note ends `resolved` with its resolution recorded, or becomes a `finding` if answering it exposes a defect. If notes remain open after that round at T3, escalate to `soft-block` and pause for operator arbitration; never stamp with unanswered open notes.
 
 **This step is MANDATORY.** Do not skip it.
 
 #### 5.8. Fix review findings (fo-fix)
 
-If `fo-review` (step 5.7) reported **any open finding** (structured `kind: finding` with `status: open`, or any heading-recorded finding in a pre-contract report, regardless of severity), invoke `fo-fix` via the `skill` tool.
+If `fo-review` (step 5.7) reported **any serious open finding** (structured `kind: finding` with `status: open` and severity `critical`/`warning`, or any heading-recorded finding in a pre-contract report), invoke `fo-fix` via the `skill` tool.
 
 1. Invoke `fo-fix` with the review report. Wait for it to complete.
 2. After `fo-fix` returns, re-run `fo-review` to confirm all findings are resolved.
 3. If new findings appear, repeat the fix cycle. Maximum 3 iterations (2 for `hard-block`, then escalate to the operator).
 4. If findings persist after 3 iterations, stop and report to the operator.
 
-If `fo-review` returned `blockLevel: pass` with zero open entries, skip this step — a structured `pass` may legitimately carry closed observations, and body prose is non-operative elaboration. Enter Fix for every open `kind: finding` entry routed here by step 5.7.5; for a pre-contract report, enter Fix whenever any axis section records a finding and skip only when every axis states no issues.
+If `fo-review` returned `blockLevel: pass` with zero open entries, skip this step — a structured `pass` may legitimately carry closed observations, and body prose is non-operative elaboration. Enter Fix for every serious open `kind: finding` entry routed here by step 5.7.5; use explicit `fix all` only when the operator asks to include deferred observations; for a pre-contract report, enter Fix whenever any axis section records a finding and skip only when every axis states no issues.
 
 #### 5.9. ADR code-trace
 
@@ -693,5 +695,5 @@ When an RFC was planned in this session, prefer implementing it in this session 
 - **Do not weaken DNA invariants.** If implementation reveals an invariant conflict, escalate via `rfc.supersede.propose` instead of working around it.
 - **Compass scaffolding on new files.** Non-trivial new source files in `apps/` or `packages/` must carry `MODULE_CONTRACT` and `CHANGE_SUMMARY`. Check the project's invariants file for the canonical Compass markup rule.
 - **Compass terminology, not GRACE.** Use Compass in all new code, docs, and log messages.
-- **Review and fix are MANDATORY.** After implementation and doc-audit, always run `fo-review` (step 4.10 / 5.7) and `fo-fix` (step 4.11 / 5.8) if **any open finding** exists in the review report — structured `kind: finding` with `status: open`, or any heading-recorded finding in a pre-contract report, regardless of severity. Do not stamp `implemented` without a review report in `docs/reviews/code/`. A structured `pass` has zero open entries; a pre-contract `approved` verdict does NOT mean "skip fix" — read every axis section and count every finding. This is the quality gate that catches DNA misalignment, forward-only violations, and Compass drift.
+- **Review and fix are MANDATORY.** After implementation and doc-audit, always run `fo-review` (step 4.10 / 5.7) and `fo-fix` (step 4.11 / 5.8) if **any serious open finding** exists in the review report — structured `kind: finding` with `status: open` and severity `critical`/`warning`, or any heading-recorded finding in a pre-contract report. Do not stamp `implemented` without a review report in `docs/reviews/code/`. A structured `pass` has zero open entries; a pre-contract `approved` verdict does NOT mean "skip fix" — read every axis section and count every finding. This is the quality gate that catches DNA misalignment, forward-only violations, and Compass drift.
 - **No `draft → accepted` transition for RFCs.** This skill requires RFC `status: accepted` and does not transition RFCs. Use `/fo-idea-plan` for that transition.

@@ -130,12 +130,51 @@ async function makeGitRepo(dir: string): Promise<void> {
   execFileSync("git", ["init"], { cwd: dir, timeout: 5000 });
   execFileSync("git", ["config", "user.email", "test@test.com"], { cwd: dir, timeout: 5000 });
   execFileSync("git", ["config", "user.name", "Test"], { cwd: dir, timeout: 5000 });
+  try {
+    execFileSync("git", ["add", "forge.yaml"], { cwd: dir, timeout: 5000, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "test fixture config"], { cwd: dir, timeout: 5000, stdio: "ignore" });
+  } catch {
+    // Some fixtures create forge.yaml later or not at all.
+  }
 }
 
 async function commitAll(dir: string, message: string): Promise<string> {
   execFileSync("git", ["add", "-A"], { cwd: dir, timeout: 5000 });
   execFileSync("git", ["commit", "-m", message], { cwd: dir, timeout: 5000 });
   return execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, timeout: 5000 }).toString().trim();
+}
+
+
+async function commitPassingAdrReview(dir: string, adrId: string, candidateSha: string): Promise<void> {
+  const reportDir = join(dir, "docs", "reviews", "code", "packages-test");
+  await mkdir(reportDir, { recursive: true });
+  await writeFile(
+    join(reportDir, "review-2026-12-21-12-00-packages-test.md"),
+    `---
+reviewId: REVIEW-${adrId}-PASS
+adrId: ${adrId}
+candidateSha: ${candidateSha}
+reviewer:
+  skill: fo-review
+  isolation: isolated-inline
+  isolationFallback: policy-forbids-dispatch
+  model: test-model
+date: 2026-12-21
+verdict: approved
+escalation: none
+observations: []
+diffRange: base...HEAD
+filesReviewed:
+  - code.ts
+blockLevel: pass
+contractSemantics: none
+---
+
+# review
+`,
+  );
+  execFileSync("git", ["add", "docs/reviews"], { cwd: dir, timeout: 5000 });
+  execFileSync("git", ["commit", "-m", `review: ${adrId} final pass`], { cwd: dir, timeout: 5000 });
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -146,6 +185,7 @@ describe("adr.implement.stamp", () => {
   beforeEach(async () => {
     workspaceRoot = await mkdtemp(join(tmpdir(), "adr-stamp-test-"));
     await mkdir(join(workspaceRoot, "docs", "adrs"), { recursive: true });
+    await writeFile(join(workspaceRoot, "forge.yaml"), "schema: forge/config@1\nproject:\n  name: fixture\npaths: {}\nbindings:\n  schema: forge/bindings@1\n  commands: {}\n  paths:\n    reviewsDir: docs/reviews\n");
     await makeGitRepo(workspaceRoot);
   });
 
@@ -270,6 +310,7 @@ describe("adr.implement.stamp", () => {
 
     await writeFile(join(workspaceRoot, "code.ts"), "console.log('hello');");
     const sha = await commitAll(workspaceRoot, "implement: ADR-0001 add feature");
+    await commitPassingAdrReview(workspaceRoot, "ADR-0001", sha);
 
     const result = await runAdrImplementStamp(
       makeInput("ADR-0001", sha),
@@ -459,6 +500,25 @@ describe("adr.implement.stamp", () => {
     expect(result.data?.status).toBe("pass");
   });
 
+  it("rejects an implementation-bearing ADR commit without final-pass review evidence", async () => {
+    await writeFile(
+      join(workspaceRoot, "docs", "adrs", "adr-0001-test.md"),
+      ADR_BODY("ADR-0001", "accepted"),
+    );
+    await commitAll(workspaceRoot, "add ADR-0001");
+
+    await writeFile(join(workspaceRoot, "code.ts"), "console.log('hello');");
+    const sha = await commitAll(workspaceRoot, "implement: ADR-0001 add feature");
+
+    const result = await runAdrImplementStamp(
+      makeInput("ADR-0001", sha),
+      makeContext(workspaceRoot),
+    );
+
+    expect(result.data?.status).toBe("fail");
+    expect(result.data?.violations.some((v) => v.rule === "ADR-IMP-06")).toBe(true);
+  });
+
   // ── Dry-run ──────────────────────────────────────────────────────────────────
 
   it("dry-run checks preconditions without mutating file", async () => {
@@ -468,6 +528,7 @@ describe("adr.implement.stamp", () => {
 
     await writeFile(join(workspaceRoot, "code.ts"), "console.log('hello');");
     const sha = await commitAll(workspaceRoot, "implement: ADR-0001 add feature");
+    await commitPassingAdrReview(workspaceRoot, "ADR-0001", sha);
 
     const originalContent = await readFile(adrPath, "utf-8");
 
@@ -493,6 +554,7 @@ describe("adr.implement.stamp", () => {
 
     await writeFile(join(workspaceRoot, "code.ts"), "console.log('hello');");
     const sha = await commitAll(workspaceRoot, "implement: ADR-0001 add feature");
+    await commitPassingAdrReview(workspaceRoot, "ADR-0001", sha);
 
     const result = await runAdrImplementStamp(
       makeInput("ADR-0001", sha),

@@ -391,6 +391,14 @@ families:
     certified-by: null
     evidence: null
     remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
+  - family: remediation
+    commands: []
+    tier: Tier-G
+    status: refuses
+    refuses: WIN32-VERIFIER-POSIX-ONLY
+    certified-by: null
+    evidence: null
+    remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: queue
     commands: []
     tier: Tier-U

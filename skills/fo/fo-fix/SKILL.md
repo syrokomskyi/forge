@@ -21,6 +21,7 @@ triggerPhrases: ["исправим", "примени findings", "fix all", "fix 
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
 <item>RFC-0046: machine-canonical findings consumption — block-first enumeration, malformed-entry error checkpoint, no prose fallback</item>
+  <item>RFC-0087: severity-aware default worklist — critical + warning synchronous, observations deferred, explicit fix-all mode</item>
   <item>RFC-1332: step 4 — reason-gated tests in fo-idea-implement, fo-add-tests, fo-fix</item>
   <item>Actionable findings — every recorded open finding is a work item; Fix never removes, demotes, or waives one by calling it cosmetic</item>
 <item>RFC-1440: fo-reproduce skill + pipeline wiring
@@ -78,20 +79,21 @@ Scan the current session for evidence of a review:
 
 If no review is found, run `/fo-review` (or execute its process inline) on the artifact, wait for the review output, and use that as the fix list.
 
-### 1a. Machine-canonical findings consumption (`forge/review-findings@1`)
+### 1a. Machine-canonical findings consumption (`forge/review-findings@2`)
 
-When the persisted review report declares `findingsSchema: forge/review-findings@1` in its frontmatter:
+When the persisted review report declares `findingsSchema: forge/review-findings@2` in its frontmatter:
 
-- Consumption is tri-state and fail-closed: absent marker means permanent pre-contract archaeology (heading parsing); exact `forge/review-findings@1` means structured consumption; any other `findingsSchema` value is an error checkpoint — the runtime cannot validate what it does not know.
-- fo-fix enumerates findings exclusively from the structured entries in the frontmatter `observations[]` array — never from heading scanning or body prose. Actionable entries are exactly `kind: finding` with `status: open`; entries already `resolved`/`waived`/`disputed` are evidence of prior rounds, not work items, and entries with `kind: note` carry no fix obligation.
-- "No discretionary skipping" is checkable: every finding entry with `status: open` must end the fix loop either `resolved` (verified in a follow-up round) or reclassified `disputed`/`waived` with attribution recorded. The reviewer's actionability filter decides what became a finding; Fix never re-filters — a recorded finding is actionable regardless of severity.
+- Consumption is tri-state and fail-closed: absent marker means permanent pre-contract archaeology (heading parsing); exact `forge/review-findings@2` means structured consumption; any other `findingsSchema` value is an error checkpoint — the runtime cannot validate what it does not know.
+- fo-fix enumerates findings exclusively from the structured entries in the frontmatter `observations[]` array — never from heading scanning or body prose. The **default worklist** is exactly `kind: finding` with `status: open` whose severity is `critical` or `warning`; entries with `kind: note` carry no fix obligation; resolved/waived/disputed entries and `deferred` observation entries are not default work items; deferred observations are already captured remediation backlog truth.
+- An explicit operator invocation of `fix all` expands the worklist to every recorded `open` or `deferred` finding. Notes remain outside the worklist in both modes.
+- "No discretionary skipping" is checkable inside the selected mode: every default-mode serious open finding must end the fix loop either `resolved` (verified in a follow-up round) or reclassified `disputed`/`waived` with attribution recorded. The reviewer's severity calibration decides what became serious; Fix never re-filters or demotes a warning to an observation to avoid work.
 - A preference omitted by the reviewer has no entry at all, so a preferences-only diff arrives as `blockLevel: pass` with `observations: []` and produces zero edits. A note that argues for an edit is still a note, not a work item.
 - A malformed structured entry (missing required field, out-of-enum value, duplicate id, `fix` missing on a finding or present on a note) is an error checkpoint: stop and report — never fall back to prose parsing of that report, since silent fallback would void the canonicalness the contract creates.
 - Reports without the marker (pre-contract artifacts) are consumed by the existing heading-based parsing unchanged — persisted reports are immutable evidence and heading parsing for them is permanent.
 
 ### 2. Apply fixes
 
-Use the review findings as the fix list. The verdict is **not** a stop signal — even an `Approved` review (legacy or lax criteria) may contain findings that must be fixed. For reports declaring `findingsSchema: forge/review-findings@1`, the fix list is exactly the structured `kind: finding` entries (per §1a) — axis-section prose is non-operative elaboration, read it only when an entry’s `fix` instruction needs context. For pre-contract reports, read every axis section and process every finding, regardless of what the verdict line says.
+Use the review findings as the fix list. The verdict is **not** a stop signal — even an `Approved` review (legacy or lax criteria) may contain findings that must be fixed. For reports declaring `findingsSchema: forge/review-findings@2`, the default fix list is the structured serious open findings (per §1a); `fix all` adds deferred observation findings — axis-section prose is non-operative elaboration, read it only when an entry’s `fix` instruction needs context. For pre-contract reports, read every axis section and process every finding, regardless of what the verdict line says.
 
 **Before removing anything, read `_shared/fo-pipeline-conventions.md` §Removal discipline.** A fix that removes a field, prop, function, or config entry without investigating its origin is a contract violation. Validation errors often mean the schema hasn't caught up with the intended model — the fix is to extend the schema, not to strip the content.
 
@@ -99,10 +101,10 @@ Process findings by axis severity:
 
 1. **Verdict Rejected** — the change has a fundamental flaw (DNA violation, backward compatibility layer, storage policy bypass). Fix all failures before anything else.
 2. **Axis B / D / E failures** — DNA alignment, forward-only compliance, and agent-facing clarity are hard failures. Fix these next. Do not skip without explicit user approval.
-3. **Axis A / C / F / G findings** — structural correctness, ecosystem fit, pragmatism, and blind spots. Fix **every recorded finding**. Once recorded, a finding is not re-litigated: Fix cannot remove, demote, or waive it merely by calling it cosmetic, minor, or a preference. Address it even when the patch is one character, and verify the remedy on the reviewed candidate.
+3. **Axis A / C / F / G findings** — structural correctness, ecosystem fit, pragmatism, and blind spots. Fix every recorded finding in the selected worklist. Once inside that worklist, a finding is not re-litigated: Fix cannot remove, demote, or waive it merely by calling it cosmetic, minor, or a preference. Address it even when the patch is one character, and verify the remedy on the reviewed candidate. Deferred observations outside `fix all` remain captured backlog, not skipped work.
 4. **Spec compliance gaps** — missing or partial requirements from the original spec. Fix in order of importance.
 
-**No discretionary skipping.** Every open finding must end the fix loop either `resolved` (verified in a follow-up round) or with an attributable disposition the contract allows — `disputed` or `waived` with the reason recorded and operator approval where the contract requires it. Reclassifying a recorded finding as cosmetic is not a disposition. If a finding is truly a false positive, the agent MUST explain why in the session output and get explicit user approval before disputing it — but the default is to fix, not to skip.
+**No discretionary skipping.** Every selected serious open finding must end the fix loop either `resolved` (verified in a follow-up round) or with an attributable disposition the contract allows — `disputed` or `waived` with the reason recorded and operator approval where the contract requires it. Reclassifying a recorded finding as cosmetic is not a disposition. If a finding is truly a false positive, the agent MUST explain why in the session output and get explicit user approval before disputing it — but the default is to fix, not to skip.
 
 If the review used the legacy format (`[Critical errors]`, `[Warnings]`, `[Concrete refactor]`), map: Critical → priority 1, Warnings → priority 2, Refactor → priority 3.
 
@@ -200,7 +202,7 @@ When invoked to resolve an in-progress git merge or rebase conflict:
 
 ## Completion criteria
 
-- The review findings were all addressed with code changes. No finding was skipped without explicit user approval for each individual skip.
+- Every finding in the selected worklist (`critical + warning` by default; every open/deferred finding under explicit `fix all`) was addressed with code changes or an attributable allowed disposition. No selected finding was skipped without explicit user approval for each individual skip.
 - Root `root build` / `turbo run build` was **not** run.
 - Scoped typecheck verification (`astro check` for touched apps, `tsc --noEmit` for touched packages) passes for every touched workspace, **or** verification was skipped because all changes were comment-only or documentation-only.
 - At least one fix commit exists on the branch.

@@ -361,7 +361,7 @@ describe("RFC-0046 — forge/review-findings@1 schema validation", () => {
   });
 
   it("unknown schema id refuses", () => {
-    const review = base({ findingsSchema: "forge/review-findings@2", observations: [] });
+    const review = base({ findingsSchema: "forge/review-findings@3", observations: [] });
     expect(persistedReviewContractFailures(review).some((f) => f.includes("unknown findingsSchema"))).toBe(true);
   });
 
