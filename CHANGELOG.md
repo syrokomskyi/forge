@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.0.0] — Unreleased
+
+_Severity-aware review closure and a deterministic remediation lifecycle: serious findings remain synchronous, evidence-backed observations become captured backlog truth, and final implementation closure requires an independent `pass` under `forge/review-findings@2`._
+
+### Added
+
+- Add the four-command remediation lifecycle surface (RFC-0087): `remediation.capture` ingests schema-valid v2 review findings into immutable per-repository event records, `remediation.briefing` derives deterministic root-cause proposals and measurement projections, `remediation.select` records digest-bound operator authority, and `remediation.close` records evidence-bound closure or reopening. Canonical lifecycle facts live as byte-stable `forge/remediation-event@1` files under `docs/remediation/events/`; derived briefings and fleet projections bind their exact input artifacts rather than becoming a second ledger.
+- Add the cooperative remediation execution boundary: repository-scoped heartbeat leases, digest-invalidating proposal refreshes, medium/high-risk approved-plan blast radii, machine-targeted validation artifacts, exact proof tokens, finally-path lease release, retry-safe terminal-event idempotency, and read-only control-plane fleet projection.
+- Add `forge/review-findings@2` operational findings: durable `findingId` identity, explicit deferred-observation semantics, attributable disputed/waived dispositions, verdict arithmetic in which warning reviews are non-final and only zero-open `pass` evidence closes implementation.
+- Extend implementation-closing review gates across RFC stamping, implementation-bearing ADR stamping, and integration preflight: newest evidence must be independent, schema-v2, capture-complete, contract-valid, candidate/freshness bound, and mode-truthfully dispatched. Canonical `X-ADR` trailers are first-class ADR implementation provenance, and multi-file remediation closure must prove review coverage of the actual committed implementation diff.
+- Add the integration-refusal research note, citation metadata, and documentation links for the published retrospective baseline “What Happens After an Integration Refusal?”.
+
+### Changed
+
+- `fo-fix` now has a fixed severity contract: the default worklist is `critical + warning`; only an explicit operator `fix all` invocation expands it to every recorded open or deferred finding. Pure taste and notes do not become remediation work items.
+- Review closure is forward-only: pre-v2/prose findings remain historical evidence but cannot feed operational remediation or close new implementation work.
+- `fo-remediate` is the sole agent execution lane for selected remediation proposals; operators alone invoke `remediation.select`, while agents consume the digest-bound selection and close through deterministic commands rather than hand-editing canonical events.
+
+### Fixed
+
+- Correct the spec-ingest next-step reference so its emitted guidance names the intended follow-up surface.
+- Close review-lifecycle edge cases found during twelve independent review rounds, including exact close reruns after lease-release failure, stale-lock and redeferral invalidation, fleet event ordering, shared persisted-report validation, non-hex fixed-point review ranges, and host-independent TypeScript availability detection in `codebase.measure`.
+
+### Scope
+
+- This is a major governance/process contract release. It does not backfill prose review reports, create a central canonical cross-product remediation ledger, automatically execute deferred observations, or weaken the independent-review requirement.
+- Deferred observations remain backlog truth requiring explicit operator selection; low-risk selection does not authorize contract, trust-boundary, or high-risk architectural mutation.
+- The research artifact is a descriptive baseline for a historical deployment, not validation evidence for the current implementation.
+
 ## [11.7.5] — 2026-12-20
 
 _Trust-boundary security hardening: the evidence verifier's gitdir overlay now binds every minted consult file to one capture byte generation, and forge-owned operational evidence no longer exhausts the overlay's availability budget._
