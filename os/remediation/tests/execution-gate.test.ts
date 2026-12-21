@@ -49,7 +49,7 @@ describe("remediation execution gate", () => {
     const receiptPath = "docs/reviews/dispatch/remediation-close.yaml";
     await mkdir(join(root, "docs/reviews/dispatch"), { recursive: true });
     await writeFile(join(root, receiptPath), receipt);
-    const independentReview = `---\nreviewId: REVIEW-REMEDIATION\ncandidateSha: ${candidateSha}\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\n  backend: opencode\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${sha256Text(receipt)}\ndate: 2026-12-21\nverdict: approved\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nobservations: []\ndiffRange: base...HEAD\nfilesReviewed:\n  - src/runtime.ts\ncontractSemantics: none\n---\n\n# Review\n`;
+    const independentReview = `---\nreviewId: REVIEW-REMEDIATION\ncandidateSha: ${candidateSha}\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\n  backend: opencode\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${sha256Text(receipt)}\ndate: 2026-12-21\nverdict: approved\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nobservations: []\ndiffRange: ${candidateSha}...HEAD\nfilesReviewed:\n  - src/runtime.ts\ncontractSemantics: none\n---\n\n# Review\n`;
     await mkdir(join(root, "docs/reviews/code/forge"), { recursive: true });
     await writeFile(join(root, "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md"), independentReview);
     for (const args of [["add", "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md", receiptPath], ["commit", "-q", "-m", "closure review evidence"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
@@ -62,9 +62,11 @@ describe("remediation execution gate", () => {
     const prematureMissingEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "missing-evidence.txt", outcome: "closed" }), context);
     expect(prematureMissingEvidence.exitCode).toBe(1);
     expect(prematureMissingEvidence.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-06");
+    await writeExecutionLock(root, resolveIo(undefined), { schema: "forge/remediation-execution-lock@1", proposalId: proposal.proposalId, proposalDigest: proposal.proposalDigest, executionId: "exec-1", agent: "test", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pid: process.pid });
     const blocked = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/evidence.txt", outcome: "closed" }), context);
     expect(blocked.exitCode).toBe(1);
     expect(blocked.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-06");
+    await writeExecutionLock(root, resolveIo(undefined), { schema: "forge/remediation-execution-lock@1", proposalId: proposal.proposalId, proposalDigest: proposal.proposalDigest, executionId: "exec-1", agent: "test", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pid: process.pid });
 
     await writeFile(join(root, "plan.md"), planText);
     const approved = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "plan approved", plan: "plan.md" }), context));

@@ -68,10 +68,10 @@ export function deriveRemediationProposals(events: StoredRemediationEvent[]): { 
     const digest = proposalDigest(parsed.data);
     const state = prior.get(proposal.proposalId);
     let redeferredAfterClose = false;
-    if (state?.status === "closed" && state.digest === digest) {
-      const closedAt = events.filter((stored) => stored.event.eventType === "proposal-closed" && stored.event.payload["proposalId"] === proposal.proposalId && stored.event.payload["proposalDigest"] === digest).map((stored) => stored.event.occurredAt).sort().at(-1) ?? "";
+    if (state?.status === "closed") {
+      const closedAt = events.filter((stored) => stored.event.eventType === "proposal-closed" && stored.event.payload["proposalId"] === proposal.proposalId).map((stored) => stored.event.occurredAt).sort().at(-1) ?? "";
       redeferredAfterClose = group.some((fact) => (deferredAgainAt.get(fact.findingId) ?? "") > closedAt);
-      if (!redeferredAfterClose) continue;
+      if (state.digest === digest && !redeferredAfterClose) continue;
     }
     const selected = state?.selectedDigest !== undefined;
     const selectedAt = events.filter((stored) => stored.event.eventType === "proposal-selected" && stored.event.payload["proposalId"] === proposal.proposalId && stored.event.payload["proposalDigest"] === digest).map((stored) => stored.event.occurredAt).sort().at(-1);
@@ -82,7 +82,7 @@ export function deriveRemediationProposals(events: StoredRemediationEvent[]): { 
       digest,
       score: ranking(parsed.data).score,
       rankingInputs: ranking(parsed.data).inputs,
-      lifecycle: redeferredAfterClose ? "reopened" : state?.status ?? "open",
+      lifecycle: redeferredAfterClose ? "reopened" : state?.digest === digest ? state?.status ?? "open" : "open",
       selected,
       selectionValid: selected && state?.selectedDigest === digest && !selectionInvalidatedByRedeferral,
     });

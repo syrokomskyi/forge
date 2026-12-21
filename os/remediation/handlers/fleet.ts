@@ -57,6 +57,7 @@ export async function runRemediationFleetBriefing(
           digests.push({ path, sha256: sha256Text(show.stdout) });
         } catch { error = `invalid YAML event ${path}`; }
       }
+      valid.sort((a, b) => a.event.occurredAt.localeCompare(b.event.occurredAt) || a.event.eventId.localeCompare(b.event.eventId));
       const derived = deriveRemediationProposals(valid);
       const state = deriveRemediationState(valid);
       const openDeferred = [...state.findings.values()].filter((f) => f.status === "deferred").length;

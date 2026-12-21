@@ -16,6 +16,7 @@ import { executionLockFresh, readExecutionLock, releaseExecutionLockIfMatches } 
 import { appendRemediationEvent, loadRemediationEvents, sha256Text, withRemediationWriteLock } from "../store.ts";
 import { deriveProposalStates } from "../state.ts";
 import { implementationSurface, provenReviewDispatchReceiptBlob, reviewDispatchReceiptSurface, reviewEvidenceSurface, validReviewDispatchReceipt } from "../../rfc/implementation-surface.ts";
+import { persistedReviewContractFailures, type CommittedReview } from "../../rfc/handlers/implement-stamp-deviations.ts";
 import { analyzeReviewFindingsV2 } from "../../rfc/review-findings-schema.ts";
 import { remediationWindowsRefusal } from "../windows.ts";
 import type { PlatformRefusal } from "../../../src/platform/platform.ts";
@@ -55,40 +56,39 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         event.event.payload["proposalId"] === proposalId && event.event.payload["executionId"] === executionId);
       if (terminalEvents.length > 0) {
         if (evidenceReadError !== null) return fail(`evidence artifact cannot be read: ${evidenceReadError}`, "REM-CLOSE-03");
-        const exactTerminal = terminalEvents.find((event) => {
-          if (event.event.eventType !== wantedTerminalType) return false;
-          const ref = event.event.payload["evidenceRef"];
-          return ref !== null && typeof ref === "object" && !Array.isArray(ref) &&
-            (ref as Record<string, unknown>)["path"] === evidenceRef && (ref as Record<string, unknown>)["sha256"] === evidenceSha256;
-        });
-        if (exactTerminal !== undefined) {
-          const linkage = stored.events.find((event) => event.event.eventType === "proposal-execution-linked" && event.event.payload["proposalId"] === proposalId && event.event.payload["executionId"] === executionId);
-          const artifacts = [...(linkage !== undefined ? [linkage.path] : []), exactTerminal.path];
-          return { data: { command: "remediation.close", status: "pass", artifacts, counts: { events: 0 }, diagnostics: [] }, exitCode: 0, summary: `${proposalId} ${outcome} already recorded` };
+        if (terminalEvents.length !== 1 || terminalEvents[0]!.event.eventType !== wantedTerminalType) {
+          return fail(`execution id ${executionId} already has conflicting terminal outcome truth`, "REM-CLOSE-19");
         }
-        if (terminalEvents.some((event) => event.event.eventType !== wantedTerminalType)) {
-          return fail(`execution id ${executionId} already has a conflicting terminal outcome`, "REM-CLOSE-19");
-        }
-        return fail(`execution id ${executionId} already has terminal truth bound to different evidence`, "REM-CLOSE-19");
-      }
-      const derived = deriveRemediationProposals(stored.events);
-      const current = derived.proposals.find((p) => p.proposal.proposalId === proposalId);
-      if (!current) return fail(`proposal ${proposalId} is not current/actionable`, "REM-CLOSE-04");
-      const states = deriveProposalStates(stored.events);
-      const selection = states.get(proposalId);
-      if (selection?.selectedDigest !== current.digest || !current.selectionValid) return fail(`proposal ${proposalId} lacks fresh current digest-bound selection`, "REM-CLOSE-05");
-      const effectiveRisk = selection.selectionRiskTier ?? current.proposal.riskTier;
-      if (rank[effectiveRisk as keyof typeof rank] >= rank.medium && (selection.selectionPlanRef === undefined || selection.selectionPlanSha256 === undefined)) {
-        return fail(`${effectiveRisk}-risk proposal requires digest-bound plan approval before execution`, "REM-CLOSE-06");
+        const terminal = terminalEvents[0]!;
+        const linkage = stored.events.find((event) => event.event.eventType === "proposal-execution-linked" && event.event.payload["proposalId"] === proposalId && event.event.payload["executionId"] === executionId);
+        const ref = terminal.event.payload["evidenceRef"];
+        const exact = linkage !== undefined && terminal.event.payload["proposalDigest"] === linkage.event.payload["proposalDigest"] &&
+          ref !== null && typeof ref === "object" && !Array.isArray(ref) &&
+          (ref as Record<string, unknown>)["path"] === evidenceRef && (ref as Record<string, unknown>)["sha256"] === evidenceSha256 &&
+          (outcome !== "reopened" || terminal.event.payload["reason"] === reason);
+        if (!exact) return fail(`execution id ${executionId} already has terminal truth bound to different closure inputs`, "REM-CLOSE-19");
+        const artifacts = [linkage.path, terminal.path];
+        return { data: { command: "remediation.close", status: "pass", artifacts, counts: { events: 0 }, diagnostics: [] }, exitCode: 0, summary: `${proposalId} ${outcome} already recorded` };
       }
       const lockRead = await readExecutionLock(context.workspaceRoot, io);
       if (lockRead.malformed !== undefined) return fail(`execution lock malformed: ${lockRead.malformed}`, "REM-CLOSE-07");
       const lock = lockRead.lock;
-      if (!lock || lock.proposalId !== proposalId || lock.proposalDigest !== current.digest || lock.executionId !== executionId) {
+      if (!lock || lock.proposalId !== proposalId || lock.executionId !== executionId) {
         return fail("execution lock does not match proposal digest and execution id", "REM-CLOSE-08");
       }
       const fresh = executionLockFresh(lock);
       try {
+        const derived = deriveRemediationProposals(stored.events);
+        const current = derived.proposals.find((p) => p.proposal.proposalId === proposalId);
+        if (!current) return fail(`proposal ${proposalId} is not current/actionable`, "REM-CLOSE-04");
+        const states = deriveProposalStates(stored.events);
+        const selection = states.get(proposalId);
+        if (selection?.selectedDigest !== current.digest || !current.selectionValid) return fail(`proposal ${proposalId} lacks fresh current digest-bound selection`, "REM-CLOSE-05");
+        const effectiveRisk = selection.selectionRiskTier ?? current.proposal.riskTier;
+        if (rank[effectiveRisk as keyof typeof rank] >= rank.medium && (selection.selectionPlanRef === undefined || selection.selectionPlanSha256 === undefined)) {
+          return fail(`${effectiveRisk}-risk proposal requires digest-bound plan approval before execution`, "REM-CLOSE-06");
+        }
+        if (lock.proposalDigest !== current.digest) return fail("execution lock does not match proposal digest and execution id", "REM-CLOSE-08");
         if (evidenceReadError !== null) return fail(`evidence artifact cannot be read: ${evidenceReadError}`, "REM-CLOSE-03");
         if (!fresh && outcome === "closed") return fail("execution lock heartbeat is stale; a closed outcome requires a fresh execution lease", "REM-CLOSE-09");
         let planContent: string | undefined;
@@ -226,6 +226,35 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           }
           const analysis = analyzeReviewFindingsV2(reviewFm["observations"]);
           if (analysis.errors.length > 0 || analysis.openEntries.length > 0) return fail("closure review is malformed or carries open findings", "REM-CLOSE-17");
+          const reviewerForContract = reviewFm["reviewer"] !== null && typeof reviewFm["reviewer"] === "object" && !Array.isArray(reviewFm["reviewer"]) ? reviewFm["reviewer"] as Record<string, unknown> : {};
+          const contractReview: CommittedReview = {
+            path: reviewPath,
+            reviewId: typeof reviewFm["reviewId"] === "string" ? reviewFm["reviewId"] : "malformed:missing",
+            deviations: [],
+            ...(typeof reviewFm["isolation"] === "string" ? {} : {}),
+            ...(typeof reviewerForContract["isolation"] === "string" ? { isolation: reviewerForContract["isolation"] as string } : {}),
+            ...(typeof reviewerForContract["isolationFallback"] === "string" ? { isolationFallback: reviewerForContract["isolationFallback"] as string } : {}),
+            ...(typeof reviewerForContract["skill"] === "string" ? { reviewerSkill: reviewerForContract["skill"] as string } : {}),
+            ...(typeof reviewerForContract["model"] === "string" ? { reviewerModel: reviewerForContract["model"] as string } : {}),
+            ...(typeof reviewerForContract["backend"] === "string" ? { reviewerBackend: reviewerForContract["backend"] as string } : {}),
+            ...(reviewerForContract["selection"] !== null && typeof reviewerForContract["selection"] === "object" && !Array.isArray(reviewerForContract["selection"]) ? { reviewerSelection: reviewerForContract["selection"] as Record<string, unknown> } : {}),
+            ...(typeof reviewerForContract["dispatchReceipt"] === "string" ? { dispatchReceipt: reviewerForContract["dispatchReceipt"] as string } : {}),
+            ...(typeof reviewerForContract["dispatchReceiptSha256"] === "string" ? { dispatchReceiptSha256: reviewerForContract["dispatchReceiptSha256"] as string } : {}),
+            ...(typeof reviewFm["date"] === "string" ? { date: reviewFm["date"] as string } : {}),
+            ...(Array.isArray(reviewFm["observations"]) ? { observations: reviewFm["observations"] as unknown[] } : {}),
+            ...(typeof reviewFm["findingsSchema"] === "string" ? { findingsSchema: reviewFm["findingsSchema"] as string } : {}),
+            ...(typeof reviewFm["verdict"] === "string" ? { verdict: reviewFm["verdict"] as string } : {}),
+            ...(typeof reviewFm["blockLevel"] === "string" ? { blockLevel: reviewFm["blockLevel"] as string } : {}),
+            ...(typeof reviewFm["escalation"] === "string" ? { escalation: reviewFm["escalation"] as string } : {}),
+            ...(typeof reviewFm["diffRange"] === "string" ? { diffRange: reviewFm["diffRange"] as string } : {}),
+            ...(Array.isArray(reviewFm["filesReviewed"]) ? { filesReviewed: reviewFm["filesReviewed"] as string[] } : {}),
+            ...(typeof reviewFm["candidateSha"] === "string" ? { candidateSha: reviewFm["candidateSha"] as string } : {}),
+            ...(typeof reviewFm["contractSemantics"] === "string" ? { contractSemantics: reviewFm["contractSemantics"] as string } : {}),
+            ...(Array.isArray(reviewFm["contractImpactSurfaces"]) ? { contractImpactSurfaces: reviewFm["contractImpactSurfaces"] as string[] } : {}),
+          };
+          const contractFailures = persistedReviewContractFailures(contractReview);
+          if (contractFailures.length > 0) return fail(`closure review does not satisfy the persisted fo-review contract: ${contractFailures[0]}`, "REM-CLOSE-17");
+          if (typeof reviewFm["diffRange"] !== "string" || !/^[0-9a-f]{40}\.\.\.HEAD$/.test(reviewFm["diffRange"])) return fail("closure review diffRange is not bound to a fixed full candidate base", "REM-CLOSE-17");
           const reviewer = reviewFm["reviewer"];
           const isolation = reviewer !== null && typeof reviewer === "object" && !Array.isArray(reviewer) ? (reviewer as Record<string, unknown>)["isolation"] : undefined;
           if (isolation !== "subagent" && isolation !== "isolated-inline") return fail("closure review lacks honest independent isolation", "REM-CLOSE-17");
