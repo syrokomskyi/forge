@@ -58,7 +58,7 @@ function gitFor(opts: {
         if (index < 0) return null;
         const message = commits[index]!;
         const subject = message.split("\n", 1)[0] ?? "";
-        return `${subject}\x1f${trailingTrailerValues(message, "X-RFC").join("\x00")}\x1f${trailingTrailerValues(message, "Implements").join("\x00")}\x1f${message}`;
+        return `${subject}\x1f${trailingTrailerValues(message, "X-RFC").join("\x00")}\x1f${trailingTrailerValues(message, "Implements").join("\x00")}\x1f${trailingTrailerValues(message, "X-ADR").join("\x00")}\x1f${message}`;
       }
       if (args[0] === "diff" && args[1] === "--name-only") return opts.diff === undefined ? "" : opts.diff;
       if (args[0] === "diff" && args[1] === "--name-status") return "";
@@ -233,6 +233,21 @@ describe("evaluateIntegrationReviewEvidence", () => {
     expect(res.requiredAdrs).toEqual(["ADR-0028"]);
     expect(res.failures[0]!.adrId).toBe("ADR-0028");
     expect(res.failures[0]!.message).toContain("no committed independent fo-review report");
+  });
+
+  it("detects an X-ADR trailer as first-class implementation provenance", async () => {
+    const res = await evaluateIntegrationReviewEvidence({
+      workspaceRoot: "/unused",
+      base: "base",
+      head: "HEAD",
+      reviewsDir: "docs/reviews",
+      git: gitFor({
+        commits: ["fix: correct runtime behavior\n\nX-ADR: ADR-0030"],
+        diff: "packages/forge/os/runtime.ts\n",
+        files: {},
+      }),
+    });
+    expect(res.requiredAdrs).toEqual(["ADR-0030"]);
   });
 
   it("does not require review for a docs-only ADR implementation claim", async () => {

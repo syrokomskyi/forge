@@ -120,13 +120,13 @@ async function claimEvidence(git: OriginGit, base: string, head: string): Promis
       preciseClaims.set(`${rfcId}\0${commit}`, { rfcId, commit });
     };
     for (const sha of commitsRaw.split("\n").map((line) => line.trim()).filter(Boolean)) {
-      const record = await git.run(["log", "-1", "--format=%s%x1f%(trailers:key=X-RFC,valueonly,separator=%x00)%x1f%(trailers:key=Implements,valueonly,separator=%x00)%x1f%B", sha]);
+      const record = await git.run(["log", "-1", "--format=%s%x1f%(trailers:key=X-RFC,valueonly,separator=%x00)%x1f%(trailers:key=Implements,valueonly,separator=%x00)%x1f%(trailers:key=X-ADR,valueonly,separator=%x00)%x1f%B", sha]);
       if (record === null) {
         unverifiable = true;
         continue;
       }
-      const [subject = "", trailerValues = "", implementsValues = "", body = ""] = record.split("\x1f");
-      const implementationShaped = IMPLEMENT_SUBJECT.test(subject.trim()) || trailerValues.length > 0 || implementsValues.length > 0 || /^X-RFC:\s*RFC-\d{4}/im.test(body);
+      const [subject = "", trailerValues = "", implementsValues = "", adrTrailerValues = "", body = ""] = record.split("\x1f");
+      const implementationShaped = IMPLEMENT_SUBJECT.test(subject.trim()) || trailerValues.length > 0 || implementsValues.length > 0 || adrTrailerValues.length > 0 || /^X-RFC:\s*RFC-\d{4}/im.test(body) || /^X-ADR:\s*ADR-\d{4}/im.test(body);
       if (implementationShaped) {
         for (const match of body.matchAll(RFC_ID)) broad.add(match[0]!.toUpperCase());
         for (const match of body.matchAll(ADR_ID)) broadAdr.add(match[0]!.toUpperCase());
@@ -137,6 +137,9 @@ async function claimEvidence(git: OriginGit, base: string, head: string): Promis
       }
       for (const value of implementsValues.split("\x00").filter(Boolean)) {
         for (const match of value.matchAll(RFC_ID)) addPrecise(match[0]!.toUpperCase(), sha);
+        for (const match of value.matchAll(ADR_ID)) broadAdr.add(match[0]!.toUpperCase());
+      }
+      for (const value of adrTrailerValues.split("\x00").filter(Boolean)) {
         for (const match of value.matchAll(ADR_ID)) broadAdr.add(match[0]!.toUpperCase());
       }
     }

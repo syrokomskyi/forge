@@ -29,6 +29,8 @@ describe("remediation execution gate", () => {
     const { context } = await remediationFixture("forge-rem-exec-");
     const root = context.workspaceRoot;
     const review = await writeReview(root, "review.md", [{ id: "OBS-1", findingId: "finding-a", claim: "runtime implementation missing", fix: "create runtime implementation", path: "src/runtime.ts" }]);
+    const ioForBase = resolveIo(undefined);
+    for (const args of [["add", review], ["commit", "-q", "-m", "capture review input"]]) expect((await ioForBase.exec("git", args, { cwd: root })).exitCode).toBe(0);
     expect((await runRemediationCapture(flags({ review }), context)).exitCode).toBe(0);
     const briefing = await runRemediationBriefing(flags({ write: true }), context);
     const proposal = briefing.data?.proposals?.[0] as { proposalId: string; proposalDigest: string; riskTier: string };
@@ -39,17 +41,19 @@ describe("remediation execution gate", () => {
     const validationAssertion = "defect absent: runtime implementation exists";
     const validationCommand = `test -f src/runtime.ts && printf 'REMEDIATION-PROOF finding-a ${sha256Text("runtime implementation missing")}\n'`;
     const planText = `---\nschema: forge/remediation-plan@1\nblastRadius:\n  - src\nvalidation:\n  - command: ${JSON.stringify(validationCommand)}\n    findingIds:\n      - finding-a\n    assertion: ${JSON.stringify(validationAssertion)}\n---\n\n# Approved implementation plan\n`;
+    await writeFile(join(root, "plan.md"), planText);
+    for (const args of [["add", "plan.md"], ["commit", "-q", "-m", "approved remediation plan"], ["tag", "remediation-base"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
     await mkdir(join(root, "src"), { recursive: true });
     await writeFile(join(root, "src/runtime.ts"), "export const runtime = true;\n");
-    await writeFile(join(root, "plan.md"), planText);
-    for (const args of [["add", "src/runtime.ts", "plan.md", review], ["commit", "-q", "-m", "remediation implementation"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
+    await writeFile(join(root, "src/other.ts"), "export const other = true;\n");
+    for (const args of [["add", "src/runtime.ts", "src/other.ts"], ["commit", "-q", "-m", "remediation implementation"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
     const head = await io.exec("git", ["rev-parse", "HEAD"], { cwd: root });
     const candidateSha = head.stdout.trim();
     const receipt = `schema: forge/review-dispatch@1\ndispatchId: remediation-close-test\nbackend: opencode\nbinary: /tmp/opencode\nmodel: test-model\ncwd: ${root}\npromptSha256: ${"a".repeat(64)}\nstdoutSha256: ${"b".repeat(64)}\nstderrSha256: ${"c".repeat(64)}\nstartedAt: 2026-12-21T00:00:00.000Z\nfinishedAt: 2026-12-21T00:01:00.000Z\ndurationMs: 60000\npermissionOverlaySha256: ${"d".repeat(64)}\noutcome: success\nexitCode: 0\nerror: null\n`;
     const receiptPath = "docs/reviews/dispatch/remediation-close.yaml";
     await mkdir(join(root, "docs/reviews/dispatch"), { recursive: true });
     await writeFile(join(root, receiptPath), receipt);
-    const independentReview = `---\nreviewId: REVIEW-REMEDIATION\ncandidateSha: ${candidateSha}\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\n  backend: opencode\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${sha256Text(receipt)}\ndate: 2026-12-21\nverdict: approved\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nobservations: []\ndiffRange: ${candidateSha}...HEAD\nfilesReviewed:\n  - src/runtime.ts\ncontractSemantics: none\n---\n\n# Review\n`;
+    const independentReview = `---\nreviewId: REVIEW-REMEDIATION\ncandidateSha: ${candidateSha}\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\n  backend: opencode\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${sha256Text(receipt)}\ndate: 2026-12-21\nverdict: approved\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nobservations: []\ndiffRange: remediation-base...HEAD\nfilesReviewed:\n  - src/runtime.ts\ncontractSemantics: none\n---\n\n# Review\n`;
     await mkdir(join(root, "docs/reviews/code/forge"), { recursive: true });
     await writeFile(join(root, "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md"), independentReview);
     for (const args of [["add", "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md", receiptPath], ["commit", "-q", "-m", "closure review evidence"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
@@ -114,16 +118,48 @@ describe("remediation execution gate", () => {
       planRef: "plan.md", planSha256: sha256Text(planText),
     }, io);
     const countWithLinkageOnly = (await loadRemediationEvents(root, io)).events.length;
-    const closed = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/evidence.txt", outcome: "closed" }), context);
-    expect(closed.exitCode).toBe(0);
-    expect(closed.data?.artifacts.length).toBe(2);
-    expect((await loadRemediationEvents(root, io)).events.length).toBe(countWithLinkageOnly + 1);
+    const undercovered = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/evidence.txt", outcome: "closed" }), context);
+    expect(undercovered.exitCode).toBe(1);
+    expect(undercovered.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-20");
+    expect(undercovered.data?.diagnostics[0]?.message).toContain("src/other.ts");
     await expect(access(await executionLockPath(root, resolveIo(undefined)))).rejects.toMatchObject({ code: "ENOENT" });
-    const exactRerun = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/evidence.txt", outcome: "closed" }), context);
+    await writeExecutionLock(root, resolveIo(undefined), lockPayload);
+    const finalReview = independentReview
+      .replace("reviewId: REVIEW-REMEDIATION", "reviewId: REVIEW-REMEDIATION-FINAL")
+      .replace("  - src/runtime.ts", "  - src/runtime.ts\n  - src/other.ts");
+    const finalReviewPath = "docs/reviews/code/forge/review-2026-12-21-01-01-forge.md";
+    await writeFile(join(root, finalReviewPath), finalReview);
+    for (const args of [["add", finalReviewPath], ["commit", "-q", "-m", "complete closure review evidence"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
+    const finalEvidenceText = evidenceText
+      .replace("path: docs/reviews/code/forge/review-2026-12-21-01-00-forge.md", `path: ${finalReviewPath}`)
+      .replace(`sha256: ${sha256Text(independentReview)}`, `sha256: ${sha256Text(finalReview)}`);
+    await writeFile(join(root, "docs/remediation/evidence/final-evidence.txt"), finalEvidenceText);
+    let injectedReleaseFailure = false;
+    const flakyIo = {
+      ...io,
+      rm: async (path: string, opts?: { recursive?: boolean }) => {
+        if (!injectedReleaseFailure && path.endsWith("remediation-execution.lock")) {
+          injectedReleaseFailure = true;
+          throw new Error("injected release failure");
+        }
+        return io.rm(path, opts);
+      },
+    };
+    const closed = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/final-evidence.txt", outcome: "closed" }), { ...context, io: flakyIo });
+    expect(closed.exitCode).toBe(1);
+    expect(closed.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-10");
+    expect(closed.data?.diagnostics[0]?.message).toContain("execution lock release failed");
+    expect((await loadRemediationEvents(root, io)).events.length).toBe(countWithLinkageOnly + 1);
+    await access(await executionLockPath(root, resolveIo(undefined)));
+    const releaseRetry = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/final-evidence.txt", outcome: "closed" }), context);
+    expect(releaseRetry.exitCode).toBe(0);
+    expect(releaseRetry.summary).toContain("already recorded");
+    await expect(access(await executionLockPath(root, resolveIo(undefined)))).rejects.toMatchObject({ code: "ENOENT" });
+    const exactRerun = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/final-evidence.txt", outcome: "closed" }), context);
     expect(exactRerun.exitCode).toBe(0);
     expect(exactRerun.summary).toContain("already recorded");
     expect((await loadRemediationEvents(root, io)).events.length).toBe(countWithLinkageOnly + 1);
-    await writeFile(join(root, "docs/remediation/evidence/other-evidence.txt"), `${evidenceText}\nconflicting bytes\n`);
+    await writeFile(join(root, "docs/remediation/evidence/other-evidence.txt"), `${finalEvidenceText}\nconflicting bytes\n`);
     const conflictingRerun = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "docs/remediation/evidence/other-evidence.txt", outcome: "closed" }), context);
     expect(conflictingRerun.exitCode).toBe(1);
     expect(conflictingRerun.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-19");

@@ -18,34 +18,27 @@ estimate, never a crash.
 */
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /**
- * Walk the node_modules chain upward from the measured workspace root,
- * mirroring Node's directory resolution — but deliberately WITHOUT the
- * environment-dependent fallbacks (NODE_PATH, $HOME/.node_modules, global
- * prefixes). The measured workspace counts typescript as available only when
- * its own directory chain provides it; a harness that injects typescript into
- * the process environment (vitest's NODE_PATH, a global install) must not
- * leak into the measurement.
+ * Resolve TypeScript only from the measured repository root's own
+ * node_modules. The caller anchors measurement on the git top-level; walking
+ * above that boundary would let machine-local noise (for example a stray
+ * /tmp/node_modules in a test host) make an unavailable workspace look
+ * provisioned. NODE_PATH, global prefixes, and parent-directory installs are
+ * deliberately not measurement evidence.
  */
 function resolveWorkspaceTypeScript(workspaceRoot: string): string | null {
-  let dir = resolve(workspaceRoot);
-  for (;;) {
-    const pkgJsonPath = join(dir, "node_modules", "typescript", "package.json");
-    if (existsSync(pkgJsonPath)) {
-      try {
-        const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as { main?: string };
-        const entry = join(dir, "node_modules", "typescript", pkg.main ?? "lib/typescript.js");
-        if (existsSync(entry)) return entry;
-      } catch {
-        // malformed package.json — keep walking up
-      }
-    }
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
+  const dir = resolve(workspaceRoot);
+  const pkgJsonPath = join(dir, "node_modules", "typescript", "package.json");
+  if (!existsSync(pkgJsonPath)) return null;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as { main?: string };
+    const entry = join(dir, "node_modules", "typescript", pkg.main ?? "lib/typescript.js");
+    return existsSync(entry) ? entry : null;
+  } catch {
+    return null;
   }
 }
 

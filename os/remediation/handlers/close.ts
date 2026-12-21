@@ -49,12 +49,17 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
   try {
     return await withRemediationWriteLock(context.workspaceRoot, io, async () => {
       const stored = await loadRemediationEvents(context.workspaceRoot, io);
-      if (stored.malformed.length > 0) return fail(`malformed remediation event store: ${stored.malformed[0]}`, "REM-STORE-01");
-      const wantedTerminalType = outcome === "closed" ? "proposal-closed" : "proposal-reopened";
-      const terminalEvents = stored.events.filter((event) =>
+      const lockRead = await readExecutionLock(context.workspaceRoot, io);
+      if (lockRead.malformed !== undefined) return fail(`execution lock malformed: ${lockRead.malformed}`, "REM-CLOSE-07");
+      const lock = lockRead.lock;
+      const leaseIdentityMatches = lock !== undefined && lock.proposalId === proposalId && lock.executionId === executionId;
+      try {
+        if (stored.malformed.length > 0) return fail(`malformed remediation event store: ${stored.malformed[0]}`, "REM-STORE-01");
+        const wantedTerminalType = outcome === "closed" ? "proposal-closed" : "proposal-reopened";
+        const terminalEvents = stored.events.filter((event) =>
         (event.event.eventType === "proposal-closed" || event.event.eventType === "proposal-reopened") &&
         event.event.payload["proposalId"] === proposalId && event.event.payload["executionId"] === executionId);
-      if (terminalEvents.length > 0) {
+        if (terminalEvents.length > 0) {
         if (evidenceReadError !== null) return fail(`evidence artifact cannot be read: ${evidenceReadError}`, "REM-CLOSE-03");
         if (terminalEvents.length !== 1 || terminalEvents[0]!.event.eventType !== wantedTerminalType) {
           return fail(`execution id ${executionId} already has conflicting terminal outcome truth`, "REM-CLOSE-19");
@@ -69,15 +74,11 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         if (!exact) return fail(`execution id ${executionId} already has terminal truth bound to different closure inputs`, "REM-CLOSE-19");
         const artifacts = [linkage.path, terminal.path];
         return { data: { command: "remediation.close", status: "pass", artifacts, counts: { events: 0 }, diagnostics: [] }, exitCode: 0, summary: `${proposalId} ${outcome} already recorded` };
-      }
-      const lockRead = await readExecutionLock(context.workspaceRoot, io);
-      if (lockRead.malformed !== undefined) return fail(`execution lock malformed: ${lockRead.malformed}`, "REM-CLOSE-07");
-      const lock = lockRead.lock;
-      if (!lock || lock.proposalId !== proposalId || lock.executionId !== executionId) {
-        return fail("execution lock does not match proposal digest and execution id", "REM-CLOSE-08");
-      }
-      const fresh = executionLockFresh(lock);
-      try {
+        }
+        if (!lock || !leaseIdentityMatches) {
+          return fail("execution lock does not match proposal digest and execution id", "REM-CLOSE-08");
+        }
+        const fresh = executionLockFresh(lock);
         const derived = deriveRemediationProposals(stored.events);
         const current = derived.proposals.find((p) => p.proposal.proposalId === proposalId);
         if (!current) return fail(`proposal ${proposalId} is not current/actionable`, "REM-CLOSE-04");
@@ -254,7 +255,6 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           };
           const contractFailures = persistedReviewContractFailures(contractReview);
           if (contractFailures.length > 0) return fail(`closure review does not satisfy the persisted fo-review contract: ${contractFailures[0]}`, "REM-CLOSE-17");
-          if (typeof reviewFm["diffRange"] !== "string" || !/^[0-9a-f]{40}\.\.\.HEAD$/.test(reviewFm["diffRange"])) return fail("closure review diffRange is not bound to a fixed full candidate base", "REM-CLOSE-17");
           const reviewer = reviewFm["reviewer"];
           const isolation = reviewer !== null && typeof reviewer === "object" && !Array.isArray(reviewer) ? (reviewer as Record<string, unknown>)["isolation"] : undefined;
           if (isolation !== "subagent" && isolation !== "isolated-inline") return fail("closure review lacks honest independent isolation", "REM-CLOSE-17");
@@ -302,6 +302,22 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           const head = await io.exec("git", ["rev-parse", "HEAD"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
           const ancestor = head.exitCode === 0 ? await io.exec("git", ["merge-base", "--is-ancestor", candidateSha, head.stdout.trim()], { cwd: context.workspaceRoot, timeoutMs: 10000 }) : null;
           if (ancestor === null || ancestor.exitCode !== 0) return fail("closure review candidate is not committed ancestry of the workspace HEAD", "REM-CLOSE-17");
+          const diffRange = reviewFm["diffRange"];
+          const fixedPoint = typeof diffRange === "string" && diffRange.includes("...HEAD") ? diffRange.slice(0, diffRange.indexOf("...HEAD")) : undefined;
+          if (fixedPoint === undefined || fixedPoint.trim() === "") return fail("closure review diffRange lacks a fixed base point", "REM-CLOSE-17");
+          const resolvedFixedPoint = await io.exec("git", ["rev-parse", "--verify", `${fixedPoint}^{commit}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+          if (resolvedFixedPoint.exitCode !== 0) return fail("closure review fixed diff-range base cannot be resolved", "REM-CLOSE-17");
+          const fixedPointSha = resolvedFixedPoint.stdout.trim();
+          if (fixedPointSha === candidateSha) return fail("closure review diff range is empty at the reviewed candidate", "REM-CLOSE-17");
+          const fixedPointAncestry = await io.exec("git", ["merge-base", "--is-ancestor", fixedPointSha, candidateSha], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+          if (fixedPointAncestry.exitCode !== 0) return fail("closure review fixed diff-range base is not ancestry of the reviewed candidate", "REM-CLOSE-17");
+          const reviewedDiff = await io.exec("git", ["diff", "--name-only", "-z", `${fixedPointSha}..${candidateSha}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+          const candidateStep = await io.exec("git", ["show", "-m", "--name-only", "--format=", candidateSha], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+          if (reviewedDiff.exitCode !== 0 || candidateStep.exitCode !== 0) return fail("closure review remediation diff coverage cannot be verified", "REM-CLOSE-17");
+          const remediationDiffFiles = [...new Set([
+            ...reviewedDiff.stdout.split("\0").filter((line) => line !== ""),
+            ...candidateStep.stdout.split("\n").map((line) => line.trim()).filter((line) => line !== ""),
+          ])].filter((file) => implementationSurface(file));
           const changed = await io.exec("git", ["diff", "--name-only", "-z", `${candidateSha}..HEAD`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
           const dirty = await io.exec("git", ["diff", "--name-only", "-z", "HEAD", "--"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
           const untracked = await io.exec("git", ["ls-files", "-z", "--others", "--exclude-standard"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
@@ -333,6 +349,8 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           if (scopes.length !== planScopes.length || scopes.some((scope) => !planScopes.includes(scope))) return fail("closure evidence blastRadius does not match the digest-bound approved plan", "REM-CLOSE-21");
           const inScope = (file: string) => scopes.some((scope) => file === scope || file.startsWith(`${scope.replace(/\/$/, "")}/`));
           if (reviewFiles.some((file) => !inScope(file))) return fail("closure review inspected files outside the approved blast radius", "REM-CLOSE-20");
+          const uncovered = remediationDiffFiles.filter((file) => !inScope(file) || !reviewFiles.includes(file));
+          if (uncovered.length > 0) return fail(`closure review does not cover the remediation implementation diff: ${uncovered.slice(0, 3).join(", ")}`, "REM-CLOSE-20");
         }
         const artifacts: string[] = [];
           const conflictingLinkage = stored.events.find((event) => event.event.eventType === "proposal-execution-linked" && event.event.payload["executionId"] === executionId &&
@@ -366,8 +384,12 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           artifacts.push(terminal.path);
           return { data: { command: "remediation.close", status: "pass", artifacts, counts: { events: artifacts.length }, diagnostics: [] }, exitCode: 0, summary: `${proposalId} ${outcome}` };
       } finally {
-        try { await releaseExecutionLockIfMatches(context.workspaceRoot, io, lock); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        if (lock !== undefined && leaseIdentityMatches) {
+          try { await releaseExecutionLockIfMatches(context.workspaceRoot, io, lock); }
+          catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`execution lock release failed: ${(error as Error).message}`);
+          }
+        }
       }
     });
   } catch (error) { return fail((error as Error).message, "REM-CLOSE-10"); }
