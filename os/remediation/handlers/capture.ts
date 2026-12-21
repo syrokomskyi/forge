@@ -13,6 +13,8 @@ import { resolveIo } from "../../../src/utils/io.ts";
 import { sha256Text, appendRemediationEvent, loadRemediationEvents, withRemediationWriteLock } from "../store.ts";
 import { deriveRemediationState, eventSemanticKey } from "../state.ts";
 import { parseCaptureReviewInput } from "../review-input.ts";
+import { remediationWindowsRefusal } from "../windows.ts";
+import type { PlatformRefusal } from "../../../src/platform/platform.ts";
 
 export interface RemediationCaptureResult {
   command: "remediation.capture";
@@ -20,6 +22,7 @@ export interface RemediationCaptureResult {
   artifacts: string[];
   counts: Record<string, number>;
   diagnostics: Array<{ rule: string; message: string; fixHint?: string }>;
+  error?: PlatformRefusal;
 }
 
 function fail(diagnostics: Array<{ rule: string; message: string; fixHint?: string }>): ForgeCommandResult<RemediationCaptureResult> {
@@ -30,7 +33,7 @@ export async function runRemediationCapture(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<RemediationCaptureResult>> {
-  if (process.platform === "win32") return fail([{ rule: "WIN32-VERIFIER-POSIX-ONLY", message: "remediation commands depend on the POSIX governed git evidence boundary on native Windows; use WSL or a POSIX machine until RFC-0075 lands" }]);
+  if (process.platform === "win32") { const refusal = remediationWindowsRefusal("remediation.capture"); return { data: { command: "remediation.capture", status: "fail", artifacts: [], counts: {}, diagnostics: [{ rule: refusal.error.id, message: refusal.message }], error: refusal.error }, exitCode: 1, summary: refusal.message }; }
   const io = resolveIo(context.io);
   const reviewFlag = input.flags["review"];
   if (typeof reviewFlag !== "string" || reviewFlag.trim() === "" || reviewFlag.startsWith("/") || reviewFlag.includes("..")) {

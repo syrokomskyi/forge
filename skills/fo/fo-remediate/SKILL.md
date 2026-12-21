@@ -29,7 +29,7 @@ triggerPhrases: ["execute remediation", "run the remediation proposal", "close t
 
 Before starting, read `PREFERENCES.md` at the repository root. If the file is missing or `aiLanguage` is unset, ask the operator once and create the file using the `my-preferences` skill semantics.
 
-Execute exactly one operator-selected remediation proposal. The skill is an execution lane, not a selection authority and not a second fix queue: without a current `proposal-selected` event bound to the current proposal digest, stop and instruct the operator to run `remediation.select`.
+Execute exactly one operator-selected remediation proposal. The skill is an execution lane, not a selection authority and not a second fix queue: without a current `proposal-selected` event bound to the current proposal digest, stop and instruct the operator to run `remediation.select`. The agent must never run `remediation.select` itself or forge operator approval; selection and plan approval are operator-only acts.
 
 ## Inputs
 
@@ -59,7 +59,7 @@ Use only the machine output. Confirm the proposal exists, is actionable, and the
 ### 2. Verify operator authority
 
 - Low risk: a current digest-bound `proposal-selected` event is sufficient.
-- Medium/high risk: the latest selection for the same digest must also bind `--plan <path>` and its SHA-256. The approved plan must carry `forge/remediation-plan@1` YAML frontmatter with the approved `blastRadius` list. Before any mutation, reread the current plan bytes and compare their SHA-256 with the selection event; a mismatch is a hard stop, not a close-time discovery.
+- Medium/high risk: the latest selection for the same digest must also bind `--plan <path>` and its SHA-256. The approved plan must carry `forge/remediation-plan@1` YAML frontmatter with the approved `blastRadius` list and exact non-mutating `validation` command list. Before any mutation, reread the current plan bytes and compare their SHA-256 with the selection event; a mismatch is a hard stop, not a close-time discovery.
 - The operator may raise risk at selection; execution never treats an override as lowering the deterministic floor.
 - A stale digest, missing selection, missing plan approval, or edited plan content is a hard stop. Do not ask the agent runtime to improvise approval. Commit the approved plan artifact before creating the implementation candidate so post-candidate freshness proof can distinguish plan governance from later mutation.
 - Classify the selected finding evidence before mutation. If the needed correction touches a contract, schema, generated/public API, trust/policy boundary, security/privacy/data-integrity boundary, migration, or multi-repository blast radius, `fo-remediate` refuses execution: route the work through the ordinary RFC/ADR governance lane. High-risk execution inside this skill is only for high-risk work outside those escalation classes.
@@ -117,7 +117,7 @@ Invoke:
   --json
 ```
 
-Use `--outcome reopened --reason "<failure>"` when validation fails, the approved plan cannot be followed, or execution must stop after partial mutation. `remediation.close` validates the digest-bound selection, risk/plan gate, fresh matching lease, evidence SHA-256, validation artifact hashes, independent-review freshness, and review scope; it appends the execution-linkage and terminal facts and releases the lease in a finally path. If close fails after lease acquisition, correct the evidence or execution state and acquire a fresh lease before retrying; existing linkage truth is reused rather than duplicated. The rule is simple: never hand-edit canonical events, event files, or the lock to simulate closure.
+Use `--outcome reopened --reason "<failure>"` when validation fails, the approved plan cannot be followed, or execution must stop after partial mutation. `remediation.close` validates the digest-bound selection, risk/plan gate, fresh matching lease, evidence SHA-256, validation artifact hashes, re-executes the declared validation commands itself for a closed outcome, independent-review freshness, and review scope; it appends the execution-linkage and terminal facts and releases the lease in a finally path. If close fails after lease acquisition, correct the evidence or execution state and acquire a fresh lease before retrying; existing linkage truth is reused rather than duplicated. The rule is simple: never hand-edit canonical events, event files, or the lock to simulate closure.
 
 ### 7. Commit truth atomically
 

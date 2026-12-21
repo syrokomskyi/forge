@@ -14,6 +14,7 @@ import type { OriginGit } from "../rfc/verification-origin.ts";
 import type { CommittedReview } from "../rfc/handlers/implement-stamp-deviations.ts";
 import { analyzeReviewFindingsV2, REVIEW_FINDINGS_V2_SCHEMA } from "../rfc/review-findings-schema.ts";
 import { remediationEventSchema } from "./schemas.ts";
+import { remediationEventIntegrityProblem } from "./event-integrity.ts";
 
 export async function missingDeferredCaptures(
   git: OriginGit,
@@ -31,6 +32,7 @@ export async function missingDeferredCaptures(
   const matched = new Set<string>();
   const malformed: string[] = [];
   const wanted = new Map(deferred.map((entry) => [entry.findingId, entry] as const));
+  const seenIds = new Set<string>();
   for (const path of paths) {
     const content = await git.run(["show", `HEAD:${path}`]);
     if (content === null) return { missing: [], malformed, unverifiable: true };
@@ -38,6 +40,11 @@ export async function missingDeferredCaptures(
       const parsed = remediationEventSchema.safeParse(parseYaml(content));
       if (!parsed.success) {
         malformed.push(`${path}: schema-invalid remediation event`);
+        continue;
+      }
+      const integrity = remediationEventIntegrityProblem(path, parsed.data, seenIds);
+      if (integrity !== null) {
+        malformed.push(integrity);
         continue;
       }
       if (!parsed.data.eventType.startsWith("finding-")) continue;

@@ -11,13 +11,15 @@ import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from 
 import { resolveIo } from "../../../src/utils/io.ts";
 import { deriveRemediationProposals } from "../derive.ts";
 import { appendRemediationEvent, loadRemediationEvents, sha256Text, withRemediationWriteLock } from "../store.ts";
+import { remediationWindowsRefusal } from "../windows.ts";
+import type { PlatformRefusal } from "../../../src/platform/platform.ts";
 
-export interface RemediationSelectResult { command: "remediation.select"; status: "pass" | "fail"; artifacts: string[]; counts: Record<string, number>; diagnostics: Array<{ rule: string; message: string; fixHint?: string }> }
+export interface RemediationSelectResult { command: "remediation.select"; status: "pass" | "fail"; artifacts: string[]; counts: Record<string, number>; diagnostics: Array<{ rule: string; message: string; fixHint?: string }>; error?: PlatformRefusal }
 function fail(msg: string, rule = "REM-SELECT-01"): ForgeCommandResult<RemediationSelectResult> { return { data: { command: "remediation.select", status: "fail", artifacts: [], counts: {}, diagnostics: [{ rule, message: msg }] }, exitCode: 1, summary: msg }; }
 const rank = { low: 0, medium: 1, high: 2 } as const;
 
 export async function runRemediationSelect(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult<RemediationSelectResult>> {
-  if (process.platform === "win32") return fail("remediation commands depend on the POSIX governed git evidence boundary on native Windows; use WSL or a POSIX machine until RFC-0075 lands", "WIN32-VERIFIER-POSIX-ONLY");
+  if (process.platform === "win32") { const refusal = remediationWindowsRefusal("remediation.select"); return { data: { command: "remediation.select", status: "fail", artifacts: [], counts: {}, diagnostics: [{ rule: refusal.error.id, message: refusal.message }], error: refusal.error }, exitCode: 1, summary: refusal.message }; }
   const io = resolveIo(context.io);
   const proposalId = input.flags["proposal"];
   const digest = input.flags["digest"];
@@ -25,6 +27,9 @@ export async function runRemediationSelect(input: ForgeCommandInput, context: Fo
   const reason = input.flags["reason"];
   if (typeof proposalId !== "string" || typeof digest !== "string" || typeof by !== "string" || !by.startsWith("human:") || typeof reason !== "string" || reason.trim() === "") {
     return fail("select requires --proposal, --digest, --by human:<handle>, and non-empty --reason");
+  }
+  if (process.env["AI_AGENT"] !== undefined || process.env["WERKSTATT_AGENT_ID"] !== undefined) {
+    return fail("remediation.select is operator-only; an agent runtime environment may not record human selection or plan approval", "REM-SELECT-05");
   }
   const riskOverride = typeof input.flags["risk-tier"] === "string" ? String(input.flags["risk-tier"]) : undefined;
   if (riskOverride !== undefined && !["low", "medium", "high"].includes(riskOverride)) return fail("--risk-tier must be low, medium, or high");

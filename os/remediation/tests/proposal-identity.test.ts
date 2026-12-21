@@ -10,6 +10,18 @@ import { remediationFixture, writeReview, flags } from "./helpers.ts";
 
 const base = { axis: "A", rootCause: "shared validation drift", claim: "validation remains duplicated", fix: "centralize validation", path: "src/a.ts" };
 
+async function operatorEnvironment<T>(fn: () => Promise<T>): Promise<T> {
+  const aiAgent = process.env["AI_AGENT"];
+  const werkstattAgent = process.env["WERKSTATT_AGENT_ID"];
+  delete process.env["AI_AGENT"];
+  delete process.env["WERKSTATT_AGENT_ID"];
+  try { return await fn(); }
+  finally {
+    if (aiAgent !== undefined) process.env["AI_AGENT"] = aiAgent;
+    if (werkstattAgent !== undefined) process.env["WERKSTATT_AGENT_ID"] = werkstattAgent;
+  }
+}
+
 describe("remediation proposal identity", () => {
   it("keeps stable identity, refreshes digest on recurrence, and rejects stale selection", async () => {
     const { context } = await remediationFixture("forge-rem-prop-");
@@ -34,10 +46,10 @@ describe("remediation proposal identity", () => {
     expect(refreshed.proposalId).toBe(proposal.proposalId);
     expect(refreshed.proposalDigest).not.toBe(proposal.proposalDigest);
 
-    const stale = await runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "test selection" }), context);
+    const stale = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "test selection" }), context));
     expect(stale.exitCode).toBe(1);
     expect(stale.data?.diagnostics[0]?.rule).toBe("REM-SELECT-03");
-    const current = await runRemediationSelect(flags({ proposal: refreshed.proposalId, digest: refreshed.proposalDigest, by: "human:operator", reason: "test selection" }), context);
+    const current = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: refreshed.proposalId, digest: refreshed.proposalDigest, by: "human:operator", reason: "test selection" }), context));
     expect(current.exitCode).toBe(0);
   });
 

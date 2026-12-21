@@ -17,13 +17,15 @@ import { appendRemediationEvent, loadRemediationEvents, sha256Text, withRemediat
 import { deriveProposalStates } from "../state.ts";
 import { implementationSurface, provenReviewDispatchReceiptBlob, reviewDispatchReceiptSurface, reviewEvidenceSurface, validReviewDispatchReceipt } from "../../rfc/implementation-surface.ts";
 import { analyzeReviewFindingsV2 } from "../../rfc/review-findings-schema.ts";
+import { remediationWindowsRefusal } from "../windows.ts";
+import type { PlatformRefusal } from "../../../src/platform/platform.ts";
 
-export interface RemediationCloseResult { command: "remediation.close"; status: "pass" | "fail"; artifacts: string[]; counts: Record<string, number>; diagnostics: Array<{ rule: string; message: string; fixHint?: string }> }
+export interface RemediationCloseResult { command: "remediation.close"; status: "pass" | "fail"; artifacts: string[]; counts: Record<string, number>; diagnostics: Array<{ rule: string; message: string; fixHint?: string }>; error?: PlatformRefusal }
 function fail(msg: string, rule = "REM-CLOSE-01"): ForgeCommandResult<RemediationCloseResult> { return { data: { command: "remediation.close", status: "fail", artifacts: [], counts: {}, diagnostics: [{ rule, message: msg }] }, exitCode: 1, summary: msg }; }
 const rank = { low: 0, medium: 1, high: 2 } as const;
 
 export async function runRemediationClose(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult<RemediationCloseResult>> {
-  if (process.platform === "win32") return fail("remediation commands depend on the POSIX governed git evidence boundary on native Windows; use WSL or a POSIX machine until RFC-0075 lands", "WIN32-VERIFIER-POSIX-ONLY");
+  if (process.platform === "win32") { const refusal = remediationWindowsRefusal("remediation.close"); return { data: { command: "remediation.close", status: "fail", artifacts: [], counts: {}, diagnostics: [{ rule: refusal.error.id, message: refusal.message }], error: refusal.error }, exitCode: 1, summary: refusal.message }; }
   const io = resolveIo(context.io);
   const proposalId = input.flags["proposal"];
   const executionId = input.flags["execution"];
@@ -103,6 +105,30 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         }
         if (outcome === "closed" && validation.some((row) => (row as Record<string, unknown>)["exitCode"] !== 0)) {
           return fail("closed outcome cannot use failed validation as evidence", "REM-CLOSE-15");
+        }
+        const executedValidation: Array<Record<string, unknown>> = [];
+        if (outcome === "closed") {
+          const evidenceCommands = validation.map((row) => String((row as Record<string, unknown>)["command"]));
+          let commands = evidenceCommands;
+          if (rank[effectiveRisk as keyof typeof rank] >= rank.medium) {
+            const earlyPlanFmMatch = planContent?.match(/^---\n([\s\S]*?)\n---/);
+            let earlyPlanFm: Record<string, unknown> = {};
+            try {
+              const parsed: unknown = earlyPlanFmMatch ? parseYaml(earlyPlanFmMatch[1]!) : null;
+              if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) earlyPlanFm = parsed as Record<string, unknown>;
+            } catch { earlyPlanFm = {}; }
+            const planned = Array.isArray(earlyPlanFm["validation"]) ? earlyPlanFm["validation"].filter((x): x is string => typeof x === "string" && x.trim() !== "") : [];
+            if (earlyPlanFm["schema"] !== "forge/remediation-plan@1" || planned.length === 0) return fail("approved medium/high-risk plan must declare forge/remediation-plan@1 validation commands", "REM-CLOSE-21");
+            if (planned.length !== evidenceCommands.length || planned.some((command, index) => command !== evidenceCommands[index])) {
+              return fail("closure evidence validation commands do not match the digest-bound approved plan", "REM-CLOSE-21");
+            }
+            commands = planned;
+          }
+          for (const command of commands) {
+            const result = await io.exec("sh", ["-c", command], { cwd: context.workspaceRoot, timeoutMs: 120000 });
+            executedValidation.push({ command, exitCode: result.exitCode, stdoutSha256: sha256Text(result.stdout), stderrSha256: sha256Text(result.stderr), timedOut: result.timedOut === true });
+            if (result.exitCode !== 0 || result.timedOut === true) return fail(`close-time validation command failed: ${command}`, "REM-CLOSE-23");
+          }
         }
         if (outcome === "closed" && rank[effectiveRisk as keyof typeof rank] >= rank.medium) {
           const reviewRef = evidenceFm["independentReview"];
@@ -209,6 +235,7 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
             terminal = await appendRemediationEvent(context.workspaceRoot, wantedType, "agent:fo-remediate", {
               proposalId, proposalDigest: current.digest, executionId,
               evidenceRef: { path: evidenceRef, sha256: evidenceSha256 },
+              ...(outcome === "closed" ? { validationResults: executedValidation } : {}),
               ...(outcome === "reopened" ? { reason } : {}),
             }, io);
           }

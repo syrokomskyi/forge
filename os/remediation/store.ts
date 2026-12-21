@@ -16,6 +16,7 @@ import { acquireStampLock } from "../core/stamp-lock.ts";
 import { markLockReleased } from "../core/lock-holder.ts";
 import { commonGitDir } from "../flow/registry.ts";
 import { remediationEventSchema, type RemediationEvent, type RemediationEventType, type StoredRemediationEvent } from "./schemas.ts";
+import { remediationEventIntegrityProblem } from "./event-integrity.ts";
 
 export const REMEDIATION_EVENTS_DIR = "docs/remediation/events";
 
@@ -55,16 +56,11 @@ export async function loadRemediationEvents(
         malformed.push(`${rel}: schema-invalid remediation event`);
         continue;
       }
-      if (ids.has(parsed.data.eventId)) {
-        malformed.push(`${rel}: duplicate remediation event id ${parsed.data.eventId}`);
+      const integrity = remediationEventIntegrityProblem(rel, parsed.data, ids);
+      if (integrity !== null) {
+        malformed.push(integrity);
         continue;
       }
-      const expected = `${parsed.data.eventType}-${parsed.data.eventId}.yaml`;
-      if (!rel.endsWith(`/${expected}`)) {
-        malformed.push(`${rel}: filename does not match eventType/eventId`);
-        continue;
-      }
-      ids.add(parsed.data.eventId);
       events.push({ path: rel, sha256: sha256Text(content), event: parsed.data });
     } catch (error) {
       malformed.push(`${rel}: unreadable or invalid YAML (${(error as Error).message})`);

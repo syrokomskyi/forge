@@ -12,6 +12,18 @@ import { resolveIo } from "../../../src/utils/io.ts";
 import { appendRemediationEvent, loadRemediationEvents, sha256Text } from "../store.ts";
 import { remediationFixture, writeReview, flags } from "./helpers.ts";
 
+async function operatorEnvironment<T>(fn: () => Promise<T>): Promise<T> {
+  const aiAgent = process.env["AI_AGENT"];
+  const werkstattAgent = process.env["WERKSTATT_AGENT_ID"];
+  delete process.env["AI_AGENT"];
+  delete process.env["WERKSTATT_AGENT_ID"];
+  try { return await fn(); }
+  finally {
+    if (aiAgent !== undefined) process.env["AI_AGENT"] = aiAgent;
+    if (werkstattAgent !== undefined) process.env["WERKSTATT_AGENT_ID"] = werkstattAgent;
+  }
+}
+
 describe("remediation execution gate", () => {
   it("requires plan approval for medium risk, matches a fresh digest-bound lock, and closes with sha256 evidence", async () => {
     const { context } = await remediationFixture("forge-rem-exec-");
@@ -21,10 +33,10 @@ describe("remediation execution gate", () => {
     const briefing = await runRemediationBriefing(flags({ write: true }), context);
     const proposal = briefing.data?.proposals?.[0] as { proposalId: string; proposalDigest: string; riskTier: string };
     expect(proposal.riskTier).toBe("medium");
-    const noPlan = await runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "selected" }), context);
+    const noPlan = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "selected" }), context));
     expect(noPlan.exitCode).toBe(0);
     const io = resolveIo(undefined);
-    const planText = `---\nschema: forge/remediation-plan@1\nblastRadius:\n  - src\n---\n\n# Approved implementation plan\n`;
+    const planText = `---\nschema: forge/remediation-plan@1\nblastRadius:\n  - src\nvalidation:\n  - test -f src/runtime.ts\n---\n\n# Approved implementation plan\n`;
     await mkdir(join(root, "src"), { recursive: true });
     await writeFile(join(root, "src/runtime.ts"), "export const runtime = true;\n");
     await writeFile(join(root, "plan.md"), planText);
@@ -42,7 +54,7 @@ describe("remediation execution gate", () => {
     const validationLog = "src/runtime.test.ts passed\n";
     await mkdir(join(root, "docs/remediation/evidence"), { recursive: true });
     await writeFile(join(root, "docs/remediation/evidence/validation.log"), validationLog);
-    const evidenceText = `---\nschema: forge/remediation-closure-evidence@1\nproposalId: ${proposal.proposalId}\nexecutionId: exec-1\nblastRadius:\n  - src\nvalidation:\n  - command: pnpm exec vitest run src/runtime.test.ts\n    exitCode: 0\n    artifact:\n      path: docs/remediation/evidence/validation.log\n      sha256: ${sha256Text(validationLog)}\nindependentReview:\n  path: docs/reviews/code/forge/review-2026-12-21-01-00-forge.md\n  sha256: ${sha256Text(independentReview)}\n---\n\n# Remediation evidence\n`;
+    const evidenceText = `---\nschema: forge/remediation-closure-evidence@1\nproposalId: ${proposal.proposalId}\nexecutionId: exec-1\nblastRadius:\n  - src\nvalidation:\n  - command: test -f src/runtime.ts\n    exitCode: 0\n    artifact:\n      path: docs/remediation/evidence/validation.log\n      sha256: ${sha256Text(validationLog)}\nindependentReview:\n  path: docs/reviews/code/forge/review-2026-12-21-01-00-forge.md\n  sha256: ${sha256Text(independentReview)}\n---\n\n# Remediation evidence\n`;
     await writeFile(join(root, "docs/remediation/evidence/evidence.txt"), evidenceText);
     await writeExecutionLock(root, resolveIo(undefined), { schema: "forge/remediation-execution-lock@1", proposalId: proposal.proposalId, proposalDigest: proposal.proposalDigest, executionId: "exec-1", agent: "test", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pid: process.pid });
     const missingEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "missing-evidence.txt", outcome: "closed" }), context);
@@ -53,7 +65,7 @@ describe("remediation execution gate", () => {
     expect(blocked.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-06");
 
     await writeFile(join(root, "plan.md"), planText);
-    const approved = await runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "plan approved", plan: "plan.md" }), context);
+    const approved = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "plan approved", plan: "plan.md" }), context));
     expect(approved.exitCode).toBe(0);
     await writeFile(join(root, "bad-evidence.txt"), "verification evidence\n");
     const malformedEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "bad-evidence.txt", outcome: "closed" }), context);

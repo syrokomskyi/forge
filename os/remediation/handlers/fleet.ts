@@ -15,6 +15,7 @@ import { remediationEventSchema, remediationFleetProjectionSchema, type StoredRe
 import { deriveRemediationProposals } from "../derive.ts";
 import { deriveRemediationState } from "../state.ts";
 import { sha256Text } from "../store.ts";
+import { remediationEventIntegrityProblem } from "../event-integrity.ts";
 import type { RemediationBriefingResult } from "./briefing.ts";
 
 function safeStamp(date: Date): string { return date.toISOString().replace(/:/g, "-").replace(/\./, "-"); }
@@ -41,13 +42,18 @@ export async function runRemediationFleetBriefing(
       const paths = listing.exitCode === 0 ? listing.stdout.split("\n").filter((x) => x.endsWith(".yaml")) : [];
       let eventCount = 0; let error: string | null = listing.exitCode === 0 ? null : `cannot list committed remediation events (git exit ${listing.exitCode})`; const digests: Array<{ path: string; sha256: string }> = [];
       const valid: StoredRemediationEvent[] = [];
+      const seenIds = new Set<string>();
       for (const path of paths) {
         const show = await io.exec("git", ["show", `HEAD:${path}`], { cwd: root, timeoutMs: 10000 });
         if (show.exitCode !== 0) { error = `cannot read ${path}`; continue; }
         try {
           const parsed = remediationEventSchema.safeParse(parseYaml(show.stdout));
           if (!parsed.success) error = `schema-invalid event ${path}`;
-          else { eventCount += 1; valid.push({ path, sha256: sha256Text(show.stdout), event: parsed.data }); }
+          else {
+            const integrity = remediationEventIntegrityProblem(path, parsed.data, seenIds);
+            if (integrity !== null) error = integrity;
+            else { eventCount += 1; valid.push({ path, sha256: sha256Text(show.stdout), event: parsed.data }); }
+          }
           digests.push({ path, sha256: sha256Text(show.stdout) });
         } catch { error = `invalid YAML event ${path}`; }
       }
