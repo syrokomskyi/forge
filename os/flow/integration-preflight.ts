@@ -180,10 +180,10 @@ export async function evaluateIntegrationPreflight(input: {
         message: first.message,
         fixHint:
           "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
-        data: { requiredReviews: review.required, failures: review.failures },
+        data: { requiredReviews: review.required, requiredAdrReviews: review.requiredAdrs, failures: review.failures },
       });
     } else {
-      gates.push({ gate: "review-evidence", verdict: "pass", data: { requiredReviews: review.required } });
+      gates.push({ gate: "review-evidence", verdict: "pass", data: { requiredReviews: review.required, requiredAdrReviews: review.requiredAdrs } });
     }
   } else {
     gates.push({ gate: "review-evidence", verdict: "notEvaluated", message: "review evidence evaluation disabled by the caller" });

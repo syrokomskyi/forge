@@ -59,6 +59,8 @@ follow-up port commit.</item>
 import { verifierGit } from "../../../src/utils/verifier-git.ts";
 import { createOriginGit } from "../../rfc/verification-origin.ts";
 import { evaluateIndependentReviewGate } from "../../rfc/handlers/implement-stamp-deviations.ts";
+import { classifyAdrImplementationCommit } from "../../rfc/review-evidence-gate.ts";
+export { classifyAdrImplementationCommit };
 import { loadForgeConfig } from "../../../src/config/forge-config.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 
@@ -154,31 +156,6 @@ async function releaseAdrLock(lockPath: string, held?: StampLockHeld): Promise<v
   }
 }
 
-
-// ─── RFC-0087 implementation-bearing classification ─────────────────────────
-
-function inertAdrProcessPath(path: string): boolean {
-  if (/^docs\/.*\.md$/.test(path)) return true;
-  if (/^docs\/(audits|plans|reviews|frictions|sessions|remediation)\//.test(path)) return true;
-  if (path === "docs/rfcs/index.yaml") return true;
-  if (/^docs\/rfcs\/verification\/rfc-\d{4}\.generated\.yaml$/.test(path)) return true;
-  return false;
-}
-
-/** Fail-closed diff classifier: behavioral or ambiguous non-prose surfaces are implementation-bearing. */
-export async function classifyAdrImplementationCommit(
-  workspaceRoot: string,
-  commitSha: string,
-): Promise<{ implementationBearing: boolean; files: string[]; unverifiable: boolean }> {
-  const r = await verifierGit(workspaceRoot, ["show", "-m", "--name-only", "--format=", commitSha]);
-  if (r.exitCode !== 0) return { implementationBearing: true, files: [], unverifiable: true };
-  const files = [...new Set(r.stdout.split("\n").map((line) => line.trim()).filter(Boolean))];
-  return {
-    implementationBearing: files.length === 0 || files.some((path) => !inertAdrProcessPath(path)),
-    files,
-    unverifiable: false,
-  };
-}
 
 // ─── Frontmatter mutation ────────────────────────────────────────────────────
 

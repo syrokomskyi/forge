@@ -131,6 +131,7 @@ export async function createForgeRemediationModule(): Promise<ForgeModule> {
           { id: "REM-CLOSE-23", severity: "error" },
           { id: "REM-CLOSE-24", severity: "error" },
           { id: "REM-CLOSE-25", severity: "error" },
+          { id: "REM-CLOSE-26", severity: "error" },
           { id: "REM-STORE-01", severity: "error" },
         ],
         mutatesState: true,

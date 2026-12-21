@@ -82,7 +82,7 @@ export function deriveProposalStates(events: StoredRemediationEvent[]): Map<stri
     if (stored.event.eventType === "proposal-opened" || stored.event.eventType === "proposal-refreshed") {
       current.proposal = p["proposal"];
       const nextDigest = payloadString(p, "proposalDigest");
-      if (current.status !== "closed" || current.digest !== nextDigest) current.status = "open";
+      current.status = "open";
       current.digest = nextDigest;
     } else if (stored.event.eventType === "proposal-selected") {
       current.selectedDigest = payloadString(p, "proposalDigest");

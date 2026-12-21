@@ -20,7 +20,7 @@ function gitFor(diff: string, commits: string[] = ["docs: drafting bookkeeping"]
       if (args[0] === "rev-list") return `${String(1).padStart(40, "0")}\n`;
       if (args[0] === "log") {
         const message = commits[0]!;
-        return `${message}\x1f\x1f${message}`;
+        return `${message}\x1f\x1f\x1f${message}`;
       }
       if (args[0] === "diff" && args[1] === "--name-only") return diff;
       if (args[0] === "diff" && args[1] === "--name-status") return "";

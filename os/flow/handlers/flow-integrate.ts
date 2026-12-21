@@ -2517,14 +2517,17 @@ async function integrateFlowBranchAttempt(
           }),
         passes: (result) => result.failures.length === 0 && result.terminalViolations.length === 0,
         reportPath: () => null,
-        payload: (result) => ({ required: result.required, unverifiable: result.unverifiable }),
+        payload: (result) => ({ required: result.required, requiredAdrs: result.requiredAdrs, unverifiable: result.unverifiable }),
         restore: (payload) => {
           if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
           const record = payload as { required?: unknown; unverifiable?: unknown };
           if (!Array.isArray(record.required) || record.required.some((id) => typeof id !== "string")) return null;
+          const requiredAdrs = (record as { requiredAdrs?: unknown }).requiredAdrs;
+          if (requiredAdrs !== undefined && (!Array.isArray(requiredAdrs) || requiredAdrs.some((id) => typeof id !== "string"))) return null;
           if (record.unverifiable !== false) return null;
           return {
             required: [...record.required],
+            requiredAdrs: Array.isArray(requiredAdrs) ? [...requiredAdrs] : [],
             unverifiable: false,
             failures: [],
             terminalViolations: [],
@@ -2555,7 +2558,7 @@ async function integrateFlowBranchAttempt(
           first.fixHint ?? "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
           { branch, developBefore, rebased: true },
           {
-            requiredReviews: reviewEvidence.required,
+            requiredReviews: reviewEvidence.required, requiredAdrReviews: reviewEvidence.requiredAdrs,
             failures: reviewEvidence.failures,
             ...(evidenceInputDelta !== undefined ? { evidenceInputDelta } : {}),
           },

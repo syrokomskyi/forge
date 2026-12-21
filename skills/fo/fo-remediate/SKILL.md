@@ -69,7 +69,7 @@ Use only the machine output. Confirm the proposal exists, is actionable, and the
 Resolve the common git directory (`git rev-parse --git-common-dir`) and create `<git-common-dir>/forge/remediation-execution.lock` atomically. The JSON payload is `forge/remediation-execution-lock@1` with `proposalId`, `proposalDigest`, `executionId`, agent identity, `startedAt`, `heartbeatAt`, and `pid` when meaningful.
 
 - A fresh lock for another execution refuses this run.
-- A lock whose heartbeat is older than ten minutes is stale. Do not delete it silently: inspect it, then either obtain explicit operator removal or use the reopening path with evidence of the stale lock.
+- A lock whose heartbeat is older than ten minutes is stale. Do not delete it silently: inspect it, then either obtain explicit operator removal or use the reopening path with `staleLock` frontmatter binding the exact lock proposal, digest, execution, start, and heartbeat fields.
 - Renew `heartbeatAt` after every mutation or validation step and at least every two minutes.
 - The lease is cooperative concurrency control, not a security boundary.
 
@@ -81,7 +81,7 @@ Respect ordinary Forge discipline: reproduce defects first where applicable, kee
 
 ### 5. Validate and write targeted evidence
 
-Run the narrowest meaningful validation first, then broader scoped validation warranted by the touched surface. For medium/high risk, commit the remediation diff before closure and run an independent final-pass `fo-review` of that commit at the approved plan's blast radius through `rfc.review.dispatch`; persist and commit the canonical v2 review report plus its successful dispatch receipt before closure. Write one workspace-relative evidence artifact, for example `docs/remediation/evidence/<proposalId>-<executionId>.md`, with YAML frontmatter shaped as `forge/remediation-closure-evidence@1`:
+Run the narrowest meaningful validation first, then broader scoped validation warranted by the touched surface. For medium/high risk, commit the remediation diff before closure and run an independent final-pass `fo-review` of that commit at the approved plan's blast radius through `rfc.review.dispatch`; persist and commit the canonical v2 review report plus the provenance required for its honest dispatch mode before closure: a successful dispatch receipt before closure for OpenCode, a fallback-answering receipt, an operator-override selection, or an honest isolated-inline fallback. Write one workspace-relative evidence artifact, for example `docs/remediation/evidence/<proposalId>-<executionId>.md`, with YAML frontmatter shaped as `forge/remediation-closure-evidence@1`:
 
 ```yaml
 ---

@@ -58,7 +58,8 @@ export async function runRemediationBriefing(
       const prior = deriveProposalStates(stored.events);
       for (const p of derived.proposals) {
         const prev = prior.get(p.proposal.proposalId);
-        if (prev?.digest === p.digest) continue;
+        const redeferralRefresh = p.lifecycle === "reopened" && prev?.status === "closed";
+        if (prev?.digest === p.digest && !redeferralRefresh) continue;
         const type = prev === undefined ? "proposal-opened" : "proposal-refreshed";
         const written = await appendRemediationEvent(context.workspaceRoot, type, "command:remediation.briefing", {
           proposalId: p.proposal.proposalId,

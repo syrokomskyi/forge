@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 import { implementationSignalSurface } from "./implementation-surface.ts";
+import { verifierGit } from "../../src/utils/verifier-git.ts";
 import {
   classifyRfcArtifactDelta,
   scanRfcArtifactDeltas,
@@ -34,6 +35,8 @@ export const REVIEW_EVIDENCE_GATE_SCRIPT_PATH = fileURLToPath(import.meta.url);
 const IMPLEMENT_SUBJECT = /^(?:implement|feat)(?:\([^)]*\))?!?:/i;
 const RFC_ID = /RFC-\d{4}/gi;
 const RFC_PATH = /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-(\d{4})-[^/]+\.md$/;
+const ADR_ID = /ADR-\d{4}/gi;
+const ADR_PATH = /^docs\/adrs\/adr-(\d{4})-[^/]+\.md$/;
 const LIFECYCLE_CLASSES = new Set([
   "terminal-archive-relocation",
   "governance-backreference",
@@ -42,15 +45,47 @@ const LIFECYCLE_CLASSES = new Set([
 
 export interface ReviewEvidenceFailure {
   rfcId: string | null;
+  adrId?: string;
   message: string;
   fixHint?: string;
 }
 
 export interface IntegrationReviewEvidenceResult {
+  /** RFC implementation signals requiring independent review. */
   required: string[];
+  /** Implementation-bearing ADR signals requiring independent review. */
+  requiredAdrs: string[];
   unverifiable: boolean;
   failures: ReviewEvidenceFailure[];
   terminalViolations: RfcArtifactDeltaVerdict[];
+}
+
+function inertAdrProcessPath(path: string): boolean {
+  if (/^docs\/.*\.md$/.test(path)) return true;
+  if (/^docs\/(audits|plans|reviews|frictions|sessions|remediation)\//.test(path)) return true;
+  if (path === "docs/rfcs/index.yaml") return true;
+  if (/^docs\/rfcs\/verification\/rfc-\d{4}\.generated\.yaml$/.test(path)) return true;
+  return false;
+}
+
+/** Shared fail-closed ADR implementation-bearing path classifier (RFC-0087). */
+export function classifyAdrImplementationPaths(files: readonly string[]): boolean {
+  return files.length === 0 || files.some((path) => !inertAdrProcessPath(path));
+}
+
+/** Classify one commit with the same rule used by ADR stamping and integration. */
+export async function classifyAdrImplementationCommit(
+  workspaceRoot: string,
+  commitSha: string,
+): Promise<{ implementationBearing: boolean; files: string[]; unverifiable: boolean }> {
+  const r = await verifierGit(workspaceRoot, ["show", "-m", "--name-only", "--format=", commitSha]);
+  if (r.exitCode !== 0) return { implementationBearing: true, files: [], unverifiable: true };
+  const files = [...new Set(r.stdout.split("\n").map((line) => line.trim()).filter(Boolean))];
+  return {
+    implementationBearing: classifyAdrImplementationPaths(files),
+    files,
+    unverifiable: false,
+  };
 }
 
 function subjectClaimIds(subject: string): string[] {
@@ -68,6 +103,7 @@ function subjectClaimIds(subject: string): string[] {
 
 async function claimEvidence(git: OriginGit, base: string, head: string): Promise<{
   broadIds: string[];
+  broadAdrIds: string[];
   preciseIds: string[];
   preciseClaims: Array<{ rfcId: string; commit: string }>;
   unverifiable: boolean;
@@ -75,6 +111,7 @@ async function claimEvidence(git: OriginGit, base: string, head: string): Promis
   const commitsRaw = await git.run(["rev-list", "--reverse", `${base}..${head}`]);
   if (commitsRaw !== null && commitsRaw.trim() !== "") {
     const broad = new Set<string>();
+    const broadAdr = new Set<string>();
     const precise = new Set<string>();
     const preciseClaims = new Map<string, { rfcId: string; commit: string }>();
     let unverifiable = false;
@@ -83,24 +120,31 @@ async function claimEvidence(git: OriginGit, base: string, head: string): Promis
       preciseClaims.set(`${rfcId}\0${commit}`, { rfcId, commit });
     };
     for (const sha of commitsRaw.split("\n").map((line) => line.trim()).filter(Boolean)) {
-      const record = await git.run(["log", "-1", "--format=%s%x1f%(trailers:key=X-RFC,valueonly,separator=%x00)%x1f%B", sha]);
+      const record = await git.run(["log", "-1", "--format=%s%x1f%(trailers:key=X-RFC,valueonly,separator=%x00)%x1f%(trailers:key=Implements,valueonly,separator=%x00)%x1f%B", sha]);
       if (record === null) {
         unverifiable = true;
         continue;
       }
-      const [subject = "", trailerValues = "", body = ""] = record.split("\x1f");
-      const implementationShaped = IMPLEMENT_SUBJECT.test(subject.trim()) || trailerValues.length > 0 || /^X-RFC:\s*RFC-\d{4}/im.test(body);
-      if (implementationShaped) for (const match of body.matchAll(RFC_ID)) broad.add(match[0]!.toUpperCase());
+      const [subject = "", trailerValues = "", implementsValues = "", body = ""] = record.split("\x1f");
+      const implementationShaped = IMPLEMENT_SUBJECT.test(subject.trim()) || trailerValues.length > 0 || implementsValues.length > 0 || /^X-RFC:\s*RFC-\d{4}/im.test(body);
+      if (implementationShaped) {
+        for (const match of body.matchAll(RFC_ID)) broad.add(match[0]!.toUpperCase());
+        for (const match of body.matchAll(ADR_ID)) broadAdr.add(match[0]!.toUpperCase());
+      }
       for (const id of subjectClaimIds(subject)) addPrecise(id, sha);
       for (const value of trailerValues.split("\x00").filter(Boolean)) {
         for (const match of value.matchAll(RFC_ID)) addPrecise(match[0]!.toUpperCase(), sha);
       }
+      for (const value of implementsValues.split("\x00").filter(Boolean)) {
+        for (const match of value.matchAll(RFC_ID)) addPrecise(match[0]!.toUpperCase(), sha);
+        for (const match of value.matchAll(ADR_ID)) broadAdr.add(match[0]!.toUpperCase());
+      }
     }
-    return { broadIds: [...broad].sort(), preciseIds: [...precise].sort(), preciseClaims: [...preciseClaims.values()], unverifiable };
+    return { broadIds: [...broad].sort(), broadAdrIds: [...broadAdr].sort(), preciseIds: [...precise].sort(), preciseClaims: [...preciseClaims.values()], unverifiable };
   }
 
-  if (commitsRaw === null) return { broadIds: [], preciseIds: [], preciseClaims: [], unverifiable: true };
-  return { broadIds: [], preciseIds: [], preciseClaims: [], unverifiable: false };
+  if (commitsRaw === null) return { broadIds: [], broadAdrIds: [], preciseIds: [], preciseClaims: [], unverifiable: true };
+  return { broadIds: [], broadAdrIds: [], preciseIds: [], preciseClaims: [], unverifiable: false };
 }
 
 /** RFCs whose implementation the delta appears to carry. */
@@ -144,9 +188,12 @@ async function analyzeRfcImplementationDelta(
   const paths = (diff ?? "").split("\n").map((p) => p.trim()).filter(Boolean);
   const scannedArtifactIds = new Set(scan.verdicts.map((verdict) => verdict.rfcId));
   const artifactIds = new Set<string>();
+  const adrArtifactIds = new Set<string>();
   for (const path of paths) {
     const match = RFC_PATH.exec(path);
     if (match && !scannedArtifactIds.has(`RFC-${match[1]}`)) artifactIds.add(`RFC-${match[1]}`);
+    const adrMatch = ADR_PATH.exec(path);
+    if (adrMatch) adrArtifactIds.add(`ADR-${adrMatch[1]}`);
   }
   for (const verdict of scan.verdicts) {
     if (!LIFECYCLE_CLASSES.has(verdict.class)) artifactIds.add(verdict.rfcId);
@@ -157,6 +204,12 @@ async function analyzeRfcImplementationDelta(
   for (const id of claims.preciseIds) if (!terminalIds.has(id)) ids.add(id);
   if (artifactIds.size > 0 && paths.some(implementationSignalSurface)) {
     for (const id of artifactIds) if (!terminalIds.has(id)) ids.add(id);
+  }
+  const adrImplementationBearing = classifyAdrImplementationPaths(paths);
+  const adrIds = new Set<string>();
+  if (adrImplementationBearing) {
+    for (const id of claims.broadAdrIds) adrIds.add(id);
+    for (const id of adrArtifactIds) adrIds.add(id);
   }
 
   const failures: ReviewEvidenceFailure[] = [];
@@ -169,6 +222,7 @@ async function analyzeRfcImplementationDelta(
   }
   return {
     required: [...ids].sort(),
+    requiredAdrs: [...adrIds].sort(),
     unverifiable,
     failures,
     terminalViolations,
@@ -201,8 +255,21 @@ export async function evaluateIntegrationReviewEvidence(input: {
       failures.push({ rfcId, message: error.message, fixHint: error.fixHint });
     }
   }
+  for (const adrId of analyzed.requiredAdrs) {
+    const result = await evaluateIndependentReviewGate({
+      adrId,
+      git,
+      reviewsDir: input.reviewsDir,
+      integrationBase: input.base,
+      ...(input.provenGeneratedPaths !== undefined ? { provenGeneratedPaths: input.provenGeneratedPaths } : {}),
+    });
+    for (const error of result.errors) {
+      failures.push({ rfcId: null, adrId, message: error.message, fixHint: error.fixHint });
+    }
+  }
   return {
     required: analyzed.required,
+    requiredAdrs: analyzed.requiredAdrs,
     unverifiable: analyzed.unverifiable,
     failures,
     terminalViolations: analyzed.terminalViolations,

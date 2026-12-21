@@ -12,7 +12,7 @@ import { parse as parseYaml } from "yaml";
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { deriveRemediationProposals } from "../derive.ts";
-import { executionLockFresh, readExecutionLock, releaseExecutionLock } from "../execution-lock.ts";
+import { executionLockFresh, readExecutionLock, releaseExecutionLockIfMatches } from "../execution-lock.ts";
 import { appendRemediationEvent, loadRemediationEvents, sha256Text, withRemediationWriteLock } from "../store.ts";
 import { deriveProposalStates } from "../state.ts";
 import { implementationSurface, provenReviewDispatchReceiptBlob, reviewDispatchReceiptSurface, reviewEvidenceSurface, validReviewDispatchReceipt } from "../../rfc/implementation-surface.ts";
@@ -38,22 +38,45 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
   if (outcome === "reopened" && (typeof reason !== "string" || reason.trim() === "")) return fail("reopened outcome requires --reason", "REM-CLOSE-02");
   const evidenceRef = evidence.replaceAll("\\", "/");
   if (evidenceRef.startsWith("/") || evidenceRef.includes("..")) return fail("--evidence must be workspace-relative and non-escaping");
-  let evidenceContent: string;
-  let evidenceSha256: string;
+  let evidenceContent = "";
+  let evidenceSha256 = "";
+  let evidenceReadError: string | null = null;
   try {
     evidenceContent = await io.readFile(join(context.workspaceRoot, evidenceRef));
     evidenceSha256 = sha256Text(evidenceContent);
-  } catch (error) { return fail(`evidence artifact cannot be read: ${(error as Error).message}`, "REM-CLOSE-03"); }
+  } catch (error) { evidenceReadError = (error as Error).message; }
   try {
     return await withRemediationWriteLock(context.workspaceRoot, io, async () => {
       const stored = await loadRemediationEvents(context.workspaceRoot, io);
       if (stored.malformed.length > 0) return fail(`malformed remediation event store: ${stored.malformed[0]}`, "REM-STORE-01");
+      const wantedTerminalType = outcome === "closed" ? "proposal-closed" : "proposal-reopened";
+      const terminalEvents = stored.events.filter((event) =>
+        (event.event.eventType === "proposal-closed" || event.event.eventType === "proposal-reopened") &&
+        event.event.payload["proposalId"] === proposalId && event.event.payload["executionId"] === executionId);
+      if (terminalEvents.length > 0) {
+        if (evidenceReadError !== null) return fail(`evidence artifact cannot be read: ${evidenceReadError}`, "REM-CLOSE-03");
+        const exactTerminal = terminalEvents.find((event) => {
+          if (event.event.eventType !== wantedTerminalType) return false;
+          const ref = event.event.payload["evidenceRef"];
+          return ref !== null && typeof ref === "object" && !Array.isArray(ref) &&
+            (ref as Record<string, unknown>)["path"] === evidenceRef && (ref as Record<string, unknown>)["sha256"] === evidenceSha256;
+        });
+        if (exactTerminal !== undefined) {
+          const linkage = stored.events.find((event) => event.event.eventType === "proposal-execution-linked" && event.event.payload["proposalId"] === proposalId && event.event.payload["executionId"] === executionId);
+          const artifacts = [...(linkage !== undefined ? [linkage.path] : []), exactTerminal.path];
+          return { data: { command: "remediation.close", status: "pass", artifacts, counts: { events: 0 }, diagnostics: [] }, exitCode: 0, summary: `${proposalId} ${outcome} already recorded` };
+        }
+        if (terminalEvents.some((event) => event.event.eventType !== wantedTerminalType)) {
+          return fail(`execution id ${executionId} already has a conflicting terminal outcome`, "REM-CLOSE-19");
+        }
+        return fail(`execution id ${executionId} already has terminal truth bound to different evidence`, "REM-CLOSE-19");
+      }
       const derived = deriveRemediationProposals(stored.events);
       const current = derived.proposals.find((p) => p.proposal.proposalId === proposalId);
       if (!current) return fail(`proposal ${proposalId} is not current/actionable`, "REM-CLOSE-04");
       const states = deriveProposalStates(stored.events);
       const selection = states.get(proposalId);
-      if (selection?.selectedDigest !== current.digest) return fail(`proposal ${proposalId} lacks current digest-bound selection`, "REM-CLOSE-05");
+      if (selection?.selectedDigest !== current.digest || !current.selectionValid) return fail(`proposal ${proposalId} lacks fresh current digest-bound selection`, "REM-CLOSE-05");
       const effectiveRisk = selection.selectionRiskTier ?? current.proposal.riskTier;
       if (rank[effectiveRisk as keyof typeof rank] >= rank.medium && (selection.selectionPlanRef === undefined || selection.selectionPlanSha256 === undefined)) {
         return fail(`${effectiveRisk}-risk proposal requires digest-bound plan approval before execution`, "REM-CLOSE-06");
@@ -65,8 +88,9 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         return fail("execution lock does not match proposal digest and execution id", "REM-CLOSE-08");
       }
       const fresh = executionLockFresh(lock);
-      if (!fresh && outcome === "closed") return fail("execution lock heartbeat is stale; a closed outcome requires a fresh execution lease", "REM-CLOSE-09");
       try {
+        if (evidenceReadError !== null) return fail(`evidence artifact cannot be read: ${evidenceReadError}`, "REM-CLOSE-03");
+        if (!fresh && outcome === "closed") return fail("execution lock heartbeat is stale; a closed outcome requires a fresh execution lease", "REM-CLOSE-09");
         let planContent: string | undefined;
         if (selection.selectionPlanRef !== undefined && selection.selectionPlanSha256 !== undefined) {
           const planRef = selection.selectionPlanRef.replaceAll("\\", "/");
@@ -84,6 +108,13 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         } catch { evidenceFm = {}; }
         if (evidenceFm["schema"] !== "forge/remediation-closure-evidence@1" || evidenceFm["proposalId"] !== proposalId || evidenceFm["executionId"] !== executionId) {
           return fail("evidence artifact must be forge/remediation-closure-evidence@1 bound to the proposal and execution", "REM-CLOSE-13");
+        }
+        if (!fresh && outcome === "reopened") {
+          const stale = evidenceFm["staleLock"];
+          const row = stale !== null && typeof stale === "object" && !Array.isArray(stale) ? stale as Record<string, unknown> : undefined;
+          const exact = row !== undefined && row["proposalId"] === lock.proposalId && row["proposalDigest"] === lock.proposalDigest &&
+            row["executionId"] === lock.executionId && row["startedAt"] === lock.startedAt && row["heartbeatAt"] === lock.heartbeatAt;
+          if (!exact) return fail("stale-lock recovery requires reopened evidence binding the exact stale lock identity and heartbeat", "REM-CLOSE-26");
         }
         const validation = evidenceFm["validation"];
         if (!Array.isArray(validation) || validation.length === 0 || validation.some((row) => row === null || typeof row !== "object" || typeof (row as Record<string, unknown>)["command"] !== "string" || typeof (row as Record<string, unknown>)["exitCode"] !== "number")) {
@@ -201,17 +232,43 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           const reviewerRecord = reviewer !== null && typeof reviewer === "object" && !Array.isArray(reviewer) ? reviewer as Record<string, unknown> : {};
           const receiptPathRaw = reviewerRecord["dispatchReceipt"];
           const receiptSha256 = reviewerRecord["dispatchReceiptSha256"];
-          if (typeof receiptPathRaw !== "string" || typeof receiptSha256 !== "string" || !/^[0-9a-f]{64}$/.test(receiptSha256)) return fail("closure review lacks bound dispatch provenance", "REM-CLOSE-22");
-          const receiptPath = receiptPathRaw.replaceAll("\\", "/");
-          if (receiptPath.startsWith("/") || receiptPath.includes("..") || !reviewDispatchReceiptSurface(receiptPath)) return fail("closure review dispatch receipt path is not canonical", "REM-CLOSE-22");
-          const committedReceipt = await io.exec("git", ["show", `HEAD:${receiptPath}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
-          if (committedReceipt.exitCode !== 0) return fail("closure review dispatch receipt is not committed at HEAD", "REM-CLOSE-22");
-          if (sha256Text(committedReceipt.stdout) !== receiptSha256) return fail("closure review dispatch receipt hash does not match the report", "REM-CLOSE-22");
-          let receipt: unknown;
-          try { receipt = parseYaml(committedReceipt.stdout); } catch { return fail("closure review dispatch receipt is invalid YAML", "REM-CLOSE-22"); }
-          if (receipt === null || typeof receipt !== "object" || Array.isArray(receipt) || !validReviewDispatchReceipt(receipt as Record<string, unknown>)) return fail("closure review dispatch receipt is not schema-valid", "REM-CLOSE-22");
-          if ((receipt as Record<string, unknown>)["outcome"] !== "success") return fail("closure review dispatch did not succeed", "REM-CLOSE-22");
-          if ((receipt as Record<string, unknown>)["model"] !== reviewerRecord["model"]) return fail("closure review dispatch model does not match reviewer.model", "REM-CLOSE-22");
+          const receiptBound = receiptPathRaw !== undefined || receiptSha256 !== undefined;
+          let receiptRecord: Record<string, unknown> | undefined;
+          if (receiptBound) {
+            if (typeof receiptPathRaw !== "string" || typeof receiptSha256 !== "string" || !/^[0-9a-f]{64}$/.test(receiptSha256)) return fail("closure review binds malformed dispatch provenance", "REM-CLOSE-22");
+            const receiptPath = receiptPathRaw.replaceAll("\\", "/");
+            if (receiptPath.startsWith("/") || receiptPath.includes("..") || !reviewDispatchReceiptSurface(receiptPath)) return fail("closure review dispatch receipt path is not canonical", "REM-CLOSE-22");
+            const committedReceipt = await io.exec("git", ["show", `HEAD:${receiptPath}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+            if (committedReceipt.exitCode !== 0) return fail("closure review dispatch receipt is not committed at HEAD", "REM-CLOSE-22");
+            if (sha256Text(committedReceipt.stdout) !== receiptSha256) return fail("closure review dispatch receipt hash does not match the report", "REM-CLOSE-22");
+            let receipt: unknown;
+            try { receipt = parseYaml(committedReceipt.stdout); } catch { return fail("closure review dispatch receipt is invalid YAML", "REM-CLOSE-22"); }
+            if (receipt === null || typeof receipt !== "object" || Array.isArray(receipt) || !validReviewDispatchReceipt(receipt as Record<string, unknown>)) return fail("closure review dispatch receipt is not schema-valid", "REM-CLOSE-22");
+            receiptRecord = receipt as Record<string, unknown>;
+          }
+          const backend = reviewerRecord["backend"];
+          const reviewerModel = reviewerRecord["model"];
+          const fallback = reviewerRecord["isolationFallback"];
+          const selectionRecord = reviewerRecord["selection"] !== null && typeof reviewerRecord["selection"] === "object" && !Array.isArray(reviewerRecord["selection"]) ? reviewerRecord["selection"] as Record<string, unknown> : {};
+          const openCodeReview = backend === "opencode" || (typeof reviewerModel === "string" && reviewerModel.startsWith("opencode-go/"));
+          const platformNativeReview = backend === "platform-native";
+          if (openCodeReview) {
+            if (receiptRecord === undefined) return fail("OpenCode closure review lacks bound dispatch provenance", "REM-CLOSE-22");
+            if (receiptRecord["outcome"] !== "success") return fail("OpenCode closure review dispatch did not succeed", "REM-CLOSE-22");
+            if (receiptRecord["model"] !== reviewerModel) return fail("closure review dispatch model does not match reviewer.model", "REM-CLOSE-22");
+          } else if (isolation === "isolated-inline" && fallback === "no-subagent-primitive") {
+            if (receiptRecord === undefined) return fail("no-subagent-primitive closure review lacks bound dispatch provenance", "REM-CLOSE-22");
+            if (receiptRecord["outcome"] !== "binary-missing") return fail("no-subagent-primitive closure review receipt is not binary-missing", "REM-CLOSE-22");
+          } else if (isolation === "isolated-inline" && fallback === "policy-forbids-dispatch") {
+            // The policy fallback is self-describing; a bound receipt remains
+            // validated above, but no dispatch artifact is required.
+          } else if (platformNativeReview) {
+            const operatorOverride = selectionRecord["source"] === "operator-override";
+            const fallbackOutcome = receiptRecord !== undefined && ["binary-missing", "spawn-failed", "execution-failed", "timeout"].includes(String(receiptRecord["outcome"]));
+            if (!operatorOverride && !fallbackOutcome) return fail("platform-native closure review lacks fallback-answering dispatch provenance or operator override", "REM-CLOSE-22");
+          } else {
+            return fail("closure review provenance does not match an honest independent dispatch mode", "REM-CLOSE-22");
+          }
           const candidateSha = reviewFm["candidateSha"] as string;
           const head = await io.exec("git", ["rev-parse", "HEAD"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
           const ancestor = head.exitCode === 0 ? await io.exec("git", ["merge-base", "--is-ancestor", candidateSha, head.stdout.trim()], { cwd: context.workspaceRoot, timeoutMs: 10000 }) : null;
@@ -280,7 +337,7 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           artifacts.push(terminal.path);
           return { data: { command: "remediation.close", status: "pass", artifacts, counts: { events: artifacts.length }, diagnostics: [] }, exitCode: 0, summary: `${proposalId} ${outcome}` };
       } finally {
-        try { await releaseExecutionLock(context.workspaceRoot, io); }
+        try { await releaseExecutionLockIfMatches(context.workspaceRoot, io, lock); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       }
     });

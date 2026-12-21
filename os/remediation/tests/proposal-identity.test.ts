@@ -87,6 +87,8 @@ describe("remediation proposal identity", () => {
     expect((await runRemediationCapture(flags({ review: r1 }), context)).exitCode).toBe(0);
     const first = await runRemediationBriefing(flags({ write: true }), context);
     const proposal = first.data?.proposals?.[0] as { proposalId: string; proposalDigest: string };
+    const selected = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "initial selection" }), context));
+    expect(selected.exitCode).toBe(0);
     await appendRemediationEvent(root, "proposal-closed", "agent:fo-remediate", {
       proposalId: proposal.proposalId,
       proposalDigest: proposal.proposalDigest,
@@ -106,6 +108,20 @@ describe("remediation proposal identity", () => {
       toStatus: "deferred",
     }, resolveIo(undefined));
     const briefing = await runRemediationBriefing(flags({}), context);
-    expect((briefing.data?.proposals ?? []).some((row) => (row as { proposalId?: string; proposalDigest?: string }).proposalId === proposal.proposalId && (row as { proposalDigest?: string }).proposalDigest === proposal.proposalDigest)).toBe(true);
+    const row = (briefing.data?.proposals ?? []).find((candidate) => (candidate as { proposalId?: string }).proposalId === proposal.proposalId) as { proposalDigest?: string; lifecycle?: string; selectionValid?: boolean } | undefined;
+    expect(row?.proposalDigest).toBe(proposal.proposalDigest);
+    expect(row?.lifecycle).toBe("reopened");
+    expect(row?.selectionValid).toBe(false);
+    const beforeRefresh = (await loadRemediationEvents(root, resolveIo(undefined))).events.filter((event) => event.event.eventType === "proposal-refreshed").length;
+    const written = await runRemediationBriefing(flags({ write: true }), context);
+    expect(written.exitCode).toBe(0);
+    const afterRefresh = (await loadRemediationEvents(root, resolveIo(undefined))).events.filter((event) => event.event.eventType === "proposal-refreshed").length;
+    expect(afterRefresh).toBe(beforeRefresh + 1);
+    const rewritten = await runRemediationBriefing(flags({ write: true }), context);
+    expect(rewritten.exitCode).toBe(0);
+    const afterRewrite = (await loadRemediationEvents(root, resolveIo(undefined))).events.filter((event) => event.event.eventType === "proposal-refreshed").length;
+    expect(afterRewrite).toBe(afterRefresh);
+    const freshSelection = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "fresh selection after redeferral" }), context));
+    expect(freshSelection.exitCode).toBe(0);
   });
 });

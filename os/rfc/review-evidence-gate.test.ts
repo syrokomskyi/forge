@@ -58,7 +58,7 @@ function gitFor(opts: {
         if (index < 0) return null;
         const message = commits[index]!;
         const subject = message.split("\n", 1)[0] ?? "";
-        return `${subject}\x1f${trailingTrailerValues(message, "X-RFC").join("\x00")}\x1f${message}`;
+        return `${subject}\x1f${trailingTrailerValues(message, "X-RFC").join("\x00")}\x1f${trailingTrailerValues(message, "Implements").join("\x00")}\x1f${message}`;
       }
       if (args[0] === "diff" && args[1] === "--name-only") return opts.diff === undefined ? "" : opts.diff;
       if (args[0] === "diff" && args[1] === "--name-status") return "";
@@ -214,6 +214,57 @@ describe("evaluateIntegrationReviewEvidence", () => {
     expect(res.failures[0]!.message).toContain("no committed independent fo-review report");
   });
 });
+
+
+
+
+  it("detects implementation-bearing ADR claims at the integration backstop", async () => {
+    const res = await evaluateIntegrationReviewEvidence({
+      workspaceRoot: "/unused",
+      base: "base",
+      head: "HEAD",
+      reviewsDir: "docs/reviews",
+      git: gitFor({
+        commits: ["implement: ADR-0028 — runtime decision"],
+        diff: "packages/forge/os/runtime.ts\n",
+        files: {},
+      }),
+    });
+    expect(res.requiredAdrs).toEqual(["ADR-0028"]);
+    expect(res.failures[0]!.adrId).toBe("ADR-0028");
+    expect(res.failures[0]!.message).toContain("no committed independent fo-review report");
+  });
+
+  it("does not require review for a docs-only ADR implementation claim", async () => {
+    const res = await evaluateIntegrationReviewEvidence({
+      workspaceRoot: "/unused",
+      base: "base",
+      head: "HEAD",
+      reviewsDir: "docs/reviews",
+      git: gitFor({
+        commits: ["implement: ADR-0028 — documentation decision"],
+        diff: "docs/adrs/adr-0028-documentation-decision.md\ndocs/guides/decision-notes.md\n",
+        files: {},
+      }),
+    });
+    expect(res.requiredAdrs).toEqual([]);
+    expect(res.failures).toEqual([]);
+  });
+
+  it("detects an ADR artifact changed together with implementation surfaces", async () => {
+    const res = await evaluateIntegrationReviewEvidence({
+      workspaceRoot: "/unused",
+      base: "base",
+      head: "HEAD",
+      reviewsDir: "docs/reviews",
+      git: gitFor({
+        commits: ["feat: runtime wiring"],
+        diff: "docs/adrs/adr-0029-runtime.md\npackages/forge/os/runtime.ts\n",
+        files: {},
+      }),
+    });
+    expect(res.requiredAdrs).toEqual(["ADR-0029"]);
+  });
 
 
 describe("RFC-0048 — dispatch receipt truth at the integration review gate", () => {

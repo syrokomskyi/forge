@@ -60,3 +60,13 @@ export async function heartbeatExecutionLock(workspaceRoot: string, io: Workspac
 export async function releaseExecutionLock(workspaceRoot: string, io: WorkspaceIO): Promise<void> {
   await io.rm(await executionLockPath(workspaceRoot, io));
 }
+
+/** Release only the exact cooperative lease a close attempt validated. */
+export async function releaseExecutionLockIfMatches(workspaceRoot: string, io: WorkspaceIO, expected: RemediationExecutionLock): Promise<void> {
+  const current = await readExecutionLock(workspaceRoot, io);
+  const lock = current.lock;
+  if (lock === undefined) return;
+  const same = lock.proposalId === expected.proposalId && lock.proposalDigest === expected.proposalDigest &&
+    lock.executionId === expected.executionId && lock.startedAt === expected.startedAt;
+  if (same) await releaseExecutionLock(workspaceRoot, io);
+}

@@ -238,5 +238,6 @@ export function implementationSurface(path: string, reviewsDir?: string): boolea
  */
 export function implementationSignalSurface(path: string): boolean {
   if (/^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-\d{4}-[^/]+\.md$/.test(path)) return false;
+  if (/^docs\/adrs\/adr-\d{4}-[^/]+\.md$/.test(path)) return false;
   return implementationSurface(path);
 }
