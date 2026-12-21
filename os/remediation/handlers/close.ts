@@ -7,6 +7,8 @@
 
 import { join } from "node:path";
 
+import { parse as parseYaml } from "yaml";
+
 import type { ForgeCommandInput, ForgeCommandResult, ForgeRuntimeContext } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { deriveRemediationProposals } from "../derive.ts";
@@ -31,9 +33,12 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
   if (outcome === "reopened" && (typeof reason !== "string" || reason.trim() === "")) return fail("reopened outcome requires --reason", "REM-CLOSE-02");
   const evidenceRef = evidence.replaceAll("\\", "/");
   if (evidenceRef.startsWith("/") || evidenceRef.includes("..")) return fail("--evidence must be workspace-relative and non-escaping");
+  let evidenceContent: string;
   let evidenceSha256: string;
-  try { evidenceSha256 = sha256Text(await io.readFile(join(context.workspaceRoot, evidenceRef))); }
-  catch (error) { return fail(`evidence artifact cannot be read: ${(error as Error).message}`, "REM-CLOSE-03"); }
+  try {
+    evidenceContent = await io.readFile(join(context.workspaceRoot, evidenceRef));
+    evidenceSha256 = sha256Text(evidenceContent);
+  } catch (error) { return fail(`evidence artifact cannot be read: ${(error as Error).message}`, "REM-CLOSE-03"); }
   try {
     return await withRemediationWriteLock(context.workspaceRoot, io, async () => {
       const stored = await loadRemediationEvents(context.workspaceRoot, io);
@@ -48,6 +53,14 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
       if (rank[effectiveRisk as keyof typeof rank] >= rank.medium && (selection.selectionPlanRef === undefined || selection.selectionPlanSha256 === undefined)) {
         return fail(`${effectiveRisk}-risk proposal requires digest-bound plan approval before execution`, "REM-CLOSE-06");
       }
+      if (selection.selectionPlanRef !== undefined && selection.selectionPlanSha256 !== undefined) {
+        const planRef = selection.selectionPlanRef.replaceAll("\\", "/");
+        if (planRef.startsWith("/") || planRef.includes("..")) return fail("approved plan reference must be workspace-relative and non-escaping", "REM-CLOSE-11");
+        let planSha256: string;
+        try { planSha256 = sha256Text(await io.readFile(join(context.workspaceRoot, planRef))); }
+        catch (error) { return fail(`approved plan artifact cannot be read: ${(error as Error).message}`, "REM-CLOSE-11"); }
+        if (planSha256 !== selection.selectionPlanSha256) return fail("approved plan artifact content no longer matches the digest-bound selection", "REM-CLOSE-12");
+      }
       const lockRead = await readExecutionLock(context.workspaceRoot, io);
       if (lockRead.malformed !== undefined) return fail(`execution lock malformed: ${lockRead.malformed}`, "REM-CLOSE-07");
       const lock = lockRead.lock;
@@ -56,6 +69,44 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
       }
       const fresh = executionLockFresh(lock);
       if (!fresh && outcome === "closed") return fail("execution lock heartbeat is stale; a closed outcome requires a fresh execution lease", "REM-CLOSE-09");
+      const fmMatch = evidenceContent.match(/^---\n([\s\S]*?)\n---/);
+      let evidenceFm: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = fmMatch ? parseYaml(fmMatch[1]!) : null;
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) evidenceFm = parsed as Record<string, unknown>;
+      } catch { evidenceFm = {}; }
+      if (evidenceFm["schema"] !== "forge/remediation-closure-evidence@1" || evidenceFm["proposalId"] !== proposalId || evidenceFm["executionId"] !== executionId) {
+        return fail("evidence artifact must be forge/remediation-closure-evidence@1 bound to the proposal and execution", "REM-CLOSE-13");
+      }
+      const validation = evidenceFm["validation"];
+      if (!Array.isArray(validation) || validation.length === 0 || validation.some((row) => row === null || typeof row !== "object" || typeof (row as Record<string, unknown>)["command"] !== "string" || typeof (row as Record<string, unknown>)["exitCode"] !== "number")) {
+        return fail("evidence artifact lacks a machine-readable validation command result", "REM-CLOSE-14");
+      }
+      if (outcome === "closed" && validation.some((row) => (row as Record<string, unknown>)["exitCode"] !== 0)) {
+        return fail("closed outcome cannot use failed validation as evidence", "REM-CLOSE-15");
+      }
+      if (rank[effectiveRisk as keyof typeof rank] >= rank.medium) {
+        const reviewRef = evidenceFm["independentReview"];
+        if (reviewRef === null || typeof reviewRef !== "object" || Array.isArray(reviewRef) ||
+            typeof (reviewRef as Record<string, unknown>)["path"] !== "string" || typeof (reviewRef as Record<string, unknown>)["sha256"] !== "string") {
+          return fail(`${effectiveRisk}-risk closure requires independent-review evidence binding`, "REM-CLOSE-16");
+        }
+        const reviewPath = ((reviewRef as Record<string, unknown>)["path"] as string).replaceAll("\\", "/");
+        if (reviewPath.startsWith("/") || reviewPath.includes("..")) return fail("independent review path must be workspace-relative and non-escaping", "REM-CLOSE-16");
+        let reviewContent: string;
+        try { reviewContent = await io.readFile(join(context.workspaceRoot, reviewPath)); }
+        catch (error) { return fail(`independent review artifact cannot be read: ${(error as Error).message}`, "REM-CLOSE-16"); }
+        if (sha256Text(reviewContent) !== (reviewRef as Record<string, unknown>)["sha256"]) return fail("independent review artifact hash does not match closure evidence", "REM-CLOSE-16");
+        const reviewFmMatch = reviewContent.match(/^---\n([\s\S]*?)\n---/);
+        let reviewFm: Record<string, unknown> = {};
+        try {
+          const parsed: unknown = reviewFmMatch ? parseYaml(reviewFmMatch[1]!) : null;
+          if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) reviewFm = parsed as Record<string, unknown>;
+        } catch { reviewFm = {}; }
+        if (reviewFm["findingsSchema"] !== "forge/review-findings@2" || reviewFm["blockLevel"] !== "pass" || typeof reviewFm["candidateSha"] !== "string" || !/^[0-9a-f]{40}$/.test(reviewFm["candidateSha"])) {
+          return fail("medium/high-risk closure requires a final-pass forge/review-findings@2 independent review bound to a full candidate", "REM-CLOSE-17");
+        }
+      }
       const artifacts: string[] = [];
       const linkage = await appendRemediationEvent(context.workspaceRoot, "proposal-execution-linked", "agent:fo-remediate", {
         proposalId, proposalDigest: current.digest, executionId, selectionEventId: selection.selectionEventId,

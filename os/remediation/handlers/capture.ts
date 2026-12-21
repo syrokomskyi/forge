@@ -79,7 +79,7 @@ export async function runRemediationCapture(
           ...(entry.location !== undefined ? { location: entry.location } : {}),
           ...(entry.rootCause !== undefined ? { rootCause: entry.rootCause } : {}),
         };
-        if (review.candidateSha !== undefined) payload["candidateSha"] = review.candidateSha;
+        payload["candidateSha"] = review.candidateSha;
         const written = await appendRemediationEvent(context.workspaceRoot, eventType, "command:remediation.capture", payload, io);
         existingKeys.add(key);
         artifacts.push(written.path);

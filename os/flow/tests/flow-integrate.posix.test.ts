@@ -490,7 +490,7 @@ describe("flow.integrate", () => {
     await gitExec(wt, ["rm", report]); await gitExec(wt, ["commit", "-m", "review: remove malformed report"]);
     const candidate = await sha(wt, "HEAD");
     await mkdir(join(wt, "docs/reviews/code/packages-demo"), {recursive: true});
-    await writeFile(join(wt, report), `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${candidate}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# review\n`);
+    await writeFile(join(wt, report), `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${candidate}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# review\n`);
     await gitExec(wt, ["add", report]); await gitExec(wt, ["commit", "-m", "review: correct evidence"]);
     const second = await integrateFlowBranch(repo, ambientIo, {branch: session.branch!, dryRun: false, now: NOW});
     expect(second.diagnostics, JSON.stringify(second.diagnostics)).toEqual([]); expect(second.integrated).toBe(true);
@@ -509,7 +509,7 @@ describe("flow.integrate", () => {
     await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
     await writeFile(
       join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
-      `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# fixture review\n`,
+      `---\nreviewId: REVIEW-CODE-2026-12-04-99\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9028\ncontractSemantics: none\n---\n\n# fixture review\n`,
     );
     await gitExec(session.worktree!, ["add", "docs/reviews"]);
     await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9028 independent evidence"]);
@@ -552,6 +552,7 @@ reviewer:
   isolation: subagent
   model: test
 blockLevel: pass
+findingsSchema: forge/review-findings@2
 verdict: approved
 escalation: none
 observations: []
@@ -604,7 +605,7 @@ contractSemantics: none
     await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
     await writeFile(
       join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
-      `---\nreviewId: REVIEW-CODE-2026-12-04-96\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9031\ncontractSemantics: none\n---\n\n# fixture review\n`,
+      `---\nreviewId: REVIEW-CODE-2026-12-04-96\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9031\ncontractSemantics: none\n---\n\n# fixture review\n`,
     );
     await gitExec(session.worktree!, ["add", "docs/reviews"]);
     await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9031 independent evidence"]);
@@ -636,7 +637,7 @@ contractSemantics: none
     await mkdir(join(session.worktree!, "docs/reviews/code/packages-demo"), { recursive: true });
     await writeFile(
       join(session.worktree!, "docs/reviews/code/packages-demo/review-2026-12-04-13-00-packages-demo.md"),
-      `---\nreviewId: REVIEW-CODE-2026-12-04-98\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9029\ncontractSemantics: none\n---\n\n# fixture review\n`,
+      `---\nreviewId: REVIEW-CODE-2026-12-04-98\ndate: 2026-12-04\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${implementationSha}\nfilesReviewed:\n  - packages/demo/src/index.ts\nrfcId: RFC-9029\ncontractSemantics: none\n---\n\n# fixture review\n`,
     );
     await gitExec(session.worktree!, ["add", "docs/reviews"]);
     await gitExec(session.worktree!, ["commit", "-m", "review: RFC-9029 independent evidence"]);

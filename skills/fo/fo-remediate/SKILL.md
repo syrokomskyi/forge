@@ -80,14 +80,23 @@ Respect ordinary Forge discipline: reproduce defects first where applicable, kee
 
 ### 5. Validate and write targeted evidence
 
-Run the narrowest meaningful validation first, then broader scoped validation warranted by the touched surface. Write one workspace-relative evidence artifact, for example `docs/remediation/evidence/<proposalId>-<executionId>.md`, containing:
+Run the narrowest meaningful validation first, then broader scoped validation warranted by the touched surface. For medium/high risk, commit the remediation diff before closure and run an independent final-pass `fo-review` of that commit at the approved plan's blast radius; persist the v2 review report first. Write one workspace-relative evidence artifact, for example `docs/remediation/evidence/<proposalId>-<executionId>.md`, with YAML frontmatter shaped as `forge/remediation-closure-evidence@1`:
 
-- proposal id, digest, execution id, and approved plan reference when present;
-- mutations and commits produced;
-- exact validation commands and results;
-- remaining risk or the failure signature when validation did not pass.
+```yaml
+---
+schema: forge/remediation-closure-evidence@1
+proposalId: <proposal-id>
+executionId: <execution-id>
+validation:
+  - command: <exact validation command>
+    exitCode: 0
+independentReview:  # required for medium/high risk
+  path: <workspace-relative-review-report>
+  sha256: <report bytes sha256>
+---
+```
 
-Evidence must exist before closure. A commit landing is never by itself closure evidence.
+The body records proposal digest, approved plan reference when present, mutations and commits produced, exact validation output or artifact references, and remaining risk or the failure signature when validation did not pass. Evidence must exist and satisfy the machine-readable closure contract before closure. A commit landing is never by itself closure evidence.
 
 ### 6. Close or reopen through the deterministic command
 

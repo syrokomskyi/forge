@@ -89,9 +89,11 @@ export const remediationEventSchema = z.object({
 }).strict().superRefine((event, ctx) => {
   const payload = event.payload;
   if (event.eventType === "finding-captured" || event.eventType === "finding-reconfirmed" || event.eventType === "finding-reconciled") {
-    requirePayloadStrings(ctx, payload, ["reportPath", "reportSha256", "reviewId", "findingId", "severity", "claimSha256"]);
+    requirePayloadStrings(ctx, payload, ["reportPath", "reportSha256", "reviewId", "candidateSha", "findingId", "reportLocalId", "status", "severity", "claimSha256"]);
     if (typeof payload["reportSha256"] === "string" && !SHA256_HEX.test(payload["reportSha256"] as string)) payloadIssue(ctx, "reportSha256 must be lowercase sha256 hex");
     if (typeof payload["claimSha256"] === "string" && !SHA256_HEX.test(payload["claimSha256"] as string)) payloadIssue(ctx, "claimSha256 must be lowercase sha256 hex");
+    if (typeof payload["candidateSha"] === "string" && !/^[0-9a-f]{40}$/.test(payload["candidateSha"] as string)) payloadIssue(ctx, "candidateSha must be lowercase full commit hex");
+    if (!["open", "deferred", "resolved", "disputed", "waived"].includes(String(payload["status"]))) payloadIssue(ctx, "status outside the closed vocabulary");
     if (!["critical", "warning", "observation"].includes(String(payload["severity"]))) payloadIssue(ctx, "severity outside the closed vocabulary");
     if (!["open", "deferred", "resolved", "disputed", "waived"].includes(String(payload["toStatus"]))) payloadIssue(ctx, "toStatus outside the closed vocabulary");
     if ((event.eventType === "finding-captured" || event.eventType === "finding-reconfirmed") && payload["toStatus"] !== "deferred") payloadIssue(ctx, `${event.eventType} must carry toStatus deferred`);

@@ -53,7 +53,7 @@ describe("forge/review-findings@2", () => {
 
   it("rejects deferred outside observation severity", () => {
     const analysis = analyzeReviewFindingsV2([entry({ severity: "warning" })]);
-    expect(analysis.errors).toContain("forge/review-findings@2 entry OBS-1 uses deferred outside observation severity");
+    expect(analysis.errors).toContain("forge/review-findings@2 entry OBS-1 uses deferred outside observation findings");
   });
 
   it("rejects duplicate durable findingId values", () => {
@@ -89,10 +89,13 @@ describe("RFC-0087 AC-6 capture completeness gate", () => {
     "payload:",
     `  reportPath: ${baseReview.path}`,
     `  reportSha256: ${reportSha256}`,
-    "  reviewId: REVIEW-TEST",
+    "  reviewId: REVIEW-V2",
+    `  candidateSha: ${"a".repeat(40)}`,
     "  findingId: finding-obs-1",
+    "  reportLocalId: OBS-1",
+    "  status: deferred",
     "  severity: observation",
-    `  claimSha256: ${"c".repeat(64)}`,
+    `  claimSha256: c4bb0a1de60c04cb81a8a78e20d8d982993ce9d6d35e41e7db7064d326daf566`,
     "  toStatus: deferred",
     "",
   ].join("\n");

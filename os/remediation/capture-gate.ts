@@ -6,6 +6,8 @@
 <CHANGE_SUMMARY><item>RFC-0087: initial capture completeness gate.</item></CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
+
 import { parse as parseYaml } from "yaml";
 
 import type { OriginGit } from "../rfc/verification-origin.ts";
@@ -28,6 +30,7 @@ export async function missingDeferredCaptures(
   const paths = listing.split("\n").map((line) => line.trim()).filter((line) => line.endsWith(".yaml"));
   const matched = new Set<string>();
   const malformed: string[] = [];
+  const wanted = new Map(deferred.map((entry) => [entry.findingId, entry] as const));
   for (const path of paths) {
     const content = await git.run(["show", `HEAD:${path}`]);
     if (content === null) return { missing: [], malformed, unverifiable: true };
@@ -39,12 +42,20 @@ export async function missingDeferredCaptures(
       }
       if (!parsed.data.eventType.startsWith("finding-")) continue;
       const p = parsed.data.payload;
-      if (p["reportPath"] === review.path &&
-          p["reportSha256"] === review.reportSha256 &&
-          typeof p["findingId"] === "string" &&
-          (p["toStatus"] === "deferred" || p["status"] === "deferred")) {
-        matched.add(p["findingId"] as string);
-      }
+      const findingId = typeof p["findingId"] === "string" ? p["findingId"] : undefined;
+      const entry = findingId === undefined ? undefined : wanted.get(findingId);
+      if (entry === undefined || review.candidateSha === undefined) continue;
+      const exact =
+        p["reportPath"] === review.path &&
+        p["reportSha256"] === review.reportSha256 &&
+        p["reviewId"] === review.reviewId &&
+        p["candidateSha"] === review.candidateSha &&
+        p["reportLocalId"] === entry.id &&
+        p["status"] === entry.status &&
+        p["severity"] === entry.severity &&
+        p["claimSha256"] === createHash("sha256").update(entry.claim).digest("hex") &&
+        (p["toStatus"] === "deferred" || p["status"] === "deferred");
+      if (exact) matched.add(entry.findingId);
     } catch {
       malformed.push(`${path}: invalid YAML`);
     }

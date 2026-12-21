@@ -85,9 +85,15 @@ export async function runRemediationBriefing(
       const roundRows: Array<{ target: string; reportPath: string; seriousCount: number; deferredCount: number; observationOnly: boolean }> = [];
       let deferredTotal = 0;
       let deferredExactlyCaptured = 0;
-      for (const reportPath of new Set(stored.events.map((e) => typeof e.event.payload["reportPath"] === "string" ? e.event.payload["reportPath"] as string : "").filter(Boolean))) {
+      const reportPaths = new Set(stored.events.map((e) => typeof e.event.payload["reportPath"] === "string" ? e.event.payload["reportPath"] as string : "").filter(Boolean));
+      const committedReviews = await io.exec("git", ["ls-tree", "-r", "--name-only", "HEAD", "docs/reviews/code"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+      if (committedReviews.exitCode === 0) {
+        for (const path of committedReviews.stdout.split("\n").filter((line) => line.endsWith(".md"))) reportPaths.add(path);
+      }
+      for (const reportPath of reportPaths) {
         try {
-          const content = await io.readFile(join(context.workspaceRoot, reportPath));
+          const committed = await io.exec("git", ["show", `HEAD:${reportPath}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+          const content = committed.exitCode === 0 ? committed.stdout : await io.readFile(join(context.workspaceRoot, reportPath));
           const frontmatter = content.match(/^---\n([\s\S]*?)\n---/);
           const parsedFm: unknown = frontmatter ? parseYaml(frontmatter[1]!) : null;
           const fm = parsedFm !== null && typeof parsedFm === "object" && !Array.isArray(parsedFm) ? parsedFm as Record<string, unknown> : {};

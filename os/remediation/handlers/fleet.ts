@@ -39,7 +39,7 @@ export async function runRemediationFleetBriefing(
       if (head.exitCode !== 0) continue;
       const listing = await io.exec("git", ["ls-tree", "-r", "--name-only", "HEAD", "docs/remediation/events"], { cwd: root, timeoutMs: 10000 });
       const paths = listing.exitCode === 0 ? listing.stdout.split("\n").filter((x) => x.endsWith(".yaml")) : [];
-      let eventCount = 0; let error: string | null = null; const digests: Array<{ path: string; sha256: string }> = [];
+      let eventCount = 0; let error: string | null = listing.exitCode === 0 ? null : `cannot list committed remediation events (git exit ${listing.exitCode})`; const digests: Array<{ path: string; sha256: string }> = [];
       const valid: StoredRemediationEvent[] = [];
       for (const path of paths) {
         const show = await io.exec("git", ["show", `HEAD:${path}`], { cwd: root, timeoutMs: 10000 });

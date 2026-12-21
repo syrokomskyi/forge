@@ -26,6 +26,7 @@ reviewId: rev-1
 rfcId: ${RFC_ID}
 verdict: approved
 blockLevel: pass
+findingsSchema: forge/review-findings@2
 contractSemantics: none
 candidateSha: ${CANDIDATE}
 date: 2026-12-16

@@ -1061,6 +1061,9 @@ export async function evaluateIndependentReviewGate(input: {
   if (!independent || !fallbackHonest || !closable) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} is not a final independent verdict (isolation=${latest.isolation ?? "missing"}, isolationFallback=${latest.isolationFallback ?? "missing"}, blockLevel=${latest.blockLevel ?? "missing"})`, fixHint: "run a full independent re-review and continue only when its committed latest verdict is pass; warning verdicts are non-final evidence under RFC-0087" }] };
   }
+  if (latest.findingsSchema !== REVIEW_FINDINGS_V2_SCHEMA) {
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} is not forge/review-findings@2 operational evidence`, fixHint: "commit a fresh independent v2 review; pre-v2 reports remain immutable historical evidence but cannot close implementation" }] };
+  }
   const receiptFailure = await dispatchReceiptFailure(input.git, latest, input.reviewsDir);
   if (receiptFailure !== null) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} does not satisfy dispatch evidence truth: ${receiptFailure}`, fixHint: "dispatch OpenCode through rfc.review.dispatch and bind the committed receipt, or retry/park instead of claiming fallback" }] };

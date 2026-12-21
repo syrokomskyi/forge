@@ -23,6 +23,8 @@ forge remediation.close --proposal <id> --execution <id> --evidence <path> --out
 
 `fo-remediate` is the only agent execution lane. It consumes an operator-selected current proposal digest, acquires the repository-scoped execution heartbeat lease, performs the minimum sufficient change, writes targeted evidence, and invokes `remediation.close`. Agents never hand-edit canonical events.
 
+Closure evidence is machine-targeted: the evidence artifact carries `forge/remediation-closure-evidence@1` frontmatter bound to the proposal and execution, records exact validation command results, and for medium/high risk binds a final-pass `forge/review-findings@2` independent review report by path and SHA-256. `remediation.close` revalidates the approved plan digest before recording closure.
+
 ## Topology and records
 
 Remediation truth is per-repository and canonical under `docs/remediation/events/<YYYY>/<MM>/`. Every lifecycle fact is one immutable `forge/remediation-event@1` YAML file. Derived briefings, measurements, and fleet projections bind the exact input event paths and SHA-256 digests; they are projections, never a second source of truth.

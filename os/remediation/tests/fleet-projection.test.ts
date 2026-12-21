@@ -19,6 +19,7 @@ describe("remediation fleet projection", () => {
       reportPath: "docs/reviews/code/pkg/review.md",
       reportSha256: "a".repeat(64),
       reviewId: "REVIEW-TEST",
+      candidateSha: "a".repeat(40),
       findingId: "finding-a",
       reportLocalId: "OBS-A-1",
       status: "deferred",

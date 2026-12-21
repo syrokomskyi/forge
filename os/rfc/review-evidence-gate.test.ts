@@ -261,6 +261,7 @@ describe("RFC-0048 — dispatch receipt truth at the integration review gate", (
       "  model: test-model",
       ...receiptLines,
       "date: 2026-12-04",
+      "findingsSchema: forge/review-findings@2",
       "verdict: approved",
       "escalation: none",
       "observations: []",

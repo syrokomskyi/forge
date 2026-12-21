@@ -53,7 +53,6 @@ export function deriveRemediationProposals(events: StoredRemediationEvent[]): { 
   const proposals: DerivedProposal[] = [];
   for (const [key, group] of groups) {
     const proposal = makeProposal(key, group);
-    if (prior.get(proposal.proposalId)?.status === "closed") continue;
     const parsed = remediationProposalSchema.safeParse(proposal);
     if (!parsed.success) {
       errors.push(`${proposal.proposalId}: derived proposal does not satisfy schema`);
@@ -61,6 +60,7 @@ export function deriveRemediationProposals(events: StoredRemediationEvent[]): { 
     }
     const digest = proposalDigest(parsed.data);
     const state = prior.get(proposal.proposalId);
+    if (state?.status === "closed" && state.digest === digest) continue;
     const selected = state?.selectedDigest !== undefined;
     proposals.push({
       proposal: parsed.data,

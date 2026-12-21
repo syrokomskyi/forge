@@ -70,6 +70,7 @@ reviewer:
   isolation: subagent
   model: test-model
 blockLevel: pass
+findingsSchema: forge/review-findings@2
 verdict: approved
 escalation: none
 observations: []

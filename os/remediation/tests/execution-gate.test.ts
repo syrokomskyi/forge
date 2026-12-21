@@ -9,6 +9,7 @@ import { runRemediationClose } from "../handlers/close.ts";
 import { runRemediationSelect } from "../handlers/select.ts";
 import { executionLockPath, writeExecutionLock } from "../execution-lock.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
+import { sha256Text } from "../store.ts";
 import { remediationFixture, writeReview, flags } from "./helpers.ts";
 
 describe("remediation execution gate", () => {
@@ -22,7 +23,10 @@ describe("remediation execution gate", () => {
     expect(proposal.riskTier).toBe("medium");
     const noPlan = await runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "selected" }), context);
     expect(noPlan.exitCode).toBe(0);
-    await writeFile(join(root, "evidence.txt"), "verification evidence\n");
+    const independentReview = `---\nreviewId: REVIEW-REMEDIATION\ncandidateSha: ${"b".repeat(40)}\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\ndate: 2026-12-21\nverdict: approved\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nobservations: []\ndiffRange: base...HEAD\nfilesReviewed:\n  - src/runtime.ts\ncontractSemantics: none\n---\n\n# Review\n`;
+    await writeFile(join(root, "independent-review.md"), independentReview);
+    const evidenceText = `---\nschema: forge/remediation-closure-evidence@1\nproposalId: ${proposal.proposalId}\nexecutionId: exec-1\nvalidation:\n  - command: pnpm exec vitest run src/runtime.test.ts\n    exitCode: 0\nindependentReview:\n  path: independent-review.md\n  sha256: ${sha256Text(independentReview)}\n---\n\n# Remediation evidence\n`;
+    await writeFile(join(root, "evidence.txt"), evidenceText);
     await writeExecutionLock(root, resolveIo(undefined), { schema: "forge/remediation-execution-lock@1", proposalId: proposal.proposalId, proposalDigest: proposal.proposalDigest, executionId: "exec-1", agent: "test", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pid: process.pid });
     const missingEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "missing-evidence.txt", outcome: "closed" }), context);
     expect(missingEvidence.exitCode).toBe(1);
@@ -34,6 +38,15 @@ describe("remediation execution gate", () => {
     await writeFile(join(root, "plan.md"), "approved implementation plan\n");
     const approved = await runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "plan approved", plan: "plan.md" }), context);
     expect(approved.exitCode).toBe(0);
+    await writeFile(join(root, "bad-evidence.txt"), "verification evidence\n");
+    const malformedEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "bad-evidence.txt", outcome: "closed" }), context);
+    expect(malformedEvidence.exitCode).toBe(1);
+    expect(malformedEvidence.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-13");
+    await writeFile(join(root, "plan.md"), "edited after approval\n");
+    const stalePlan = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "evidence.txt", outcome: "closed" }), context);
+    expect(stalePlan.exitCode).toBe(1);
+    expect(stalePlan.data?.diagnostics[0]?.rule).toBe("REM-CLOSE-12");
+    await writeFile(join(root, "plan.md"), "approved implementation plan\n");
     const closed = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "evidence.txt", outcome: "closed" }), context);
     expect(closed.exitCode).toBe(0);
     expect(closed.data?.artifacts.length).toBe(2);

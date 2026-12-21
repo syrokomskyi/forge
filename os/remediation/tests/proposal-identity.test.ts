@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { runRemediationBriefing } from "../handlers/briefing.ts";
 import { runRemediationCapture } from "../handlers/capture.ts";
 import { runRemediationSelect } from "../handlers/select.ts";
-import { loadRemediationEvents } from "../store.ts";
+import { appendRemediationEvent, loadRemediationEvents } from "../store.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { remediationFixture, writeReview, flags } from "./helpers.ts";
 
@@ -39,5 +39,31 @@ describe("remediation proposal identity", () => {
     expect(stale.data?.diagnostics[0]?.rule).toBe("REM-SELECT-03");
     const current = await runRemediationSelect(flags({ proposal: refreshed.proposalId, digest: refreshed.proposalDigest, by: "human:operator", reason: "test selection" }), context);
     expect(current.exitCode).toBe(0);
+  });
+
+  it("does not let closure of an older digest hide a later refreshed proposal", async () => {
+    const { context } = await remediationFixture("forge-rem-prop-close-");
+    const root = context.workspaceRoot;
+    const r1 = await writeReview(root, "review-1.md", [{ ...base, id: "OBS-1", findingId: "finding-a" }], "ONE");
+    expect((await runRemediationCapture(flags({ review: r1 }), context)).exitCode).toBe(0);
+    const first = await runRemediationBriefing(flags({ write: true }), context);
+    const proposal = first.data?.proposals?.[0] as { proposalId: string; proposalDigest: string };
+    await appendRemediationEvent(root, "proposal-closed", "agent:fo-remediate", {
+      proposalId: proposal.proposalId,
+      proposalDigest: proposal.proposalDigest,
+      executionId: "exec-close-test",
+      evidenceRef: { path: "docs/remediation/evidence/test.md", sha256: "d".repeat(64) },
+    }, resolveIo(undefined));
+    const closedBriefing = await runRemediationBriefing(flags({}), context);
+    expect(closedBriefing.data?.proposals ?? []).toEqual([]);
+
+    const r2 = await writeReview(root, "review-2.md", [
+      { ...base, id: "OBS-1", findingId: "finding-a" },
+      { ...base, id: "OBS-2", findingId: "finding-b", claim: "validation duplicated again", path: "src/b.ts" },
+    ], "TWO");
+    expect((await runRemediationCapture(flags({ review: r2 }), context)).exitCode).toBe(0);
+    const refreshed = await runRemediationBriefing(flags({ write: true }), context);
+    const rows = refreshed.data?.proposals ?? [];
+    expect(rows.some((row) => (row as { proposalId?: string }).proposalId === proposal.proposalId && (row as { proposalDigest?: string }).proposalDigest !== proposal.proposalDigest)).toBe(true);
   });
 });

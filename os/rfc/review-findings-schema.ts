@@ -63,8 +63,11 @@ export function analyzeReviewFindingsV2(input: unknown): ReviewFindingsV2Analysi
     localIds.add(entry.id);
     if (durableIds.has(entry.findingId)) errors.push(`forge/review-findings@2 duplicate durable findingId ${entry.findingId}`);
     durableIds.add(entry.findingId);
-    if (entry.status === "deferred" && entry.severity !== "observation") {
-      errors.push(`forge/review-findings@2 entry ${entry.id} uses deferred outside observation severity`);
+    if (entry.status === "deferred" && (entry.kind !== "finding" || entry.severity !== "observation")) {
+      errors.push(`forge/review-findings@2 entry ${entry.id} uses deferred outside observation findings`);
+    }
+    if (entry.status === "open" && entry.severity === "observation") {
+      errors.push(`forge/review-findings@2 entry ${entry.id} uses open on observation severity`);
     }
     if (entry.kind === "finding" && entry.fix === undefined) {
       errors.push(`forge/review-findings@2 finding ${entry.id} missing fix`);
@@ -82,7 +85,7 @@ export function analyzeReviewFindingsV2(input: unknown): ReviewFindingsV2Analysi
     openCriticalCount: openEntries.filter((entry) => entry.severity === "critical").length,
     openWarningCount: openEntries.filter((entry) => entry.severity === "warning").length,
     openObservationCount: openEntries.filter((entry) => entry.severity === "observation").length,
-    deferredObservations: entries.filter((entry) => entry.severity === "observation" && entry.status === "deferred"),
+    deferredObservations: entries.filter((entry) => entry.kind === "finding" && entry.severity === "observation" && entry.status === "deferred"),
   };
 }
 

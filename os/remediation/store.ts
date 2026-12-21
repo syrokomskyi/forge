@@ -25,7 +25,10 @@ export function sha256Text(content: string): string {
 
 async function walkYaml(io: WorkspaceIO, dir: string, out: string[]): Promise<void> {
   let entries;
-  try { entries = await io.readdir(dir); } catch { return; }
+  try { entries = await io.readdir(dir); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
   for (const entry of entries) {
     const path = join(dir, entry.name);
     if (entry.isDirectory) await walkYaml(io, path, out);

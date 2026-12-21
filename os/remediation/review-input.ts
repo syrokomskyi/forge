@@ -15,7 +15,7 @@ export interface CaptureReviewInput {
   reportPath: string;
   reportSha256: string;
   reviewId: string;
-  candidateSha?: string;
+  candidateSha: string;
   entries: ReviewFindingV2[];
 }
 
@@ -38,14 +38,15 @@ export function parseCaptureReviewInput(reportPath: string, content: string): { 
   errors.push(...analysis.errors);
   const reviewId = typeof fm["reviewId"] === "string" ? fm["reviewId"].trim() : "";
   if (reviewId === "") errors.push("review report lacks reviewId");
-  const candidateSha = typeof fm["candidateSha"] === "string" && /^[0-9a-f]{40}$/i.test(fm["candidateSha"]) ? fm["candidateSha"] : undefined;
+  const candidateSha = typeof fm["candidateSha"] === "string" && /^[0-9a-f]{40}$/.test(fm["candidateSha"]) ? fm["candidateSha"] : undefined;
+  if (candidateSha === undefined) errors.push("review report lacks a lowercase full candidateSha");
   if (errors.length > 0) return { errors };
   return {
     input: {
       reportPath,
       reportSha256: createHash("sha256").update(content).digest("hex"),
       reviewId,
-      ...(candidateSha !== undefined ? { candidateSha } : {}),
+      candidateSha: candidateSha!,
       entries: analysis.entries,
     },
     errors: [],
