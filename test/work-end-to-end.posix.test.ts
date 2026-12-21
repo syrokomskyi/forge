@@ -296,17 +296,25 @@ describe("W01 disposable consumer end-to-end", () => {
       expect(premature.stdout + premature.stderr).toContain("RFC-IMP-17");
 
       const reviewDir = join(root, "docs/reviews/code/packages-forge-astro");
+      const dispatchDir = join(root, "docs/reviews/dispatch");
       mkdirSync(reviewDir, { recursive: true });
+      mkdirSync(dispatchDir, { recursive: true });
+      const receipt = `schema: forge/review-dispatch@1\ndispatchId: fixture-dispatch\nbackend: opencode\nbinary: /fixture/opencode\nmodel: opencode-go/fixture\ncwd: ${root}\npromptSha256: ${sha256("prompt")}\nstdoutSha256: ${sha256("stdout")}\nstderrSha256: ${sha256("stderr")}\nstartedAt: 2026-12-12T12:00:00.000Z\nfinishedAt: 2026-12-12T12:00:01.000Z\ndurationMs: 1000\npermissionOverlaySha256: ${sha256("overlay")}\noutcome: execution-failed\nexitCode: 1\nerror: fixture dispatch failure\n`;
+      writeFileSync(join(dispatchDir, "fixture.yaml"), receipt);
       writeFileSync(join(reviewDir, "review-2026-12-12-12-00-packages-forge-astro.md"), `---
 reviewId: REVIEW-CODE-2026-12-12-01
 date: 2026-12-12
 reviewer:
   skill: fo-review
   isolation: subagent
+  backend: platform-native
   model: fixture-reviewer
+  dispatchReceipt: docs/reviews/dispatch/fixture.yaml
+  dispatchReceiptSha256: ${sha256(receipt)}
 blockLevel: pass
 verdict: approved
 escalation: none
+findingsSchema: forge/review-findings@2
 observations: []
 diffRange: ${fixture.seal}...HEAD
 candidateSha: ${candidateB}
