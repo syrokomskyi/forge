@@ -89,6 +89,7 @@ export async function runRemediationBriefing(
       const roundRows: Array<{ target: string; reportPath: string; seriousCount: number; deferredCount: number; observationOnly: boolean }> = [];
       let deferredTotal = 0;
       let deferredExactlyCaptured = 0;
+      let measurementInputUncommitted = false;
       const reportPaths = new Set(stored.events.map((e) => typeof e.event.payload["reportPath"] === "string" ? e.event.payload["reportPath"] as string : "").filter(Boolean));
       const committedReviews = await io.exec("git", ["ls-tree", "-r", "--name-only", "HEAD", "docs/reviews/code"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
       if (committedReviews.exitCode === 0) {
@@ -97,7 +98,11 @@ export async function runRemediationBriefing(
       for (const reportPath of reportPaths) {
         try {
           const committed = await io.exec("git", ["show", `HEAD:${reportPath}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
-          const content = committed.exitCode === 0 ? committed.stdout : await io.readFile(join(context.workspaceRoot, reportPath));
+          if (committed.exitCode !== 0) {
+            measurementInputUncommitted = true;
+            continue;
+          }
+          const content = committed.stdout;
           const frontmatter = content.match(/^---\n([\s\S]*?)\n---/);
           const parsedFm: unknown = frontmatter ? parseYaml(frontmatter[1]!) : null;
           const fm = parsedFm !== null && typeof parsedFm === "object" && !Array.isArray(parsedFm) ? parsedFm as Record<string, unknown> : {};
@@ -186,7 +191,7 @@ export async function runRemediationBriefing(
           openDeferred,
         },
         backlogAgeHours: openDeferred === 0 || captureTimes.length === 0 ? null : Math.max(0, (now.getTime() - Math.min(...captureTimes)) / 3_600_000),
-        captureCompleteness: deferredTotal === 0 ? null : deferredExactlyCaptured / deferredTotal,
+        captureCompleteness: measurementInputUncommitted || deferredTotal === 0 ? null : deferredExactlyCaptured / deferredTotal,
         proposalReopenRate: terminalCount === 0 ? null : reopenedCount / terminalCount,
         falseDeferralCount,
         falseDeferralRatesByReviewerModel,

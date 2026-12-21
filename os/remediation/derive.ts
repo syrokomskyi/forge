@@ -53,7 +53,8 @@ export function deriveRemediationProposals(events: StoredRemediationEvent[]): { 
   const proposals: DerivedProposal[] = [];
   const deferredAgainAt = new Map<string, string>();
   for (const stored of events) {
-    if (stored.event.eventType !== "finding-captured" && stored.event.eventType !== "finding-reconfirmed") continue;
+    if (!stored.event.eventType.startsWith("finding-")) continue;
+    if ((stored.event.payload["toStatus"] ?? stored.event.payload["status"]) !== "deferred") continue;
     const findingId = typeof stored.event.payload["findingId"] === "string" ? stored.event.payload["findingId"] as string : undefined;
     if (findingId) deferredAgainAt.set(findingId, stored.event.occurredAt > (deferredAgainAt.get(findingId) ?? "") ? stored.event.occurredAt : deferredAgainAt.get(findingId)!);
   }

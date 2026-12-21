@@ -1,4 +1,6 @@
 /* RFC-0087 AC-1 fixed four-command registration probe. */
+import { readFile } from "node:fs/promises";
+
 import { describe, expect, it } from "vitest";
 
 import { createForgeRemediationModule } from "../remediation.module.ts";
@@ -40,6 +42,28 @@ describe("forge-remediation module", () => {
       expect(result.data?.error?.remediation).toBeTruthy();
     } finally {
       Object.defineProperty(process, "platform", original);
+    }
+  });
+
+
+  it("declares every REM rule emitted by remediation handlers", async () => {
+    const module = await createForgeRemediationModule();
+    const handlerFiles = {
+      "remediation.capture": ["capture.ts"],
+      "remediation.briefing": ["briefing.ts", "fleet.ts"],
+      "remediation.select": ["select.ts"],
+      "remediation.close": ["close.ts"],
+    } as const;
+    for (const [commandName, files] of Object.entries(handlerFiles)) {
+      const command = module.commands.find((row) => row.name === commandName);
+      expect(command).toBeDefined();
+      const declared = new Set((command?.rules ?? []).map((rule) => rule.id));
+      const emitted = new Set<string>();
+      for (const file of files) {
+        const source = await readFile(new URL(`../handlers/${file}`, import.meta.url), "utf8");
+        for (const match of source.matchAll(/REM-[A-Z]+-\d{2}/g)) emitted.add(match[0]);
+      }
+      expect([...emitted].filter((id) => !declared.has(id))).toEqual([]);
     }
   });
 });

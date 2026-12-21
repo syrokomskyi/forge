@@ -97,6 +97,7 @@ export const remediationEventSchema = z.object({
     if (!["critical", "warning", "observation"].includes(String(payload["severity"]))) payloadIssue(ctx, "severity outside the closed vocabulary");
     if (!["open", "deferred", "resolved", "disputed", "waived"].includes(String(payload["toStatus"]))) payloadIssue(ctx, "toStatus outside the closed vocabulary");
     if ((event.eventType === "finding-captured" || event.eventType === "finding-reconfirmed") && payload["toStatus"] !== "deferred") payloadIssue(ctx, `${event.eventType} must carry toStatus deferred`);
+    if (payload["toStatus"] === "deferred" && payload["severity"] !== "observation") payloadIssue(ctx, "deferred remediation transitions require observation severity");
     return;
   }
   requirePayloadStrings(ctx, payload, ["proposalId", "proposalDigest"]);

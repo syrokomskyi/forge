@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { appendRemediationEvent, loadRemediationEvents } from "../store.ts";
+import { remediationEventSchema } from "../schemas.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { remediationFixture } from "./helpers.ts";
 
@@ -51,5 +52,29 @@ payload:
 `);
     const malformed = await loadRemediationEvents(root, io);
     expect(malformed.malformed.some((message) => message.includes("schema-invalid remediation event"))).toBe(true);
+  });
+
+
+  it("rejects serious findings transitioning into deferred remediation debt", () => {
+    const event = {
+      schema: "forge/remediation-event@1",
+      eventId: "rme-123e4567-e89b-42d3-a456-426614174000",
+      eventType: "finding-captured",
+      occurredAt: "2026-12-21T00:00:00.000Z",
+      actor: "command:remediation.capture",
+      payload: {
+        reportPath: "docs/reviews/code/pkg/review.md",
+        reportSha256: "a".repeat(64),
+        reviewId: "REVIEW",
+        candidateSha: "b".repeat(40),
+        findingId: "finding-serious",
+        reportLocalId: "OBS-1",
+        status: "deferred",
+        toStatus: "deferred",
+        severity: "warning",
+        claimSha256: "c".repeat(64),
+      },
+    };
+    expect(remediationEventSchema.safeParse(event).success).toBe(false);
   });
 });

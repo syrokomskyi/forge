@@ -90,11 +90,20 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           return fail("evidence artifact lacks a machine-readable validation command result", "REM-CLOSE-14");
         }
         const validationRows = validation.map((row) => row as Record<string, unknown>);
+        const claimShaByFinding = new Map<string, string>();
+        for (const storedEvent of stored.events) {
+          const findingId = typeof storedEvent.event.payload["findingId"] === "string" ? storedEvent.event.payload["findingId"] as string : undefined;
+          const claimSha256 = typeof storedEvent.event.payload["claimSha256"] === "string" ? storedEvent.event.payload["claimSha256"] as string : undefined;
+          if (findingId !== undefined && claimSha256 !== undefined && current.proposal.findingIds.includes(findingId)) claimShaByFinding.set(findingId, claimSha256);
+        }
         const coveredFindings = new Set<string>();
         for (const row of validationRows) {
           const ids = row["findingIds"];
-          if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || !current.proposal.findingIds.includes(id)) || typeof row["assertion"] !== "string" || row["assertion"].trim() === "") {
-            return fail("validation rows must bind proposal findingIds and a non-empty defect-absence assertion", "REM-CLOSE-24");
+          if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || !current.proposal.findingIds.includes(id)) || typeof row["assertion"] !== "string" || !/^defect absent:\s+\S/.test(row["assertion"])) {
+            return fail("validation rows must bind proposal findingIds and an explicit defect-absence assertion", "REM-CLOSE-24");
+          }
+          if ((ids as unknown[]).some((id) => !claimShaByFinding.has(id as string))) {
+            return fail("validation contract cannot bind every finding to its canonical claim digest", "REM-CLOSE-24");
           }
           for (const id of ids) coveredFindings.add(id as string);
         }
@@ -110,8 +119,14 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           const artifactPath = ((artifact as Record<string, unknown>)["path"] as string).replaceAll("\\", "/");
           if (artifactPath.startsWith("/") || artifactPath.includes("..")) return fail("validation artifact path must be workspace-relative and non-escaping", "REM-CLOSE-14");
           try {
-            if (sha256Text(await io.readFile(join(context.workspaceRoot, artifactPath))) !== (artifact as Record<string, unknown>)["sha256"]) {
+            const artifactContent = await io.readFile(join(context.workspaceRoot, artifactPath));
+            if (sha256Text(artifactContent) !== (artifact as Record<string, unknown>)["sha256"]) {
               return fail(`validation artifact ${artifactPath} hash does not match closure evidence`, "REM-CLOSE-14");
+            }
+            if (outcome === "closed") {
+              const ids = Array.isArray((row as Record<string, unknown>)["findingIds"]) ? (row as Record<string, unknown>)["findingIds"] as string[] : [];
+              const missingArtifactProof = ids.map((findingId) => `REMEDIATION-PROOF ${findingId} ${claimShaByFinding.get(findingId)}`).filter((token) => !artifactContent.includes(token));
+              if (missingArtifactProof.length > 0) return fail(`validation artifact ${artifactPath} lacks defect-absence proof binding: ${missingArtifactProof[0]}`, "REM-CLOSE-25");
             }
           } catch (error) { return fail(`validation artifact ${artifactPath} cannot be read: ${(error as Error).message}`, "REM-CLOSE-14"); }
         }
@@ -120,7 +135,7 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         }
         const executedValidation: Array<Record<string, unknown>> = [];
         if (outcome === "closed") {
-          const evidenceCommands = validation.map((row) => String((row as Record<string, unknown>)["command"]));
+          const evidenceCommands = validationRows.map((row) => String(row["command"]));
           let commands = evidenceCommands;
           if (rank[effectiveRisk as keyof typeof rank] >= rank.medium) {
             const earlyPlanFmMatch = planContent?.match(/^---\n([\s\S]*?)\n---/);
@@ -141,10 +156,16 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
             }
             commands = plannedObjects.map((row) => String(row?.["command"]));
           }
-          for (const command of commands) {
+          for (const [index, command] of commands.entries()) {
+            const row = validationRows[index];
+            const findingIds = Array.isArray(row?.["findingIds"]) ? row["findingIds"] as string[] : [];
+            const proofTokens = findingIds.map((findingId) => `REMEDIATION-PROOF ${findingId} ${claimShaByFinding.get(findingId)}`);
             const result = await io.exec("sh", ["-c", command], { cwd: context.workspaceRoot, timeoutMs: 120000 });
-            executedValidation.push({ command, exitCode: result.exitCode, stdoutSha256: sha256Text(result.stdout), stderrSha256: sha256Text(result.stderr), timedOut: result.timedOut === true });
+            executedValidation.push({ command, exitCode: result.exitCode, stdoutSha256: sha256Text(result.stdout), stderrSha256: sha256Text(result.stderr), timedOut: result.timedOut === true, findingIds, proofTokens });
             if (result.exitCode !== 0 || result.timedOut === true) return fail(`close-time validation command failed: ${command}`, "REM-CLOSE-23");
+            const output = `${result.stdout}\n${result.stderr}`;
+            const missing = proofTokens.filter((token) => !output.includes(token));
+            if (missing.length > 0) return fail(`close-time validation output lacks defect-absence proof binding: ${missing[0]}`, "REM-CLOSE-25");
           }
         }
         if (outcome === "closed" && rank[effectiveRisk as keyof typeof rank] >= rank.medium) {

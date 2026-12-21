@@ -28,7 +28,7 @@ describe("remediation execution gate", () => {
   it("requires plan approval for medium risk, matches a fresh digest-bound lock, and closes with sha256 evidence", async () => {
     const { context } = await remediationFixture("forge-rem-exec-");
     const root = context.workspaceRoot;
-    const review = await writeReview(root, "review.md", [{ id: "OBS-1", findingId: "finding-a", claim: "runtime validation duplicated", fix: "centralize validation", path: "src/runtime.ts" }]);
+    const review = await writeReview(root, "review.md", [{ id: "OBS-1", findingId: "finding-a", claim: "runtime implementation missing", fix: "create runtime implementation", path: "src/runtime.ts" }]);
     expect((await runRemediationCapture(flags({ review }), context)).exitCode).toBe(0);
     const briefing = await runRemediationBriefing(flags({ write: true }), context);
     const proposal = briefing.data?.proposals?.[0] as { proposalId: string; proposalDigest: string; riskTier: string };
@@ -36,7 +36,9 @@ describe("remediation execution gate", () => {
     const noPlan = await operatorEnvironment(() => runRemediationSelect(flags({ proposal: proposal.proposalId, digest: proposal.proposalDigest, by: "human:operator", reason: "selected" }), context));
     expect(noPlan.exitCode).toBe(0);
     const io = resolveIo(undefined);
-    const planText = `---\nschema: forge/remediation-plan@1\nblastRadius:\n  - src\nvalidation:\n  - command: test -f src/runtime.ts\n    findingIds:\n      - finding-a\n    assertion: runtime implementation exists\n---\n\n# Approved implementation plan\n`;
+    const validationAssertion = "defect absent: runtime implementation exists";
+    const validationCommand = `test -f src/runtime.ts && printf 'REMEDIATION-PROOF finding-a ${sha256Text("runtime implementation missing")}\n'`;
+    const planText = `---\nschema: forge/remediation-plan@1\nblastRadius:\n  - src\nvalidation:\n  - command: ${JSON.stringify(validationCommand)}\n    findingIds:\n      - finding-a\n    assertion: ${JSON.stringify(validationAssertion)}\n---\n\n# Approved implementation plan\n`;
     await mkdir(join(root, "src"), { recursive: true });
     await writeFile(join(root, "src/runtime.ts"), "export const runtime = true;\n");
     await writeFile(join(root, "plan.md"), planText);
@@ -51,10 +53,10 @@ describe("remediation execution gate", () => {
     await mkdir(join(root, "docs/reviews/code/forge"), { recursive: true });
     await writeFile(join(root, "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md"), independentReview);
     for (const args of [["add", "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md", receiptPath], ["commit", "-q", "-m", "closure review evidence"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
-    const validationLog = "src/runtime.test.ts passed\n";
+    const validationLog = `REMEDIATION-PROOF finding-a ${sha256Text("runtime implementation missing")}\n`;
     await mkdir(join(root, "docs/remediation/evidence"), { recursive: true });
     await writeFile(join(root, "docs/remediation/evidence/validation.log"), validationLog);
-    const evidenceText = `---\nschema: forge/remediation-closure-evidence@1\nproposalId: ${proposal.proposalId}\nexecutionId: exec-1\nblastRadius:\n  - src\nvalidation:\n  - command: test -f src/runtime.ts\n    findingIds:\n      - finding-a\n    assertion: runtime implementation exists\n    exitCode: 0\n    artifact:\n      path: docs/remediation/evidence/validation.log\n      sha256: ${sha256Text(validationLog)}\nindependentReview:\n  path: docs/reviews/code/forge/review-2026-12-21-01-00-forge.md\n  sha256: ${sha256Text(independentReview)}\n---\n\n# Remediation evidence\n`;
+    const evidenceText = `---\nschema: forge/remediation-closure-evidence@1\nproposalId: ${proposal.proposalId}\nexecutionId: exec-1\nblastRadius:\n  - src\nvalidation:\n  - command: ${JSON.stringify(validationCommand)}\n    findingIds:\n      - finding-a\n    assertion: ${JSON.stringify(validationAssertion)}\n    exitCode: 0\n    artifact:\n      path: docs/remediation/evidence/validation.log\n      sha256: ${sha256Text(validationLog)}\nindependentReview:\n  path: docs/reviews/code/forge/review-2026-12-21-01-00-forge.md\n  sha256: ${sha256Text(independentReview)}\n---\n\n# Remediation evidence\n`;
     await writeFile(join(root, "docs/remediation/evidence/evidence.txt"), evidenceText);
     await writeExecutionLock(root, resolveIo(undefined), { schema: "forge/remediation-execution-lock@1", proposalId: proposal.proposalId, proposalDigest: proposal.proposalDigest, executionId: "exec-1", agent: "test", startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pid: process.pid });
     const missingEvidence = await runRemediationClose(flags({ proposal: proposal.proposalId, execution: "exec-1", evidence: "missing-evidence.txt", outcome: "closed" }), context);

@@ -78,4 +78,34 @@ describe("remediation proposal identity", () => {
     const rows = refreshed.data?.proposals ?? [];
     expect(rows.some((row) => (row as { proposalId?: string }).proposalId === proposal.proposalId && (row as { proposalDigest?: string }).proposalDigest !== proposal.proposalDigest)).toBe(true);
   });
+
+
+  it("re-derives a closed proposal when the same finding is deferred again", async () => {
+    const { context } = await remediationFixture("forge-rem-prop-redefer-");
+    const root = context.workspaceRoot;
+    const r1 = await writeReview(root, "review-1.md", [{ ...base, id: "OBS-1", findingId: "finding-a" }], "ONE");
+    expect((await runRemediationCapture(flags({ review: r1 }), context)).exitCode).toBe(0);
+    const first = await runRemediationBriefing(flags({ write: true }), context);
+    const proposal = first.data?.proposals?.[0] as { proposalId: string; proposalDigest: string };
+    await appendRemediationEvent(root, "proposal-closed", "agent:fo-remediate", {
+      proposalId: proposal.proposalId,
+      proposalDigest: proposal.proposalDigest,
+      executionId: "exec-redefer-test",
+      evidenceRef: { path: "docs/remediation/evidence/test.md", sha256: "d".repeat(64) },
+    }, resolveIo(undefined));
+    expect((await runRemediationBriefing(flags({}), context)).data?.proposals ?? []).toEqual([]);
+
+    const serious = await writeReview(root, "review-2.md", [{ ...base, id: "OBS-1", findingId: "finding-a", severity: "warning", status: "open" }], "TWO");
+    expect((await runRemediationCapture(flags({ review: serious }), context)).exitCode).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const original = (await loadRemediationEvents(root, resolveIo(undefined))).events.find((event) => event.event.eventType === "finding-captured" && event.event.payload["findingId"] === "finding-a");
+    expect(original).toBeDefined();
+    await appendRemediationEvent(root, "finding-reconciled", "command:remediation.capture", {
+      ...original!.event.payload,
+      status: "deferred",
+      toStatus: "deferred",
+    }, resolveIo(undefined));
+    const briefing = await runRemediationBriefing(flags({}), context);
+    expect((briefing.data?.proposals ?? []).some((row) => (row as { proposalId?: string; proposalDigest?: string }).proposalId === proposal.proposalId && (row as { proposalDigest?: string }).proposalDigest === proposal.proposalDigest)).toBe(true);
+  });
 });

@@ -59,7 +59,7 @@ Use only the machine output. Confirm the proposal exists, is actionable, and the
 ### 2. Verify operator authority
 
 - Low risk: a current digest-bound `proposal-selected` event is sufficient.
-- Medium/high risk: the latest selection for the same digest must also bind `--plan <path>` and its SHA-256. The approved plan must carry `forge/remediation-plan@1` YAML frontmatter with the approved `blastRadius` list and exact non-mutating `validation` command list. Before any mutation, reread the current plan bytes and compare their SHA-256 with the selection event; a mismatch is a hard stop, not a close-time discovery.
+- Medium/high risk: the latest selection for the same digest must also bind `--plan <path>` and its SHA-256. The approved plan must carry `forge/remediation-plan@1` YAML frontmatter with the approved `blastRadius` list and exact non-mutating `validation` contract list (`command`, covered `findingIds`, and `defect absent:` assertion). Before any mutation, reread the current plan bytes and compare their SHA-256 with the selection event; a mismatch is a hard stop, not a close-time discovery.
 - The operator may raise risk at selection; execution never treats an override as lowering the deterministic floor.
 - A stale digest, missing selection, missing plan approval, or edited plan content is a hard stop. Do not ask the agent runtime to improvise approval. Commit the approved plan artifact before creating the implementation candidate so post-candidate freshness proof can distinguish plan governance from later mutation.
 - Classify the selected finding evidence before mutation. If the needed correction touches a contract, schema, generated/public API, trust/policy boundary, security/privacy/data-integrity boundary, migration, or multi-repository blast radius, `fo-remediate` refuses execution: route the work through the ordinary RFC/ADR governance lane. High-risk execution inside this skill is only for high-risk work outside those escalation classes.
@@ -91,7 +91,10 @@ executionId: <execution-id>
 blastRadius:  # approved plan scope; required for medium/high risk
   - <workspace-relative file-or-directory>
 validation:
-  - command: <exact validation command>
+  - command: <exact validation command that emits the proof token>
+    findingIds:
+      - <finding-id-covered-by-this-probe>
+    assertion: defect absent: <observable defect-absence predicate>
     exitCode: 0
     artifact:
       path: <captured-validation-output-or-log>
@@ -102,7 +105,7 @@ independentReview:  # required for medium/high risk
 ---
 ```
 
-The body records proposal digest, approved plan reference when present, mutations and commits produced, validation context, and remaining risk or the failure signature when validation did not pass. Evidence must exist and satisfy the machine-readable closure contract before closure. A commit landing is never by itself closure evidence.
+Each validation command must be a semantic probe for its covered findings and emit `REMEDIATION-PROOF <findingId> <claimSha256>` only after the defect-absence check passes. The captured output artifact must contain the same token; `remediation.close` re-executes the command and requires the token in its own fresh output as well. The body records proposal digest, approved plan reference when present, mutations and commits produced, validation context, and remaining risk or the failure signature when validation did not pass. Evidence must exist and satisfy the machine-readable closure contract before closure. A commit landing is never by itself closure evidence.
 
 ### 6. Close or reopen through the deterministic command
 
@@ -117,7 +120,7 @@ Invoke:
   --json
 ```
 
-Use `--outcome reopened --reason "<failure>"` when validation fails, the approved plan cannot be followed, or execution must stop after partial mutation. `remediation.close` validates the digest-bound selection, risk/plan gate, fresh matching lease, evidence SHA-256, validation artifact hashes, re-executes the declared validation commands itself for a closed outcome, independent-review freshness, and review scope; it appends the execution-linkage and terminal facts and releases the lease in a finally path. If close fails after lease acquisition, correct the evidence or execution state and acquire a fresh lease before retrying; existing linkage truth is reused rather than duplicated. The rule is simple: never hand-edit canonical events, event files, or the lock to simulate closure.
+Use `--outcome reopened --reason "<failure>"` when validation fails, the approved plan cannot be followed, or execution must stop after partial mutation. `remediation.close` validates the digest-bound selection, risk/plan gate, fresh matching lease, evidence SHA-256, validation artifact hashes and proof tokens, re-executes the declared validation commands itself for a closed outcome and verifies their fresh proof output, independent-review freshness, and review scope; it appends the execution-linkage and terminal facts and releases the lease in a finally path. If close fails after lease acquisition, correct the evidence or execution state and acquire a fresh lease before retrying; existing linkage truth is reused rather than duplicated. The rule is simple: never hand-edit canonical events, event files, or the lock to simulate closure.
 
 ### 7. Commit truth atomically
 
