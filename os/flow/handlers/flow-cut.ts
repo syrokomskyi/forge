@@ -22,6 +22,7 @@ released with no mutation.</purpose>
   <item>`git add -u` folds hook edits; untracked leftovers remove as FLOW-CUT-14 — pre-tag verification extracts lines at commit.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>F-0067: preflight FLOW-CUT-19 — a cut line depending on another in-cut line through workspace:* is a structural chicken-egg (the mirror lockfile cannot resolve the sibling unpublished in-flight version at extraction time); refuse early naming the dependency-order trains instead of dying mid-extraction behind a truncated package-manager error</item>
   <item>RFC-1515: close rfc-1515 review findings — delete tolerated paths before worktree remove, prune vanished registrations, verified branch -D, shared held-lock render, gated e2e throw, journal toleratedState, edge tests</item>
   <item>RFC-1528: close review findings — manifest-union command inventory for regen/preflight</item>
   <item>RFC-1546: derive-and-repair recoverable state across flow surfaces (AC-1..AC-5)</item>
@@ -362,6 +363,50 @@ async function planOrdinaryCut(
       continue;
     }
     selected.push(found);
+  }
+
+  // F-0067: workspace-protocol references between lines of the same cut are a
+  // structural chicken-egg — the extraction rewrites workspace:* to the
+  // sibling's not-yet-published in-flight version, and the mirror's lockfile
+  // cannot resolve it at extraction time (the install inside repo-extract
+  // fails before verification-side overrides ever apply). Detect early and
+  // name the dependency order instead of dying mid-extraction behind a
+  // truncated package-manager error.
+  {
+    const nameByLine = new Map<string, string>();
+    const manifestByLine = new Map<string, Record<string, unknown>>();
+    for (const line of selected) {
+      if (line.versionFile === null) continue;
+      try {
+        const pkg = JSON.parse(await io.readFile(join(primary, line.versionFile))) as Record<string, unknown>;
+        manifestByLine.set(line.id, pkg);
+        if (typeof pkg.name === "string" && pkg.name.length > 0) nameByLine.set(pkg.name, line.id);
+      } catch {
+        // Unreadable manifests surface through their own per-line rows.
+      }
+    }
+    const reportedPairs = new Set<string>();
+    for (const line of selected) {
+      const pkg = manifestByLine.get(line.id);
+      if (pkg === undefined) continue;
+      for (const section of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+        const deps = pkg[section];
+        if (deps === null || typeof deps !== "object" || Array.isArray(deps)) continue;
+        for (const [depName, spec] of Object.entries(deps as Record<string, unknown>)) {
+          if (typeof spec !== "string" || !spec.startsWith("workspace:")) continue;
+          const owner = nameByLine.get(depName);
+          if (owner === undefined || owner === line.id) continue;
+          const pair = `${line.id}|${owner}|${depName}`;
+          if (reportedPairs.has(pair)) continue;
+          reportedPairs.add(pair);
+          blocker(
+            "FLOW-CUT-19",
+            `release line '${line.id}' depends on line '${owner}' through ${depName} (${spec}) — the mirror lockfile cannot resolve the sibling's unpublished in-flight version at extraction time`,
+            `cut the lines as separate trains in dependency order: first --lines ${owner}, let it publish, then --lines ${line.id}`,
+          );
+        }
+      }
+    }
   }
 
   const ref = (await git(repoRoot, io, ["rev-parse", "develop"])).stdout.trim();

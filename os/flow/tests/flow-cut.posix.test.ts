@@ -80,6 +80,8 @@ async function adoptedRepo(opts?: {
   packageLine?: boolean;
   /** packageLine only: seed CHANGELOG.md with the predicted [2.0.1] section (RFC-1597). */
   changelog?: boolean;
+  /** packageLine only: a second line whose manifest depends on lib through workspace:* (F-0067). */
+  dependentLine?: boolean;
   /** Extra files committed on develop before the guard install. */
   seedFiles?: Record<string, string>;
   /** Optional forge.syncedVersion written into the initial forge.yaml. */
@@ -102,6 +104,18 @@ async function adoptedRepo(opts?: {
       '{\n  "name": "lib",\n  "version": "2.0.0"\n}\n',
     );
     await writeFile(join(repo, "packages/lib/extract.config.yaml"), "schema: extract\n");
+    if (opts?.dependentLine) {
+      await mkdir(join(repo, "packages/app"), { recursive: true });
+      await writeFile(
+        join(repo, "packages/app/package.json"),
+        '{\n  "name": "app",\n  "version": "1.0.0",\n  "dependencies": {\n    "lib": "workspace:*"\n  }\n}\n',
+      );
+      await writeFile(join(repo, "packages/app/extract.config.yaml"), "schema: extract\n");
+      await writeFile(
+        join(repo, "packages/app/CHANGELOG.md"),
+        "# Changelog\n\n## [1.0.1]\n\n- app work\n\n## [1.0.0]\n\n- baseline\n",
+      );
+    }
     if (opts?.changelog !== false) {
       // FLOW-CUT-13 (RFC-1597): the package changelog must carry the predicted
       // section — the pending lib commit bumps patch → [2.0.1].
@@ -117,6 +131,7 @@ async function adoptedRepo(opts?: {
   if (opts?.pending !== false) {
     await commitIn(repo, "work.txt", "work");
     if (opts?.packageLine) await commitIn(repo, "packages/lib/libfile.txt", "lib work");
+    if (opts?.dependentLine) await commitIn(repo, "packages/app/appfile.txt", "app work");
   }
   for (const [file, content] of Object.entries(opts?.seedFiles ?? {})) {
     await mkdir(join(repo, file, ".."), { recursive: true });
@@ -134,6 +149,7 @@ async function adoptedRepo(opts?: {
   // Baseline tags on main — the pending commits sit on develop.
   await gitExec(repo, ["tag", "-a", "v0.1.0", "main", "-m", "release v0.1.0"]);
   if (opts?.packageLine) {
+    if (opts?.dependentLine) await gitExec(repo, ["tag", "-a", "app@1.0.0", "main", "-m", "release app@1.0.0"]);
     await gitExec(repo, ["tag", "-a", "lib@2.0.0", "main", "-m", "release lib@2.0.0"]);
     // The lib line carries extract.config.yaml — RFC-1502's pre-tag verify
     // runs repo-extract on it, so the fixture links the fake binary.
@@ -611,4 +627,45 @@ describe("flow.cut — covers-semantics resume (RFC-1597 AC-2)", () => {
     expect(await sha(repo, "v0.1.1^{}")).toBe(tip);
     expect(await sha(repo, "lib@2.0.1^{}")).toBe(tip);
   }, 60_000);
+});
+
+describe("flow.cut — inter-line workspace dependency detection (F-0067)", () => {
+  it("dry-run refuses FLOW-CUT-19 when one cut line depends on another through workspace:*", async () => {
+    const repo = await adoptedRepo({ packageLine: true, dependentLine: true });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["lib", "app"], dryRun: true });
+
+    expect(data.released).toBe(false);
+    const codes = (data.preflight?.blockers ?? []).map((b) => b.code);
+    expect(codes).toContain("FLOW-CUT-19");
+    const blocker = (data.preflight?.blockers ?? []).find((b) => b.code === "FLOW-CUT-19");
+    expect(blocker?.message).toContain("'app' depends on line 'lib'");
+    expect(blocker?.fixHint).toContain("--lines lib");
+    expect(blocker?.fixHint).toContain("--lines app");
+  }, 20_000);
+
+  it("admits the dependent line in a solo cut — the sibling is published already by train ordering", async () => {
+    const repo = await adoptedRepo({ packageLine: true, dependentLine: true });
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["app"], dryRun: true });
+
+    expect((data.preflight?.blockers ?? []).map((b) => b.code)).not.toContain("FLOW-CUT-19");
+  }, 20_000);
+
+  it("ignores non-workspace range references between cut lines", async () => {
+    const repo = await adoptedRepo({ packageLine: true, dependentLine: true });
+    // Repoint the dependency at a registry range — extraction never rewrites
+    // it, so no chicken-egg exists and the cut must plan clean.
+    await writeFile(
+      join(repo, "packages/app/package.json"),
+      '{\n  "name": "app",\n  "version": "1.0.0",\n  "dependencies": {\n    "lib": "^2.0.0"\n  }\n}\n',
+    );
+    const commit = await gitExec(repo, ["add", "-A"]);
+    expect(commit.exitCode).toBe(0);
+    await gitExec(repo, ["commit", "-m", "range dep"]);
+
+    const data = await runOrdinaryCut(repo, ambientIo, { lines: ["lib", "app"], dryRun: true });
+
+    expect((data.preflight?.blockers ?? []).map((b) => b.code)).not.toContain("FLOW-CUT-19");
+  }, 20_000);
 });
