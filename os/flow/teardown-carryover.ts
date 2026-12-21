@@ -13,18 +13,42 @@ resolved nothing is deleted and the durable-evidence scan stays fail-closed.</pu
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0034: memory sweep and counters journal carry-over</item>
+<item>F-0064 class: carried-over sources tracked at the worktree HEAD are restored after removal — deletion itself must not become the git dirt that blocks worktree removal (FLOW-INT-04 self-reference loop)</item>
 <item>generic durable-evidence carry-over: consumer/plugin-declared durable roots and unhandled builtin shapes are preserved into the primary before removal — absence-checked copies, line-merge for jsonl journals — so teardown stops losing non-mission evidence (F-0495/F-0065 class)</item></CHANGE_SUMMARY>
 */
 
 import { dirname, join, relative } from "node:path";
 
 import type { WorkspaceIO } from "../../src/types.ts";
+import { git } from "./git.ts";
 
 const MEMORY_ROOT = ".agents/memory/daily";
 const COUNTERS_PATH = "docs/.index/checks/counters.jsonl";
 
 function toRepoRelative(path: string): string {
   return path.replaceAll("\\", "/");
+}
+
+/**
+ * F-0064-class teardown repair: dropping a carried-over source must not itself
+ * become git dirt. When the source path is TRACKED at the worktree HEAD, plain
+ * removal leaves the worktree dirty and `git worktree remove` refuses — the
+ * exact FLOW-INT-04 self-reference loop the merge was meant to prevent. The
+ * carried bytes are already proven in the primary, so the worktree copy is a
+ * disposable duplicate: restoring it to HEAD is the honest no-op for git and
+ * keeps untracked sources (the common case) on the plain-removal path. A
+ * reduced io without exec degrades to the pre-feature behavior rather than
+ * classifying a missing capability as a verdict.
+ */
+async function restoreIfTracked(worktree: string, repoRelative: string, io: WorkspaceIO): Promise<void> {
+  if (typeof io.exec !== "function") return;
+  try {
+    const probe = await git(worktree, io, ["cat-file", "-e", `HEAD:${repoRelative}`]);
+    if (probe.exitCode !== 0) return;
+    await git(worktree, io, ["restore", "--source=HEAD", "--worktree", "--", repoRelative]);
+  } catch {
+    // Degrade inert: the pre-fix behavior is a possible FLOW-INT-04, never a crash.
+  }
 }
 
 async function walkFiles(io: WorkspaceIO, root: string): Promise<string[]> {
@@ -74,6 +98,7 @@ export async function sweepSessionMemory(
       swept.push(rel);
     }
     await io.rm(source);
+    await restoreIfTracked(worktree, rel, io);
   }
   return { swept, primaryUnavailable: false };
 }
@@ -110,6 +135,7 @@ export async function mergeCountersJournal(
     await io.appendFile(target, `${missing.join("\n")}\n`);
   }
   await io.rm(source);
+  await restoreIfTracked(worktree, COUNTERS_PATH, io);
   return { merged: true, primaryUnavailable: false };
 }
 
@@ -197,6 +223,7 @@ export async function sweepDurableEvidence(
         }
       }
       await io.rm(source);
+      await restoreIfTracked(worktree, rel, io);
     }
   }
   return { copied, merged, primaryUnavailable: false };
