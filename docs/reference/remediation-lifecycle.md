@@ -31,10 +31,10 @@ Closure evidence is machine-targeted: the evidence artifact carries `forge/remed
 
 ## Topology and records
 
-Remediation truth is per-repository and canonical under `docs/remediation/events/<YYYY>/<MM>/`. Every lifecycle fact is one immutable `forge/remediation-event@1` YAML file. Derived briefings, measurements, and fleet projections bind the exact input event paths and SHA-256 digests; they are projections, never a second source of truth.
+Remediation truth is a per-repo canonical ledger under `docs/remediation/events/<YYYY>/<MM>/`. Every lifecycle fact is one immutable `forge/remediation-event@1` YAML file. Derived briefings, measurements, and fleet projections bind the exact input event paths and SHA-256 digests; they are projections, never a second source of truth.
 
 Control-plane fleet projection is read-only inside product repositories. It reads committed product-local artifacts and writes only in the invoking control-plane workspace when `--write` is explicit.
 
 ## Proposal vocabulary
 
-A remediation proposal groups deferred findings by deterministic root-cause shape. `proposalId` is stable for the same deterministic group; `proposalDigest` changes when membership, risk, evidence, estimates, or grouping rationale change. Selection is valid only for the digest visible to the operator. Medium/high-risk execution additionally requires digest-bound plan approval. The approved plan carries `forge/remediation-plan@1` frontmatter with the approved `blastRadius` list and exact non-mutating validation contracts (`command`, covered `findingIds`, and `defect absent:` assertion); closure evidence must repeat exactly that scope and contract list, and the final independent review may not inspect files outside it.
+A root-cause remediation proposal groups deferred findings by deterministic root-cause shape. `proposalId` is stable for the same deterministic group; `proposalDigest` changes when membership, risk, evidence, estimates, or grouping rationale change. Selection is valid only for the digest visible to the operator. Medium/high-risk execution additionally requires digest-bound plan approval. The approved plan carries `forge/remediation-plan@1` frontmatter with the approved `blastRadius` list and exact non-mutating validation contracts (`command`, covered `findingIds`, and `defect absent:` assertion); closure evidence must repeat exactly that scope and contract list, and the final independent review may not inspect files outside it.
