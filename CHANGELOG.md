@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.0.1] — Unreleased
+
+### Fixed
+
+- Restore tracked carry-over sources to HEAD after merging them into the primary: `mergeCountersJournal` and the memory sweep drop worktree sources after carrying their bytes over, but when the source is tracked at the worktree HEAD the deletion itself scans as a modification and `git worktree remove` refuses — each retry wrote fresh verdict lines the next merge deleted again, reproducing the refusal indefinitely (F-0064 class, FLOW-INT-04 self-reference loop).
+- `flow.integrate` no longer deadlocks when tearing down task-owned worktrees: the `.forge/task/` payload is archived before the first ignored-path safety scan rather than only before the teardown hook. The plugin-hidden payload (the self-ignoring `.gitignore` written by `system.task.dispatch`) scans as ignored data, and without an existing archive the task exclusion could never apply, so cleanup blocked on the very evidence the same run is contracted to preserve. Archival is byte-exact and idempotent, genuine archive conflicts refuse at the same point as before, and post-hook re-verification still guards payload mutation after archival.
+
 ## [12.0.0] — Unreleased
 
 _Severity-aware review closure and a deterministic remediation lifecycle: serious findings remain synchronous, evidence-backed observations become captured backlog truth, and final implementation closure requires an independent `pass` under `forge/review-findings@2`._
