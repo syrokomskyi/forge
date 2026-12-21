@@ -21,6 +21,7 @@ at cleanup without moving develop again.</purpose>
   <item>docs.archive's deferral clears only when every deferred owner ran — a skipped owner keeps .git/forge/deferred-regen.json.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+<item>task-owned teardown: archive the .forge/task/ payload before the first ignored-path scan, not only before the teardown hook — the plugin-hidden payload scans as ignored protected data, and the archive-match exclusion can never apply while the archive does not exist yet, so cleanup deadlocked against the evidence the same run is contracted to preserve</item>
 <item>F-0495/F-0065: generic durable-evidence carry-over before teardown — consumer/plugin-declared durable roots and unhandled builtin shapes preserve into the primary (absence-checked copies, jsonl line-merge), fail-closed on copy error</item>
 <item>dry-run fidelity — warn-level preflight verdicts surface predictively and a mission-workpiece presence warns the FLOW-INT-02 pnpm self-dirtying class before mutation (F-0054/F-0494)</item>
 <item>RFC-0083: reuse exact-input pass verdicts and expose phase outcomes</item>
@@ -120,7 +121,7 @@ import {
 } from "../post-rebase-regen.ts";
 import { standaloneInvoke } from "../standalone-invoke.ts";
 import { clearDeferredRegen, consumeDeferredRegen } from "../../core/archive-regen.ts";
-import { preserveTaskFiles, taskFilesMatchArchive, validateTaskPreservation } from "../task-files.ts";
+import { preserveTaskFiles, taskFilesMatchArchive } from "../task-files.ts";
 import { flowWorktreePath, primaryWorktree } from "../worktree-path.ts";
 import { pruneReservationsForSession } from "../../rfc/next-id.ts";
 import { loadForgeConfig } from "../../../src/config/forge-config.ts";
@@ -616,7 +617,16 @@ async function cleanupIntegrated(
     // remove` cannot operate on it, so those steps skip to the leftover
     // removal below while the filesystem carry-over above still ran.
     if (entry.owner.kind === "task") {
-      try { await validateTaskPreservation(common, worktree, entry.owner.id); }
+      // Preserve BEFORE the first ignored-path scan, not only before the
+      // teardown hook: the plugin hides .forge/task/ behind a self-ignoring
+      // .gitignore (RFC-1509), so the payload is ignored-visible and scans as
+      // default-protected — without an existing archive the match exclusion
+      // can never apply and teardown deadlocks against its own preservation
+      // step. Archival here is byte-exact idempotent and conflict-checked by
+      // plan() either way, so the refusal shape for genuine conflicts is
+      // unchanged; the post-hook re-verification still guards any payload
+      // mutation after this point.
+      try { await preserveTaskFiles(common, worktree, entry.owner.id, io); }
       catch (error) {
         return { cleanedUp: false, gate: null, diagnostics: [{ ruleId: "FLOW-INT-04", severity: "error", message: String(error), fixHint: "preserve the task payload and resolve the archive conflict before cleanup" }] };
       }
