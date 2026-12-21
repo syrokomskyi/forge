@@ -142,6 +142,7 @@ reviewer:
 blockLevel: pass
 verdict: approved
 observations: []
+findingsSchema: forge/review-findings@2
 diffRange: fixture...HEAD
 candidateSha: ${candidateSha}
 filesReviewed:\n  - packages/forge/os/rfc/review-evidence-gate.ts

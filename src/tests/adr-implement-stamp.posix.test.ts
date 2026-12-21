@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 
-import { runAdrImplementStamp } from "../../os/adr/handlers/implement-stamp.ts";
+import { classifyAdrImplementationCommit, runAdrImplementStamp } from "../../os/adr/handlers/implement-stamp.ts";
 import type { ForgeCommandInput, ForgeRuntimeContext, ForgeLogger } from "../../src/types.ts";
 
 // ─── Test helpers ─────────────────────────────────────────────────────────────
@@ -163,6 +163,7 @@ date: 2026-12-21
 verdict: approved
 escalation: none
 observations: []
+findingsSchema: forge/review-findings@2
 diffRange: base...HEAD
 filesReviewed:
   - code.ts
@@ -590,5 +591,25 @@ describe("adr.implement.stamp", () => {
 
     const afterContent = await readFile(adrPath, "utf-8");
     expect(afterContent).toContain("status: implemented");
+  });
+
+  it("classifies merge-commit diffs across all parents as implementation-bearing", async () => {
+    const baseBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: workspaceRoot, timeout: 5000 }).toString().trim();
+    execFileSync("git", ["checkout", "-b", "side"], { cwd: workspaceRoot, timeout: 5000 });
+    await writeFile(join(workspaceRoot, "side.ts"), "export const side = true;\n");
+    execFileSync("git", ["add", "side.ts"], { cwd: workspaceRoot, timeout: 5000 });
+    execFileSync("git", ["commit", "-m", "side implementation"], { cwd: workspaceRoot, timeout: 5000 });
+    execFileSync("git", ["checkout", baseBranch], { cwd: workspaceRoot, timeout: 5000 });
+    await writeFile(join(workspaceRoot, "main.ts"), "export const main = true;\n");
+    execFileSync("git", ["add", "main.ts"], { cwd: workspaceRoot, timeout: 5000 });
+    execFileSync("git", ["commit", "-m", "main implementation"], { cwd: workspaceRoot, timeout: 5000 });
+    execFileSync("git", ["merge", "--no-ff", "side", "-m", "merge implementation"], { cwd: workspaceRoot, timeout: 5000 });
+    const mergeSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: workspaceRoot, timeout: 5000 }).toString().trim();
+
+    const classification = await classifyAdrImplementationCommit(workspaceRoot, mergeSha);
+
+    expect(classification.unverifiable).toBe(false);
+    expect(classification.files).toEqual(expect.arrayContaining(["main.ts", "side.ts"]));
+    expect(classification.implementationBearing).toBe(true);
   });
 });

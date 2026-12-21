@@ -10,6 +10,8 @@ import { z } from "zod";
 
 export const REVIEW_FINDINGS_V2_SCHEMA = "forge/review-findings@2" as const;
 
+const DISPOSITION_RESOLUTION_PATTERN = /^operator:[^\s]+ approved disposition:(disputed|waived) at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z: .{8,}$/;
+
 export const reviewFindingLocationV2Schema = z.object({
   path: z.string().min(1),
   line: z.number().int().positive().optional(),
@@ -75,8 +77,11 @@ export function analyzeReviewFindingsV2(input: unknown): ReviewFindingsV2Analysi
     if (entry.kind === "note" && entry.fix !== undefined) {
       errors.push(`forge/review-findings@2 note ${entry.id} must not carry fix`);
     }
-    if ((entry.status === "disputed" || entry.status === "waived") && (entry.resolution === undefined || entry.resolution.trim() === "")) {
-      errors.push(`forge/review-findings@2 entry ${entry.id} requires attributable resolution when disputed or waived`);
+    if (entry.status === "disputed" || entry.status === "waived") {
+      const match = entry.resolution === undefined ? null : DISPOSITION_RESOLUTION_PATTERN.exec(entry.resolution);
+      if (match === null || match[1] !== entry.status) {
+        errors.push(`forge/review-findings@2 entry ${entry.id} requires operator-attributed resolution in the form "operator:<id> approved disposition:${entry.status} at <ISO UTC timestamp>: <rationale>"`);
+      }
     }
     entries.push(entry);
   }

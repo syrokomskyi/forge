@@ -28,6 +28,7 @@ describe("RFC-0087 agent-facing severity contract", () => {
     expect(review).toContain("status: deferred");
     expect(review).toContain("remediation.capture --review");
     expect(review).toContain("never final implementation-closing evidence");
+    expect(review).toContain("open and deferred entry ids, durable findingIds, and claims");
   });
 
   it("registers the execution lane, topology, and proposal vocabulary in operator-facing docs", () => {
@@ -44,5 +45,6 @@ describe("RFC-0087 agent-facing severity contract", () => {
     expect(remediate).toContain("ordinary RFC/ADR governance lane");
     expect(remediate).toContain("forge/remediation-plan@1");
     expect(remediate).toContain("finally path");
+    expect(remediate).toContain("successful dispatch receipt before closure");
   });
 });

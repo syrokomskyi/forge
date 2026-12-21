@@ -392,7 +392,11 @@ families:
     evidence: null
     remediation: "Use WSL or a POSIX machine until RFC-0075 lands."
   - family: remediation
-    commands: []
+    commands:
+      - remediation.capture
+      - remediation.briefing
+      - remediation.select
+      - remediation.close
     tier: Tier-G
     status: refuses
     refuses: WIN32-VERIFIER-POSIX-ONLY

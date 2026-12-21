@@ -17,6 +17,7 @@ function fail(msg: string, rule = "REM-SELECT-01"): ForgeCommandResult<Remediati
 const rank = { low: 0, medium: 1, high: 2 } as const;
 
 export async function runRemediationSelect(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult<RemediationSelectResult>> {
+  if (process.platform === "win32") return fail("remediation commands depend on the POSIX governed git evidence boundary on native Windows; use WSL or a POSIX machine until RFC-0075 lands", "WIN32-VERIFIER-POSIX-ONLY");
   const io = resolveIo(context.io);
   const proposalId = input.flags["proposal"];
   const digest = input.flags["digest"];

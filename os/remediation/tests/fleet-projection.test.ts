@@ -57,7 +57,8 @@ describe("remediation fleet projection", () => {
       expect((await io.exec("git", args, { cwd: product })).exitCode).toBe(0);
     }
     const result = await runRemediationBriefing(flags({ "fleet-root": "products" }), context);
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(1);
+    expect(result.data?.diagnostics[0]?.rule).toBe("REM-FLEET-03");
     const products = (result.data as unknown as { products: Array<Record<string, unknown>> }).products;
     expect(products[0]?.["malformed"]).toContain("schema-invalid");
     expect(result.data?.artifacts).toEqual([]);

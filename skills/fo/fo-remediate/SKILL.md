@@ -81,7 +81,7 @@ Respect ordinary Forge discipline: reproduce defects first where applicable, kee
 
 ### 5. Validate and write targeted evidence
 
-Run the narrowest meaningful validation first, then broader scoped validation warranted by the touched surface. For medium/high risk, commit the remediation diff before closure and run an independent final-pass `fo-review` of that commit at the approved plan's blast radius; persist the v2 review report first. Write one workspace-relative evidence artifact, for example `docs/remediation/evidence/<proposalId>-<executionId>.md`, with YAML frontmatter shaped as `forge/remediation-closure-evidence@1`:
+Run the narrowest meaningful validation first, then broader scoped validation warranted by the touched surface. For medium/high risk, commit the remediation diff before closure and run an independent final-pass `fo-review` of that commit at the approved plan's blast radius through `rfc.review.dispatch`; persist and commit the canonical v2 review report plus its successful dispatch receipt before closure. Write one workspace-relative evidence artifact, for example `docs/remediation/evidence/<proposalId>-<executionId>.md`, with YAML frontmatter shaped as `forge/remediation-closure-evidence@1`:
 
 ```yaml
 ---

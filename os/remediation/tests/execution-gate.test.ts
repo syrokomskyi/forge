@@ -31,9 +31,14 @@ describe("remediation execution gate", () => {
     for (const args of [["add", "src/runtime.ts", "plan.md", review], ["commit", "-q", "-m", "remediation implementation"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
     const head = await io.exec("git", ["rev-parse", "HEAD"], { cwd: root });
     const candidateSha = head.stdout.trim();
-    const independentReview = `---\nreviewId: REVIEW-REMEDIATION\ncandidateSha: ${candidateSha}\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\ndate: 2026-12-21\nverdict: approved\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nobservations: []\ndiffRange: base...HEAD\nfilesReviewed:\n  - src/runtime.ts\ncontractSemantics: none\n---\n\n# Review\n`;
+    const receipt = `schema: forge/review-dispatch@1\ndispatchId: remediation-close-test\nbackend: opencode\nbinary: /tmp/opencode\nmodel: test-model\ncwd: ${root}\npromptSha256: ${"a".repeat(64)}\nstdoutSha256: ${"b".repeat(64)}\nstderrSha256: ${"c".repeat(64)}\nstartedAt: 2026-12-21T00:00:00.000Z\nfinishedAt: 2026-12-21T00:01:00.000Z\ndurationMs: 60000\npermissionOverlaySha256: ${"d".repeat(64)}\noutcome: success\nexitCode: 0\nerror: null\n`;
+    const receiptPath = "docs/reviews/dispatch/remediation-close.yaml";
+    await mkdir(join(root, "docs/reviews/dispatch"), { recursive: true });
+    await writeFile(join(root, receiptPath), receipt);
+    const independentReview = `---\nreviewId: REVIEW-REMEDIATION\ncandidateSha: ${candidateSha}\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test-model\n  backend: opencode\n  dispatchReceipt: ${receiptPath}\n  dispatchReceiptSha256: ${sha256Text(receipt)}\ndate: 2026-12-21\nverdict: approved\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nobservations: []\ndiffRange: base...HEAD\nfilesReviewed:\n  - src/runtime.ts\ncontractSemantics: none\n---\n\n# Review\n`;
     await mkdir(join(root, "docs/reviews/code/forge"), { recursive: true });
     await writeFile(join(root, "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md"), independentReview);
+    for (const args of [["add", "docs/reviews/code/forge/review-2026-12-21-01-00-forge.md", receiptPath], ["commit", "-q", "-m", "closure review evidence"]]) expect((await io.exec("git", args, { cwd: root })).exitCode).toBe(0);
     const validationLog = "src/runtime.test.ts passed\n";
     await mkdir(join(root, "docs/remediation/evidence"), { recursive: true });
     await writeFile(join(root, "docs/remediation/evidence/validation.log"), validationLog);

@@ -56,6 +56,8 @@ export async function runRemediationFleetBriefing(
       const openDeferred = [...state.findings.values()].filter((f) => f.status === "deferred").length;
       const deferredFindingIds = new Set([...state.findings.values()].filter((f) => f.status === "deferred").map((f) => f.findingId));
       const captureTimes = valid.filter((e) => e.event.eventType === "finding-captured" && deferredFindingIds.has(String(e.event.payload["findingId"] ?? ""))).map((e) => Date.parse(e.event.occurredAt)).filter(Number.isFinite);
+      if (error !== null) diagnostics.push({ rule: "REM-FLEET-03", message: `${entry.name}: ${error}` });
+      if (derived.errors.length > 0) diagnostics.push({ rule: "REM-FLEET-04", message: `${entry.name}: ${derived.errors[0]}` });
       products.push({
         product: basename(root), root: `${fleetRootFlag}/${entry.name}`, head: head.stdout.trim(), eventCount, proposalCount: derived.proposals.filter((p) => p.lifecycle !== "closed").length, malformed: error, inputEventDigests: digests,
         actionableProposalDigests: derived.proposals.filter((p) => p.lifecycle !== "closed").map((p) => ({ proposalId: p.proposal.proposalId, digest: p.digest, riskTier: p.proposal.riskTier, findingCount: p.proposal.findingIds.length })),
@@ -80,7 +82,7 @@ export async function runRemediationFleetBriefing(
       await io.writeFileExclusive(join(context.workspaceRoot, mdRel), `${lines.join("\n")}\n`);
       artifacts.push(jsonRel, mdRel);
     }
-    return { data: { command: "remediation.briefing", status: diagnostics.length ? "fail" : "pass", artifacts, counts: { products: products.length, artifacts: artifacts.length }, diagnostics, ...( { products } as object) }, exitCode: 0, summary: `fleet projection: ${products.length} product(s)` };
+    return { data: { command: "remediation.briefing", status: diagnostics.length ? "fail" : "pass", artifacts, counts: { products: products.length, artifacts: artifacts.length }, diagnostics, ...( { products } as object) }, exitCode: diagnostics.length > 0 ? 1 : 0, summary: `fleet projection: ${products.length} product(s)` };
   } catch (error) {
     return { data: { command: "remediation.briefing", status: "fail", artifacts: [], counts: {}, diagnostics: [{ rule: "REM-FLEET-02", message: (error as Error).message }] }, exitCode: 1, summary: "fleet projection failed" };
   }

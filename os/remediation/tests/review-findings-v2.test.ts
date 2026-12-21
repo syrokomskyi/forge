@@ -73,12 +73,12 @@ describe("forge/review-findings@2", () => {
     expect(reviewFindingsV2VerdictFailures(analysis, "pass")).toContain("pass verdict carries open findings");
   });
 
-  it("requires attributable resolution for disputed or waived entries", () => {
+  it("requires operator-attributed resolution for disputed or waived entries", () => {
     for (const status of ["disputed", "waived"]) {
       const analysis = analyzeReviewFindingsV2([entry({ severity: "warning", status })]);
-      expect(analysis.errors.join("\n")).toContain("requires attributable resolution");
+      expect(analysis.errors.join("\n")).toContain("requires operator-attributed resolution");
     }
-    const attributed = analyzeReviewFindingsV2([entry({ severity: "warning", status: "waived", resolution: "operator accepted the residual risk in review round 2" })]);
+    const attributed = analyzeReviewFindingsV2([entry({ severity: "warning", status: "waived", resolution: "operator:human/tester approved disposition:waived at 2026-12-21T00:00:00.000Z: accepted the residual risk after independent review" })]);
     expect(attributed.errors).toEqual([]);
   });
 });

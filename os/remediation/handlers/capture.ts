@@ -30,6 +30,7 @@ export async function runRemediationCapture(
   input: ForgeCommandInput,
   context: ForgeRuntimeContext,
 ): Promise<ForgeCommandResult<RemediationCaptureResult>> {
+  if (process.platform === "win32") return fail([{ rule: "WIN32-VERIFIER-POSIX-ONLY", message: "remediation commands depend on the POSIX governed git evidence boundary on native Windows; use WSL or a POSIX machine until RFC-0075 lands" }]);
   const io = resolveIo(context.io);
   const reviewFlag = input.flags["review"];
   if (typeof reviewFlag !== "string" || reviewFlag.trim() === "" || reviewFlag.startsWith("/") || reviewFlag.includes("..")) {

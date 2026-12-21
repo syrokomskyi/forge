@@ -170,11 +170,11 @@ export async function classifyAdrImplementationCommit(
   workspaceRoot: string,
   commitSha: string,
 ): Promise<{ implementationBearing: boolean; files: string[]; unverifiable: boolean }> {
-  const r = await verifierGit(workspaceRoot, ["show", "--name-only", "--format=", commitSha]);
+  const r = await verifierGit(workspaceRoot, ["show", "-m", "--name-only", "--format=", commitSha]);
   if (r.exitCode !== 0) return { implementationBearing: true, files: [], unverifiable: true };
-  const files = r.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  const files = [...new Set(r.stdout.split("\n").map((line) => line.trim()).filter(Boolean))];
   return {
-    implementationBearing: files.some((path) => !inertAdrProcessPath(path)),
+    implementationBearing: files.length === 0 || files.some((path) => !inertAdrProcessPath(path)),
     files,
     unverifiable: false,
   };

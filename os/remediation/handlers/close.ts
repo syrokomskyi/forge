@@ -15,7 +15,7 @@ import { deriveRemediationProposals } from "../derive.ts";
 import { executionLockFresh, readExecutionLock, releaseExecutionLock } from "../execution-lock.ts";
 import { appendRemediationEvent, loadRemediationEvents, sha256Text, withRemediationWriteLock } from "../store.ts";
 import { deriveProposalStates } from "../state.ts";
-import { implementationSurface } from "../../rfc/implementation-surface.ts";
+import { implementationSurface, provenReviewDispatchReceiptBlob, reviewDispatchReceiptSurface, reviewEvidenceSurface, validReviewDispatchReceipt } from "../../rfc/implementation-surface.ts";
 import { analyzeReviewFindingsV2 } from "../../rfc/review-findings-schema.ts";
 
 export interface RemediationCloseResult { command: "remediation.close"; status: "pass" | "fail"; artifacts: string[]; counts: Record<string, number>; diagnostics: Array<{ rule: string; message: string; fixHint?: string }> }
@@ -23,6 +23,7 @@ function fail(msg: string, rule = "REM-CLOSE-01"): ForgeCommandResult<Remediatio
 const rank = { low: 0, medium: 1, high: 2 } as const;
 
 export async function runRemediationClose(input: ForgeCommandInput, context: ForgeRuntimeContext): Promise<ForgeCommandResult<RemediationCloseResult>> {
+  if (process.platform === "win32") return fail("remediation commands depend on the POSIX governed git evidence boundary on native Windows; use WSL or a POSIX machine until RFC-0075 lands", "WIN32-VERIFIER-POSIX-ONLY");
   const io = resolveIo(context.io);
   const proposalId = input.flags["proposal"];
   const executionId = input.flags["execution"];
@@ -103,7 +104,7 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
         if (outcome === "closed" && validation.some((row) => (row as Record<string, unknown>)["exitCode"] !== 0)) {
           return fail("closed outcome cannot use failed validation as evidence", "REM-CLOSE-15");
         }
-        if (rank[effectiveRisk as keyof typeof rank] >= rank.medium) {
+        if (outcome === "closed" && rank[effectiveRisk as keyof typeof rank] >= rank.medium) {
           const reviewRef = evidenceFm["independentReview"];
           if (reviewRef === null || typeof reviewRef !== "object" || Array.isArray(reviewRef) ||
               typeof (reviewRef as Record<string, unknown>)["path"] !== "string" || typeof (reviewRef as Record<string, unknown>)["sha256"] !== "string") {
@@ -111,10 +112,14 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           }
           const reviewPath = ((reviewRef as Record<string, unknown>)["path"] as string).replaceAll("\\", "/");
           if (reviewPath.startsWith("/") || reviewPath.includes("..")) return fail("independent review path must be workspace-relative and non-escaping", "REM-CLOSE-16");
+          if (!reviewEvidenceSurface(reviewPath)) return fail("independent review must be a canonical persisted review report", "REM-CLOSE-16");
           let reviewContent: string;
           try { reviewContent = await io.readFile(join(context.workspaceRoot, reviewPath)); }
           catch (error) { return fail(`independent review artifact cannot be read: ${(error as Error).message}`, "REM-CLOSE-16"); }
           if (sha256Text(reviewContent) !== (reviewRef as Record<string, unknown>)["sha256"]) return fail("independent review artifact hash does not match closure evidence", "REM-CLOSE-16");
+          const committedReview = await io.exec("git", ["show", `HEAD:${reviewPath}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+          if (committedReview.exitCode !== 0) return fail("independent review report is not committed at HEAD", "REM-CLOSE-16");
+          if (sha256Text(committedReview.stdout) !== sha256Text(reviewContent)) return fail("independent review working bytes differ from the committed report", "REM-CLOSE-16");
           const reviewFmMatch = reviewContent.match(/^---\n([\s\S]*?)\n---/);
           let reviewFm: Record<string, unknown> = {};
           try {
@@ -129,6 +134,20 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           const reviewer = reviewFm["reviewer"];
           const isolation = reviewer !== null && typeof reviewer === "object" && !Array.isArray(reviewer) ? (reviewer as Record<string, unknown>)["isolation"] : undefined;
           if (isolation !== "subagent" && isolation !== "isolated-inline") return fail("closure review lacks honest independent isolation", "REM-CLOSE-17");
+          const reviewerRecord = reviewer !== null && typeof reviewer === "object" && !Array.isArray(reviewer) ? reviewer as Record<string, unknown> : {};
+          const receiptPathRaw = reviewerRecord["dispatchReceipt"];
+          const receiptSha256 = reviewerRecord["dispatchReceiptSha256"];
+          if (typeof receiptPathRaw !== "string" || typeof receiptSha256 !== "string" || !/^[0-9a-f]{64}$/.test(receiptSha256)) return fail("closure review lacks bound dispatch provenance", "REM-CLOSE-22");
+          const receiptPath = receiptPathRaw.replaceAll("\\", "/");
+          if (receiptPath.startsWith("/") || receiptPath.includes("..") || !reviewDispatchReceiptSurface(receiptPath)) return fail("closure review dispatch receipt path is not canonical", "REM-CLOSE-22");
+          const committedReceipt = await io.exec("git", ["show", `HEAD:${receiptPath}`], { cwd: context.workspaceRoot, timeoutMs: 10000 });
+          if (committedReceipt.exitCode !== 0) return fail("closure review dispatch receipt is not committed at HEAD", "REM-CLOSE-22");
+          if (sha256Text(committedReceipt.stdout) !== receiptSha256) return fail("closure review dispatch receipt hash does not match the report", "REM-CLOSE-22");
+          let receipt: unknown;
+          try { receipt = parseYaml(committedReceipt.stdout); } catch { return fail("closure review dispatch receipt is invalid YAML", "REM-CLOSE-22"); }
+          if (receipt === null || typeof receipt !== "object" || Array.isArray(receipt) || !validReviewDispatchReceipt(receipt as Record<string, unknown>)) return fail("closure review dispatch receipt is not schema-valid", "REM-CLOSE-22");
+          if ((receipt as Record<string, unknown>)["outcome"] !== "success") return fail("closure review dispatch did not succeed", "REM-CLOSE-22");
+          if ((receipt as Record<string, unknown>)["model"] !== reviewerRecord["model"]) return fail("closure review dispatch model does not match reviewer.model", "REM-CLOSE-22");
           const candidateSha = reviewFm["candidateSha"] as string;
           const head = await io.exec("git", ["rev-parse", "HEAD"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
           const ancestor = head.exitCode === 0 ? await io.exec("git", ["merge-base", "--is-ancestor", candidateSha, head.stdout.trim()], { cwd: context.workspaceRoot, timeoutMs: 10000 }) : null;
@@ -138,7 +157,16 @@ export async function runRemediationClose(input: ForgeCommandInput, context: For
           const untracked = await io.exec("git", ["ls-files", "-z", "--others", "--exclude-standard"], { cwd: context.workspaceRoot, timeoutMs: 10000 });
           if (changed.exitCode !== 0 || dirty.exitCode !== 0 || untracked.exitCode !== 0) return fail("post-review implementation freshness cannot be verified", "REM-CLOSE-17");
           const changedPaths = [changed.stdout, dirty.stdout, untracked.stdout].flatMap((out) => out.split("\0").filter((line) => line !== ""));
-          const mutated = [...new Set(changedPaths)].filter((line) => implementationSurface(line));
+          const mutated: string[] = [];
+          for (const line of [...new Set(changedPaths)]) {
+            if (!implementationSurface(line)) continue;
+            let provenReceipt = false;
+            if (reviewDispatchReceiptSurface(line)) {
+              try { provenReceipt = provenReviewDispatchReceiptBlob(line, await io.readFile(join(context.workspaceRoot, line))); }
+              catch { provenReceipt = false; }
+            }
+            if (!provenReceipt) mutated.push(line);
+          }
           if (mutated.length > 0) return fail(`implementation surface changed after closure review candidate: ${mutated.slice(0, 3).join(", ")}`, "REM-CLOSE-17");
           const blastRadius = evidenceFm["blastRadius"];
           const reviewFiles = Array.isArray(reviewFm["filesReviewed"]) ? reviewFm["filesReviewed"].filter((x): x is string => typeof x === "string") : [];
