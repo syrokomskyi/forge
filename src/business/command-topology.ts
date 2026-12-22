@@ -7,6 +7,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-0064: classify flow.publication.retry with its flow.push/flow.publication.retire siblings (deny at the business root)</item>
   <item>RFC-0051: classify product-local telemetry migration as context-targeted</item>
   <item>RFC-0053: classify product-local telemetry validation/export as context-targeted surfaces</item>
   <item>RFC-0048: classify product-shaped mechanical review dispatch</item>
@@ -207,6 +208,7 @@ const DENY = [
   "flow.hold",
   "flow.install",
   "flow.publication.retire",
+  "flow.publication.retry",
   "flow.push",
   "flow.unhold",
   "env.setup",
