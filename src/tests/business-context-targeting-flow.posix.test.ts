@@ -3,7 +3,6 @@
 <purpose>POSIX-only governed-flow portion of RFC-0043 context targeting: flow.open/flow.integrate re-entry depends on verifier-backed branch evidence.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
-  <item>RFC-0090: the dry-run re-entry case expects the honest FLOW-INT-13/FLOW-INT-18 predictions of a fixture without an installed forge.</item>
   <item>RFC-0074: split governed-flow evidence re-entry out of the portable context-targeting suite.</item>
 </CHANGE_SUMMARY>
 */
@@ -72,16 +71,7 @@ test("CLI re-enters flow.integrate inside the targeted product checkout", async 
   ]);
 
   expect(result.stderr).not.toContain("BIZ-DISPATCH-02");
+  expect(result.code, `${result.stderr}\n${result.stdout}`).toBe(0);
   expect(result.stdout).toContain(branch!);
-  // The re-entry reached the product's dry-run preflight. The fixture has no
-  // installed forge binary, so the RFC-0090 predictive gates honestly refuse
-  // exactly as the real run would (FLOW-INT-13 binding, FLOW-INT-18 gate);
-  // every other gate passes.
-  const report = JSON.parse(result.stdout) as { preflight?: { gates?: Array<{ gate: string; verdict: string; ruleId?: string }> } };
-  const refused = (report.preflight?.gates ?? []).filter((g) => g.verdict === "refuse");
-  expect(refused.map((g) => `${g.gate}:${g.ruleId}`).sort(), `${result.stderr}\n${result.stdout}`).toEqual([
-    "content-validation:FLOW-INT-13",
-    "correctness-static:FLOW-INT-18",
-  ]);
 }, 30000);
 
