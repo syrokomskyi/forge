@@ -15,6 +15,7 @@ Unit tests for upgrade covering its documented public contract and regression-se
 
 Add the explicit resolver, namespace-aware parsing and validation, safe reference remapping, doctor/upgrade hints, and regression coverage.</item>
   <item>RFC-1515: harden forge flow worktree lifecycle against vanished paths, forge-local state, dead-holder locks and generated drift</item>
+  <item>Skill supporting files (non-knowledge reference docs, nested templates) sync verbatim on init/upgrade and join the .forge-managed manifest.</item>
   <history>RFC-0543</history>
 </CHANGE_SUMMARY>
 */
@@ -441,6 +442,118 @@ test("forge.upgrade _shared sync refreshes a stale consumer copy", async () => {
     "utf8",
   );
   expect(content).toBe("# Shared Conventions\n");
+});
+
+async function setupSkillSupportingFiles(dir: string): Promise<string> {
+  const skillSrc = join(dir, "packages", "forge", "skills", "fo", "fo-idea");
+  await writeFile(
+    join(skillSrc, "SKILL.md"),
+    "---\nname: fo-idea\nknowledge: [qa-log/, learned-principles.md]\n---\n# fo-idea\n",
+    "utf8",
+  );
+  await writeFile(join(skillSrc, "AUDIT-AXES.md"), "# Axes v2\n", "utf8");
+  await mkdir(join(skillSrc, "reference"), { recursive: true });
+  await writeFile(join(skillSrc, "reference", "styles.md"), "# Styles v2\n", "utf8");
+  await writeFile(join(skillSrc, "learned-principles.md"), "# Principles (forge)\n", "utf8");
+  await writeFile(
+    join(skillSrc, "learned-principles.archive.md"),
+    "<!-- knowledge-layer: L2 -->\n# archive (forge)\n",
+    "utf8",
+  );
+  await mkdir(join(skillSrc, "qa-log"), { recursive: true });
+  await writeFile(join(skillSrc, "qa-log", "legacy.md"), "# qa (forge)\n", "utf8");
+  return skillSrc;
+}
+
+test("forge.upgrade refreshes stale skill supporting files and keeps consumer extras", async () => {
+  await setupForgeSource(tempDir, "0.2.0");
+  await setupConsumerForgeYaml(tempDir, null);
+  await setupSkillSupportingFiles(tempDir);
+
+  const dest = join(tempDir, ".agents", "skills", "fo-idea");
+  await mkdir(join(dest, "reference"), { recursive: true });
+  await mkdir(join(dest, "qa-log"), { recursive: true });
+  await writeFile(join(dest, "AUDIT-AXES.md"), "# Axes v1 (stale)\n", "utf8");
+  await writeFile(join(dest, "reference", "styles.md"), "# Styles v1 (stale)\n", "utf8");
+  await writeFile(join(dest, "consumer-notes.md"), "# mine\n", "utf8");
+  await writeFile(
+    join(dest, "learned-principles.archive.md"),
+    "<!-- knowledge-layer: L2 -->\n# archive (consumer)\n",
+    "utf8",
+  );
+  await writeFile(join(dest, "qa-log", "legacy.md"), "# qa (consumer)\n", "utf8");
+
+  const result = await runUpgrade({ argv: [], flags: {} }, makeContext(tempDir, false));
+  expect(result.data?.status).toBe("pass");
+
+  expect(await readFile(join(dest, "AUDIT-AXES.md"), "utf8")).toBe("# Axes v2\n");
+  expect(await readFile(join(dest, "reference", "styles.md"), "utf8")).toBe("# Styles v2\n");
+  // Consumer-added file survives; knowledge layer is never overwritten verbatim.
+  expect(await readFile(join(dest, "consumer-notes.md"), "utf8")).toBe("# mine\n");
+  expect(await readFile(join(dest, "learned-principles.archive.md"), "utf8")).toContain(
+    "(consumer)",
+  );
+  expect(await readFile(join(dest, "qa-log", "legacy.md"), "utf8")).toBe("# qa (consumer)\n");
+
+  const marker = JSON.parse(await readFile(join(dest, ".forge-managed"), "utf8")) as {
+    files: string[];
+  };
+  expect(marker.files).toEqual(
+    expect.arrayContaining(["SKILL.md", "AUDIT-AXES.md", "reference/styles.md"]),
+  );
+  expect(marker.files).not.toContain("consumer-notes.md");
+  expect(marker.files).not.toContain("learned-principles.archive.md");
+  expect(marker.files).not.toContain("qa-log/legacy.md");
+});
+
+test("forge.upgrade syncs supporting files of plugin skills", async () => {
+  await setupForgeSource(tempDir, "0.2.0");
+  const packSkill = join(tempDir, "packages", "wg-skills", "skills", "wg-custom");
+  await mkdir(join(packSkill, "templates"), { recursive: true });
+  await writeFile(join(packSkill, "SKILL.md"), "---\nname: wg-custom\n---\n# wg\n", "utf8");
+  await writeFile(join(packSkill, "templates", "prompt.md"), "# prompt v2\n", "utf8");
+  await writeFile(
+    join(tempDir, "packages", "wg-skills", "skills", "forge.plugin.yaml"),
+    "id: wg-skills\nversion: 1.0.0\n",
+    "utf8",
+  );
+  await setupConsumerForgeYaml(tempDir, null);
+  const yamlPath = join(tempDir, "forge.yaml");
+  const yaml = await readFile(yamlPath, "utf8");
+  await writeFile(
+    yamlPath,
+    yaml.replace(/^bindings:/m, "skillPacks:\n  - prefix: wg\n    dir: packages/wg-skills/skills\nbindings:"),
+    "utf8",
+  );
+  const dest = join(tempDir, ".agents", "skills", "wg-custom");
+  await mkdir(join(dest, "templates"), { recursive: true });
+  await writeFile(join(dest, "templates", "prompt.md"), "# prompt v1 (stale)\n", "utf8");
+
+  await runUpgrade({ argv: [], flags: {} }, makeContext(tempDir, false));
+
+  expect(await readFile(join(dest, "templates", "prompt.md"), "utf8")).toBe("# prompt v2\n");
+  const marker = JSON.parse(await readFile(join(dest, ".forge-managed"), "utf8")) as {
+    files: string[];
+  };
+  expect(marker.files).toEqual(["SKILL.md", "templates/prompt.md"]);
+});
+
+test("forge.init copies skill supporting files and lists them in the marker", async () => {
+  await setupForgeSource(tempDir, "0.3.0");
+  await setupSkillSupportingFiles(tempDir);
+
+  runInit({ flags: {} }, { workspaceRoot: tempDir });
+
+  const dest = join(tempDir, ".agents", "skills", "fo-idea");
+  expect(await readFile(join(dest, "AUDIT-AXES.md"), "utf8")).toBe("# Axes v2\n");
+  expect(await readFile(join(dest, "reference", "styles.md"), "utf8")).toBe("# Styles v2\n");
+  expect(existsSync(join(dest, "learned-principles.archive.md"))).toBe(false);
+  const marker = JSON.parse(await readFile(join(dest, ".forge-managed"), "utf8")) as {
+    files: string[];
+  };
+  expect(marker.files).toEqual(
+    expect.arrayContaining(["AUDIT-AXES.md", "reference/styles.md"]),
+  );
 });
 
 test("forge.upgrade --dry-run does not write _shared files", async () => {

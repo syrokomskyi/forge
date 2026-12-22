@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.1.1] — Unreleased
+
+### Fixed
+
+- `forge upgrade` and `forge init` now sync every supporting file of a forge or plugin skill — reference docs such as `fo-idea-audit/AUDIT-AXES.md` and `fo-idea-create-rfc/acceptance-criteria-standard.md`, and nested `reference/` and `templates/` trees — verbatim into `.agents/skills/<skill>/`, and list them in the `.forge-managed` manifest so the RFC-1154 prune still works. Before, only `SKILL.md` and the frontmatter `knowledge:` files were synced, so every other file stayed as first installed. The knowledge layer is untouched: `knowledge:` entries (files and `dir/` shard folders) keep their append-only merge, and files that start with a `<!-- knowledge-layer:` header (such as `*.archive.md` from compaction) are never overwritten. Files a consumer added to a skill dir are kept.
+
 ## [12.1.0] — Unreleased
 
 ### Added

@@ -65,6 +65,7 @@ import {
 import { FORGE_SKILLS, discoverPackSkills } from "../registry.ts";
 import { syncKnowledgeFile } from "../knowledge/index.ts";
 import { writeFileIfChanged } from "../utils/fs-idempotent.ts";
+import { syncSkillSupportingFiles } from "./skill-supporting-files.ts";
 import { loadManifestCommandEntries } from "../utils/command-inventory.ts";
 import {
   writeSkillMarker,
@@ -359,11 +360,16 @@ async function syncForgeSkills(
 
       // Sync knowledge files (append-only — never overwrite local entries)
       const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const knowledgeEntries: string[] = [];
+      let frontmatterOk = true;
       if (fmMatch) {
         try {
           const fm = parseYaml(fmMatch[1]) as Record<string, unknown>;
           const knowledgeFiles = fm["knowledge"];
           if (Array.isArray(knowledgeFiles)) {
+            knowledgeEntries.push(
+              ...knowledgeFiles.filter((v): v is string => typeof v === "string"),
+            );
             const skillSrcDir = path.dirname(srcPath);
             for (const kf of knowledgeFiles) {
               if (typeof kf !== "string") continue;
@@ -385,7 +391,22 @@ async function syncForgeSkills(
           }
         } catch {
           // Frontmatter parse error — SKILL-01 will catch in validation
+          frontmatterOk = false;
         }
+      }
+      // Supporting files (reference docs, templates, …) sync verbatim and are
+      // forge-owned, so they join the manifest. Skipped when the frontmatter
+      // does not parse: without the knowledge list a verbatim copy could
+      // clobber consumer knowledge entries.
+      if (frontmatterOk) {
+        markerFiles.push(
+          ...(await syncSkillSupportingFiles(
+            path.dirname(srcPath),
+            destDir,
+            knowledgeEntries,
+            io,
+          )),
+        );
       }
       await writeSkillMarker(destDir, markerFiles, io);
     }
@@ -581,11 +602,16 @@ async function syncPackSkills(
 
       // Sync knowledge files (append-only — never overwrite local entries)
       const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+      const knowledgeEntries: string[] = [];
+      let frontmatterOk = true;
       if (fmMatch) {
         try {
           const fm = parseYaml(fmMatch[1]) as Record<string, unknown>;
           const knowledgeFiles = fm["knowledge"];
           if (Array.isArray(knowledgeFiles)) {
+            knowledgeEntries.push(
+              ...knowledgeFiles.filter((v): v is string => typeof v === "string"),
+            );
             const skillSrcDir = path.dirname(srcPath);
             for (const kf of knowledgeFiles) {
               if (typeof kf !== "string") continue;
@@ -607,7 +633,22 @@ async function syncPackSkills(
           }
         } catch {
           // Frontmatter parse error
+          frontmatterOk = false;
         }
+      }
+      // Supporting files (reference docs, templates, …) sync verbatim and are
+      // forge-owned, so they join the manifest. Skipped when the frontmatter
+      // does not parse: without the knowledge list a verbatim copy could
+      // clobber consumer knowledge entries.
+      if (frontmatterOk) {
+        markerFiles.push(
+          ...(await syncSkillSupportingFiles(
+            path.dirname(srcPath),
+            destDir,
+            knowledgeEntries,
+            io,
+          )),
+        );
       }
       await writeSkillMarker(destDir, markerFiles, io);
     }

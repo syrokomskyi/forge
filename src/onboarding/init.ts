@@ -29,6 +29,7 @@ import path from "node:path";
 import { stringify as stringifyYaml, parse as parseYaml } from "yaml";
 import { FORGE_SKILLS, discoverPackSkills } from "../registry.ts";
 import { syncKnowledgeFile } from "../knowledge/index.ts";
+import { syncSkillSupportingFilesSync } from "./skill-supporting-files.ts";
 import { writeSkillMarkerSync } from "./skill-markers.ts";
 import { planPrettierignoreSync, applyPrettierignoreSync } from "./prettierignore.ts";
 import { resolveWorkspaceTypes } from "./workspace-discovery.ts";
@@ -317,11 +318,14 @@ export function runInit(
 
     // RFC-0524: sync declared knowledge files
     const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    const knowledgeEntries: string[] = [];
+    let frontmatterOk = true;
     if (fmMatch) {
       try {
         const fm = parseYaml(fmMatch[1]) as Record<string, unknown>;
         const knowledgeFiles = fm["knowledge"];
         if (Array.isArray(knowledgeFiles)) {
+          knowledgeEntries.push(...knowledgeFiles.filter((v): v is string => typeof v === "string"));
           const skillSrcDir = path.dirname(srcPath);
           for (const kf of knowledgeFiles) {
             if (typeof kf !== "string") continue;
@@ -343,6 +347,15 @@ export function runInit(
         }
       } catch {
         // Frontmatter parse error — SKILL-01 will catch this in validation
+        frontmatterOk = false;
+      }
+    }
+    // Supporting files (reference docs, templates, …) copy verbatim and join
+    // the manifest; skipped without a parsed knowledge list (see upgrade.ts).
+    if (frontmatterOk) {
+      for (const rel of syncSkillSupportingFilesSync(path.dirname(srcPath), destDir, knowledgeEntries)) {
+        markerFiles.push(rel);
+        created.push(`${config.paths.skillsDir}/${skillName}/${rel}`);
       }
     }
     writeSkillMarkerSync(destDir, markerFiles);
@@ -396,11 +409,14 @@ export function runInit(
 
     // RFC-0524: sync declared knowledge files for pack skills
     const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    const knowledgeEntries: string[] = [];
+    let frontmatterOk = true;
     if (fmMatch) {
       try {
         const fm = parseYaml(fmMatch[1]) as Record<string, unknown>;
         const knowledgeFiles = fm["knowledge"];
         if (Array.isArray(knowledgeFiles)) {
+          knowledgeEntries.push(...knowledgeFiles.filter((v): v is string => typeof v === "string"));
           const skillSrcDir = path.dirname(srcPath);
           for (const kf of knowledgeFiles) {
             if (typeof kf !== "string") continue;
@@ -422,6 +438,15 @@ export function runInit(
         }
       } catch {
         // Frontmatter parse error — SKILL-01 will catch this in validation
+        frontmatterOk = false;
+      }
+    }
+    // Supporting files (reference docs, templates, …) copy verbatim and join
+    // the manifest; skipped without a parsed knowledge list (see upgrade.ts).
+    if (frontmatterOk) {
+      for (const rel of syncSkillSupportingFilesSync(path.dirname(srcPath), destDir, knowledgeEntries)) {
+        markerFiles.push(rel);
+        created.push(`${config.paths.skillsDir}/${skillName}/${rel}`);
       }
     }
     writeSkillMarkerSync(destDir, markerFiles);
