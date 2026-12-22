@@ -39,6 +39,7 @@ import { listRfcFiles, readRfcFrontmatter, rfcFileMatchesId } from "../rfc/front
 import type { Diagnostic, WorkspaceIO } from "../../src/types.ts";
 import { EVIDENCE_REFUSED_PREFIX, type EvidencePreflight } from "../../src/utils/verifier-git.ts";
 import { git, gitEvidence, evidencePreflight, parseGitTrailers } from "./git.ts";
+import { analyzeReverts } from "../rfc/terminal-delta.ts";
 import { describeEvidenceLockError, withEvidenceConsultLock } from "./evidence-lock.ts";
 import { LockTimeoutError } from "./locks.ts";
 import {
@@ -364,18 +365,24 @@ async function commitMeta(
   const result = await gitEvidence(repoRoot, [
     "log",
     "--reverse",
-    "--format=%s%x00%(trailers:key=X-RFC,valueonly,separator=%x20)",
+    "--format=%H%x00%s%x00%(trailers:key=X-RFC,valueonly,separator=%x20)",
     `${base}..${tip}`,
   ]);
   // Unverifiable, not empty — a surgical refusal must not present a
   // commit range with zero subjects/rfc trailers (CX-174).
   if (result.exitCode === -1) return null;
   if (result.exitCode !== 0) return { subjects: [], rfcs: [] };
+  // RFC-0088: trailers of commits undone by a verified revert do not count.
+  const reverts = await analyzeReverts(async (args) => {
+    const r = await gitEvidence(repoRoot, args);
+    return r.exitCode === 0 ? r.stdout : null;
+  }, `${base}..${tip}`);
   const subjects: string[] = [];
   const rfcs = new Set<string>();
   for (const line of result.stdout.split("\n")) {
-    const [subject, trailers] = line.split("\0");
+    const [sha, subject, trailers] = line.split("\0");
     if (subject !== undefined && subject.length > 0) subjects.push(subject);
+    if (sha !== undefined && reverts.cleared.has(sha.trim())) continue;
     for (const token of (trailers ?? "").split(/\s+/)) {
       if (/^RFC-\d+$/i.test(token)) rfcs.add(token.toUpperCase());
     }

@@ -44,6 +44,7 @@ import {
   type DirtyClass,
 } from "./dirty-classify.ts";
 import { currentBranch, git, statusTracked, worktreeList, type DirtyStatus } from "./git.ts";
+import { contentValidationTargets } from "../rfc/terminal-delta.ts";
 import { computeForeignDirt, type ForeignDirtEntry } from "./primary-dirt.ts";
 import { commonGitDir } from "./registry.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
@@ -1283,37 +1284,29 @@ export async function runIntegratePreflight(
     });
   }
 
-  // (4) rfc.validate --id per changed RFC file on develop...branch.
-  // --diff-filter=d excludes deletions — an archive move's old path must not
-  // produce a validate-id on a vanished file.
-  const diff = await deps.runGit(opts.primary, io, [
-    "diff",
-    "--name-only",
-    "--diff-filter=d",
-    `develop...${opts.branch}`,
-  ]);
-  const changedRfcIds = [
-    ...new Set(
-      diff.stdout
-        .split("\n")
-        .map(
-          (l) =>
-            /^docs\/rfcs\/(?:archive\/(?:implemented|rejected|superseded)\/)?rfc-(\d+)-[^/]*\.md$/.exec(
-              l.trim(),
-            )?.[1],
-        )
-        // rfc-0000-template.md is corpus-excluded (listRfcFiles) — it is a
-        // template, not a validateable RFC.
-        .filter((m): m is string => m !== undefined && m !== "0000")
-        .map((n) => `RFC-${n.padStart(4, "0")}`),
-    ),
-  ];
+  // (4) rfc.validate --id per content-validation target on develop...branch
+  // (RFC-0088): RFCs whose files the branch changed, plus every RFC whose
+  // evidence names a path the branch deletes or renames away — the deleted
+  // file of an UNCHANGED terminal RFC is otherwise never validated. One shared
+  // function (contentValidationTargets) serves this real run and the dry-run.
+  const targets = await contentValidationTargets(
+    async (args) => {
+      const r = await deps.runGit(opts.primary, io, args);
+      return r.exitCode === 0 ? r.stdout : null;
+    },
+    "develop",
+    opts.branch,
+  );
+  const changedRfcIds = targets.ids;
+  const dependentPath = new Map(targets.dependents.map((d) => [d.rfcId, d.deletedPath]));
   if (changedRfcIds.length > 0) {
     if (resolvable("rfc.validate")) {
       for (const id of changedRfcIds) {
         checked.push(`rfc.validate:${id}`);
-        const result = await contentInvoke!("rfc.validate", { id });
+        // V-59 only: terminal mutation stays FLOW-INT-22's verdict.
+        const result = await contentInvoke!("rfc.validate", { id, "delta-evidence-only": true });
         if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
+          const deleted = dependentPath.get(id);
           return {
             ok: false,
             checked,
@@ -1321,9 +1314,21 @@ export async function runIntegratePreflight(
             tolerated,
             refuse: {
               ruleId: "FLOW-INT-13",
-              message: `preflight: rfc.validate ${id} refused — ${result.summary ?? `exit ${result.exitCode}`}`,
-              fixHint: "fix the RFC diagnostics, commit, then re-run flow.integrate",
-              data: { command: "rfc.validate", id, summary: result.summary },
+              message:
+                `preflight: rfc.validate ${id} refused — ${result.summary ?? `exit ${result.exitCode}`}` +
+                (deleted !== undefined && !targets.changedIds.includes(id)
+                  ? ` (validated because the branch deletes ${deleted}, which ${id} names as evidence)`
+                  : ""),
+              fixHint:
+                deleted !== undefined
+                  ? `restore ${deleted}, which ${id} names as evidence, or replace the criterion from an accepted amending RFC with \`replaces:\`; then commit and re-run flow.integrate`
+                  : "fix the RFC diagnostics, commit, then re-run flow.integrate",
+              data: {
+                command: "rfc.validate",
+                id,
+                summary: result.summary,
+                ...(deleted !== undefined ? { dependentOf: deleted } : {}),
+              },
             },
           };
         }

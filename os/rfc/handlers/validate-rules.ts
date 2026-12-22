@@ -78,6 +78,7 @@ import { proofSpecSchema } from "../../../src/formal/proof-spec.ts";
 import { validateAcceptanceShape } from "../acceptance.ts";
 import { EVIDENCE_FORMS, parseEvidenceAnnotation } from "../evidence-annotation.ts";
 import { scoreDecisions, REPROPOSED_SCORE, TERMINAL_KINDS } from "../decision-log.ts";
+import { effectiveReplacements } from "../terminal-delta.ts";
 import type { DecisionLogEntry } from "../types.ts";
 import type { ParsedRfc, RfcCorpusEntry } from "../frontmatter-io.ts";
 import type { ReadAndParseRfcResult } from "../frontmatter-io.ts";
@@ -132,7 +133,7 @@ export type AddViolationFn = (
   file: string,
   rule: string,
   message: string,
-  severity?: "error" | "warning",
+  severity?: "error" | "warning" | "info",
 ) => void;
 
 // ─── RFC-0476: reusable acceptance-criteria evaluation ──────────────────────
@@ -1018,6 +1019,18 @@ export async function validateSingleRfc(
         const checkedLines = acceptanceSection
           .split("\n")
           .filter((line: string) => /^- \[x\]/.test(line));
+        // RFC-0088: a criterion replaced by an accepted amending RFC no longer
+        // demands its evidence — the missing file is reported as info.
+        const replacements = effectiveReplacements(allParsed.values());
+        const fileMissing = (line: string, message: string): void => {
+          const criterion = /^- \[x\]\s*(AC-\d+)/i.exec(line)?.[1]?.toUpperCase();
+          const replaced = criterion === undefined ? undefined : replacements.get(`${rfcId}/${criterion}`);
+          if (replaced !== undefined) {
+            addViolation(rfcId, relFile, "V-37", `${message} — ${rfcId}/${criterion} is replaced by ${replaced.replacedBy} (${replaced.reason})`, "info");
+          } else {
+            addViolation(rfcId, relFile, "V-37", message);
+          }
+        };
         for (const line of checkedLines) {
           // The LAST `(evidence: ...)` occurrence is the annotation — criterion
           // prose may mention the literal syntax mid-sentence (RFC-1322 AC-1/2).
@@ -1049,12 +1062,7 @@ export async function validateSingleRfc(
             try {
               await io.stat(path.join(workspaceRoot, testPath));
             } catch {
-              addViolation(
-                rfcId,
-                relFile,
-                "V-37",
-                `evidence "test:${testPath}" references a file that does not exist`,
-              );
+              fileMissing(line, `evidence "test:${testPath}" references a file that does not exist`);
             }
           } else if (/^[^:]+:\d+$/.test(evidence)) {
             const lastColon = evidence.lastIndexOf(":");
@@ -1062,12 +1070,7 @@ export async function validateSingleRfc(
             try {
               await io.stat(path.join(workspaceRoot, filePath));
             } catch {
-              addViolation(
-                rfcId,
-                relFile,
-                "V-37",
-                `evidence "${evidence}" references a file that does not exist`,
-              );
+              fileMissing(line, `evidence "${evidence}" references a file that does not exist`);
             }
           }
         }

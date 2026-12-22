@@ -434,7 +434,8 @@ export interface ProofProbeEvidence {
 }
 
 /** RFC-1453: executed observation outcomes; `unverified` means "could not be checked" and never satisfies a gate. */
-export type ProbeVerdict = "pass" | "fail" | "unverified";
+/** RFC-0088: `replaced` — the criterion is replaced by an accepted amending RFC; the probe is not run. */
+export type ProbeVerdict = "pass" | "fail" | "unverified" | "replaced";
 
 export interface RfcAcceptanceRunResult {
   command: "rfc.acceptance.run";
@@ -456,6 +457,8 @@ export interface VerificationEvidenceProbeRecord {
   page?: PageProbeEvidence;
   /** RFC-1458: newest ingested deploy-smoke verdict for this criterion — external-origin evidence. */
   externalVerdict?: ReleaseVerdictEvidence;
+  /** RFC-0088: present when verdict is `replaced` — `RFC-NNNN/AC-M` or `RFC-NNNN/none`. */
+  replacedBy?: string;
 }
 
 /** RFC-1458: the fields of a `werkstatt:verdict/v1` record carried into an evidence envelope. */
@@ -596,7 +599,8 @@ export interface RfcValidationViolation {
   file: string;
   rule: string;
   message: string;
-  severity: "error" | "warning";
+  /** RFC-0088: `info` is non-failing context (replaced criteria, cleared terminal violations). */
+  severity: "error" | "warning" | "info";
 }
 
 export interface Marker {
@@ -612,6 +616,8 @@ export interface RfcValidationResult {
   violations: RfcValidationViolation[];
   markers?: Marker[];
   coverage?: Array<{ rfcId: string; report: ProbeCoverageReport }>;
+  /** RFC-0088: branch-delta rules (V-59/V-60) — evaluated against `base`, or why not. */
+  delta?: { evaluated: boolean; base?: string; reason?: string };
 } // ─── Command results ─────────────────────────────────────────────────────────
 
 export interface RfcCommandLifecycleDiagnosticData {
@@ -976,6 +982,7 @@ export const RFC_KNOWN_KEYS: readonly string[] = [
   "batch",
   "promotes",
   "moves",
+  "replaces",
 ] as const;
 
 /**

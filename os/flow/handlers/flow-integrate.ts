@@ -30,6 +30,7 @@ at cleanup without moving develop again.</purpose>
 <item>RFC-1622: honor RFC-1622 receipt capability</item>
 <item>RFC-1622: revalidate RFC-1622 owner on retry</item>
 <item>RFC-1616: ride evidence-flux refusals through the integrate gate phase</item>
+<item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and the revert remedy (terminalViolationFixHint)</item>
   <history> ADR-0128, ADR-0130, RFC-0029, RFC-0045, RFC-1487, RFC-1490, RFC-1491, RFC-1504, RFC-1509, RFC-1515, RFC-1528, RFC-1531, RFC-1532, RFC-1536, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1574, RFC-1580, RFC-1589, RFC-1597, RFC-1598, RFC-1599, RFC-1600, RFC-1602, RFC-1616, RFC-1619 </history>
 </CHANGE_SUMMARY>
 */
@@ -2503,6 +2504,7 @@ async function integrateFlowBranchAttempt(
       const {
         evaluateIntegrationReviewEvidence,
         REVIEW_EVIDENCE_GATE_SCRIPT_PATH,
+        terminalViolationFixHint,
       } = await import("../../rfc/review-evidence-gate.ts");
       let reviewsDir: string | null = null;
       try {
@@ -2549,7 +2551,7 @@ async function integrateFlowBranchAttempt(
         return refuse(
           "FLOW-INT-22",
           `${first.rfcId} is terminal; ${first.reason ?? "semantic mutation is not implementation-reviewable lifecycle bookkeeping"}`,
-          "restore the terminal RFC artifact and record the change in a new amending or superseding RFC; implementation claims must name the new RFC id",
+          terminalViolationFixHint(reviewEvidence.terminalViolations, reviewEvidence.inexactReverts),
           { branch, developBefore, rebased: true },
           { terminalRfcs: reviewEvidence.terminalViolations },
         );

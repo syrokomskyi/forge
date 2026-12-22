@@ -95,7 +95,7 @@ async function diffFiles(
   return [];
 }
 
-function recordVerdict(rec: VerificationEvidenceProbeRecord): "pass" | "fail" | "unverified" {
+function recordVerdict(rec: VerificationEvidenceProbeRecord): "pass" | "fail" | "unverified" | "replaced" {
   return rec.verdict ?? (rec.ok ? "pass" : "fail");
 }
 

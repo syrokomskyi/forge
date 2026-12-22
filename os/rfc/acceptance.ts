@@ -53,6 +53,7 @@ import { RFC_DIR, RFC_PROBE_BINDING_CUTOFF, RFC_EXPECTATION_SOURCES } from "./ty
 import { listRfcFiles, readAndParseRfc, readRfcFrontmatter } from "./frontmatter-io.ts";
 import { nearestVitestConfig, planProbeSegments, resolveVitestEntry, runBatchedTestSegment, vitestProjectSpawnShape } from "./probe-batch.ts";
 import { evaluateAcceptanceCriteria, computeProbeCoverage } from "./handlers/validate-rules.ts";
+import { effectiveReplacements, type Replacement } from "./terminal-delta.ts";
 
 // Ambient default for helper fns without a context param — handlers override
 // with `const io = resolveIo(context.io)` inside their own scope.
@@ -682,6 +683,7 @@ export async function runRfcAcceptanceRun(
 
   const allFiles = await listRfcFiles(rfcDirPath);
   const results: RfcAcceptanceRunResult["results"] = [];
+  let replacementsCache: Map<string, Replacement> | undefined;
   const diagnostics: Diagnostic[] = [];
 
   // RFC-1453: one outcome session per invocation — page probes of the same
@@ -718,12 +720,34 @@ export async function runRfcAcceptanceRun(
     }
 
     const probes = acceptance as AcceptanceProbe[];
-    const { results: probeResults } = await runProbeSet(probes, {
+    // RFC-0088: probes of a criterion replaced by an accepted amending RFC
+    // are not executed; they report verdict `replaced`.
+    replacementsCache ??= await (async () => {
+      const corpus: Array<{ frontmatter: Record<string, unknown> }> = [];
+      for (const f of allFiles) {
+        const r = await readRfcFrontmatter(rfcDirPath, f);
+        if (r && !("error" in r)) corpus.push({ frontmatter: r.parsed.frontmatter });
+      }
+      return effectiveReplacements(corpus);
+    })();
+    const replaced = replacementsCache;
+    const replacementOf = (probe: AcceptanceProbe) =>
+      probe.criterion === undefined ? undefined : replaced.get(`${rfcId}/${probe.criterion}`);
+    const runnable = probes.filter((probe) => replacementOf(probe) === undefined);
+    const { results: runResults } = await runProbeSet(runnable, {
       workspaceRoot,
       commandRegistry: context.commandRegistry,
       forgeRoot: context.forgeRoot,
       outcomeSession: session,
       noBatch: input.flags["no-batch"] === true,
+    });
+    let cursor = 0;
+    const probeResults: ProbeResult[] = probes.map((probe) => {
+      const replacement = replacementOf(probe);
+      if (replacement !== undefined) {
+        return { probe, ok: true, verdict: "replaced" as const, detail: `replaced by ${replacement.replacedBy}: ${replacement.reason}` };
+      }
+      return runResults[cursor++]!;
     });
     for (const [i, raw] of probes.entries()) {
       const result = probeResults[i]!;

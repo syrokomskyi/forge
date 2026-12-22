@@ -18,6 +18,7 @@ process (per-spec null on missing objects, wholesale null on spawn or
 framing failure). collectCommittedReviews prefers it and keeps the
 sequential show loop for stubs. rfc.validate memoizes the index once
 per run and V-49 consumes it — identical diagnostics, one batched read.</item>
+  <item>RFC-0088: V-59/V-60 branch-delta rules (--base, --no-delta), V-61 replaces integrity, info severity</item>
 </CHANGE_SUMMARY>
 */
 
@@ -62,6 +63,7 @@ import { collectDecisionLog } from "../decision-log.ts";
 import { collectCommittedReviews } from "./implement-stamp-deviations.ts";
 import { createOriginGit } from "../verification-origin.ts";
 import { loadForgeConfig } from "../../../src/config/forge-config.ts";
+import { collectDeltaViolations, validateReplaces, type DeltaOutcome } from "./validate-delta.ts";
 
 export async function runRfcValidate(
   input: ForgeCommandInput,
@@ -132,7 +134,7 @@ export async function runRfcValidate(
     file: string,
     rule: string,
     message: string,
-    severity: "error" | "warning" = "error",
+    severity: "error" | "warning" | "info" = "error",
   ): void {
     violations.push({ rfcId, file, rule, message, severity });
   }
@@ -307,6 +309,16 @@ export async function runRfcValidate(
 
     const fm = result.parsed.frontmatter;
     const rfcId = String(fm["id"] ?? "");
+    // V-61 (RFC-0088): replaces integrity.
+    await validateReplaces({
+      rfcId,
+      relFile: path.join(RFC_DIR, fileName),
+      frontmatter: fm,
+      body: result.parsed.body,
+      corpus: allParsed,
+      rfcDirPath,
+      addViolation,
+    });
     const createdAt = String(fm["createdAt"] ?? "");
     const isArchived = fileName.startsWith("archive/");
     if (createdAt >= RFC_PROBE_BINDING_CUTOFF && !isArchived) {
@@ -314,6 +326,22 @@ export async function runRfcValidate(
       const report = computeProbeCoverage(criteriaEval.criterionIds, fm["acceptance"]);
       coverage.push({ rfcId, report });
     }
+  }
+
+  // RFC-0088: branch-delta rules V-59/V-60 — product doctrine only; the
+  // control-plane rulebook governs schema-dispatched documents.
+  let delta: DeltaOutcome = { evaluated: false, reason: "business-dispatched documents" };
+  if (declaredSchemaId === undefined && !topologyUncertain) {
+    const baseFlag = input.flags["base"];
+    delta = await collectDeltaViolations({
+      workspaceRoot,
+      corpus: allParsed,
+      addViolation,
+      ...(typeof baseFlag === "string" && baseFlag !== "" ? { baseFlag } : {}),
+      noDelta: input.flags["no-delta"] === true,
+      evidenceOnly: input.flags["delta-evidence-only"] === true,
+      ...(targetId !== undefined ? { scope: targetId } : {}),
+    });
   }
 
   // Product command-lifecycle doctrine interprets the RFC-specific commands
@@ -379,13 +407,14 @@ export async function runRfcValidate(
   const resultStatus = hasErrors ? "fail" : "pass";
 
   if (outputFormat === "pretty") {
-    if (violations.length === 0) {
+    if (violations.every((v) => v.severity === "info")) {
+      for (const v of violations) logger.info(`[INFO] ${v.rfcId} ${v.rule}: ${v.message}`);
       logger.success(`All ${filesToValidate.length} RFC(s) passed validation.`);
     } else {
       logger.section(`RFC Validation (${filesToValidate.length} file(s))`);
       for (const v of violations) {
-        const prefix = v.severity === "error" ? "ERROR" : "WARN";
-        logger[v.severity === "error" ? "error" : "warn"](
+        const prefix = v.severity === "error" ? "ERROR" : v.severity === "info" ? "INFO" : "WARN";
+        logger[v.severity === "error" ? "error" : v.severity === "info" ? "info" : "warn"](
           `[${prefix}] ${v.rfcId} ${v.rule}: ${v.message}`,
         );
       }
@@ -411,6 +440,7 @@ export async function runRfcValidate(
       violations,
       markers: allMarkers,
       coverage: coverage.length > 0 ? coverage : undefined,
+      delta,
       ...(fixes.length > 0 ? { fixes } : {}),
     },
     exitCode: hasErrors ? 1 : 0,

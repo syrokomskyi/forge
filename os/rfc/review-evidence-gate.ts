@@ -28,6 +28,7 @@ import {
   scanRfcArtifactDeltas,
   type RfcArtifactDeltaVerdict,
 } from "./rfc-artifact-delta.ts";
+import { analyzeReverts, type RevertPair } from "./terminal-delta.ts";
 
 /** Runtime artifact whose bytes identify the in-process review-evidence gate for RFC-0083 verdict reuse. */
 export const REVIEW_EVIDENCE_GATE_SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -58,6 +59,10 @@ export interface IntegrationReviewEvidenceResult {
   unverifiable: boolean;
   failures: ReviewEvidenceFailure[];
   terminalViolations: RfcArtifactDeltaVerdict[];
+  /** RFC-0088: terminal violations cleared by a verified revert — non-blocking, always reported. */
+  terminalReverted?: RfcArtifactDeltaVerdict[];
+  /** RFC-0088: commits that claim to revert a violating commit but are not its exact inverse. */
+  inexactReverts?: RevertPair[];
 }
 
 function inertAdrProcessPath(path: string): boolean {
@@ -150,6 +155,144 @@ async function claimEvidence(git: OriginGit, base: string, head: string): Promis
   return { broadIds: [], broadAdrIds: [], preciseIds: [], preciseClaims: [], unverifiable: false };
 }
 
+export interface TerminalRfcDeltaResult {
+  scan: Awaited<ReturnType<typeof scanRfcArtifactDeltas>>;
+  /** Blocking terminal verdicts: semantic mutations, unprovable deltas and terminal claims. */
+  blocking: RfcArtifactDeltaVerdict[];
+  /** Verdicts cleared by a verified revert (class terminal-reverted). */
+  reverted: RfcArtifactDeltaVerdict[];
+  inexactReverts: RevertPair[];
+  unverifiable: boolean;
+}
+
+/**
+ * RFC-0088: the terminal-RFC verdict of base..head — the RFC-0031 per-commit
+ * artifact scan plus terminal implementation claims, with violations cleared
+ * only by a verified exact-inverse revert whose touched terminal RFCs net to
+ * lifecycle bookkeeping. Shared by FLOW-INT-22, the dry-run and rfc.validate
+ * V-60, so the three surfaces cannot diverge.
+ */
+export async function evaluateTerminalRfcDelta(
+  git: OriginGit,
+  base: string,
+  head: string,
+  precomputedClaims?: { preciseClaims: Array<{ rfcId: string; commit: string }>; unverifiable: boolean },
+): Promise<TerminalRfcDeltaResult> {
+  const claims = precomputedClaims ?? (await claimEvidence(git, base, head));
+  let unverifiable = claims.unverifiable;
+  const scan = await scanRfcArtifactDeltas(git, base, head, classifyRfcArtifactDelta);
+  unverifiable ||= scan.unverifiable;
+  const terminalIds = new Set(scan.terminalIds);
+  const candidates: RfcArtifactDeltaVerdict[] = scan.verdicts.filter((verdict) => verdict.blocking);
+  for (const claim of claims.preciseClaims) {
+    if (!terminalIds.has(claim.rfcId)) continue;
+    candidates.push({
+      rfcId: claim.rfcId,
+      commit: claim.commit,
+      paths: [],
+      class: "terminal-semantic",
+      terminalInBase: true,
+      blocking: true,
+      reason: "terminal-reimplementation-claim",
+    });
+  }
+  if (candidates.length === 0) {
+    return { scan, blocking: [], reverted: [], inexactReverts: [], unverifiable };
+  }
+  // An unreadable revert surface clears nothing (fail closed) — it does not
+  // make the whole delta unverifiable.
+  const reverts = await analyzeReverts((args) => git.run(args), `${base}..${head}`);
+  const pairOf = new Map<string, RevertPair>();
+  for (const pair of reverts.pairs) {
+    pairOf.set(pair.reverted, pair);
+    pairOf.set(pair.revert, pair);
+  }
+  // Net-delta condition: every terminal RFC a cleared commit touched must net
+  // to lifecycle bookkeeping (or byte identity) across base..head.
+  const netCleanCache = new Map<string, boolean>();
+  const netClean = async (rfcId: string): Promise<boolean> => {
+    const cached = netCleanCache.get(rfcId);
+    if (cached !== undefined) return cached;
+    const locate = async (ref: string): Promise<string | null> => {
+      const listing = await git.run(["ls-tree", "-r", "--name-only", ref, "--", "docs/rfcs"]);
+      if (listing === null) return null;
+      const slug = `rfc-${rfcId.slice(4)}-`;
+      return listing.split("\n").map((l) => l.trim()).find((p) => p.split("/").pop()?.startsWith(slug) === true) ?? null;
+    };
+    const beforePath = await locate(base);
+    const afterPath = await locate(head);
+    const beforeContent = beforePath === null ? null : await git.run(["show", `${base}:${beforePath}`]);
+    const afterContent = afterPath === null ? null : await git.run(["show", `${head}:${afterPath}`]);
+    const verdict = classifyRfcArtifactDelta({
+      rfcId,
+      commit: "net",
+      terminalInBase: true,
+      beforePath,
+      afterPath,
+      beforeContent,
+      afterContent,
+      paths: [beforePath, afterPath].filter((p): p is string => p !== null),
+    });
+    const clean = beforeContent !== null && afterContent !== null && !verdict.blocking;
+    netCleanCache.set(rfcId, clean);
+    return clean;
+  };
+  const touchedByCommit = new Map<string, Set<string>>();
+  for (const verdict of scan.verdicts) {
+    if (!verdict.terminalInBase) continue;
+    const set = touchedByCommit.get(verdict.commit) ?? new Set<string>();
+    set.add(verdict.rfcId);
+    touchedByCommit.set(verdict.commit, set);
+  }
+  const blocking: RfcArtifactDeltaVerdict[] = [];
+  const reverted: RfcArtifactDeltaVerdict[] = [];
+  for (const verdict of candidates) {
+    const pair = pairOf.get(verdict.commit);
+    let cleared = false;
+    if (pair !== undefined) {
+      cleared = true;
+      for (const commit of [pair.reverted, pair.revert]) {
+        for (const rfcId of touchedByCommit.get(commit) ?? []) {
+          if (!(await netClean(rfcId))) cleared = false;
+        }
+      }
+    }
+    if (cleared) {
+      reverted.push({
+        ...verdict,
+        class: "terminal-reverted",
+        blocking: false,
+        reason: `${verdict.reason ?? verdict.class} — cleared: ${pair!.revert.slice(0, 12)} is a verified revert of ${pair!.reverted.slice(0, 12)}`,
+        revertPair: pair!,
+      });
+    } else {
+      const inexact = reverts.inexact.find((entry) => entry.reverted === verdict.commit);
+      blocking.push(inexact === undefined
+        ? verdict
+        : { ...verdict, reason: `${verdict.reason ?? verdict.class}; revert ${inexact.revert.slice(0, 12)} is not the exact inverse of ${inexact.reverted.slice(0, 12)}` });
+    }
+  }
+  return { scan, blocking, reverted, inexactReverts: reverts.inexact, unverifiable };
+}
+
+/**
+ * RFC-0088: the FLOW-INT-22 / V-60 remedy, chosen by the violation shape and
+ * naming the offending commit(s).
+ */
+export function terminalViolationFixHint(
+  violations: readonly RfcArtifactDeltaVerdict[],
+  inexactReverts: readonly RevertPair[] = [],
+): string {
+  const commits = [...new Set(violations.map((v) => v.commit.slice(0, 12)))];
+  const inexact = inexactReverts.filter((entry) => violations.some((v) => v.commit === entry.reverted));
+  if (inexact.length > 0) {
+    const first = inexact[0]!;
+    return `the revert of ${first.reverted.slice(0, 12)} at ${first.revert.slice(0, 12)} is not the exact inverse of ${first.reverted.slice(0, 12)}; revert ${first.reverted.slice(0, 12)} with \`git revert\` and nothing else`;
+  }
+  const ids = [...new Set(violations.map((v) => v.rfcId))].join(", ");
+  return `\`git revert ${commits.join(" ")}\` on the session branch clears the ${ids} violation once the net delta of each terminal RFC is lifecycle bookkeeping only; record the decision in an amending RFC (use \`replaces:\` to retire an old criterion) and name only the new RFC id in implementation claims`;
+}
+
 /** RFCs whose implementation the delta appears to carry. */
 export async function detectRfcImplementationIds(
   git: OriginGit,
@@ -168,23 +311,11 @@ async function analyzeRfcImplementationDelta(
   let unverifiable = false;
   const claims = await claimEvidence(git, base, head);
   unverifiable ||= claims.unverifiable;
-  const scan = await scanRfcArtifactDeltas(git, base, head, classifyRfcArtifactDelta);
-  unverifiable ||= scan.unverifiable;
+  const terminal = await evaluateTerminalRfcDelta(git, base, head, claims);
+  const scan = terminal.scan;
+  unverifiable ||= terminal.unverifiable;
   const terminalIds = new Set(scan.terminalIds);
-
-  const terminalViolations: RfcArtifactDeltaVerdict[] = scan.verdicts.filter((verdict) => verdict.blocking);
-  for (const claim of claims.preciseClaims) {
-    if (!terminalIds.has(claim.rfcId)) continue;
-    terminalViolations.push({
-      rfcId: claim.rfcId,
-      commit: claim.commit,
-      paths: [],
-      class: "terminal-semantic",
-      terminalInBase: true,
-      blocking: true,
-      reason: "terminal-reimplementation-claim",
-    });
-  }
+  const terminalViolations = terminal.blocking;
 
   const diff = await git.run(["diff", "--name-only", base, head]);
   if (diff === null) unverifiable = true;
@@ -229,6 +360,8 @@ async function analyzeRfcImplementationDelta(
     unverifiable,
     failures,
     terminalViolations,
+    terminalReverted: terminal.reverted,
+    inexactReverts: terminal.inexactReverts,
     artifactImplementationIds: [...artifactIds].sort(),
   };
 }
@@ -276,5 +409,7 @@ export async function evaluateIntegrationReviewEvidence(input: {
     unverifiable: analyzed.unverifiable,
     failures,
     terminalViolations: analyzed.terminalViolations,
+    ...(analyzed.terminalReverted !== undefined && analyzed.terminalReverted.length > 0 ? { terminalReverted: analyzed.terminalReverted } : {}),
+    ...(analyzed.inexactReverts !== undefined && analyzed.inexactReverts.length > 0 ? { inexactReverts: analyzed.inexactReverts } : {}),
   };
 }

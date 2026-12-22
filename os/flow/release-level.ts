@@ -34,6 +34,7 @@ import { listRfcFiles, readAndParseRfc, rfcFileMatchesId } from "../rfc/frontmat
 import type { Diagnostic, WorkspaceIO } from "../../src/types.ts";
 import { repoShaped } from "../../src/utils/verifier-git.ts";
 import { git } from "./git.ts";
+import { analyzeReverts } from "../rfc/terminal-delta.ts";
 import type { ReleaseLine } from "./release-lines.ts";
 import { listLineTags } from "./release-tags.ts";
 import { bumpVersion, formatVersion, maxLevel, type ReleaseLevel, type SemVer } from "./semver.ts";
@@ -61,13 +62,23 @@ async function xRfcTrailers(
   paths: string[],
   io: WorkspaceIO,
 ): Promise<string[]> {
-  const args = ["log", "--format=%(trailers:key=X-RFC,valueonly,separator=%x20)", range];
+  const args = ["log", "--format=%H%x1f%(trailers:key=X-RFC,valueonly,separator=%x20)%x1e", range];
   if (paths.length > 0) args.push("--", ...paths);
   const result = await git(repoRoot, io, args);
   if (result.exitCode !== 0) return [];
+  // RFC-0088: a commit undone by a verified git revert in the range carries
+  // no release fact — its trailer does not count.
+  const reverts = await analyzeReverts(async (a) => {
+    const r = await git(repoRoot, io, a);
+    return r.exitCode === 0 ? r.stdout : null;
+  }, range);
   const ids = new Set<string>();
-  for (const token of result.stdout.split(/[\s]+/)) {
-    if (/^RFC-\d+$/i.test(token)) ids.add(token.toUpperCase());
+  for (const record of result.stdout.split("\x1e")) {
+    const [sha = "", trailers = ""] = record.trim().split("\x1f");
+    if (reverts.cleared.has(sha.trim())) continue;
+    for (const token of trailers.split(/[\s]+/)) {
+      if (/^RFC-\d+$/i.test(token)) ids.add(token.toUpperCase());
+    }
   }
   return [...ids].sort();
 }

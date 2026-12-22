@@ -186,6 +186,20 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
             description:
               "RFC-1534: repair V-19 amends/amendedBy asymmetries by merging the missing counterpart into the referenced file.",
           },
+          base: {
+            kind: "string",
+            description:
+              "RFC-0088: base ref of the V-59/V-60 branch-delta rules (default: develop when HEAD is not develop and develop resolves).",
+          },
+          "no-delta": {
+            kind: "boolean",
+            description: "RFC-0088: skip the V-59/V-60 branch-delta rules (working-tree rules only).",
+          },
+          "delta-evidence-only": {
+            kind: "boolean",
+            description:
+              "RFC-0088: run V-59 only and leave terminal mutation to FLOW-INT-22 (used by the integration preflight).",
+          },
         },
         // RFC-1582: the validator's honest surface — the RFC tree (markdown
         // plus generated indexes/verification envelopes), vendored specs,

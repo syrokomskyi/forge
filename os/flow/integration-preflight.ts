@@ -13,12 +13,12 @@ generation.</purpose>
   <item>The bounded validator chain of RFC-1528 keeps its own ordering inside the integrate sequence; this model binds its verdict when the chain already ran.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
 */
 
 import type { WorkspaceIO } from "../../src/types.ts";
 import { evaluateImplementationApproval } from "../rfc/implementation-approval-gate.ts";
-import { evaluateIntegrationReviewEvidence } from "../rfc/review-evidence-gate.ts";
+import { evaluateIntegrationReviewEvidence, terminalViolationFixHint } from "../rfc/review-evidence-gate.ts";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
 import { closeStatusFingerprint } from "./session-lifecycle.ts";
 import { statusDirty } from "./git.ts";
@@ -162,8 +162,11 @@ export async function evaluateIntegrationPreflight(input: {
         verdict: "refuse",
         ruleId: "FLOW-INT-22",
         message: `${first.rfcId} is terminal; ${first.reason ?? "semantic mutation is not implementation-reviewable lifecycle bookkeeping"}`,
-        fixHint:
-          "restore the terminal RFC artifact and record the change in a new amending or superseding RFC; implementation claims must name the new RFC id",
+        fixHint: terminalViolationFixHint(review.terminalViolations, review.inexactReverts),
+        data: {
+          terminalRfcs: review.terminalViolations,
+          ...(review.terminalReverted !== undefined && review.terminalReverted.length > 0 ? { terminalReverted: review.terminalReverted } : {}),
+        },
       });
     } else if (review.unverifiable === true) {
       gates.push({
@@ -181,6 +184,17 @@ export async function evaluateIntegrationPreflight(input: {
         fixHint:
           "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
         data: { requiredReviews: review.required, requiredAdrReviews: review.requiredAdrs, failures: review.failures },
+      });
+    } else if (review.terminalReverted !== undefined && review.terminalReverted.length > 0) {
+      // RFC-0088: a cleared terminal violation is non-blocking but never
+      // silent — the dry-run renders this verdict as a FLOW-INT-22 warning.
+      const first = review.terminalReverted[0]!;
+      gates.push({
+        gate: "review-evidence",
+        verdict: "warn",
+        ruleId: "FLOW-INT-22",
+        message: `${first.rfcId}: ${first.reason ?? "terminal violation cleared by a verified revert"}`,
+        data: { requiredReviews: review.required, requiredAdrReviews: review.requiredAdrs, terminalReverted: review.terminalReverted },
       });
     } else {
       gates.push({ gate: "review-evidence", verdict: "pass", data: { requiredReviews: review.required, requiredAdrReviews: review.requiredAdrs } });

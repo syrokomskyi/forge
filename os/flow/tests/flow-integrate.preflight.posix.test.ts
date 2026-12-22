@@ -9,6 +9,7 @@ git/status/invoke seams.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0088: stub answers the --name-status content-validation diff; rfc.validate runs with delta-evidence-only</item>
 <item>RFC-1537: classify regenerable worktree dirt and journal integrate refusals cheapest-first</item>
 <item>RFC-1546: derive-and-repair recoverable state across flow surfaces (AC-1..AC-5)</item>
 <item>RFC-1544: attribute mission lockfile churn to owning checkout and auto-resolve foreign importer diffs (RFC-1544)</item>
@@ -138,6 +139,11 @@ function stubDeps(overrides: {
     runGit: async (_cwd: string, _io: WorkspaceIO, args: string[]) => {
       if (args[0] === "diff" && args.includes("pnpm-lock.yaml")) {
         return { stdout: overrides.lockfileDiff ?? "", stderr: "", exitCode: 0 };
+      }
+      // RFC-0088: the content-validation target set reads `--name-status -z`.
+      if (args[0] === "diff" && args.includes("--name-status")) {
+        const lines = (overrides.gitStdout ?? "").split("\n").filter((l) => l.trim() !== "");
+        return { stdout: lines.map((l) => `M\0${l}\0`).join(""), stderr: "", exitCode: 0 };
       }
       return { stdout: overrides.gitStdout ?? "", stderr: "", exitCode: 0 };
     },
@@ -304,8 +310,8 @@ describe("runIntegratePreflight (RFC-1528 AC-2/AC-4)", () => {
     expect(result.ok).toBe(true);
     expect(invokes).toEqual([
       "ecosystem.manifest.validate {}",
-      'rfc.validate {"id":"RFC-1528"}',
-      'rfc.validate {"id":"RFC-1505"}',
+      'rfc.validate {"id":"RFC-1528","delta-evidence-only":true}',
+      'rfc.validate {"id":"RFC-1505","delta-evidence-only":true}',
       "friction.validate {}",
     ]);
   });

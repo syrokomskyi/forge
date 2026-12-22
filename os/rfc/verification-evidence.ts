@@ -73,6 +73,7 @@ import { attachProbeOrigins } from "./verification-origin.ts";
 import { attachVerdictEvidence } from "./verification-verdicts.ts";
 import { EVIDENCE_SYNC_STEPS } from "./handlers/rfc-evidence-sync.ts";
 import { listRfcFiles, readRfcFrontmatter } from "./frontmatter-io.ts";
+import { effectiveReplacements, type Replacement } from "./terminal-delta.ts";
 import { generatedHeaderFields } from "../../src/utils/generated-marker.ts";
 import { parse as yamlParse, stringify as yamlStringify } from "yaml";
 import { RFC_DIR } from "./types.ts";
@@ -561,6 +562,20 @@ export async function runRfcVerificationEmit(
     });
   }
   const kernelVersion = await getKernelVersion(workspaceRoot);
+  // RFC-0088: criteria replaced by an accepted amending RFC are reported as
+  // `replaced` (never `pass`) and their probes are not run.
+  let replacementsPromise: Promise<Map<string, Replacement>> | undefined;
+  const replacements = () => {
+    replacementsPromise ??= (async () => {
+      const corpus: Array<{ frontmatter: Record<string, unknown> }> = [];
+      for (const f of allFiles) {
+        const r = await readRfcFrontmatter(rfcDirPath, f);
+        if (r && !("error" in r)) corpus.push({ frontmatter: r.parsed.frontmatter });
+      }
+      return effectiveReplacements(corpus);
+    })();
+    return replacementsPromise;
+  };
   const verificationDirAbs = join(workspaceRoot, VERIFICATION_DIR);
   if (!dryRun && !checkOnly) await io.mkdir(verificationDirAbs);
 
@@ -649,12 +664,16 @@ export async function runRfcVerificationEmit(
     // RFC-1489: batch-compatible test probes share one Vitest run via
     // runProbeSet; `--no-batch` forces the legacy per-probe path. RFC-1516:
     // on a reuse hit only the non-reusable classes run.
-    const runIndexes = committedEnvelope
+    const replaced = await replacements();
+    const replacementOf = (probe: AcceptanceProbe): Replacement | undefined =>
+      probe.criterion === undefined ? undefined : replaced.get(`${rfcId}/${probe.criterion}`);
+    const runIndexes = (committedEnvelope
       ? probes
           .map((probe, index) => ({ class: probe.probe === "page" && probe.baseUrl !== undefined ? "unchecked" : classifyProbeReuse(probe.probe), index }))
           .filter((e) => e.class !== "reusable")
           .map((e) => e.index)
-      : probes.map((_, index) => index);
+      : probes.map((_, index) => index)
+    ).filter((index) => replacementOf(probes[index]!) === undefined);
     const { results: setResults, durationsMs } = await runProbeSet(
       runIndexes.map((i) => probes[i]!),
       {
@@ -669,6 +688,18 @@ export async function runRfcVerificationEmit(
     const cheapProbesReRun: string[] = [];
     for (const [probeIndex, probe] of probes.entries()) {
       const label = probe.criterion ?? `#${probeIndex + 1}`;
+      const replacement = replacementOf(probe);
+      if (replacement !== undefined) {
+        probeRecords.push({
+          probe,
+          ok: true,
+          detail: `replaced by ${replacement.replacedBy}: ${replacement.reason}`,
+          durationMs: 0,
+          verdict: "replaced",
+          replacedBy: replacement.replacedBy,
+        });
+        continue;
+      }
       const committedRecord = committedEnvelope?.probes[probeIndex];
       const setPos = runIndexes.indexOf(probeIndex);
       if (committedRecord !== undefined && setPos === -1) {

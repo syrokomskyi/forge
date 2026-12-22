@@ -11,6 +11,7 @@ unprovable mutation closed before independent-review freshness is consulted.</pu
 <CHANGE_SUMMARY>
   <item>RFC-0031: initial terminal lifecycle artifact-delta classifier</item>
   <item>RFC-0031: dependency-injected runtime classifier wiring</item>
+  <item>RFC-0088: terminal-reverted class for violations cleared by a verified git revert</item>
 </CHANGE_SUMMARY>
 */
 
@@ -25,6 +26,7 @@ export type RfcArtifactDeltaClass =
   | "implementation-certification"
   | "implementation-relevant"
   | "terminal-semantic"
+  | "terminal-reverted"
   | "unclassified";
 
 export interface RfcArtifactDeltaVerdict {
@@ -35,6 +37,8 @@ export interface RfcArtifactDeltaVerdict {
   terminalInBase: boolean;
   blocking: boolean;
   reason?: string;
+  /** RFC-0088: the verified revert pair that cleared a terminal violation. */
+  revertPair?: { reverted: string; revert: string };
 }
 
 export interface RfcArtifactDeltaInput {
@@ -242,10 +246,22 @@ async function baseTerminalStatuses(git: OriginGit, base: string): Promise<Map<s
   const listing = await git.run(["ls-tree", "-r", "--name-only", base, "--", "docs/rfcs"]);
   if (listing === null) return null;
   const statuses = new Map<string, boolean>();
+  const firstPaths: Array<{ rfcId: string; path: string }> = [];
+  const seen = new Set<string>();
   for (const path of listing.split("\n").map((line) => line.trim()).filter(Boolean)) {
     const rfcId = rfcArtifactPathId(path);
-    if (rfcId === null || statuses.has(rfcId)) continue;
-    const content = await git.run(["show", `${base}:${path}`]);
+    if (rfcId === null || seen.has(rfcId)) continue;
+    seen.add(rfcId);
+    firstPaths.push({ rfcId, path });
+  }
+  // RFC-0088: one batched cat-file read instead of a spawn per RFC (rfc.validate
+  // runs this scan on every branch-delta validation).
+  const specs = firstPaths.map((entry) => `${base}:${entry.path}`);
+  const batched = git.showMany !== undefined && specs.length > 0 ? await git.showMany(specs) : null;
+  for (const [index, { rfcId, path }] of firstPaths.entries()) {
+    const content = batched !== null && batched.length === specs.length
+      ? batched[index] ?? null
+      : await git.run(["show", `${base}:${path}`]);
     const parsed = content === null ? null : parseBlob(content);
     statuses.set(rfcId, parsed !== null && TERMINAL.has(parsed.status));
   }
