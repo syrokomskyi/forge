@@ -31,6 +31,7 @@ at cleanup without moving develop again.</purpose>
 <item>RFC-1622: revalidate RFC-1622 owner on retry</item>
 <item>RFC-1616: ride evidence-flux refusals through the integrate gate phase</item>
 <item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and the revert remedy (terminalViolationFixHint)</item>
+<item>RFC-0089: integrate output carries the correctness gate admittedBranchRfcs</item>
   <history> ADR-0128, ADR-0130, RFC-0029, RFC-0045, RFC-1487, RFC-1490, RFC-1491, RFC-1504, RFC-1509, RFC-1515, RFC-1528, RFC-1531, RFC-1532, RFC-1536, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1574, RFC-1580, RFC-1589, RFC-1597, RFC-1598, RFC-1599, RFC-1600, RFC-1602, RFC-1616, RFC-1619 </history>
 </CHANGE_SUMMARY>
 */
@@ -221,7 +222,13 @@ export interface FlowIntegrateData {
   /** RFC-1538: which checkout's build ran the integration gate. */
   gateEngine?: "session" | "primary";
   /** RFC-1580: the primary install's correctness.gate verdict for this integration. */
-  correctnessGate?: { status: string; bundlePath: string | null; acceptedWeakening: string | null };
+  correctnessGate?: {
+    status: string;
+    bundlePath: string | null;
+    acceptedWeakening: string | null;
+    /** RFC-0089: branch-added RFCs admitted for CORR-03 by their independent review. */
+    admittedBranchRfcs?: Array<{ rfcId: string; resolvedAt: string; review: string; refs: number }>;
+  };
   /** RFC-0076: base-built trusted-seed evidence when the repository activates authoring runtime topology. */
   authorityEvidence?: IntegrationAuthorityEvidence;
   /** RFC-1531: worktree path --reattach created this run. */
@@ -1181,6 +1188,7 @@ interface IntegrateGateState {
     status: string;
     bundlePath: string | null;
     acceptedWeakening: string | null;
+    admittedBranchRfcs?: Array<{ rfcId: string; resolvedAt: string; review: string; refs: number }>;
   };
   /** RFC-0076: binding-time authority facts reused by locked verification reruns. */
   authorityBinding?: IntegrationAuthorityBinding;
@@ -2773,6 +2781,7 @@ async function integrateFlowBranchAttempt(
         status: correctness.status,
         bundlePath: correctness.bundlePath,
         acceptedWeakening: correctness.acceptedWeakening,
+        ...(correctness.admittedBranchRfcs !== undefined ? { admittedBranchRfcs: correctness.admittedBranchRfcs } : {}),
       },
       ...(authorityBinding !== undefined ? { authorityBinding } : {}),
     };
@@ -3024,6 +3033,7 @@ async function integrateFlowBranchAttempt(
         status: correctness.status,
         bundlePath: correctness.bundlePath,
         acceptedWeakening: correctness.acceptedWeakening,
+        ...(correctness.admittedBranchRfcs !== undefined ? { admittedBranchRfcs: correctness.admittedBranchRfcs } : {}),
       },
       ...(s.authorityBinding !== undefined ? { authorityEvidence: s.authorityBinding.evidence } : {}),
       ...(extras?.gateMode !== undefined ? { gateMode: extras.gateMode } : {}),

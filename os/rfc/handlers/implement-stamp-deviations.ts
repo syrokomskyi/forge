@@ -17,6 +17,7 @@ provenance in `## Deviations` entries.
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0089: evaluateIndependentReviewGate names the closing review on success</item>
 <item>W01: admit schema-valid program-packet completion reports bound to the RFC under review and completion-only manifest state advances as process evidence on the implementation surface</item>
 <item>RFC-0048: dispatch receipt truth for OpenCode and no-primitive fallback evidence</item>
 <item>RFC-0046: forge/review-findings@1 — declared-schema object-entry validation and verdict consistency in persistedReviewContractFailures; count-based verdict rules superseded by status-aware rules for schema reports only, pre-contract reports unchanged</item>
@@ -975,7 +976,7 @@ export async function evaluateIndependentReviewGate(input: {
   integrationBase?: string;
   /** Generated artifact paths re-rendered by the current integration owner run. */
   provenGeneratedPaths?: ReadonlySet<string>;
-}): Promise<{ errors: Array<{ rule: "RFC-IMP-17"; message: string; fixHint?: string }> }> {
+}): Promise<{ errors: Array<{ rule: "RFC-IMP-17"; message: string; fixHint?: string }>; review?: string }> {
   const targetId = input.adrId ?? input.rfcId;
   if (targetId === undefined) throw new Error("evaluateIndependentReviewGate requires rfcId or adrId");
   const targetIsAdr = input.adrId !== undefined;
@@ -1163,5 +1164,5 @@ export async function evaluateIndependentReviewGate(input: {
   if (!unchanged) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: implementation surface changed after reviewed candidate ${latest.candidateSha}${stalePaths.length > 0 ? `: ${stalePaths.slice(0, 5).join(", ")}` : ""}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
   }
-  return { errors: [] };
+  return { errors: [], review: latest.path };
 }

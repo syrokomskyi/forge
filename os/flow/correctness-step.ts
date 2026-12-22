@@ -23,6 +23,7 @@ N1 bootstrap degrade only while the base has not adopted the contour (a forge do
   <item>RFC-1615: close round-21 counterexamples — YAML-loader adoption check, absent-vs-unreadable base reads</item>
   <item>RFC-1615: close round-22 counterexamples — adoption means any armed contour element</item>
   <item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
+  <item>RFC-0089: pass the gate's admittedBranchRfcs through to flow.integrate</item>
   <history>RFC-1580</history>
 </CHANGE_SUMMARY>
 */
@@ -40,6 +41,8 @@ export interface CorrectnessStepResult {
   status: "pass" | "fail" | "exempt" | "not-run";
   bundlePath: string | null;
   acceptedWeakening: string | null;
+  /** RFC-0089: branch-added RFCs the gate admitted for CORR-03 through their independent review. */
+  admittedBranchRfcs?: Array<{ rfcId: string; resolvedAt: string; review: string; refs: number }>;
   refusal?: { message: string; fixHint: string };
   warning?: Diagnostic;
 }
@@ -48,6 +51,7 @@ interface GateJson {
   status?: string;
   bundlePath?: string;
   acceptedWeakening?: string | null;
+  admittedBranchRfcs?: Array<{ rfcId: string; resolvedAt: string; review: string; refs: number }>;
   violations?: { rule: string; severity: string; message: string }[];
 }
 
@@ -245,6 +249,7 @@ export async function runCorrectnessStep(
     status: data.status === "exempt" ? "exempt" : "pass",
     bundlePath,
     acceptedWeakening: data.acceptedWeakening ?? null,
+    ...(Array.isArray(data.admittedBranchRfcs) && data.admittedBranchRfcs.length > 0 ? { admittedBranchRfcs: data.admittedBranchRfcs } : {}),
   };
 }
 

@@ -37,6 +37,7 @@ freezeFiles negation (CX-53). modeWeakenings compares git ls-tree modes
 — a blob-equal 100755->100644 chmod on a frozen file reports frozen-file
 (CX-54). The inert-policy note no longer claims a malformed HEAD-adopted
 policy binds the next integration (CX-55).</item>
+  <item>RFC-0089: branch-added RFC, rfc-ac entry and closable review helpers</item>
 </CHANGE_SUMMARY>
 */
 // test-adjacency: exempt — no test reason: test support module, exercised by every gate test
@@ -227,4 +228,45 @@ ${opts.forgeYamlAppend ?? ""}`,
     commit,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
+}
+
+/** RFC-0089: an `rfc-ac` manifest entry reusing the fixture oracle and anchor. */
+export const RFC_ENTRY = (ref: string, id = "CM-rfc-02") => `  - id: ${id}
+    source: rfc-ac
+    ref: ${ref}
+    seam: other
+    anchors: [INV-dispatch-01]
+    oracles:
+      - check: test:${ORACLE_PATH}
+        substrate: L0
+`;
+
+/** RFC-0089: the fixture manifest plus `extra` entries. */
+export const manifestWith = (extra: string) => `schema: forge/correctness-manifest@1
+entries:
+  - id: CM-dispatch-01
+    source: req
+    ref: REQ-01
+    seam: data
+    anchors: [INV-dispatch-01]
+    oracles:
+      - check: test:${ORACLE_PATH}
+        substrate: L1
+${extra}support: []
+exemptions: []
+`;
+
+export const branchRfc = (id: string, status: string, criteria = ["AC-1"]) => `---
+id: ${id}
+status: ${status}
+---
+## Acceptance criteria
+${criteria.map((c) => `- [ ] ${c}: the oracle passes (evidence: probe:${c})`).join("\n")}
+`;
+
+export const REVIEW_PATH = "docs/reviews/code/packages-test/review-2026-12-22-12-00-packages-test.md";
+
+/** RFC-0089: a minimal closable forge/review-findings@2 report binding `rfcId` to `candidateSha`. */
+export function reviewReport(rfcId: string, candidateSha: string): string {
+  return `---\nreviewId: REVIEW-CODE-2026-12-22-ADMISSION\ndate: 2026-12-22\nreviewer:\n  skill: fo-review\n  isolation: subagent\n  model: test\nblockLevel: pass\nfindingsSchema: forge/review-findings@2\nverdict: approved\nescalation: none\nobservations: []\ndiffRange: fixture...HEAD\ncandidateSha: ${candidateSha}\nfilesReviewed:\n  - docs/correctness.yaml\nrfcId: ${rfcId}\ncontractSemantics: none\n---\n\n# fixture review\n`;
 }

@@ -18,6 +18,7 @@ weakening session is accepted.</purpose>
   <item>RFC-1615: close round-16 counterexamples — root-first rfc parity, rfcsDir dot, prune emptied strip containers</item>
   <item>RFC-1615: close round-18 counterexamples — traversal-order rfc parity, literal history pathspecs, normalized binding compare, plain-object prune</item>
   <item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
+  <item>RFC-0089: CORR-03 admits RFCs added on the branch through their independent review; admittedBranchRfcs output</item>
   <history>RFC-1580, RFC-1615</history>
 </CHANGE_SUMMARY>
 */
@@ -328,6 +329,44 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
     const text = await repo.show(base, normalizeRelPath(frozen.base.invariantsFile));
     return text === null ? [] : dnaIdsFromContent(text);
   };
+  // RFC-0089: an RFC ABSENT at the base resolves at HEAD only when the
+  // branch's own independent review admits it — accepted/implemented at
+  // HEAD, under the BASE rfcsDir binding, and a closable review over
+  // base..HEAD. A base RFC never re-resolves at HEAD (CX-82/83 intact).
+  const admissions = new Map<string, Promise<{ ok: true; rel: string; text: string; review: string } | { ok: false; reason: string }>>();
+  const admittedRefs = new Map<string, { review: string; refs: number }>();
+  const baseReviewsDir = (() => {
+    const bindings = (frozen.base.forgeDoc as { bindings?: { paths?: { reviewsDir?: unknown } } } | null)?.bindings;
+    const dir = bindings?.paths?.reviewsDir;
+    return typeof dir === "string" && dir.trim() !== "" ? dir : "docs/reviews";
+  })();
+  const admitBranchRfc = (rfcId: string) => {
+    let pending = admissions.get(rfcId);
+    if (pending === undefined) {
+      pending = (async () => {
+        const rel = await rfcPath(repo, head, baseRfcsDir, rfcId);
+        if (rel === null) return { ok: false as const, reason: `${rfcId} not found in ${baseRfcsDir} at the integration base or under the base rfcsDir at HEAD (outside the base rfcsDir)` };
+        const text = await repo.show(head, rel);
+        if (text === null) return { ok: false as const, reason: `${rfcId} is unreadable at HEAD — admission refused (fail closed)` };
+        const status = /^status:\s*([a-z-]+)\s*$/m.exec(text.split(/^---\s*$/m)[1] ?? "")?.[1];
+        if (status !== "accepted" && status !== "implemented") {
+          return { ok: false as const, reason: `${rfcId} is added on the branch but not accepted at HEAD (status ${status ?? "missing"})` };
+        }
+        try {
+          const { evaluateIndependentReviewGate } = await import("../../rfc/handlers/implement-stamp-deviations.ts");
+          const gate = await evaluateIndependentReviewGate({ rfcId, git: repo.git, reviewsDir: baseReviewsDir, integrationBase: base });
+          if (gate.errors.length > 0 || gate.review === undefined) {
+            return { ok: false as const, reason: `${rfcId} is added on the branch and no closable independent review names it (FLOW-INT-21: ${gate.errors[0]?.message ?? "no closing review"})` };
+          }
+          return { ok: true as const, rel, text, review: gate.review };
+        } catch (error) {
+          return { ok: false as const, reason: `${rfcId}: the independent-review gate could not be evaluated (${error instanceof Error ? error.message : String(error)}) — admission refused (fail closed)` };
+        }
+      })();
+      admissions.set(rfcId, pending);
+    }
+    return pending;
+  };
   const rfcRefAtBase = async (
     _rfcsDir: string,
     ref: string,
@@ -337,10 +376,20 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
     if (!m || m[2] !== kind)
       return { ok: false, reason: `ref "${ref}" is not of the form RFC-NNNN/${kind}-N` };
     const rel = await rfcPath(repo, base, baseRfcsDir, m[1]!);
-    const text = rel === null ? null : await repo.show(base, rel);
+    if (rel === null) {
+      const admission = await admitBranchRfc(m[1]!);
+      if (!admission.ok) return { ok: false, reason: admission.reason };
+      const res = resolveRfcRefContent(admission.text, ref, kind, baseRfcsDir);
+      if (!res.ok) return res;
+      const counted = admittedRefs.get(m[1]!) ?? { review: admission.review, refs: 0 };
+      counted.refs++;
+      admittedRefs.set(m[1]!, counted);
+      return { ok: true, rfcFile: `${admission.rel} (at HEAD, admitted by ${admission.review})` };
+    }
+    const text = await repo.show(base, rel);
     const res = resolveRfcRefContent(text, ref, kind, baseRfcsDir);
     // Name the real base-relative path like the worktree resolver does.
-    return res.ok && rel !== null ? { ok: true, rfcFile: rel } : res;
+    return res.ok ? { ok: true, rfcFile: rel } : res;
   };
 
   // (2) Validate at HEAD — committed flavor: mode/tier/binding checks and
@@ -402,6 +451,14 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
       violations,
       ...(repo.unreadableReads.length > 0 ? { unreadableReads: [...repo.unreadableReads] } : {}),
     };
+    const admitted =
+      admittedRefs.size > 0
+        ? {
+            admittedBranchRfcs: [...admittedRefs.entries()]
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([rfcId, v]) => ({ rfcId, resolvedAt: "head-reviewed" as const, review: v.review, refs: v.refs })),
+          }
+        : {};
     // A linked worktree's `.git` is a FILE — never mkdir under it (ENOTDIR);
     // when the common dir is unreadable the bundle lands in tmp instead.
     const dotGit = path.join(root, ".git");
@@ -432,6 +489,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         violations,
         weakenings,
         acceptedWeakening: accepted,
+        ...admitted,
       },
     };
   };
