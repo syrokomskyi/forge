@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.1.0] — Unreleased
+
+### Added
+
+- `rfc.validate` judges the branch delta against `develop` (or `--base <ref>`; RFC-0088): **V-59** reports evidence named by a terminal RFC that the branch removes (judged from the merge-base), naming the RFC, the criterion, the path and the removing commit; **V-60** reports the terminal-RFC verdicts FLOW-INT-22 will refuse, with the fix. Both run over the whole corpus, also under `--id`; `--no-delta` and `--delta-evidence-only` scope them, and an unresolved base reports info `delta-not-evaluated`.
+- `replaces:` lets an accepted amending RFC retire a criterion of a terminal RFC (**V-61** checks integrity); the replaced probe reports verdict `replaced` in `rfc.acceptance.run` and `rfc.verification.emit` instead of running.
+- `correctness.gate --static` (RFC-0090): manifest validation, policy and the weakening diff without running any oracle or writing a bundle; reports `static: true` and `oracles: notEvaluated`.
+- `flow.integrate --dry-run` evaluates two new predictive gates (RFC-0090): `content-validation` runs the real preflight's validators (manifest, `rfc.validate` over changed RFCs and evidence dependents, frictions) and refuses with the real run's rule, message and fixHint; `correctness-static` runs `correctness.gate --static` against the develop tip and predicts CORR-03. An authority forge without `--static` reports `notEvaluated`, never pass.
+- `flow.publication.retry --tag <tag>` republishes a pushed-but-unpublished tag under the journal-derived pending gate and appends the publish journal record (F-0064).
+
+### Changed
+
+- CORR-03 admits an RFC that exists only on the integrating branch when it is accepted or implemented at HEAD, lives under the base `rfcsDir` and a closable independent review names it (RFC-0089); RFCs of the base are still never resolved at HEAD. The gate output lists `admittedBranchRfcs`.
+- A verified `git revert` (exact binary inverse, net delta of the touched terminal RFC lifecycle-only from the fork point) clears a FLOW-INT-22 violation as non-blocking `terminal-reverted`; release-level and digest trailer readers skip the cleared commits (RFC-0088).
+- The FLOW-INT-22 fixHint names the offending commit and the remedy that actually clears it, instead of "restore the terminal RFC artifact" (RFC-0088).
+- The integration preflight validates every RFC whose evidence names a file or directory the branch deletes, not only RFCs whose files changed, and refuses FLOW-INT-13 naming the deleted path; an unreadable branch delta refuses instead of validating nothing, and an authority without `--delta-evidence-only` is named as version skew (RFC-0088).
+
+### Fixed
+
+- `flow.cut` refuses inter-dependent multi-line cuts at preflight (FLOW-CUT-19, F-0067) and gates core cuts on plugin range admission (FLOW-CUT-20, F-0065).
+
 ## [12.0.1] — Unreleased
 
 ### Fixed
