@@ -10,6 +10,7 @@ path — the Continuum 2026-12-22 shape without the accidental amendedBy edit.</
 <CHANGE_SUMMARY>
   <item>RFC-0088: AC-6 probe</item>
   <item>review r2 F-10: emptied evidence directories are dependents</item>
+  <item>review r3 F-12: unreadable directory listing is unverifiable</item>
   <item>review r1 F-3/F-5: unreadable delta refuses; older authority named as version skew</item>
 </CHANGE_SUMMARY>
 */
@@ -108,6 +109,18 @@ describe("RFC-0088 AC-6: evidence dependents enter content validation", () => {
     commit(fixture.repo, "chore: drop the fixtures", { "packages/app/fixtures/b.json": null });
     const targets = await contentValidationTargets(createOriginGit(fixture.repo), "develop", "HEAD");
     expect(targets.dependents).toEqual([{ rfcId: "RFC-0006", deletedPath: "packages/app/fixtures" }]);
+  });
+
+  it("an unreadable evidence-directory listing makes the targets unverifiable (review r3 F-12)", async () => {
+    const dirRfc = rfcDoc({ id: "RFC-0006", status: "implemented", probes: { "AC-1": "packages/app/fixtures" } })
+      .replace("probe: test", "probe: file-exists").replace('file: "packages/app/fixtures"', 'path: "packages/app/fixtures"').replace("    expect:\n      exitCode: 0\n", "");
+    fixture = makeRepo({ ...continuumShape(), [rfcPath("RFC-0006", "fixtures")]: dirRfc, "packages/app/fixtures/a.json": "{}\n" }, BRANCH);
+    commit(fixture.repo, "chore: drop the fixtures", { "packages/app/fixtures/a.json": null });
+    const origin = createOriginGit(fixture.repo);
+    const failingDirListing = (args: string[]) =>
+      args[0] === "ls-tree" && args.at(-1) === "packages/app/fixtures/" ? Promise.resolve(null) : origin.run(args);
+    const targets = await contentValidationTargets(failingDirListing, "develop", "HEAD");
+    expect(targets.unverifiable).toBe(true);
   });
 
   it("a branch that deletes nothing an RFC names validates only its changed RFCs", async () => {

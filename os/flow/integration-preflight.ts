@@ -308,7 +308,7 @@ export async function evaluateIntegrationPreflight(input: {
   // authority install, judged against the current develop tip.
   if (input.correctnessStatic !== undefined) {
     const developSha = (await gitEvidence(input.worktree, ["rev-parse", "--verify", `${base}^{commit}`])).stdout.trim();
-    if (!/^[0-9a-f]{40}$/.test(developSha)) {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(developSha)) {
       gates.push({ gate: "correctness-static", verdict: "notEvaluated", message: `${base} does not resolve — the static correctness gate needs the develop tip` });
     } else {
       const { runCorrectnessStep } = await import("./correctness-step.ts");

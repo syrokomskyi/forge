@@ -69,6 +69,17 @@ describe("RFC-0088 AC-3: a verified revert clears the violation", () => {
     expect(result.reverted.length).toBe(3);
   });
 
+  it("an unresolvable fork point clears nothing (review r3 F-12)", async () => {
+    fixture = makeRepo(continuumShape());
+    const edit = editTerminal(fixture.repo);
+    revert(fixture.repo, edit);
+    const origin = createOriginGit(fixture.repo);
+    const noForkPoint = { ...origin, run: (args: string[]) => (args[0] === "merge-base" ? Promise.resolve(null) : origin.run(args)) };
+    const result = await evaluateTerminalRfcDelta(noForkPoint, "develop", "HEAD");
+    expect(result.reverted).toEqual([]);
+    expect(result.blocking.length).toBeGreaterThan(0);
+  });
+
   it("the RFC document lookup never matches a verification envelope (review r2 F-9)", () => {
     const envelope = "docs/rfcs/verification/rfc-0004-preview.yaml";
     const doc = "docs/rfcs/archive/implemented/rfc-0004-preview.md";
