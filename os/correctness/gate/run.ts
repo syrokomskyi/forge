@@ -18,6 +18,7 @@ weakening session is accepted.</purpose>
   <item>RFC-1615: close round-16 counterexamples — root-first rfc parity, rfcsDir dot, prune emptied strip containers</item>
   <item>RFC-1615: close round-18 counterexamples — traversal-order rfc parity, literal history pathspecs, normalized binding compare, plain-object prune</item>
   <item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
+  <item>RFC-0090: --static mode — no oracle execution, oracles: notEvaluated, no bundle</item>
   <item>RFC-0089: CORR-03 admits RFCs added on the branch through their independent review; admittedBranchRfcs output</item>
   <history>RFC-1580, RFC-1615</history>
 </CHANGE_SUMMARY>
@@ -104,6 +105,13 @@ export interface GateOptions {
    * file diffs without loading the manifest or running oracles.
    */
   policyOnly?: boolean;
+  /**
+   * RFC-0090: everything that reads only git and the worktree — manifest
+   * validation (CORR-03 and the RFC-0089 admission included), policy checks
+   * and the frozen-set weakening diff — without executing an oracle and
+   * without writing a correctness bundle a real run could mistake for a pass.
+   */
+  static?: boolean;
 }
 
 export type GateOutcome =
@@ -288,7 +296,9 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
       rule: "CORR-GATE-01",
       severity: "warning",
       message:
-        "the session worktree has uncommitted tracked changes — oracles ran on the working tree while origins were derived from HEAD",
+        options.static === true
+          ? "the session worktree has uncommitted tracked changes — the static verdict read manifest content from the working tree while origins were derived from HEAD"
+          : "the session worktree has uncommitted tracked changes — oracles ran on the working tree while origins were derived from HEAD",
     });
   }
 
@@ -459,6 +469,25 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
               .map(([rfcId, v]) => ({ rfcId, resolvedAt: "head-reviewed" as const, review: v.review, refs: v.refs })),
           }
         : {};
+    // RFC-0090: a static verdict never lands as a bundle — no oracle ran.
+    if (options.static === true) {
+      return {
+        ok: true,
+        bundle,
+        result: {
+          command: "correctness.gate",
+          mode,
+          status,
+          bundlePath: "",
+          violations,
+          weakenings,
+          acceptedWeakening: accepted,
+          static: true,
+          oracles: "notEvaluated",
+          ...admitted,
+        },
+      };
+    }
     // A linked worktree's `.git` is a FILE — never mkdir under it (ENOTDIR);
     // when the common dir is unreadable the bundle lands in tmp instead.
     const dotGit = path.join(root, ".git");
@@ -700,7 +729,8 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
   // RFC-1615: --policy-only ends after the weakening verdict — no oracle
   // runs. Same for an exempt contour judging a declared policy surface
   // (CX-29): the contour runs no oracles, only the policy diff.
-  if (options.policyOnly || exemptContour) {
+  // RFC-0090 --static ends here too, but keeps the manifest verdicts above.
+  if (options.policyOnly || exemptContour || options.static === true) {
     if (mode === "warn") {
       for (const v of violations) if (DOWNGRADE_IN_WARN.has(v.rule)) v.severity = "warning";
     }

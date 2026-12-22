@@ -860,45 +860,20 @@ export interface IntegratePreflightResult {
 }
 
 /**
- * The bounded preflight — first failure wins. `deps` seams exist for tests;
- * production passes the real git helpers.
+ * RFC-0090: bind the content validators to the integration candidate — the
+ * branch worktree — or refuse FLOW-INT-13 when no authority binary can
+ * observe it. Shared by the real preflight and the dry-run model.
  */
-export async function runIntegratePreflight(
-  opts: {
-    primary: string;
-    branchWorktree: string;
-    branch: string;
-    io: WorkspaceIO;
-    /** Already-computed statusDirty() of the branch worktree. */
-    worktreeDirty: { entries: string[]; toleratedState: string[] };
-    invoke?: ForgeInvokeCommand;
-    /** The root `invoke` is bound to — central business re-entry binds the
-     * primary; in-worktree invocation binds the branch worktree. Defaults to
-     * `primary`, matching the integrate caller-side default of repoRoot. */
-    invokeRoot?: string;
-    /** Test seam — factory for the worktree-bound standalone invoke fallback. */
-    standaloneInvokeFactory?: typeof standaloneInvoke;
-    /** A runnable post-rebase manifest owner will perform validation. */
-    deferManifestValidation?: boolean;
-    /**
-     * RFC-1543 AC-4: seconds to wait for live foreign claim-holders before
-     * FLOW-INT-03 refuses — default 600, 0 restores fail-fast.
-     */
-    waitForeignSeconds?: number;
-    onProgress?: (line: string) => void;
-    commandRegistry?: CommandRegistry;
-    /** Test seam — overrides the live inventory union (registry + command manifest). */
-    commands?: ForgeRegisteredCommandInfo[];
-  },
-  deps: {
-    runGit: typeof git;
-    runStatusTracked: typeof statusTracked;
-    runCurrentBranch: typeof currentBranch;
-  } = { runGit: git, runStatusTracked: statusTracked, runCurrentBranch: currentBranch },
-): Promise<IntegratePreflightResult> {
-  const checked: string[] = [];
-  const skipped: PreflightSkip[] = [];
-  const tolerated: ToleratedEntry[] = [];
+export async function bindContentInvoke(opts: {
+  primary: string;
+  branchWorktree: string;
+  io: WorkspaceIO;
+  invoke?: ForgeInvokeCommand;
+  invokeRoot?: string;
+  standaloneInvokeFactory?: typeof standaloneInvoke;
+  commandRegistry?: CommandRegistry;
+  commands?: ForgeRegisteredCommandInfo[];
+}): Promise<{ contentInvoke: ForgeInvokeCommand | undefined; commandNames: Set<string>; refuse?: PreflightRefuse }> {
   const { io } = opts;
   // D-001 union: forge supplies invoke but no commandRegistry — the
   // generated manifest (in the primary checkout) covers resolvability.
@@ -959,10 +934,8 @@ export async function runIntegratePreflight(
       // the candidate, proceeding would validate the wrong tree or skip
       // silently — both weaken the gate.
       return {
-        ok: false,
-        checked,
-        skipped,
-        tolerated,
+        contentInvoke: undefined,
+        commandNames,
         refuse: {
           ruleId: "FLOW-INT-13",
           message:
@@ -974,8 +947,223 @@ export async function runIntegratePreflight(
       };
     }
   }
-  const resolvable = (name: string) => contentInvoke !== undefined && commandNames.has(name);
+  return { contentInvoke, commandNames };
+}
 
+/**
+ * RFC-0090: the content-validator arm of the integration preflight —
+ * ecosystem.manifest.validate, rfc.validate over the content-validation
+ * targets (RFC-0088) and friction.validate. First failure wins; nothing is
+ * written. The real preflight and the dry-run model call this one function,
+ * so the dry-run refusal is the real run's refusal.
+ */
+export async function evaluateContentValidators(opts: {
+  primary: string;
+  branch: string;
+  io: WorkspaceIO;
+  contentInvoke: ForgeInvokeCommand | undefined;
+  commandNames: ReadonlySet<string>;
+  deferManifestValidation?: boolean;
+  onProgress?: (line: string) => void;
+  runGit: typeof git;
+}): Promise<{
+  checked: string[];
+  skipped: PreflightSkip[];
+  targets: Awaited<ReturnType<typeof contentValidationTargets>>;
+  /** Validators the real run defers past the rebase (reported notEvaluated). */
+  deferred: string[];
+  /** Manifest drift is the sole violation and a post-rebase owner regenerates it. */
+  manifestDriftRegenerates?: boolean;
+  refuse?: PreflightRefuse;
+}> {
+  const { io, contentInvoke, commandNames } = opts;
+  const checked: string[] = [];
+  const skipped: PreflightSkip[] = [];
+  const deferred: string[] = [];
+  let manifestDriftRegenerates = false;
+  const resolvable = (name: string) => contentInvoke !== undefined && commandNames.has(name);
+  // (3) ecosystem.manifest.validate — stale generated manifest is a
+  // recoverable violation (RFC-1546): the failure is recorded and the
+  // remaining checks still run. Only when the drift is the SOLE violation
+  // does the owner command regenerate in place and the validator re-run —
+  // a coexisting refusal below must skip the regeneration entirely.
+  let manifestDrift: { summary?: string; exitCode?: number } | undefined;
+  if (opts.deferManifestValidation && resolvable("ecosystem.manifest.generate")) {
+    deferred.push("ecosystem.manifest.validate");
+    opts.onProgress?.(
+      "preflight: ecosystem manifest validation deferred to post-rebase regeneration",
+    );
+  } else if (resolvable("ecosystem.manifest.validate")) {
+    checked.push("ecosystem.manifest.validate");
+    const result = await contentInvoke!("ecosystem.manifest.validate", {});
+    if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
+      manifestDrift = { summary: result.summary, exitCode: result.exitCode };
+    }
+  } else {
+    skipped.push({
+      check: "ecosystem.manifest.validate",
+      reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
+    });
+  }
+
+  // (4) rfc.validate --id per content-validation target on develop...branch
+  // (RFC-0088): RFCs whose files the branch changed, plus every RFC whose
+  // evidence names a path the branch deletes or renames away — the deleted
+  // file of an UNCHANGED terminal RFC is otherwise never validated. One shared
+  // function (contentValidationTargets) serves this real run and the dry-run.
+  const targets = await contentValidationTargets(
+    async (args) => {
+      const r = await opts.runGit(opts.primary, io, args);
+      return r.exitCode === 0 ? r.stdout : null;
+    },
+    "develop",
+    opts.branch,
+  );
+  const changedRfcIds = targets.ids;
+  const dependentPath = new Map(targets.dependents.map((d) => [d.rfcId, d.deletedPath]));
+  if (changedRfcIds.length > 0) {
+    if (resolvable("rfc.validate")) {
+      for (const id of changedRfcIds) {
+        checked.push(`rfc.validate:${id}`);
+        // V-59 only: terminal mutation stays FLOW-INT-22's verdict.
+        const result = await contentInvoke!("rfc.validate", { id, "delta-evidence-only": true });
+        if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
+          const deleted = dependentPath.get(id);
+          return {
+            checked,
+            skipped,
+            targets,
+            deferred,
+            refuse: {
+              ruleId: "FLOW-INT-13",
+              message:
+                `preflight: rfc.validate ${id} refused — ${result.summary ?? `exit ${result.exitCode}`}` +
+                (deleted !== undefined && !targets.changedIds.includes(id)
+                  ? ` (validated because the branch deletes ${deleted}, which ${id} names as evidence)`
+                  : ""),
+              fixHint:
+                deleted !== undefined
+                  ? `restore ${deleted}, which ${id} names as evidence, or replace the criterion from an accepted amending RFC with \`replaces:\`; then commit and re-run flow.integrate`
+                  : "fix the RFC diagnostics, commit, then re-run flow.integrate",
+              data: {
+                command: "rfc.validate",
+                id,
+                summary: result.summary,
+                ...(deleted !== undefined ? { dependentOf: deleted } : {}),
+              },
+            },
+          };
+        }
+      }
+    } else {
+      skipped.push({
+        check: "rfc.validate",
+        reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
+      });
+    }
+  }
+
+  // (5) friction.validate — a broken registry refuses early.
+  if (resolvable("friction.validate")) {
+    checked.push("friction.validate");
+    const result = await contentInvoke!("friction.validate", {});
+    if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
+      return {
+        checked,
+        skipped,
+        targets,
+        deferred,
+        refuse: {
+          ruleId: "FLOW-INT-14",
+          message: `preflight: friction.validate refused — ${result.summary ?? `exit ${result.exitCode}`}`,
+          fixHint:
+            "repair the friction registry (e.g. a duplicate id — friction.validate names the violation), commit, then re-run flow.integrate",
+          data: { command: "friction.validate", summary: result.summary },
+        },
+      };
+    }
+  } else {
+    skipped.push({
+      check: "friction.validate",
+      reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
+    });
+  }
+
+  // RFC-1574 (amends RFC-1546): every other check passed — the manifest
+  // drift is the sole violation. The preflight writes nothing: a resolvable
+  // owner defers the regeneration to flow.integrate step (3b), which runs on
+  // the rebased tree and commits the result. Without an owner the drift
+  // still refuses here.
+  if (manifestDrift !== undefined) {
+    if (resolvable("ecosystem.manifest.generate")) {
+      manifestDriftRegenerates = true;
+      opts.onProgress?.("preflight: ecosystem manifest drift — regenerating after the rebase");
+    } else {
+      return {
+        checked,
+        skipped,
+        targets,
+        deferred,
+        refuse: {
+          ruleId: "FLOW-INT-12",
+          message: `preflight: ecosystem.manifest.validate refused — ${manifestDrift.summary ?? `exit ${manifestDrift.exitCode}`}`,
+          fixHint:
+            "regenerate the manifest via `pnpm exec forge ecosystem.manifest.generate`, commit, then re-run flow.integrate",
+          data: { command: "ecosystem.manifest.validate", summary: manifestDrift.summary },
+        },
+      };
+    }
+  }
+
+  return { checked, skipped, targets, deferred, ...(manifestDriftRegenerates ? { manifestDriftRegenerates } : {}) };
+}
+
+/**
+ * The bounded preflight — first failure wins. `deps` seams exist for tests;
+ * production passes the real git helpers.
+ */
+export async function runIntegratePreflight(
+  opts: {
+    primary: string;
+    branchWorktree: string;
+    branch: string;
+    io: WorkspaceIO;
+    /** Already-computed statusDirty() of the branch worktree. */
+    worktreeDirty: { entries: string[]; toleratedState: string[] };
+    invoke?: ForgeInvokeCommand;
+    /** The root `invoke` is bound to — central business re-entry binds the
+     * primary; in-worktree invocation binds the branch worktree. Defaults to
+     * `primary`, matching the integrate caller-side default of repoRoot. */
+    invokeRoot?: string;
+    /** Test seam — factory for the worktree-bound standalone invoke fallback. */
+    standaloneInvokeFactory?: typeof standaloneInvoke;
+    /** A runnable post-rebase manifest owner will perform validation. */
+    deferManifestValidation?: boolean;
+    /**
+     * RFC-1543 AC-4: seconds to wait for live foreign claim-holders before
+     * FLOW-INT-03 refuses — default 600, 0 restores fail-fast.
+     */
+    waitForeignSeconds?: number;
+    onProgress?: (line: string) => void;
+    commandRegistry?: CommandRegistry;
+    /** Test seam — overrides the live inventory union (registry + command manifest). */
+    commands?: ForgeRegisteredCommandInfo[];
+  },
+  deps: {
+    runGit: typeof git;
+    runStatusTracked: typeof statusTracked;
+    runCurrentBranch: typeof currentBranch;
+  } = { runGit: git, runStatusTracked: statusTracked, runCurrentBranch: currentBranch },
+): Promise<IntegratePreflightResult> {
+  const checked: string[] = [];
+  const skipped: PreflightSkip[] = [];
+  const tolerated: ToleratedEntry[] = [];
+  const { io } = opts;
+  const binding = await bindContentInvoke(opts);
+  const { contentInvoke, commandNames } = binding;
+  if (binding.refuse !== undefined) {
+    return { ok: false, checked, skipped, tolerated, refuse: binding.refuse };
+  }
   // (0) open mission in the integrating worktree — WT-GATE-01 semantics at
   // preflight price (RFC-1537): ahead of every validator arm and even the
   // dirty checks, since a live mission outranks a dirty tree. A scan failure
@@ -1261,135 +1449,21 @@ export async function runIntegratePreflight(
     };
   }
 
-  // (3) ecosystem.manifest.validate — stale generated manifest is a
-  // recoverable violation (RFC-1546): the failure is recorded and the
-  // remaining checks still run. Only when the drift is the SOLE violation
-  // does the owner command regenerate in place and the validator re-run —
-  // a coexisting refusal below must skip the regeneration entirely.
-  let manifestDrift: { summary?: string; exitCode?: number } | undefined;
-  if (opts.deferManifestValidation && resolvable("ecosystem.manifest.generate")) {
-    opts.onProgress?.(
-      "preflight: ecosystem manifest validation deferred to post-rebase regeneration",
-    );
-  } else if (resolvable("ecosystem.manifest.validate")) {
-    checked.push("ecosystem.manifest.validate");
-    const result = await contentInvoke!("ecosystem.manifest.validate", {});
-    if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
-      manifestDrift = { summary: result.summary, exitCode: result.exitCode };
-    }
-  } else {
-    skipped.push({
-      check: "ecosystem.manifest.validate",
-      reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
-    });
-  }
-
-  // (4) rfc.validate --id per content-validation target on develop...branch
-  // (RFC-0088): RFCs whose files the branch changed, plus every RFC whose
-  // evidence names a path the branch deletes or renames away — the deleted
-  // file of an UNCHANGED terminal RFC is otherwise never validated. One shared
-  // function (contentValidationTargets) serves this real run and the dry-run.
-  const targets = await contentValidationTargets(
-    async (args) => {
-      const r = await deps.runGit(opts.primary, io, args);
-      return r.exitCode === 0 ? r.stdout : null;
-    },
-    "develop",
-    opts.branch,
-  );
-  const changedRfcIds = targets.ids;
-  const dependentPath = new Map(targets.dependents.map((d) => [d.rfcId, d.deletedPath]));
-  if (changedRfcIds.length > 0) {
-    if (resolvable("rfc.validate")) {
-      for (const id of changedRfcIds) {
-        checked.push(`rfc.validate:${id}`);
-        // V-59 only: terminal mutation stays FLOW-INT-22's verdict.
-        const result = await contentInvoke!("rfc.validate", { id, "delta-evidence-only": true });
-        if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
-          const deleted = dependentPath.get(id);
-          return {
-            ok: false,
-            checked,
-            skipped,
-            tolerated,
-            refuse: {
-              ruleId: "FLOW-INT-13",
-              message:
-                `preflight: rfc.validate ${id} refused — ${result.summary ?? `exit ${result.exitCode}`}` +
-                (deleted !== undefined && !targets.changedIds.includes(id)
-                  ? ` (validated because the branch deletes ${deleted}, which ${id} names as evidence)`
-                  : ""),
-              fixHint:
-                deleted !== undefined
-                  ? `restore ${deleted}, which ${id} names as evidence, or replace the criterion from an accepted amending RFC with \`replaces:\`; then commit and re-run flow.integrate`
-                  : "fix the RFC diagnostics, commit, then re-run flow.integrate",
-              data: {
-                command: "rfc.validate",
-                id,
-                summary: result.summary,
-                ...(deleted !== undefined ? { dependentOf: deleted } : {}),
-              },
-            },
-          };
-        }
-      }
-    } else {
-      skipped.push({
-        check: "rfc.validate",
-        reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
-      });
-    }
-  }
-
-  // (5) friction.validate — a broken registry refuses early.
-  if (resolvable("friction.validate")) {
-    checked.push("friction.validate");
-    const result = await contentInvoke!("friction.validate", {});
-    if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
-      return {
-        ok: false,
-        checked,
-        skipped,
-        tolerated,
-        refuse: {
-          ruleId: "FLOW-INT-14",
-          message: `preflight: friction.validate refused — ${result.summary ?? `exit ${result.exitCode}`}`,
-          fixHint:
-            "repair the friction registry (e.g. a duplicate id — friction.validate names the violation), commit, then re-run flow.integrate",
-          data: { command: "friction.validate", summary: result.summary },
-        },
-      };
-    }
-  } else {
-    skipped.push({
-      check: "friction.validate",
-      reason: contentInvoke === undefined ? "no-invoke" : "unresolvable",
-    });
-  }
-
-  // RFC-1574 (amends RFC-1546): every other check passed — the manifest
-  // drift is the sole violation. The preflight writes nothing: a resolvable
-  // owner defers the regeneration to flow.integrate step (3b), which runs on
-  // the rebased tree and commits the result. Without an owner the drift
-  // still refuses here.
-  if (manifestDrift !== undefined) {
-    if (resolvable("ecosystem.manifest.generate")) {
-      opts.onProgress?.("preflight: ecosystem manifest drift — regenerating after the rebase");
-    } else {
-      return {
-        ok: false,
-        checked,
-        skipped,
-        tolerated,
-        refuse: {
-          ruleId: "FLOW-INT-12",
-          message: `preflight: ecosystem.manifest.validate refused — ${manifestDrift.summary ?? `exit ${manifestDrift.exitCode}`}`,
-          fixHint:
-            "regenerate the manifest via `pnpm exec forge ecosystem.manifest.generate`, commit, then re-run flow.integrate",
-          data: { command: "ecosystem.manifest.validate", summary: manifestDrift.summary },
-        },
-      };
-    }
+  // (3)–(5) content validators — one shared arm (RFC-0090).
+  const content = await evaluateContentValidators({
+    primary: opts.primary,
+    branch: opts.branch,
+    io,
+    contentInvoke,
+    commandNames,
+    deferManifestValidation: opts.deferManifestValidation,
+    onProgress: opts.onProgress,
+    runGit: deps.runGit,
+  });
+  checked.push(...content.checked);
+  skipped.push(...content.skipped);
+  if (content.refuse !== undefined) {
+    return { ok: false, checked, skipped, tolerated, refuse: content.refuse };
   }
 
   return {

@@ -23,6 +23,7 @@ Measured on werkstatt (rollout step 3): 7 wrangler D1 configs, ~10 s per run, 3 
 
 Add os/correctness/gate (frozen set at --base, weakening diff incl. byte changes without verifier trailers and frozen exempt mode, git-derived oracle origin with forge/oracle-review@1 records, argv oracle runner with timeout, schema-hash substrate attestation, anchor events, tier high/formal, forge/correctness-bundle@1), the correctness.gate command, test-side helpers @warpgogol/forge/correctness, bindings.paths.oracleReviewsDir, and flow.integrate spawning the primary install's gate after hooks/integration-gate.sh (FLOW-INT-18, --accept-weakening with an X-Correctness-Weakening trailer commit). Flow and system test primaries get a stand-in forge binary; integration warnings now survive the cleanup report.</item>
   <item>RFC-1615: declare and freeze the policy surface at integration</item>
+  <item>RFC-0090: correctness.gate declares --static</item>
   <history>RFC-1578</history>
 </CHANGE_SUMMARY>
 */
@@ -175,6 +176,11 @@ export async function createForgeCorrectnessModule(): Promise<ForgeModule> {
             kind: "boolean",
             description:
               "RFC-1615: judge only the declared policy surface (policy-key/policy-decl/policy-file weakenings) — the cheap mode CI runs on forge.yaml and policy.freezeFiles diffs.",
+          },
+          static: {
+            kind: "boolean",
+            description:
+              "RFC-0090: judge everything that reads only git and the worktree (manifest validation incl. CORR-03, policy, weakening diff) without executing oracles; reports oracles: notEvaluated and writes no bundle.",
           },
         },
         execute: runCorrectnessGateCommand,

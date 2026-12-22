@@ -13,15 +13,15 @@ generation.</purpose>
   <item>The bounded validator chain of RFC-1528 keeps its own ordering inside the integrate sequence; this model binds its verdict when the chain already ran.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0090: content-validation and correctness-static gates — the real preflight's validator arm and correctness.gate --static evaluated predictively; FLOW-INT-02 warning when the dry-run dirties the worktree</item><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
 */
 
-import type { WorkspaceIO } from "../../src/types.ts";
+import type { CommandRegistry, ForgeInvokeCommand, WorkspaceIO } from "../../src/types.ts";
 import { evaluateImplementationApproval } from "../rfc/implementation-approval-gate.ts";
 import { evaluateIntegrationReviewEvidence, terminalViolationFixHint } from "../rfc/review-evidence-gate.ts";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
 import { closeStatusFingerprint } from "./session-lifecycle.ts";
-import { statusDirty } from "./git.ts";
+import { git, gitEvidence, statusDirty } from "./git.ts";
 import { classifyDirtyTree, summarizeClasses } from "./dirty-classify.ts";
 
 export type PreflightVerdict = "pass" | "refuse" | "warn" | "notEvaluated";
@@ -32,6 +32,8 @@ export const PREFLIGHT_GATES = [
   "dirty-tree",
   "implementation-approval",
   "review-evidence",
+  "content-validation",
+  "correctness-static",
   "projection-freshness",
   "foreign-operations",
   "teardown-safety",
@@ -65,6 +67,12 @@ export interface IntegrationPreflightEvaluation {
   gates: PreflightGateVerdict[];
 }
 
+/** Lines of `a` absent from `b` (porcelain status comparison). */
+function diffLines(a: string, b: string): string[] {
+  const other = new Set(b.split("\n").filter((l) => l.trim() !== ""));
+  return a.split("\n").filter((l) => l.trim() !== "" && !other.has(l));
+}
+
 export function preflightVerdictOf(evaluation: IntegrationPreflightEvaluation, gate: PreflightGate): PreflightGateVerdict | undefined {
   return evaluation.gates.find((g) => g.gate === gate);
 }
@@ -88,6 +96,21 @@ export async function evaluateIntegrationPreflight(input: {
   sessionBase?: string | null;
   /** When false, expensive/non-observable gates degrade to notEvaluated. */
   evaluateReviewEvidence?: boolean;
+  /**
+   * RFC-0090: evaluate the content validators (FLOW-INT-12/13/14) exactly as
+   * the real preflight does. The real run omits it — its own bounded
+   * preflight runs the same function — so validators never run twice.
+   */
+  contentValidation?: {
+    primary: string;
+    invoke?: ForgeInvokeCommand;
+    invokeRoot?: string;
+    commandRegistry?: CommandRegistry;
+    deferManifestValidation?: boolean;
+    standaloneInvokeFactory?: Parameters<typeof import("./preflight.ts").bindContentInvoke>[0]["standaloneInvokeFactory"];
+  };
+  /** RFC-0090: run `correctness.gate --static` from the authority install against the develop tip. */
+  correctnessStatic?: { primary: string; authorityCliPath?: string };
   now?: Date;
 }): Promise<IntegrationPreflightEvaluation> {
   const io = input.io;
@@ -201,6 +224,137 @@ export async function evaluateIntegrationPreflight(input: {
     }
   } else {
     gates.push({ gate: "review-evidence", verdict: "notEvaluated", message: "review evidence evaluation disabled by the caller" });
+  }
+
+  // content-validation (RFC-0090) — the real preflight's validator arm,
+  // shared verbatim; the dry-run must not dirty the worktree (FLOW-INT-02).
+  if (input.contentValidation !== undefined) {
+    const cv = input.contentValidation;
+    const porcelain = async () => {
+      const r = await gitEvidence(input.worktree, ["status", "--porcelain=v1", "--untracked-files=all"]);
+      return r.exitCode === 0 ? r.stdout : null;
+    };
+    try {
+      const before = await porcelain();
+      const { bindContentInvoke, evaluateContentValidators } = await import("./preflight.ts");
+      const binding = await bindContentInvoke({
+        primary: cv.primary,
+        branchWorktree: input.worktree,
+        io,
+        invoke: cv.invoke,
+        invokeRoot: cv.invokeRoot,
+        commandRegistry: cv.commandRegistry,
+        standaloneInvokeFactory: cv.standaloneInvokeFactory,
+      });
+      const content =
+        binding.refuse !== undefined
+          ? { refuse: binding.refuse, checked: [] as string[], skipped: [], deferred: [] as string[], targets: undefined }
+          : await evaluateContentValidators({
+              primary: cv.primary,
+              branch: input.branch,
+              io,
+              contentInvoke: binding.contentInvoke,
+              commandNames: binding.commandNames,
+              deferManifestValidation: cv.deferManifestValidation,
+              runGit: git,
+            });
+      const after = await porcelain();
+      const changedPaths =
+        before === null || after === null
+          ? []
+          : [...new Set([...diffLines(before, after), ...diffLines(after, before)])].map((line) => line.slice(3).trim()).sort();
+      const data = {
+        checked: content.checked,
+        skipped: content.skipped,
+        notEvaluated: content.deferred.map((check) => ({ check, reason: "deferred to post-rebase regeneration by the real run" })),
+        ...(content.targets !== undefined
+          ? { targets: content.targets.ids, dependents: content.targets.dependents }
+          : {}),
+        ...(changedPaths.length > 0 ? { worktreeChanged: changedPaths } : {}),
+      };
+      if (content.refuse !== undefined) {
+        gates.push({
+          gate: "content-validation",
+          verdict: "refuse",
+          ruleId: content.refuse.ruleId,
+          message: content.refuse.message,
+          fixHint: content.refuse.fixHint,
+          data: { ...data, ...(content.refuse.data ?? {}) },
+        });
+      } else if (changedPaths.length > 0) {
+        gates.push({
+          gate: "content-validation",
+          verdict: "warn",
+          ruleId: "FLOW-INT-02",
+          message: `the dry-run validators changed the worktree status: ${changedPaths.slice(0, 10).join(", ")}${changedPaths.length > 10 ? ", …" : ""}`,
+          fixHint: "the real run refuses FLOW-INT-02 on a self-dirtied worktree — find the validator that writes these paths and make it read-only",
+          data,
+        });
+      } else {
+        gates.push({ gate: "content-validation", verdict: "pass", data });
+      }
+    } catch (error) {
+      gates.push({
+        gate: "content-validation",
+        verdict: "notEvaluated",
+        message: `the content validators could not be evaluated: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  } else {
+    gates.push({ gate: "content-validation", verdict: "notEvaluated", message: "evaluated by the bounded integration preflight of the real run" });
+  }
+
+  // correctness-static (RFC-0090) — the gate without oracles, from the
+  // authority install, judged against the current develop tip.
+  if (input.correctnessStatic !== undefined) {
+    const developSha = (await gitEvidence(input.worktree, ["rev-parse", "--verify", `${base}^{commit}`])).stdout.trim();
+    if (!/^[0-9a-f]{40}$/.test(developSha)) {
+      gates.push({ gate: "correctness-static", verdict: "notEvaluated", message: `${base} does not resolve — the static correctness gate needs the develop tip` });
+    } else {
+      const { runCorrectnessStep } = await import("./correctness-step.ts");
+      const step = await runCorrectnessStep(io, {
+        primary: input.correctnessStatic.primary,
+        worktree: input.worktree,
+        base: developSha,
+        static: true,
+        ...(input.correctnessStatic.authorityCliPath !== undefined ? { authorityCliPath: input.correctnessStatic.authorityCliPath } : {}),
+      });
+      const data = {
+        base: developSha,
+        oracles: "notEvaluated",
+        note: `predictive for develop ${developSha}; re-evaluated after rebase`,
+        ...(step.admittedBranchRfcs !== undefined ? { admittedBranchRfcs: step.admittedBranchRfcs } : {}),
+      };
+      const firstRule = (v: { rule: string; message: string }) => /^(CORR-\d+)\b/.exec(v.message)?.[1] ?? v.rule;
+      if (step.staticUnsupported === true) {
+        gates.push({ gate: "correctness-static", verdict: "notEvaluated", message: "the authority forge predates correctness.gate --static (RFC-0090)", data });
+      } else if (step.status === "not-run") {
+        gates.push(
+          step.refusal !== undefined
+            ? { gate: "correctness-static", verdict: "refuse", ruleId: "FLOW-INT-18", message: step.refusal.message, fixHint: step.refusal.fixHint, data }
+            : { gate: "correctness-static", verdict: "notEvaluated", message: step.warning?.message ?? "the correctness gate did not run", data },
+        );
+      } else if (step.status === "fail") {
+        const first = (step.violations ?? []).find((v) => v.severity === "error");
+        gates.push({
+          gate: "correctness-static",
+          verdict: "refuse",
+          ruleId: first !== undefined ? firstRule(first) : "FLOW-INT-18",
+          message: step.refusal?.message ?? "correctness.gate --static refused",
+          fixHint: step.refusal?.fixHint ?? "fix the named manifest entries, commit, then re-run",
+          data,
+        });
+      } else {
+        const warning = (step.violations ?? []).find((v) => v.severity === "warning");
+        gates.push(
+          warning !== undefined
+            ? { gate: "correctness-static", verdict: "warn", ruleId: firstRule(warning), message: `correctness.gate --static: ${warning.message}`, data }
+            : { gate: "correctness-static", verdict: "pass", message: step.status === "exempt" ? "correctness.mode is exempt" : undefined, data },
+        );
+      }
+    }
+  } else {
+    gates.push({ gate: "correctness-static", verdict: "notEvaluated", message: "the real run executes the full correctness gate after the rebase" });
   }
 
   // teardown-safety — the ignored-path removal scan is read-only evidence

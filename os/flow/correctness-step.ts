@@ -23,6 +23,7 @@ N1 bootstrap degrade only while the base has not adopted the contour (a forge do
   <item>RFC-1615: close round-21 counterexamples — YAML-loader adoption check, absent-vs-unreadable base reads</item>
   <item>RFC-1615: close round-22 counterexamples — adoption means any armed contour element</item>
   <item>RFC-1616: close RFC-1616 r3 trust-boundary counterexamples</item>
+  <item>RFC-0090: --static spawn for the dry-run; violations pass-through; KERNEL-FLAG-01 on --static is staticUnsupported</item>
   <item>RFC-0089: pass the gate's admittedBranchRfcs through to flow.integrate</item>
   <history>RFC-1580</history>
 </CHANGE_SUMMARY>
@@ -45,6 +46,10 @@ export interface CorrectnessStepResult {
   admittedBranchRfcs?: Array<{ rfcId: string; resolvedAt: string; review: string; refs: number }>;
   refusal?: { message: string; fixHint: string };
   warning?: Diagnostic;
+  /** RFC-0090: the gate's own violations, for the dry-run's correctness-static verdict. */
+  violations?: { rule: string; severity: string; message: string }[];
+  /** RFC-0090: the authority forge rejected `--static` (it predates RFC-0090). */
+  staticUnsupported?: true;
 }
 
 interface GateJson {
@@ -53,6 +58,7 @@ interface GateJson {
   acceptedWeakening?: string | null;
   admittedBranchRfcs?: Array<{ rfcId: string; resolvedAt: string; review: string; refs: number }>;
   violations?: { rule: string; severity: string; message: string }[];
+  diagnostics?: { ruleId?: string; message?: string }[];
 }
 
 function parseJson(stdout: string): GateJson | null {
@@ -135,7 +141,15 @@ async function baseAdoptedGate(
 
 export async function runCorrectnessStep(
   io: WorkspaceIO,
-  opts: { primary: string; worktree: string; base: string; acceptWeakening?: string; authorityCliPath?: string },
+  opts: {
+    primary: string;
+    worktree: string;
+    base: string;
+    acceptWeakening?: string;
+    authorityCliPath?: string;
+    /** RFC-0090: `correctness.gate --static` — no oracle execution, no bundle. */
+    static?: boolean;
+  },
 ): Promise<CorrectnessStepResult> {
   const authorityCli = opts.authorityCliPath;
   const resolution = authorityRootResolutionForSync(opts.primary);
@@ -162,6 +176,7 @@ export async function runCorrectnessStep(
   const baseArgs = ["correctness.gate", "--base", opts.base, "--json"];
   const args = authorityCli === undefined ? baseArgs : [authorityCli, ...baseArgs];
   if (opts.acceptWeakening) args.push("--accept-weakening", opts.acceptWeakening);
+  if (opts.static === true) args.push("--static");
   let result: { exitCode: number | null; stdout: string; stderr: string };
   try {
     // The gate child runs on the allowlisted verifier env — io.exec merges
@@ -226,7 +241,18 @@ export async function runCorrectnessStep(
       "re-run the gate by hand from the session worktree to see its output",
     );
   }
-  const bundlePath = data.bundlePath ?? null;
+  const bundlePath = data.bundlePath ? data.bundlePath : null;
+  if (
+    opts.static === true &&
+    (data.diagnostics ?? []).some((d) => d.ruleId === "KERNEL-FLAG-01" && (d.message ?? "").includes("--static"))
+  ) {
+    return {
+      status: "not-run",
+      bundlePath: null,
+      acceptedWeakening: null,
+      staticUnsupported: true,
+    };
+  }
   if (result.exitCode !== 0 || data.status === "fail") {
     const errors = (data.violations ?? []).filter((v) => v.severity === "error");
     const detail = errors
@@ -238,6 +264,7 @@ export async function runCorrectnessStep(
       status: "fail",
       bundlePath,
       acceptedWeakening: null,
+      ...(data.violations !== undefined ? { violations: data.violations } : {}),
       refusal: {
         message: `correctness.gate refused the integration${mixed ? " (mixed-weakening)" : ""}: ${detail}${errors.length > 8 ? ` …and ${errors.length - 8} more` : ""}${bundlePath ? ` — bundle ${bundlePath}` : ""}`,
         fixHint:
@@ -249,6 +276,7 @@ export async function runCorrectnessStep(
     status: data.status === "exempt" ? "exempt" : "pass",
     bundlePath,
     acceptedWeakening: data.acceptedWeakening ?? null,
+    ...(data.violations !== undefined ? { violations: data.violations } : {}),
     ...(Array.isArray(data.admittedBranchRfcs) && data.admittedBranchRfcs.length > 0 ? { admittedBranchRfcs: data.admittedBranchRfcs } : {}),
   };
 }

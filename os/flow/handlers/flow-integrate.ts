@@ -31,6 +31,7 @@ at cleanup without moving develop again.</purpose>
 <item>RFC-1622: revalidate RFC-1622 owner on retry</item>
 <item>RFC-1616: ride evidence-flux refusals through the integrate gate phase</item>
 <item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and the revert remedy (terminalViolationFixHint)</item>
+<item>RFC-0090: the dry-run evaluates the content-validation and correctness-static gates</item>
 <item>RFC-0089: integrate output carries the correctness gate admittedBranchRfcs</item>
   <history> ADR-0128, ADR-0130, RFC-0029, RFC-0045, RFC-1487, RFC-1490, RFC-1491, RFC-1504, RFC-1509, RFC-1515, RFC-1528, RFC-1531, RFC-1532, RFC-1536, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1574, RFC-1580, RFC-1589, RFC-1597, RFC-1598, RFC-1599, RFC-1600, RFC-1602, RFC-1616, RFC-1619 </history>
 </CHANGE_SUMMARY>
@@ -1477,12 +1478,33 @@ async function integrateFlowBranchAttempt(
     // rule ids; real integration reuses the same model below instead of
     // rediscovering failures ad hoc.
     const { evaluateIntegrationPreflight, preflightRefusals } = await import("../integration-preflight.ts");
+    // RFC-0090: the dry-run also evaluates the real preflight's content
+    // validators (non-port entries only, as the real run) and the static
+    // correctness gate from the primary install against the develop tip.
+    const dryDeferManifest =
+      entry.port === null &&
+      opts.invoke?.manifestReceiptV1 === true &&
+      (opts.invokeRoot ?? repoRoot) === wtPath &&
+      (await postRebaseOwners(wtPath, io)).some((owner) => owner.command === "ecosystem.manifest.generate");
     const preflight = await evaluateIntegrationPreflight({
       worktree: wtPath,
       branch,
       io,
       base: "develop",
       sessionBase: entry.baseSha,
+      ...(entry.port === null
+        ? {
+            contentValidation: {
+              primary,
+              invoke: opts.invoke,
+              invokeRoot: opts.invokeRoot ?? repoRoot,
+              commandRegistry: opts.commandRegistry,
+              deferManifestValidation: dryDeferManifest,
+              ...(opts.standaloneInvokeFactory !== undefined ? { standaloneInvokeFactory: opts.standaloneInvokeFactory } : {}),
+            },
+          }
+        : {}),
+      correctnessStatic: { primary },
     });
     const refusals = preflightRefusals(preflight);
     const dirtyGate = preflight.gates.find((g) => g.gate === "dirty-tree");

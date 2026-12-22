@@ -14,6 +14,7 @@ bundle file under the git common dir.</purpose>
 
 Add os/correctness/gate (frozen set at --base, weakening diff incl. byte changes without verifier trailers and frozen exempt mode, git-derived oracle origin with forge/oracle-review@1 records, argv oracle runner with timeout, schema-hash substrate attestation, anchor events, tier high/formal, forge/correctness-bundle@1), the correctness.gate command, test-side helpers @warpgogol/forge/correctness, bindings.paths.oracleReviewsDir, and flow.integrate spawning the primary install's gate after hooks/integration-gate.sh (FLOW-INT-18, --accept-weakening with an X-Correctness-Weakening trailer commit). Flow and system test primaries get a stand-in forge binary; integration warnings now survive the cleanup report.</item>
   <item>RFC-1615: declare and freeze the policy surface at integration</item>
+  <item>RFC-0090: --static flag (no oracle execution, no bundle)</item>
 </CHANGE_SUMMARY>
 */
 
@@ -68,6 +69,7 @@ export async function runCorrectnessGateCommand(
     base,
     acceptWeakening: accept,
     policyOnly: input.flags["policy-only"] === true,
+    static: input.flags["static"] === true,
     forgeVersion: forgeVersion(),
     forgePath: process.argv[1],
   });
@@ -85,6 +87,6 @@ export async function runCorrectnessGateCommand(
   const summary =
     data.status === "exempt"
       ? "correctness.gate: exempt (correctness.mode: exempt)"
-      : `correctness.gate: ${data.status} (mode ${data.mode}, ${errors} error(s), ${data.violations.length - errors} warning(s), ${data.weakenings.length} weakening(s)${data.acceptedWeakening ? " accepted" : ""}) — bundle ${data.bundlePath}`;
+      : `correctness.gate: ${data.status} (mode ${data.mode}, ${errors} error(s), ${data.violations.length - errors} warning(s), ${data.weakenings.length} weakening(s)${data.acceptedWeakening ? " accepted" : ""}) — ${data.static === true ? "static: oracles not evaluated, no bundle" : `bundle ${data.bundlePath}`}`;
   return { data, summary, exitCode: data.status === "fail" ? 1 : 0 };
 }

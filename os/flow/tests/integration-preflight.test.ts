@@ -7,7 +7,7 @@ same evaluation object (AC-3), and post-rebase evidence input divergence is
 named explicitly (AC-4).</purpose>
 <non-goals><item>Review-evidence detection semantics live in os/rfc/tests/review-evidence-gate.test.ts.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0056: structured preflight probes</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0090: AC-6 — content-validation and correctness-static join the vocabulary; correctness-gate stays notEvaluated</item><item>RFC-0056: structured preflight probes</item></CHANGE_SUMMARY>
 */
 
 import { writeFile } from "node:fs/promises";
@@ -137,5 +137,36 @@ describe("RFC-0056 AC-1/AC-2 dry-run carries the structured surface", () => {
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
     expect(result.preflight!.gates.find((g) => g.gate === "dirty-tree")?.verdict).toBe("pass");
     expect(result.preflight!.gates.find((g) => g.gate === "review-evidence")?.verdict).toBe("pass");
+  }, 30_000);
+});
+
+describe("RFC-0090 AC-6 gate vocabulary", () => {
+  it("contains content-validation and correctness-static", () => {
+    expect(PREFLIGHT_GATES).toContain("content-validation");
+    expect(PREFLIGHT_GATES).toContain("correctness-static");
+    expect(PREFLIGHT_GATES).toContain("correctness-gate");
+  });
+
+  it("the dry-run evaluates both new gates and keeps correctness-gate notEvaluated", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "dryrun-vocabulary");
+    await writeFile(join(session.worktree!, "feature.txt"), "x\n");
+    await gitExec(session.worktree!, ["add", "feature.txt"]);
+    await gitExec(session.worktree!, ["commit", "-m", "add feature"]);
+    const result = await integrateFlowBranch(repo, ambientIo, { branch: session.branch!, dryRun: true, now: NOW });
+    const verdict = (gate: string) => result.preflight!.gates.find((g) => g.gate === gate)?.verdict;
+    expect(verdict("content-validation")).toBe("pass");
+    expect(verdict("correctness-static")).toBe("pass");
+    expect(verdict("correctness-gate")).toBe("notEvaluated");
+    expect(result.preflight!.gates.map((g) => g.gate).sort()).toEqual([...PREFLIGHT_GATES].sort());
+  }, 30_000);
+
+  it("the real-run evaluation leaves both new gates to their own steps (notEvaluated, never pass)", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "realrun-vocabulary");
+    const evaluation = await evaluateIntegrationPreflight({ worktree: session.worktree!, branch: session.branch!, io: ambientIo });
+    for (const gate of ["content-validation", "correctness-static", "correctness-gate"] as const) {
+      expect(evaluation.gates.find((g) => g.gate === gate)?.verdict).toBe("notEvaluated");
+    }
   }, 30_000);
 });
