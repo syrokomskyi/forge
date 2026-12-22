@@ -13,7 +13,7 @@ generation.</purpose>
   <item>The bounded validator chain of RFC-1528 keeps its own ordering inside the integrate sequence; this model binds its verdict when the chain already ran.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0090: content-validation and correctness-static gates — the real preflight's validator arm and correctness.gate --static evaluated predictively; FLOW-INT-02 warning when the dry-run dirties the worktree</item><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0090 review r1 F-3/F-6: unreadable content-validation targets refuse; correctness-static data names the judging binary</item><item>RFC-0090: content-validation and correctness-static gates — the real preflight's validator arm and correctness.gate --static evaluated predictively; FLOW-INT-02 warning when the dry-run dirties the worktree</item><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
 */
 
 import type { CommandRegistry, ForgeInvokeCommand, WorkspaceIO } from "../../src/types.ts";
@@ -319,10 +319,18 @@ export async function evaluateIntegrationPreflight(input: {
         static: true,
         ...(input.correctnessStatic.authorityCliPath !== undefined ? { authorityCliPath: input.correctnessStatic.authorityCliPath } : {}),
       });
+      // Review r1 F-6: the dry-run never builds the RFC-0076 base authority
+      // (that writes the authority cache); it names which binary judged.
+      const { detectAuthoringRuntime } = await import("./session-topology.ts");
+      const authoring = input.correctnessStatic.authorityCliPath === undefined && detectAuthoringRuntime(input.correctnessStatic.primary).active;
       const data = {
         base: developSha,
         oracles: "notEvaluated",
         note: `predictive for develop ${developSha}; re-evaluated after rebase`,
+        judgedBy: input.correctnessStatic.authorityCliPath ?? "primary-install",
+        ...(authoring
+          ? { authorityNote: "authoring runtime active: the real run judges with the base-built authority (RFC-0076), not the primary install" }
+          : {}),
         ...(step.admittedBranchRfcs !== undefined ? { admittedBranchRfcs: step.admittedBranchRfcs } : {}),
       };
       const firstRule = (v: { rule: string; message: string }) => /^(CORR-\d+)\b/.exec(v.message)?.[1] ?? v.rule;

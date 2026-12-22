@@ -57,7 +57,7 @@ forge rfc.decision-log.generate
 forge rfc.verify.workspace --id <rfc-id>
 ```
 
-On a branch, `rfc.validate` also judges the branch delta against `develop` (or `--base <ref>`; RFC-0088): V-59 reports evidence of a terminal RFC that the branch removes, naming the RFC, the criterion, the path and the removing commit, and V-60 reports exactly the terminal-RFC verdicts FLOW-INT-22 will refuse, with the fix. `--no-delta` skips both; `--delta-evidence-only` keeps V-59 only (the integration preflight uses it). A criterion that an accepted amending RFC replaces through `replaces:` (V-61) reports its missing evidence as info, and its probes report verdict `replaced` without running.
+On a branch, `rfc.validate` also judges the branch delta against `develop` (or `--base <ref>`; RFC-0088): V-59 reports evidence of a terminal RFC that the branch removes, naming the RFC, the criterion, the path and the removing commit, and V-60 reports exactly the terminal-RFC verdicts FLOW-INT-22 will refuse, with the fix. Both run on the whole corpus, also under `--id`, and are reported under the RFC they concern; V-59 judges removal against the merge-base, so evidence `develop` added after the fork is not reported on an un-rebased branch. When no base resolves, one info diagnostic `delta-not-evaluated` says why. `--no-delta` skips both; `--delta-evidence-only` keeps V-59 only and scopes it to `--id` (the integration preflight uses it per target). A criterion that an accepted amending RFC replaces through `replaces:` (V-61) reports its missing evidence as info, and its probes report verdict `replaced` without running.
 
 ## ADR
 

@@ -9,6 +9,7 @@ V-60 rendering exactly the FLOW-INT-22 verdicts of the same range.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0088: AC-1/AC-2 probes</item>
+  <item>review r1 F-1/F-2/F-4: whole-corpus delta under --id, merge-base removal, info delta-not-evaluated</item>
 </CHANGE_SUMMARY>
 */
 
@@ -56,14 +57,21 @@ describe("RFC-0088 AC-1: V-59 terminal evidence removed by the delta", () => {
     expect(after.exitCode).toBe(1);
   });
 
-  it("reports under --id only for the RFC it concerns, and --no-delta skips it", async () => {
+  it("runs on the whole corpus under --id, reported under the RFC it concerns, and --no-delta skips it", async () => {
     fixture = makeRepo({
       ...continuumShape(),
       [rfcPath("RFC-0009", "other")]: rfcDoc({ id: "RFC-0009", status: "accepted" }),
     });
     commit(fixture.repo, "implement: drop the preview page", { [TEST_FILE]: null });
     expect(byRule((await validate(fixture.repo, { id: "RFC-0004" })).data, "V-59")).toHaveLength(2);
-    expect(byRule((await validate(fixture.repo, { id: "RFC-0009" })).data, "V-59")).toEqual([]);
+    // The session works on RFC-0009; the violated RFC-0004 is still reported.
+    const other = await validate(fixture.repo, { id: "RFC-0009" });
+    const otherV59 = byRule(other.data, "V-59");
+    expect(otherV59).toHaveLength(2);
+    expect(otherV59.every((v) => v.rfcId === "RFC-0004" && v.severity === "error")).toBe(true);
+    expect(other.exitCode).toBe(1);
+    // Only the integration preflight's per-target call scopes to its id.
+    expect(byRule((await validate(fixture.repo, { id: "RFC-0009", "delta-evidence-only": true })).data, "V-59")).toEqual([]);
     const skipped = await validate(fixture.repo, { "no-delta": true });
     expect(byRule(skipped.data, "V-59")).toEqual([]);
     expect(skipped.data.delta).toEqual({ evaluated: false, reason: "--no-delta" });
@@ -90,10 +98,32 @@ describe("RFC-0088 AC-1: V-59 terminal evidence removed by the delta", () => {
     expect(byRule((await validate(fixture.repo)).data, "V-59")).toEqual([]);
   });
 
-  it("on develop itself the delta is not evaluated and says why", async () => {
+  it("on develop itself the delta is not evaluated and says why in an info diagnostic", async () => {
     fixture = makeRepo(continuumShape());
     sh(fixture.repo, ["checkout", "-q", "develop"]);
-    expect((await validate(fixture.repo)).data.delta).toEqual({ evaluated: false, reason: "HEAD is develop — no branch delta" });
+    const result = await validate(fixture.repo);
+    expect(result.data.delta).toEqual({ evaluated: false, reason: "HEAD is develop — no branch delta" });
+    const notEvaluated = byRule(result.data, "delta-not-evaluated");
+    expect(notEvaluated).toHaveLength(1);
+    expect(notEvaluated[0]!.severity).toBe("info");
+    expect(notEvaluated[0]!.message).toContain("HEAD is develop");
+    expect(result.exitCode).toBe(0);
+  });
+
+  it("evidence develop added after the fork is no branch removal (judged at the merge-base)", async () => {
+    fixture = makeRepo(continuumShape());
+    const branch = sh(fixture.repo, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    commit(fixture.repo, "feat: branch work", { "packages/app/src/index.ts": "export const x = 3;\n" });
+    sh(fixture.repo, ["checkout", "-q", "develop"]);
+    commit(fixture.repo, "feat: another session lands RFC-0050", {
+      [rfcPath("RFC-0050", "other")]: rfcDoc({ id: "RFC-0050", status: "implemented", probes: { "AC-1": "packages/app/test/new.test.ts" } }),
+      "packages/app/test/new.test.ts": "export {};\n",
+    });
+    sh(fixture.repo, ["checkout", "-q", branch]);
+    expect(byRule((await validate(fixture.repo)).data, "V-59").filter((v) => v.rfcId === "RFC-0050")).toEqual([]);
+    // Control: the same branch deleting evidence that existed at the fork still fails.
+    commit(fixture.repo, "implement: drop the preview page", { [TEST_FILE]: null });
+    expect(byRule((await validate(fixture.repo)).data, "V-59").filter((v) => v.severity === "error").map((v) => v.rfcId)).toEqual(["RFC-0004", "RFC-0004"]);
   });
 });
 

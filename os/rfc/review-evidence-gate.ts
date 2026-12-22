@@ -28,7 +28,7 @@ import {
   scanRfcArtifactDeltas,
   type RfcArtifactDeltaVerdict,
 } from "./rfc-artifact-delta.ts";
-import { analyzeReverts, type RevertPair } from "./terminal-delta.ts";
+import { analyzeReverts, rfcIdOfPath, type RevertPair } from "./terminal-delta.ts";
 
 /** Runtime artifact whose bytes identify the in-process review-evidence gate for RFC-0083 verdict reuse. */
 export const REVIEW_EVIDENCE_GATE_SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -216,8 +216,8 @@ export async function evaluateTerminalRfcDelta(
     const locate = async (ref: string): Promise<string | null> => {
       const listing = await git.run(["ls-tree", "-r", "--name-only", ref, "--", "docs/rfcs"]);
       if (listing === null) return null;
-      const slug = `rfc-${rfcId.slice(4)}-`;
-      return listing.split("\n").map((l) => l.trim()).find((p) => p.split("/").pop()?.startsWith(slug) === true) ?? null;
+      // The RFC document itself (rfcIdOfPath), never a verification envelope.
+      return listing.split("\n").map((l) => l.trim()).find((p) => p.endsWith(".md") && !p.startsWith("docs/rfcs/verification/") && rfcIdOfPath(p) === rfcId) ?? null;
     };
     const beforePath = await locate(base);
     const afterPath = await locate(head);

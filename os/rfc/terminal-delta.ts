@@ -12,6 +12,7 @@ FLOW-INT-22 classifier and the X-RFC trailer readers.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0088 review r1 F-1: V-59 removal is judged against merge-base(base, head)</item>
   <item>RFC-0088: verified revert pairs, evidence collector, terminal evidence removals, content-validation targets, effective replacements</item>
 </CHANGE_SUMMARY>
 */
@@ -297,7 +298,8 @@ async function treePaths(run: GitRun, ref: string): Promise<Set<string> | null> 
 
 /**
  * V-59 evidence: every path named as evidence by an RFC terminal at `base`
- * that the delta removes (or that was already missing at the base).
+ * that the branch removes — present at merge-base(base, head), absent at
+ * head — or that was already missing at both the fork point and the base.
  */
 export async function terminalEvidenceFindings(
   git: GitRun | GitPort,
@@ -306,9 +308,15 @@ export async function terminalEvidenceFindings(
 ): Promise<{ findings: TerminalEvidenceFinding[]; unverifiable: boolean }> {
   const port = asPort(git);
   const run = (args: string[]) => port.run(args);
+  // Removal is judged against the fork point: a path develop added after the
+  // branch forked is absent at HEAD only because the branch is not rebased —
+  // the rebase brings it, so it is no branch removal (review F-1).
+  const fork = (await run(["merge-base", base, head]))?.trim() ?? "";
+  if (!/^[0-9a-f]{40}$/.test(fork)) return { findings: [], unverifiable: true };
   const baseTree = await treePaths(run, base);
+  const forkTree = fork === "" ? null : await treePaths(run, fork);
   const headTree = await treePaths(run, head);
-  if (baseTree === null || headTree === null) return { findings: [], unverifiable: true };
+  if (baseTree === null || forkTree === null || headTree === null) return { findings: [], unverifiable: true };
   const findings: TerminalEvidenceFinding[] = [];
   let unverifiable = false;
   const seenIds = new Set<string>();
@@ -337,11 +345,13 @@ export async function terminalEvidenceFindings(
     for (const evidence of collectRfcEvidencePaths(content)) {
       if (inTree(headTree, evidence.path)) continue;
       if (relocatedRfcArtifact(evidence.path, headRfcIds)) continue;
-      if (!inTree(baseTree, evidence.path)) {
+      if (!inTree(forkTree, evidence.path)) {
+        // Added on develop after the fork: the rebase restores it.
+        if (inTree(baseTree, evidence.path)) continue;
         findings.push({ rfcId, rfcPath, criterion: evidence.criterion, path: evidence.path, kind: "dangling" });
         continue;
       }
-      const log = await run(["log", "--reverse", "--format=%H", "--no-renames", "--diff-filter=D", `${base}..${head}`, "--", evidence.path]);
+      const log = await run(["log", "--reverse", "--format=%H", "--no-renames", "--diff-filter=D", `${fork}..${head}`, "--", evidence.path]);
       const commit = log?.split("\n").map((l) => l.trim()).find(Boolean);
       findings.push({
         rfcId,

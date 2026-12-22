@@ -11,6 +11,7 @@ verdicts reported early) — plus V-61 (`replaces:` integrity).</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0088: V-59/V-60 delta rules, V-61 replaces integrity</item>
+  <item>RFC-0088 review r1 F-2/F-4: delta rules report the whole corpus under --id; an unresolved base reports info delta-not-evaluated</item>
 </CHANGE_SUMMARY>
 */
 
@@ -48,9 +49,10 @@ async function resolveBase(git: OriginGit, baseFlag: string | undefined): Promis
 }
 
 /**
- * V-59/V-60 over `base..HEAD`. `scope` limits the reported violations to one
- * RFC id (rfc.validate --id); `evidenceOnly` skips V-60 (the integration
- * preflight leaves terminal mutation to FLOW-INT-22 so its rule id holds).
+ * V-59/V-60 over `base..HEAD`, reported for the whole corpus. `evidenceOnly`
+ * skips V-60 (the integration preflight leaves terminal mutation to
+ * FLOW-INT-22 so its rule id holds) and only then does `scope` limit the
+ * reported findings to the validated id.
  */
 export async function collectDeltaViolations(opts: {
   workspaceRoot: string;
@@ -69,9 +71,18 @@ export async function collectDeltaViolations(opts: {
     opts.addViolation(opts.scope ?? "", RFC_DIR, "V-60", resolved.error);
     return { evaluated: false, reason: resolved.error };
   }
-  if (resolved.base === undefined) return { evaluated: false, reason: resolved.reason ?? "no base" };
+  if (resolved.base === undefined) {
+    const reason = resolved.reason ?? "no base";
+    // RFC-0088: an unevaluated delta never passes silently.
+    opts.addViolation(opts.scope ?? "", RFC_DIR, "delta-not-evaluated", `branch-delta rules V-59/V-60 not evaluated: ${reason}`, "info");
+    return { evaluated: false, reason };
+  }
   const base = resolved.base;
-  const inScope = (rfcId: string): boolean => opts.scope === undefined || rfcId.toUpperCase() === opts.scope.toUpperCase();
+  // V-59/V-60 run on the whole corpus, also under --id: the violated RFC is
+  // by definition not the one the session works on. Only the integration
+  // preflight's per-target call (--delta-evidence-only) scopes to its id.
+  const inScope = (rfcId: string): boolean =>
+    opts.evidenceOnly !== true || opts.scope === undefined || rfcId.toUpperCase() === opts.scope.toUpperCase();
   const fileOf = (rfcId: string, fallback?: string): string => {
     const entry = opts.corpus.get(rfcId);
     return entry !== undefined ? path.join(RFC_DIR, entry.fileName) : (fallback ?? RFC_DIR);

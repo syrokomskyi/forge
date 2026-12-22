@@ -14,6 +14,7 @@ closed by the RFC: adding a check requires an amendment.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0088/RFC-0090: content validators shared with the dry-run (bindContentInvoke, evaluateContentValidators); unreadable branch delta refuses FLOW-INT-13 (review r1 F-3)</item>
 <item>RFC-1616: close r25 trust-boundary counterexamples — pseudo-ref fingerprinting, resolved-path mutation ownership, origin/scratch spawn watches, transient-refusal retry</item>
 <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
 <item>RFC-1616: keep foreign-dirt attribution and lockfile/remote anchors honest under the judged evidence channel (RFC-1616)</item>
@@ -1019,6 +1020,22 @@ export async function evaluateContentValidators(opts: {
     "develop",
     opts.branch,
   );
+  if (targets.unverifiable) {
+    // Review r1 F-3: an unreadable branch delta (diff, HEAD RFC listing or an
+    // RFC read) would silently shrink the target set — never a pass.
+    return {
+      checked,
+      skipped,
+      targets,
+      deferred,
+      refuse: {
+        ruleId: "FLOW-INT-13",
+        message: `preflight: the branch delta develop...${opts.branch} could not be read — the rfc.validate targets (changed RFCs and evidence dependents) are unprovable`,
+        fixHint: "check that develop and the branch resolve in the primary checkout and the RFC tree is readable, then re-run flow.integrate",
+        data: { command: "rfc.validate", unverifiable: true },
+      },
+    };
+  }
   const changedRfcIds = targets.ids;
   const dependentPath = new Map(targets.dependents.map((d) => [d.rfcId, d.deletedPath]));
   if (changedRfcIds.length > 0) {
@@ -1029,6 +1046,22 @@ export async function evaluateContentValidators(opts: {
         const result = await contentInvoke!("rfc.validate", { id, "delta-evidence-only": true });
         if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
           const deleted = dependentPath.get(id);
+          if (/KERNEL-FLAG-01/.test(result.summary ?? "") && /delta-evidence-only/.test(result.summary ?? "")) {
+            // Review r1 F-5: an authority binary older than RFC-0088 — name the
+            // version skew instead of an opaque validator refusal (fail closed).
+            return {
+              checked,
+              skipped,
+              targets,
+              deferred,
+              refuse: {
+                ruleId: "FLOW-INT-13",
+                message: `preflight: the content-validation authority predates RFC-0088 — rfc.validate rejects --delta-evidence-only, so terminal evidence of ${id} cannot be judged`,
+                fixHint: "upgrade the pinned forge that validates the integration candidate to a release carrying RFC-0088, then re-run flow.integrate",
+                data: { command: "rfc.validate", id, summary: result.summary, versionSkew: "delta-evidence-only" },
+              },
+            };
+          }
           return {
             checked,
             skipped,

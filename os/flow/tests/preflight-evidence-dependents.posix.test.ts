@@ -9,6 +9,7 @@ path — the Continuum 2026-12-22 shape without the accidental amendedBy edit.</
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0088: AC-6 probe</item>
+  <item>review r1 F-3/F-5: unreadable delta refuses; older authority named as version skew</item>
 </CHANGE_SUMMARY>
 */
 
@@ -38,7 +39,11 @@ function registry(names: string[]): CommandRegistry {
   };
 }
 
-function preflight(repo: string, invoke: (name: string, flags?: Record<string, unknown>) => Promise<ForgeInvokeResult>) {
+function preflight(
+  repo: string,
+  invoke: (name: string, flags?: Record<string, unknown>) => Promise<ForgeInvokeResult>,
+  runGit: typeof git = git,
+) {
   return runIntegratePreflight(
     {
       primary: repo,
@@ -51,7 +56,7 @@ function preflight(repo: string, invoke: (name: string, flags?: Record<string, u
       invoke: invoke as never,
     },
     {
-      runGit: git,
+      runGit,
       runStatusTracked: async () => ({ entries: [], toleratedState: [], vanished: false }),
       runCurrentBranch: async () => "develop",
     },
@@ -94,4 +99,43 @@ describe("RFC-0088 AC-6: evidence dependents enter content validation", () => {
     const targets = await contentValidationTargets(createOriginGit(fixture.repo), "develop", "HEAD");
     expect(targets.ids).toEqual([]);
   });
+
+  it("an unreadable branch delta refuses FLOW-INT-13 instead of validating nothing (review r1 F-3)", async () => {
+    fixture = makeRepo(continuumShape(), BRANCH);
+    commit(fixture.repo, "chore: drop the preview test", { [TEST_FILE]: null });
+    const calls: string[] = [];
+    const failingDiff: typeof git = async (cwd, io, args, ...rest) =>
+      args[0] === "diff" && args.includes("--name-status")
+        ? { exitCode: 128, stdout: "", stderr: "fatal: bad object" }
+        : git(cwd, io, args, ...rest);
+    const result = await preflight(fixture.repo, async (name, flags) => {
+      calls.push(`${name}:${String(flags?.["id"])}`);
+      return { ok: true, exitCode: 0 } as ForgeInvokeResult;
+    }, failingDiff);
+    expect(calls).toEqual([]);
+    expect(result.ok).toBe(false);
+    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
+    expect(result.refuse?.message).toContain("could not be read");
+  }, 30_000);
+
+  it("an unreadable RFC listing at HEAD refuses instead of dropping the dependents", async () => {
+    fixture = makeRepo(continuumShape(), BRANCH);
+    commit(fixture.repo, "chore: drop the preview test", { [TEST_FILE]: null });
+    const failingListing: typeof git = async (cwd, io, args, ...rest) =>
+      args[0] === "ls-tree" && args.includes("docs/rfcs")
+        ? { exitCode: 128, stdout: "", stderr: "fatal: not a tree object" }
+        : git(cwd, io, args, ...rest);
+    const result = await preflight(fixture.repo, async () => ({ ok: true, exitCode: 0 }) as ForgeInvokeResult, failingListing);
+    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
+  }, 30_000);
+
+  it("an authority that predates --delta-evidence-only is named as version skew (review r1 F-5)", async () => {
+    fixture = makeRepo(continuumShape(), BRANCH);
+    commit(fixture.repo, "chore: drop the preview test", { [TEST_FILE]: null });
+    const result = await preflight(fixture.repo, async () =>
+      ({ ok: false, exitCode: 2, summary: "KERNEL-FLAG-01: unknown flag --delta-evidence-only for rfc.validate" }) as ForgeInvokeResult);
+    expect(result.refuse?.ruleId).toBe("FLOW-INT-13");
+    expect(result.refuse?.message).toContain("predates RFC-0088");
+    expect(result.refuse?.data).toMatchObject({ versionSkew: "delta-evidence-only" });
+  }, 30_000);
 });

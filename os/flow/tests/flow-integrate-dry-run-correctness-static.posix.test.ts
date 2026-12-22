@@ -71,7 +71,7 @@ describe("RFC-0090 AC-4: correctness-static predicts CORR-03", () => {
     expect(gate?.verdict, JSON.stringify(gate)).toBe("refuse");
     expect(gate?.ruleId).toBe("CORR-03");
     expect(gate?.message).toContain("RFC-0077");
-    expect(gate?.data).toMatchObject({ base: developSha, oracles: "notEvaluated" });
+    expect(gate?.data).toMatchObject({ base: developSha, oracles: "notEvaluated", judgedBy: "primary-install" });
     expect((gate?.data as { note?: string }).note).toBe(`predictive for develop ${developSha}; re-evaluated after rebase`);
     expect(dry.preflight!.gates.find((g) => g.gate === "correctness-gate")?.verdict).toBe("notEvaluated");
     // the failing oracle never ran: no CORR-GATE-07 anywhere
