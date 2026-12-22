@@ -12,6 +12,7 @@ FLOW-INT-22 classifier and the X-RFC trailer readers.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0088 review r2 F-10/F-11: dependents match emptied evidence directories; fork point accepts SHA-256 names</item>
   <item>RFC-0088 review r1 F-1: V-59 removal is judged against merge-base(base, head)</item>
   <item>RFC-0088: verified revert pairs, evidence collector, terminal evidence removals, content-validation targets, effective replacements</item>
 </CHANGE_SUMMARY>
@@ -290,6 +291,17 @@ function inTree(tree: ReadonlySet<string>, path: string): boolean {
   return false;
 }
 
+/** merge-base(base, head) as a full object name (SHA-1 or SHA-256), or null. */
+export async function forkPoint(run: GitRun, base: string, head: string): Promise<string | null> {
+  const fork = (await run(["merge-base", base, head]))?.trim() ?? "";
+  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fork) ? fork : null;
+}
+
+/** The RFC document of `rfcId` in a docs/rfcs listing — never a verification envelope. */
+export function locateRfcDocument(listing: readonly string[], rfcId: string): string | null {
+  return listing.find((p) => p.endsWith(".md") && !p.startsWith("docs/rfcs/verification/") && rfcIdOfPath(p) === rfcId) ?? null;
+}
+
 async function treePaths(run: GitRun, ref: string): Promise<Set<string> | null> {
   const listing = await run(["ls-tree", "-r", "--name-only", "-z", ref]);
   if (listing === null) return null;
@@ -311,10 +323,10 @@ export async function terminalEvidenceFindings(
   // Removal is judged against the fork point: a path develop added after the
   // branch forked is absent at HEAD only because the branch is not rebased —
   // the rebase brings it, so it is no branch removal (review F-1).
-  const fork = (await run(["merge-base", base, head]))?.trim() ?? "";
-  if (!/^[0-9a-f]{40}$/.test(fork)) return { findings: [], unverifiable: true };
+  const fork = await forkPoint(run, base, head);
+  if (fork === null) return { findings: [], unverifiable: true };
   const baseTree = await treePaths(run, base);
-  const forkTree = fork === "" ? null : await treePaths(run, fork);
+  const forkTree = await treePaths(run, fork);
   const headTree = await treePaths(run, head);
   if (baseTree === null || forkTree === null || headTree === null) return { findings: [], unverifiable: true };
   const findings: TerminalEvidenceFinding[] = [];
@@ -425,7 +437,24 @@ export async function contentValidationTargets(
         unverifiable = true;
         continue;
       }
-      const hit = collectRfcEvidencePaths(content).find((evidence) => deleted.has(evidence.path));
+      // Same path semantics as V-59: a file evidence path, or a directory the
+      // branch empties completely (review r2 F-10).
+      let hit = collectRfcEvidencePaths(content).find((evidence) => deleted.has(evidence.path));
+      if (hit === undefined) {
+        for (const evidence of collectRfcEvidencePaths(content)) {
+          const dir = evidence.path.endsWith("/") ? evidence.path : `${evidence.path}/`;
+          if (![...deleted].some((d) => d.startsWith(dir))) continue;
+          const remaining = await run(["ls-tree", "-r", "--name-only", head, "--", dir]);
+          if (remaining === null) {
+            unverifiable = true;
+            continue;
+          }
+          if (remaining.trim() === "") {
+            hit = evidence;
+            break;
+          }
+        }
+      }
       if (hit !== undefined) dependents.push({ rfcId, deletedPath: hit.path });
     }
   }

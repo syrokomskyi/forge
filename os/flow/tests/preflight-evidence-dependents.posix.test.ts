@@ -9,6 +9,7 @@ path — the Continuum 2026-12-22 shape without the accidental amendedBy edit.</
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0088: AC-6 probe</item>
+  <item>review r2 F-10: emptied evidence directories are dependents</item>
   <item>review r1 F-3/F-5: unreadable delta refuses; older authority named as version skew</item>
 </CHANGE_SUMMARY>
 */
@@ -91,6 +92,22 @@ describe("RFC-0088 AC-6: evidence dependents enter content validation", () => {
     expect(targets.changedIds).toEqual([]);
     expect(targets.dependents).toEqual([{ rfcId: "RFC-0004", deletedPath: TEST_FILE }]);
     expect(targets.ids).toEqual(["RFC-0004"]);
+  });
+
+  it("an evidence directory the branch empties makes its RFC a dependent; a partly kept one does not (review r2 F-10)", async () => {
+    const dirRfc = rfcDoc({ id: "RFC-0006", status: "implemented", probes: { "AC-1": "packages/app/fixtures" } })
+      .replace("probe: test", "probe: file-exists").replace('file: "packages/app/fixtures"', 'path: "packages/app/fixtures"').replace("    expect:\n      exitCode: 0\n", "");
+    fixture = makeRepo({
+      ...continuumShape(),
+      [rfcPath("RFC-0006", "fixtures")]: dirRfc,
+      "packages/app/fixtures/a.json": "{}\n",
+      "packages/app/fixtures/b.json": "{}\n",
+    }, BRANCH);
+    commit(fixture.repo, "chore: drop one fixture", { "packages/app/fixtures/a.json": null });
+    expect((await contentValidationTargets(createOriginGit(fixture.repo), "develop", "HEAD")).dependents).toEqual([]);
+    commit(fixture.repo, "chore: drop the fixtures", { "packages/app/fixtures/b.json": null });
+    const targets = await contentValidationTargets(createOriginGit(fixture.repo), "develop", "HEAD");
+    expect(targets.dependents).toEqual([{ rfcId: "RFC-0006", deletedPath: "packages/app/fixtures" }]);
   });
 
   it("a branch that deletes nothing an RFC names validates only its changed RFCs", async () => {

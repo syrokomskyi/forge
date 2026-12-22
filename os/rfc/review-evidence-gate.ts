@@ -7,6 +7,7 @@ verdicts before flow.integrate may land the branch.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0088 review r2 F-8/F-9: verified-revert net delta judged from the fork point; RFC document lookup shared (locateRfcDocument)</item>
 <item>RFC-0083: expose the review gate runtime artifact identity</item>
 <item>RFC-0031: direct runtime classifier wiring</item>
 <item>RFC-0031: preserve composite implementation evidence across later lifecycle bookkeeping</item>
@@ -28,7 +29,7 @@ import {
   scanRfcArtifactDeltas,
   type RfcArtifactDeltaVerdict,
 } from "./rfc-artifact-delta.ts";
-import { analyzeReverts, rfcIdOfPath, type RevertPair } from "./terminal-delta.ts";
+import { analyzeReverts, forkPoint, locateRfcDocument, type RevertPair } from "./terminal-delta.ts";
 
 /** Runtime artifact whose bytes identify the in-process review-evidence gate for RFC-0083 verdict reuse. */
 export const REVIEW_EVIDENCE_GATE_SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -216,12 +217,20 @@ export async function evaluateTerminalRfcDelta(
     const locate = async (ref: string): Promise<string | null> => {
       const listing = await git.run(["ls-tree", "-r", "--name-only", ref, "--", "docs/rfcs"]);
       if (listing === null) return null;
-      // The RFC document itself (rfcIdOfPath), never a verification envelope.
-      return listing.split("\n").map((l) => l.trim()).find((p) => p.endsWith(".md") && !p.startsWith("docs/rfcs/verification/") && rfcIdOfPath(p) === rfcId) ?? null;
+      return locateRfcDocument(listing.split("\n").map((l) => l.trim()), rfcId);
     };
-    const beforePath = await locate(base);
+    // The net delta is the branch's own: judged from the fork point, so a
+    // develop-side edit of the terminal RFC after the fork does not keep a
+    // verified revert blocking on an un-rebased branch (review r2 F-8).
+    // An unresolvable fork point clears nothing (fail closed).
+    const fork = await forkPoint((args) => git.run(args), base, head);
+    if (fork === null) {
+      netCleanCache.set(rfcId, false);
+      return false;
+    }
+    const beforePath = await locate(fork);
     const afterPath = await locate(head);
-    const beforeContent = beforePath === null ? null : await git.run(["show", `${base}:${beforePath}`]);
+    const beforeContent = beforePath === null ? null : await git.run(["show", `${fork}:${beforePath}`]);
     const afterContent = afterPath === null ? null : await git.run(["show", `${head}:${afterPath}`]);
     const verdict = classifyRfcArtifactDelta({
       rfcId,

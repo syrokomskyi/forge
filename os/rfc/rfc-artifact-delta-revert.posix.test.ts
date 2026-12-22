@@ -15,7 +15,7 @@ re-reverted or net-dirty reverts keep it blocking.</purpose>
 import { afterEach, describe, expect, it } from "vitest";
 
 import { evaluateTerminalRfcDelta } from "./review-evidence-gate.ts";
-import { analyzeReverts } from "./terminal-delta.ts";
+import { analyzeReverts, locateRfcDocument } from "./terminal-delta.ts";
 import { createOriginGit } from "./verification-origin.ts";
 import { commit, continuumShape, makeRepo, revert, rfcPath, sh, type FixtureRepo } from "./tests/terminal-fixtures.ts";
 
@@ -53,6 +53,28 @@ describe("RFC-0088 AC-3: a verified revert clears the violation", () => {
       expect(verdict.reason).toContain(edit.slice(0, 12));
       expect(verdict.reason).toContain(undo.slice(0, 12));
     }
+  });
+
+  it("the net delta is judged from the fork point: a develop-side edit after the fork keeps the revert cleared (review r2 F-8)", async () => {
+    fixture = makeRepo(continuumShape());
+    const branch = sh(fixture.repo, ["rev-parse", "--abbrev-ref", "HEAD"]);
+    const edit = editTerminal(fixture.repo);
+    revert(fixture.repo, edit);
+    sh(fixture.repo, ["checkout", "-q", "develop"]);
+    const original = sh(fixture.repo, ["show", `HEAD:${RFC}`]) + "\n";
+    commit(fixture.repo, "docs: another session backreferences RFC-0004", { [RFC]: original.replace("amendedBy: []", "amendedBy:\n  - RFC-0030") });
+    sh(fixture.repo, ["checkout", "-q", branch]);
+    const result = await terminal(fixture.repo);
+    expect(result.blocking).toEqual([]);
+    expect(result.reverted.length).toBe(3);
+  });
+
+  it("the RFC document lookup never matches a verification envelope (review r2 F-9)", () => {
+    const envelope = "docs/rfcs/verification/rfc-0004-preview.yaml";
+    const doc = "docs/rfcs/archive/implemented/rfc-0004-preview.md";
+    expect(locateRfcDocument([envelope], "RFC-0004")).toBeNull();
+    expect(locateRfcDocument([envelope, doc], "RFC-0004")).toBe(doc);
+    expect(locateRfcDocument(["docs/rfcs/verification/rfc-0004-preview.md"], "RFC-0004")).toBeNull();
   });
 
   it("analyzeReverts pairs only exact inverses", async () => {
