@@ -5,6 +5,7 @@
 ```sh
 pnpm exec forge correctness.gate --base <sha> [--json]
 pnpm exec forge correctness.gate --base <sha> --policy-only   # CI: policy surface only
+pnpm exec forge correctness.gate --base <sha> --static        # RFC-0090: no oracles, no bundle
 pnpm exec forge flow.integrate                         # spawns the primary install's correctness.gate
 pnpm exec forge flow.integrate --accept-weakening "<reason>"   # operator decision only
 pnpm exec forge rfc.verify.workspace --manifest --candidate <sha>
@@ -46,6 +47,12 @@ policy:
 - The policy diff judges forge.yaml **at the HEAD commit**, never the worktree — an uncommitted edit neither masks a committed weakening nor fabricates one. A forge.yaml that exists but does not parse to a YAML map (scalar/array/unreadable, at `--base` or HEAD) is `CORR-GATE-01`, never a "no policy declared" pass — and "a YAML map" means a _plain_ map: `!!set`/`!!omap`/`!!timestamp`/`!!binary` roots parse to Set/Map/Date/Buffer objects that carry no readable keys, so they refuse too (the same plain-map rule applies to the `policy:` value itself).
 
 `--policy-only` runs just the policy judgements (`policy-key`/`policy-decl`/`policy-file`) — the cheap mode CI runs on every forge.yaml or frozen-file diff without loading the manifest or running oracles. Weakening kinds land in the same `CORR-GATE-02` verdict and the same isolated `--accept-weakening` path (forge.yaml counts as a frozen-set path when its diff is confined to frozen correctness/policy keys).
+
+`--static` (RFC-0090) runs everything that reads only git and the worktree — forge.yaml and manifest parsing, manifest validation with the base-anchored providers (CORR-03 and the branch-RFC admission below), policy checks and the frozen-set weakening diff — and stops before the first oracle. Its JSON carries `static: true` and `oracles: "notEvaluated"`, `bundlePath` is empty, and no correctness bundle is written, so a static pass can never stand in for a full one. `flow.integrate --dry-run` runs it from the primary install against the current develop tip and reports the `correctness-static` preflight gate.
+
+### Branch-added RFCs (RFC-0089)
+
+CORR-03 resolves `rfc-ac` references at the integration base. An RFC that does not exist at the base is resolved at HEAD only when the branch's own evidence admits it: its HEAD status is `accepted` or `implemented`, its file lies under the base-side `paths.rfcsDir`, and the independent-review gate over base..HEAD names a closable review for it (the base-side `bindings.paths.reviewsDir`, default `docs/reviews`). The gate result lists each admitted RFC under `admittedBranchRfcs` (`rfcId`, `resolvedAt: head-reviewed`, the closing `review`, the reference count `refs`), and `flow.integrate` passes the list on. A refused admission names its condition — `not accepted at HEAD`, `outside the base rfcsDir`, or `no closable independent review names it (FLOW-INT-21: …)` — and an unreadable review surface refuses. A base RFC never re-resolves at HEAD: a criterion a branch adds to an existing RFC still fails CORR-03.
 
 ## Pipeline
 

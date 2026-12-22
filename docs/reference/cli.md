@@ -46,7 +46,7 @@ forge agents.generate
 
 ```sh
 forge rfc.list
-forge rfc.validate [--json]
+forge rfc.validate [--json] [--base <ref>] [--no-delta] [--delta-evidence-only]
 forge rfc.create --title <title> --kind <kind> [--satisfies DNA-N]
 forge rfc.acceptance.run --id <rfc-id>
 forge rfc.verification.emit --id <rfc-id>
@@ -56,6 +56,8 @@ forge rfc.supersede.propose --id <rfc-id>
 forge rfc.decision-log.generate
 forge rfc.verify.workspace --id <rfc-id>
 ```
+
+On a branch, `rfc.validate` also judges the branch delta against `develop` (or `--base <ref>`; RFC-0088): V-59 reports evidence of a terminal RFC that the branch removes, naming the RFC, the criterion, the path and the removing commit, and V-60 reports exactly the terminal-RFC verdicts FLOW-INT-22 will refuse, with the fix. `--no-delta` skips both; `--delta-evidence-only` keeps V-59 only (the integration preflight uses it). A criterion that an accepted amending RFC replaces through `replaces:` (V-61) reports its missing evidence as info, and its probes report verdict `replaced` without running.
 
 ## ADR
 
