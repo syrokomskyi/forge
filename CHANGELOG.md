@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.2.1] — Unreleased
+
+### Fixed
+
+- Remove an unused `.gitignore` path binding from memory-layer health reporting. The extracted package's lint gate correctly rejected the binding, which blocked npm publication of 12.2.0 after the source and export refs had landed; the health probe behavior is unchanged.
+
 ## [12.2.0] — Unreleased
 
 ### Added
