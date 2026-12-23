@@ -6,7 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
-## [12.1.1] — Unreleased
+## [12.2.0] — Unreleased
+
+### Added
+
+- Add live friction capture and boundary-harvest machinery (RFC-0091): `friction.jot` validates and appends ephemeral pain notes to repository-local `.agents/jots/<writer>.ndjson`; `friction.harvest.receipt` records exactly one structured triage receipt per boundary harvest; `friction.harvest.status` projects RFC-0050/0051 command-boundary telemetry and journal evidence into `covered` / `gaps` / `no-activity` coverage without exporting narrative content.
+- Add the `fo-harvest` boundary-harvest skill and rename the pre-existing portable-pattern harvest to `fo-port-harvest`; generated behavioral guidance now carries the two-line live-capture trigger, while `fo-session-retro` verifies measured harvest coverage and delegates catch-up triage instead of reconstructing friction content at session end.
+- Classify `.agents/jots/` as durable evidence for worktree teardown carry-over and scaffold a separate marker-delimited `forge-agent-jots` ignore block, with doctor reporting effective journal privacy coverage.
 
 ### Fixed
 
