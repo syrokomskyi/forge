@@ -30,6 +30,7 @@ and return the RFC publications[] row for the journal.</purpose>
 
 literalEscapesInLine accepts a // pkg-health-10: comment directly above the literal (one-line reach); the publish at-ref scan fetches that line via git show only for candidate lines; bin/cli.ts drops its prettier-ignore lines.</item>
   <item>F-0056: exact-version npm registry visibility polling after destination publication.</item>
+  <item>F-0070: destination pushes retry bounded transport transients and never retry refusal-class failures.</item>
   <item>RFC-1574: close review REVIEW-CODE-2026-11-12-05 findings
 
 Step (3b) judges only paths the owner run changed, validates before staging, skips owners not runnable without an engine build, runs ecosystem.manifest.generate last; e2e log write guarded and run-stamped; Unhandled Errors rule out timeout-only; lost-run wait test; publish pre-filter comment. RFC-1574/1575/1576 record DEV-1..8.</item>
@@ -51,7 +52,7 @@ import {
 } from "../core/handlers/package-health.ts";
 import { parse as parseYaml } from "yaml";
 
-import { git, gitCommit } from "./git.ts";
+import { git, gitCommit, gitWithTransportRetry } from "./git.ts";
 import { runFlowScript, type FlowScriptResult } from "./scripts.ts";
 import type { ReleaseLine } from "./release-lines.ts";
 import { resolveExportDestination } from "../../src/business/export-lines.ts";
@@ -576,12 +577,12 @@ export async function publishTag(
   const branch =
     branchShown.stdout.trim() ||
     (await git(dest, io, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
-  const firstPush = await git(dest, io, ["push", "-u", "origin", branch]);
+  const firstPush = await gitWithTransportRetry(dest, io, ["push", "-u", "origin", branch]);
   if (firstPush.exitCode !== 0) {
     const out = `${firstPush.stdout}\n${firstPush.stderr}`;
     if (!/non-fast-forward|\(fetch first\)/i.test(out)) {
       row.status = "failed";
-      row.error = `destination push failed: ${out.trim().split("\n").slice(-1)[0] ?? ""}`;
+      row.error = `destination push failed after ${firstPush.transportAttempts} attempt(s): ${out.trim().split("\n").slice(-1)[0] ?? ""}`;
       return row;
     }
     // Reconcile once — the exported tree is authoritative; remote history
@@ -607,10 +608,10 @@ export async function publishTag(
       row.error = `reconcile merge failed: ${merge.stderr.trim().split("\n").slice(-1)[0] ?? ""}`;
       return row;
     }
-    const retry = await git(dest, io, ["push", "-u", "origin", branch]);
+    const retry = await gitWithTransportRetry(dest, io, ["push", "-u", "origin", branch]);
     if (retry.exitCode !== 0) {
       row.status = "failed";
-      row.error = `destination push failed after reconcile: ${retry.stderr.trim().split("\n").slice(-1)[0] ?? ""}`;
+      row.error = `destination push failed after reconcile and ${retry.transportAttempts} attempt(s): ${retry.stderr.trim().split("\n").slice(-1)[0] ?? ""}`;
       return row;
     }
   }

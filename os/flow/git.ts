@@ -10,6 +10,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
 <KEY_DECISIONS>
   <item>Exit 1 is a legitimate probe-command answer — helpers map it to typed answers; unexpected failures throw.</item>
   <item>flow.check/flow.install require git >= 2.30 — requireGit fails through the standard error path naming the detected version.</item>
+  <item>F-0070: publication pushes retry only stderr-classified transport transients with bounded backoff; refusal-class and unknown failures never retry.</item>
   <item>FORGE_STATE_FILES is an exact-path/prefix allowlist; removers delete tolerated paths right before worktree removal.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
@@ -26,6 +27,7 @@ are checked (DNA-106), and each helper expresses exactly one git fact.</purpose>
   <item>RFC-0086 review round 9: flow evidence shares structural geometry-output refusal and applies the byte-exact UTF-8 output gate before string conversion</item>
   <item>RFC-0086 review round 10: flow evidence shares the positive structural-or-refuse argv disposition before judged overlay spawns</item>
   <item>RFC-0086 review round 12: expose caller-supplied stdin on the public flow evidence channel consistently with verifierGit</item>
+  <item>F-0070: bounded transport-class retry for publication push surfaces</item>
   <history>ADR-0124, RFC-1486, RFC-1487, RFC-1490, RFC-1491, RFC-1515, RFC-1531, RFC-1616</history>
 </CHANGE_SUMMARY>
 */
@@ -198,6 +200,118 @@ export async function git(
   // evidence channel drops global config, which would break authenticated
   // push and configured commit identity for every consumer.
   return io.exec("git", ["-C", repoRoot, ...args], { env: opts?.env });
+}
+
+export type GitTransportFailureClass = "transient" | "refusal" | "unknown";
+
+const TRANSPORT_REFUSAL_MARKERS = [
+  "non-fast-forward",
+  "(fetch first)",
+  "fetch first",
+  "permission denied",
+  "authentication failed",
+  "access denied",
+  "repository not found",
+  "not found",
+  "protected branch",
+  "pre-receive hook declined",
+  "denied by",
+  "couldn't find remote ref",
+  "does not appear to be a git repository",
+  "not a git repository",
+  "remote: error:",
+];
+
+const TRANSPORT_TRANSIENT_MARKERS = [
+  "no route to host",
+  "network is unreachable",
+  "connection reset",
+  "connection timed out",
+  "operation timed out",
+  "timeout was reached",
+  "temporary failure in name resolution",
+  "could not resolve host",
+  "could not resolve hostname",
+  "failed to connect",
+  "connection refused",
+  "remote end hung up",
+  "early eof",
+  "rpc failed",
+  "http/2 stream",
+  "gnutls",
+  "openssl",
+  "recv failure",
+  "send failure",
+];
+
+/** Classify a git transport failure. Refusal markers win over transient markers. */
+export function classifyGitTransportFailure(output: string): GitTransportFailureClass {
+  const lower = output.toLowerCase();
+  if (TRANSPORT_REFUSAL_MARKERS.some((marker) => lower.includes(marker))) return "refusal";
+  if (TRANSPORT_TRANSIENT_MARKERS.some((marker) => lower.includes(marker))) return "transient";
+  return "unknown";
+}
+
+export interface GitTransportResult extends ExecResult {
+  transportAttempts: number;
+  transportRetries: number;
+  transportFailureClass: GitTransportFailureClass | null;
+}
+
+export interface GitTransportRetryOptions {
+  env?: Record<string, string>;
+  /** Total attempts including the first; default 4. */
+  maxAttempts?: number;
+  /** Delay before retry attempt 2, 3, …; final entry repeats when short. */
+  delayMs?: readonly number[];
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function combinedGitOutput(result: ExecResult): string {
+  return `${result.stdout}\n${result.stderr}`;
+}
+
+function transportResult(
+  result: ExecResult,
+  attempts: number,
+  retries: number,
+): GitTransportResult {
+  return {
+    ...result,
+    transportAttempts: attempts,
+    transportRetries: retries,
+    transportFailureClass:
+      result.exitCode === 0 ? null : classifyGitTransportFailure(combinedGitOutput(result)),
+  };
+}
+
+/**
+ * Bounded retry for session-channel git pushes. Only the transient transport
+ * class is retried — authentication, non-fast-forward, hook, permission and
+ * unknown failures keep their original fail-fast semantics (F-0070).
+ */
+export async function gitWithTransportRetry(
+  repoRoot: string,
+  io: WorkspaceIO,
+  args: string[],
+  opts: GitTransportRetryOptions = {},
+): Promise<GitTransportResult> {
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? 4);
+  const delays = opts.delayMs ?? [1_000, 3_000, 8_000];
+  const sleep =
+    opts.sleep ?? ((ms: number) => new Promise<void>((resolvePromise) => setTimeout(resolvePromise, ms)));
+  let retries = 0;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const result = await git(repoRoot, io, args, { env: opts.env });
+    const classified = result.exitCode === 0 ? null : classifyGitTransportFailure(combinedGitOutput(result));
+    if (result.exitCode === 0 || classified !== "transient" || attempt === maxAttempts) {
+      return transportResult(result, attempt, retries);
+    }
+    const delay = delays[attempt - 1] ?? delays[delays.length - 1] ?? 0;
+    retries += 1;
+    await sleep(delay);
+  }
+  throw new Error("unreachable transport retry state");
 }
 
 /**

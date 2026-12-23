@@ -18,6 +18,7 @@ path.</purpose>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
   <item>F-0064: export publicationDependencyOverrides for flow.publication.retry and point the FLOW-PUSH-05 fixHint at the governed republication surface</item>
+  <item>F-0070: the refs push retries bounded transport transients and never retries refusal-class failures.</item>
   <item>RFC-0047: pre-push business export destination preflight</item>
 <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
 <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
@@ -51,8 +52,8 @@ import {
 } from "../digest.ts";
 import {
   assertJudgedEvidence,
-  git,
   gitEvidence,
+  gitWithTransportRetry,
   parseGitTrailers,
   requireGit,
   verifierTopLevel,
@@ -1108,7 +1109,7 @@ export async function pushFlow(
   if (hasRefs) {
     // Push rides the session channel — credential helpers and url.insteadOf
     // live in user config the scrubbed evidence env intentionally drops.
-    const push = await git(repoRoot, io, ["push", "--atomic", "origin", ...refspecs], {
+    const push = await gitWithTransportRetry(repoRoot, io, ["push", "--atomic", "origin", ...refspecs], {
       env: { FORGE_FLOW_OP: "push" },
     });
     if (push.exitCode !== 0) {
@@ -1130,7 +1131,7 @@ export async function pushFlow(
           {
             ruleId: "FLOW-PUSH-04",
             severity: "error",
-            message: `git push --atomic failed — nothing was updated: ${push.stderr.trim().split("\n").slice(-1)[0] ?? "unknown error"}`,
+            message: `git push --atomic failed after ${push.transportAttempts} attempt(s) — nothing was updated: ${push.stderr.trim().split("\n").slice(-1)[0] ?? "unknown error"}`,
             fixHint: "inspect the remote error, reconcile, and re-run with a fresh digest",
           },
         ],
