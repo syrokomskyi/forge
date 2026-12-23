@@ -50,6 +50,7 @@ test("scaffoldMemoryLayer creates MEMORY.md, daily/.gitkeep, and .gitignore bloc
   expect(gitignore).toContain(MEMORY_GITIGNORE_START);
   expect(gitignore).toContain(MEMORY_GITIGNORE_END);
   expect(gitignore).toContain(".agents/memory/daily/");
+  expect(gitignore).toContain(".agents/jots/");
 });
 
 test("scaffoldMemoryLayer is idempotent — second run skips existing files", () => {
@@ -93,6 +94,7 @@ test("checkMemoryLayerHealth reports pass for healthy layer", () => {
 
   expect(health.memoryMdExists).toBe(true);
   expect(health.gitignoreCoversDaily).toBe(true);
+  expect(health.gitignoreCoversJots).toBe(true);
   expect(health.dailyFileCount).toBe(0);
   expect(health.budget).toBe(DEFAULT_MEMORY_BUDGET);
   expect(health.memoryMdChars).toBeGreaterThan(0);
@@ -194,4 +196,15 @@ test("checkMemoryLayerHealth uses default budget when forge.yaml absent", () => 
   const health = checkMemoryLayerHealth(tempDir);
 
   expect(health.budget).toBe(DEFAULT_MEMORY_BUDGET);
+});
+
+test("scaffoldMemoryLayer heals a pre-RFC-0091 marker block by inserting .agents/jots/ idempotently", async () => {
+  await writeFile(join(tempDir, ".gitignore"), "node_modules/\n# forge-agent-memory\n.agents/memory/daily/\n# /forge-agent-memory\n", "utf8");
+  const first = scaffoldMemoryLayer(tempDir);
+  expect(first.gitignoreUpdated).toBe(true);
+  const healed = await readFile(join(tempDir, ".gitignore"), "utf8");
+  expect(healed).toContain("# forge-agent-memory\n.agents/memory/daily/\n.agents/jots/\n# /forge-agent-memory");
+  expect(scaffoldMemoryLayer(tempDir).gitignoreUpdated).toBe(false);
+  const health = checkMemoryLayerHealth(tempDir);
+  expect(health.gitignoreCoversJots).toBe(true);
 });

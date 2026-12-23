@@ -39,7 +39,7 @@ const REGENERABLE_ROOTS = new Set(["node_modules", ".turbo", "dist", "coverage",
 const PACKAGE_REGENERABLE_AT_INDEX_2 = new Set(["node_modules", ".turbo", "dist"]);
 const MACHINE_LOCAL_ROOTS = [".rfc-locks/", ".werkstatt/locks/", ".git/forge/"] as const;
 const MACHINE_LOCAL_LOCKFILE_NAMES = new Set(["pnpm-lock.yaml", "package-lock.json", "yarn.lock"]);
-const BUILTIN_DURABLE_ROOTS = ["missions/", ".agents/memory/"] as const;
+const BUILTIN_DURABLE_ROOTS = ["missions/", ".agents/memory/", ".agents/jots/"] as const;
 const BUILTIN_DURABLE_FILES = [
   "docs/.index/checks/counters.jsonl",
   "docs/.index/checks/journal.jsonl",
@@ -193,7 +193,7 @@ export function classifyIgnoredPath(path: string, declarations: IgnoredPathDecla
   const durableBuiltin = isBuiltinDurableEvidencePath(normalized);
   const machineBuiltin = isBuiltinMachineLocalPath(normalized);
   const regenerableBuiltin = isBuiltinRegenerablePath(normalized);
-  if (durableBuiltin) return verdict(normalized, "durable-evidence", "builtin", "mission, journal, counter, or session-memory evidence");
+  if (durableBuiltin) return verdict(normalized, "durable-evidence", "builtin", "mission, jot journal, counter, or session-memory evidence");
   if (machineBuiltin) return verdict(normalized, "machine-local", "builtin", "runtime-owned lock or pid state");
   if (regenerableBuiltin) return verdict(normalized, "regenerable", "builtin", "reproducible install/build output");
 

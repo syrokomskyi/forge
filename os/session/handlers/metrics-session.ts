@@ -63,6 +63,7 @@ const KNOWN_SKILLS = new Set([
   "fo-extract-dna",
   "fo-handoff",
   "fo-harvest",
+  "fo-port-harvest",
   "fo-knowledge-distill",
   "fo-memory-sync",
   "fo-qa",

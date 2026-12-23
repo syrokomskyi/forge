@@ -1,14 +1,13 @@
 /*
 <MODULE_CONTRACT>
 <purpose>
-RFC-1460 AC-4: the fo-session-retro autopsy routing rule — incrementing
-`recurrences` on an `addressed` friction entry must route to
-`status: escalated` (never a second docs-rule measure on the same entry).
-The autopsy is skill-authored behavior, so the test pins the routing rule's
-presence in the canonical SKILL.md and the byte-identical .agents twin.
+RFC-1460/RFC-0091: friction recurrence escalation routing now lives in the
+boundary-harvest skill, while fo-session-retro verifies measured coverage and
+delegates catch-up triage. The routing rule is skill-authored behavior, so
+the test pins it in the canonical SKILL.md files.
 </purpose>
 <non-goals>
-  <item>Does not execute the autopsy — it is agent-authored prose, not a handler.</item>
+  <item>Does not execute harvest triage — it is agent-authored prose, not a handler.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
@@ -24,13 +23,15 @@ import { dirname, join } from "node:path";
 
 const FORGE_PKG = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const CANONICAL = join(FORGE_PKG, "skills/fo/fo-session-retro/SKILL.md");
+const HARVEST = join(FORGE_PKG, "skills/fo/fo-harvest/SKILL.md");
 
-describe("fo-session-retro autopsy escalation routing (RFC-1460)", () => {
-  const skill = readFileSync(CANONICAL, "utf8");
+describe("harvest recurrence escalation routing plus retro coverage verification (RFC-1460/RFC-0091)", () => {
+  const skill = readFileSync(HARVEST, "utf8");
+  const retro = readFileSync(CANONICAL, "utf8");
 
   test("addressed-entry recurrence routes to status: escalated", () => {
     const matchBlock = skill.match(/Match on `addressed`[\s\S]{0,600}/);
-    expect(matchBlock, "autopsy lacks the addressed-match routing rule").not.toBeNull();
+    expect(matchBlock, "fo-harvest lacks the addressed-match routing rule").not.toBeNull();
     expect(matchBlock![0]).toContain("status: escalated");
     expect(matchBlock![0]).toContain("recurrences");
   });
@@ -45,8 +46,15 @@ describe("fo-session-retro autopsy escalation routing (RFC-1460)", () => {
     expect(matchBlock[0]).toMatch(/RFC\/ADR id|mechanical obligation/);
   });
 
+
+  test("session retro references measured coverage and delegates catch-up harvest", () => {
+    expect(retro).toContain("friction.harvest.status");
+    expect(retro).toContain("invoke `fo-harvest` once as catch-up triage");
+    expect(retro).not.toContain("Friction autopsy");
+  });
+
   test("topology branch defines direct control-plane session-end semantics", () => {
-    const topology = skill.match(/## Topology branch[\s\S]*?## Worktree-first preamble/);
+    const topology = retro.match(/## Topology branch[\s\S]*?## Worktree-first preamble/);
     expect(topology, "fo-session-retro lacks the topology branch").not.toBeNull();
     expect(topology![0]).toContain("role: business-control-plane");
     expect(topology![0]).toContain("mode: direct");
@@ -57,7 +65,7 @@ describe("fo-session-retro autopsy escalation routing (RFC-1460)", () => {
   });
 
   test("direct control-plane branch forbids superfolder cleanup and runtime-twin edits", () => {
-    const topology = skill.match(/## Topology branch[\s\S]*?## Worktree-first preamble/)!;
+    const topology = retro.match(/## Topology branch[\s\S]*?## Worktree-first preamble/)!;
     expect(topology[0]).toContain("Never scan or clean mission workpieces");
     expect(topology[0]).toContain("Never edit `.agents/skills` as source");
     expect(topology[0]).toContain("never treat a root-level `packages/forge` export/archive path as canonical");

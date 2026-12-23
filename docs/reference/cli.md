@@ -265,11 +265,16 @@ forge conformance.validate
 forge proof.check
 ```
 
-## Frictions (RFC-1433)
+## Frictions (RFC-1433, RFC-0091)
 
 ```sh
 forge friction.validate
+forge friction.jot --writer <lower-kebab-id> --pain "<one sentence>"
+forge friction.harvest.receipt --writer <lower-kebab-id> --boundary flow.integrate --jot-id <J-id> --outcome friction:F-NNNN
+forge friction.harvest.status --since YYYY-MM-DD --json
 ```
+
+`friction.jot` and `friction.harvest.receipt` are validated transport writers for `.agents/jots/`; harvest judgment remains the agent-owned `fo-harvest` procedure. `friction.harvest.status` is metadata-only, read-only, and exits 0 for `covered`, `gaps`, and `no-activity`.
 
 ## Queue (RFC-1140)
 
@@ -304,7 +309,8 @@ Canonical registry names not covered in the usage sections above (the live list 
 `compass.audit.validate`, `compass.summary.record`, `file.size.lint`, `flow.publication.retire`, `flow.status`, `flow.swept.gc`, `flow.swept.list`, `flow.version`,
 `forge.assets.check`, `forge.assets.list`, `forge.batch.run`, `forge.build`, `forge.conformance.run`, `forge.conformance.validate`, `forge.determinism.check`, `forge.dev`,
 `forge.doctor`, `forge.port.scaffold`, `forge.port.validate`, `forge.profile.validate`, `forge.public-surface.validate`, `forge.release.prepare`, `forge.release.publish`, `forge.scaffold`,
-`forge.skill.doc-sync`, `forge.skill.knowledge.compact`, `forge.skill.list`, `forge.skill.validate`, `forge.validate`, `friction.add`, `friction.migrate`, `gate.run.status`,
+`forge.skill.doc-sync`, `forge.skill.knowledge.compact`, `forge.skill.list`, `forge.skill.validate`, `forge.validate`, `friction.add`, `friction.harvest.receipt`, `friction.harvest.status`, `friction.jot`,
+`friction.migrate`, `gate.run.status`,
 `memory.compact`, `mission.archive`, `outbox.validate`, `plan.archive`, `queue.decision`, `rfc.dna.trace.generate`, `rfc.dna.trace.validate`, `rfc.index.generate`,
 `rfc.index.validate`, `rfc.review.dispatch`, `rfc.verification.refresh`, `spec.live.rebuild`, `system.friction.scan`, `system.map.validate`, `system.outbox.scan`, `system.task.collect`,
 `system.task.create`, `system.task.dispatch`, `system.task.move`, `system.task.status`, `system.versionset.record`, `telemetry.export`, `telemetry.ingest`, `telemetry.migrate`,

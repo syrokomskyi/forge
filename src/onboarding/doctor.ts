@@ -1324,7 +1324,7 @@ function checkMemoryLayer(workspaceRoot: string): DoctorCheck {
   }
 
   const overBudget = health.memoryMdChars > health.budget;
-  const leakRisk = !health.gitignoreCoversDaily && health.dailyFileCount > 0;
+  const leakRisk = (!health.gitignoreCoversDaily && health.dailyFileCount > 0) || !health.gitignoreCoversJots;
 
   if (overBudget && leakRisk) {
     return {
@@ -1353,7 +1353,7 @@ function checkMemoryLayer(workspaceRoot: string): DoctorCheck {
   return {
     name: "memory-layer",
     status: "pass",
-    message: `MEMORY.md ${health.memoryMdChars}/${health.budget} chars; ${health.dailyFileCount} daily file(s); gitignore ${health.gitignoreCoversDaily ? "covers" : "absent (no daily files)"}`,
+    message: `MEMORY.md ${health.memoryMdChars}/${health.budget} chars; ${health.dailyFileCount} daily file(s); daily gitignore ${health.gitignoreCoversDaily ? "covers" : "absent"}; jots gitignore ${health.gitignoreCoversJots ? "covers" : "missing"}`,
   };
 }
 

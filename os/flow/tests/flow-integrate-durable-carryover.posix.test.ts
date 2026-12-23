@@ -48,7 +48,7 @@ async function governedRepo(): Promise<string> {
     ].join("\n"),
   );
   const { appendFile } = await import("node:fs/promises");
-  await appendFile(join(repo, ".gitignore"), ".werkstatt/\nstorage/\n");
+  await appendFile(join(repo, ".gitignore"), ".werkstatt/\nstorage/\n.agents/jots/\n");
   await gitExec(repo, ["add", "forge.yaml"]);
   await gitExec(repo, ["add", "-f", ".gitignore"]);
   await gitExec(repo, ["commit", "-m", "governed fixture"]);
@@ -99,6 +99,36 @@ describe("flow.integrate durable-evidence carry-over (F-0495)", () => {
     const swept = result.teardown?.durableEvidenceSwept ?? [];
     expect(swept.some((p) => p.includes("casobject")), JSON.stringify(result.teardown)).toBe(true);
     expect(swept.some((p) => p.includes("ledger.jsonl"))).toBe(true);
+  }, 60_000);
+
+
+  it(".agents/jots/ is built-in durable evidence: ndjson line-merges into the primary and teardown does not refuse it", async () => {
+    const repo = await governedRepo();
+    await mkdir(join(repo, ".agents/jots"), { recursive: true });
+    await writeFile(join(repo, ".agents/jots/direct-main.ndjson"), '{"n":1}\n');
+
+    const session = await openFlowBranch(repo, ambientIo, {
+      kind: "session", slug: "carryover-jots", brief: null, owner: null, dryRun: false, now: NOW,
+    });
+    expect(session.opened).toBe(true);
+    dirs.push(session.worktree!);
+    await writeFile(join(session.worktree!, "candidate.txt"), "payload\n");
+    await gitExec(session.worktree!, ["add", "candidate.txt"]);
+    expect((await gitExec(session.worktree!, ["commit", "-m", "candidate"])).exitCode).toBe(0);
+    await mkdir(join(session.worktree!, ".agents/jots"), { recursive: true });
+    await writeFile(join(session.worktree!, ".agents/jots/direct-main.ndjson"), '{"n":1}\n{"n":2}\n');
+
+    const result = await integrateFlowBranch(repo, ambientIo, {
+      branch: session.branch!, dryRun: false, now: NOW,
+    });
+
+    expect(result.integrated, JSON.stringify(result.diagnostics)).toBe(true);
+    expect(result.cleanedUp, JSON.stringify(result.diagnostics)).toBe(true);
+    expect(result.diagnostics.some((d) => d.ruleId === "FLOW-INT-04" && d.message.includes(".agents/jots"))).toBe(false);
+    const journal = (await readFile(join(repo, ".agents/jots/direct-main.ndjson"), "utf8"))
+      .split("\n").filter((line) => line.trim().length > 0);
+    expect(journal).toEqual(['{"n":1}', '{"n":2}']);
+    expect((result.teardown?.durableEvidenceSwept ?? []).some((p) => p.includes(".agents/jots/direct-main.ndjson"))).toBe(true);
   }, 60_000);
 
   it("an unrecognized ignored path still refuses — the fail-safe default is unchanged", async () => {

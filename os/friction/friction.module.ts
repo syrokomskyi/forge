@@ -25,6 +25,9 @@ export async function createForgeFrictionModule(): Promise<ForgeModule> {
   const { runFrictionValidate } = await import("./handlers/friction-validate.ts");
   const { runFrictionAdd } = await import("./handlers/friction-add.ts");
   const { runFrictionMigrate } = await import("./handlers/friction-migrate.ts");
+  const { runFrictionJot } = await import("./handlers/friction-jot.ts");
+  const { runHarvestReceipt } = await import("./handlers/harvest-receipt.ts");
+  const { runHarvestStatus } = await import("./handlers/harvest-status.ts");
   return {
     name: "forge-friction",
     version: "0.1.0",
@@ -164,6 +167,82 @@ export async function createForgeFrictionModule(): Promise<ForgeModule> {
           },
         },
         execute: runFrictionAdd,
+      },
+      {
+        name: "friction.jot",
+        description:
+          "RFC-0091: validate and append one pain jot to .agents/jots/<writer>.ndjson through the forge/jot-journal@1 contract. Transport only — the agent authors the content.",
+        scope: "workspace",
+        contract: "frictions",
+        rules: [
+          { id: "FRICTION-JOT-01", severity: "error" },
+          { id: "FRICTION-JOT-02", severity: "error" },
+          { id: "FRICTION-JOT-03", severity: "error" },
+        ],
+        mutatesState: true,
+        idempotency: "not-idempotent",
+        idempotencyNote: "each invocation appends one journal line; --dry-run validates without writing",
+        reads: [],
+        writes: [".agents/jots/**"],
+        generates: [],
+        flags: {
+          writer: { kind: "string", required: false, description: "Lower-kebab writer identity; direct mode requires this or FORGE_JOT_WRITER." },
+          pain: { kind: "string", required: true, description: "One sentence describing the friction while it is fresh." },
+          ref: { kind: "string", required: false, description: "Optional repository-local evidence reference." },
+          wave: { kind: "string", required: false, description: "Optional work-unit label." },
+          "jot-id": { kind: "string", required: false, description: "Optional explicit content-free jot id (normally generated)." },
+          at: { kind: "string", required: false, description: "Optional RFC-3339 timestamp override, primarily for tests/replay." },
+        },
+        execute: runFrictionJot,
+      },
+      {
+        name: "friction.harvest.receipt",
+        description:
+          "RFC-0091: validate and append exactly one triage receipt binding processed jot ids to friction/insight/drop outcomes. Transport only — harvest judgment happens before invocation.",
+        scope: "workspace",
+        contract: "frictions",
+        rules: [
+          { id: "FRICTION-RECEIPT-01", severity: "error" },
+          { id: "FRICTION-RECEIPT-02", severity: "error" },
+          { id: "FRICTION-RECEIPT-03", severity: "error" },
+          { id: "FRICTION-RECEIPT-04", severity: "error" },
+          { id: "FRICTION-RECEIPT-05", severity: "error" },
+        ],
+        mutatesState: true,
+        idempotency: "not-idempotent",
+        idempotencyNote: "each invocation appends one receipt line; --dry-run validates without writing",
+        reads: [],
+        writes: [".agents/jots/**"],
+        generates: [],
+        flags: {
+          writer: { kind: "string", required: false, description: "Lower-kebab writer identity; direct mode requires this or FORGE_JOT_WRITER." },
+          boundary: { kind: "string", required: true, description: "Boundary: flow.integrate, flow.close, remediation.close, or wave." },
+          "jot-id": { kind: "string[]", required: false, description: "Processed jot id; repeatable." },
+          outcome: { kind: "string[]", required: false, description: "Outcome as friction:F-NNNN, insight:<route>, or dropped:<reason>; repeatable." },
+          "session-id": { kind: "string", required: false, description: "Optional RFC-0050 session id exact binding." },
+          "trigger-invocation-id": { kind: "string", required: false, description: "Optional exact trigger invocation id." },
+          at: { kind: "string", required: false, description: "Optional RFC-3339 timestamp override, primarily for tests/replay." },
+        },
+        execute: runHarvestReceipt,
+      },
+      {
+        name: "friction.harvest.status",
+        description:
+          "RFC-0091: project harvest coverage from real RFC-0050 command telemetry and local jot journals. Metadata-only, read-only, and fail-open — gaps warn but exit 0.",
+        scope: "workspace",
+        contract: "frictions",
+        rules: [],
+        mutatesState: false,
+        execOnReadOnly: true,
+        reads: [".agents/jots/**", ".git/forge/telemetry/events/**"],
+        writes: [],
+        generates: [],
+        cacheable: false,
+        flags: {
+          since: { kind: "string", required: false, description: "Window start as ISO date/datetime (default: current UTC day)." },
+          until: { kind: "string", required: false, description: "Window end as ISO date/datetime (default: now)." },
+        },
+        execute: runHarvestStatus,
       },
       {
         name: "friction.migrate",

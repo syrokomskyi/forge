@@ -1,6 +1,6 @@
 /*
 <MODULE_CONTRACT>
-<purpose>Memory layer scaffold and health check (RFC-0664). Creates .agents/memory/MEMORY.md, .agents/memory/daily/.gitkeep, and a marker-delimited .gitignore block. Reports health for forge.doctor.</purpose>
+<purpose>Memory layer scaffold and health check (RFC-0664/RFC-0091). Creates .agents/memory/MEMORY.md, .agents/memory/daily/.gitkeep, and a marker-delimited .gitignore block covering daily memory and jot journals. Reports health for forge.doctor.</purpose>
 <non-goals>
   <item>Do not overwrite existing MEMORY.md or daily/ files — idempotent only.</item>
   <item>Do not enforce the read discipline — that is advisory, via AGENTS.md rules.</item>
@@ -9,6 +9,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0664: initial memory layer scaffold and health check.</item>
+  <item>RFC-0091: add idempotent .agents/jots/ ignore coverage and health reporting.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -26,6 +27,7 @@ export const MEMORY_GITIGNORE_END = "# /forge-agent-memory";
 export const DEFAULT_MEMORY_BUDGET = 4096;
 
 const MEMORY_DIR = ".agents/memory";
+export const JOTS_GITIGNORE_ENTRY = ".agents/jots/";
 const DAILY_DIR = "daily";
 const MEMORY_MD = "MEMORY.md";
 const GITKEEP = ".gitkeep";
@@ -61,6 +63,7 @@ export interface MemoryLayerHealth {
   memoryMdChars: number;
   budget: number;
   gitignoreCoversDaily: boolean;
+  gitignoreCoversJots: boolean;
   dailyFileCount: number;
   memoryMdExists: boolean;
 }
@@ -74,10 +77,20 @@ function hasGitignoreBlock(content: string): boolean {
 }
 
 function insertGitignoreBlock(existingContent: string): string {
-  const block = `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${MEMORY_GITIGNORE_END}`;
+  const block = `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${JOTS_GITIGNORE_ENTRY}\n${MEMORY_GITIGNORE_END}`;
 
   if (existingContent.length === 0) {
     return block + "\n";
+  }
+
+  if (hasGitignoreBlock(existingContent)) {
+    // Heal marker blocks written before RFC-0091: keep the user's file stable
+    // apart from inserting the single missing jots entry inside the markers.
+    if (existingContent.includes(JOTS_GITIGNORE_ENTRY)) return existingContent;
+    return existingContent.replace(
+      `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n`,
+      `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${JOTS_GITIGNORE_ENTRY}\n`,
+    );
   }
 
   // Ensure existing content ends with a newline before appending
@@ -119,15 +132,13 @@ export function scaffoldMemoryLayer(workspaceRoot: string): MemoryScaffoldResult
   const gitignorePath = path.join(workspaceRoot, ".gitignore");
   if (fs.existsSync(gitignorePath)) {
     const existing = fs.readFileSync(gitignorePath, "utf8");
-    if (hasGitignoreBlock(existing)) {
-      // Block already present — no update needed
-    } else {
-      const updated = insertGitignoreBlock(existing);
+    const updated = insertGitignoreBlock(existing);
+    if (updated !== existing) {
       fs.writeFileSync(gitignorePath, updated, "utf8");
       gitignoreUpdated = true;
     }
   } else {
-    fs.writeFileSync(gitignorePath, `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${MEMORY_GITIGNORE_END}\n`, "utf8");
+    fs.writeFileSync(gitignorePath, `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${JOTS_GITIGNORE_ENTRY}\n${MEMORY_GITIGNORE_END}\n`, "utf8");
     gitignoreUpdated = true;
   }
 
@@ -170,11 +181,14 @@ export function checkMemoryLayerHealth(workspaceRoot: string): MemoryLayerHealth
     dailyFileCount = entries.filter((e) => e !== GITKEEP).length;
   }
 
-  // Gitignore coverage
+  // Gitignore coverage — markers cover daily memory; RFC-0091 adds the
+  // repository-local jot journal root inside the same marker pair.
   let gitignoreCoversDaily = false;
+  let gitignoreCoversJots = false;
   if (fs.existsSync(gitignorePath)) {
     const content = fs.readFileSync(gitignorePath, "utf8");
     gitignoreCoversDaily = hasGitignoreBlock(content);
+    gitignoreCoversJots = gitignoreCoversDaily && content.includes(JOTS_GITIGNORE_ENTRY);
   }
 
   const budget = resolveMemoryBudget(workspaceRoot);
@@ -183,6 +197,7 @@ export function checkMemoryLayerHealth(workspaceRoot: string): MemoryLayerHealth
     memoryMdChars,
     budget,
     gitignoreCoversDaily,
+    gitignoreCoversJots,
     dailyFileCount,
     memoryMdExists,
   };

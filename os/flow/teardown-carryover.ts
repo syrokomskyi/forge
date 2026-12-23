@@ -155,7 +155,7 @@ export interface DurableEvidenceSweepResult {
  * at the same repo-relative path. Two preservation semantics by shape:
  * content-shaped files copy only when the primary has no counterpart (the
  * absence check is exactly the content-addressed CAS verification — an
- * existing identical object is already preserved), and `.jsonl` journals
+ * existing identical object is already preserved), and `.jsonl`/`.ndjson` journals
  * line-merge so a pre-existing primary journal keeps both histories. Sources
  * are removed only after their bytes are proven in the primary, so a
  * mid-crash rerun resumes idempotently; any copy failure throws before any
@@ -191,7 +191,7 @@ export async function sweepDurableEvidence(
     for (const source of targets) {
       const rel = toRepoRelative(relative(worktree, source));
       const target = join(primary, rel);
-      if (rel.endsWith(".jsonl")) {
+      if (rel.endsWith(".jsonl") || rel.endsWith(".ndjson")) {
         const sourceLines = (await io.readFile(source)).split("\n").filter((line) => line.trim().length > 0);
         const existing = (await io.exists(target))
           ? (await io.readFile(target)).split("\n").filter((line) => line.trim().length > 0)

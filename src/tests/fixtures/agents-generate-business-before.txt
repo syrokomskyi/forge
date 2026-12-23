@@ -59,7 +59,7 @@ Treat these XML documents as the primary semantic layer for AI work and keep the
 | fo-extract-dna                        | fo       | user       | document-only    |
 | fo-fix                                | fo       | user       | code-mutation    |
 | fo-handoff                            | fo       | user       | document-only    |
-| fo-harvest                            | fo       | user       | code-mutation    |
+| fo-harvest                            | fo       | user       | document-only    |
 | fo-idea                               | fo       | user       | document-only    |
 | fo-idea-audit                         | fo       | user       | read-only        |
 | fo-idea-create-adr                    | fo       | user       | document-only    |
@@ -73,6 +73,7 @@ Treat these XML documents as the primary semantic layer for AI work and keep the
 | fo-knowledge-distill                  | fo       | user       | document-only    |
 | fo-memory-sync                        | fo       | user       | content-mutation |
 | fo-outbox                             | fo       | user       | document-only    |
+| fo-port-harvest                       | fo       | user       | code-mutation    |
 | fo-qa                                 | fo       | user       | document-only    |
 | fo-remediate                          | fo       | user       | code-mutation    |
 | fo-reproduce                          | fo       | user       | code-mutation    |
@@ -133,7 +134,7 @@ When the operator expresses an intent in natural language, the agent routes to t
 | "extract DNA invariant", "discover architectural invariants", "formalize implicit architectural rules"                                                    | `fo-extract-dna`                        |
 | "исправим", "примени findings", "fix all", "fix issues from review", "apply review findings and fix"                                                      | `fo-fix`                                |
 | "create a handoff document", "compact conversation for next agent", "prepare handoff for another agent"                                                   | `fo-handoff`                            |
-| "harvest portable patterns from code", "extract reusable code pattern to forge", "port this pattern to forge"                                             | `fo-harvest`                            |
+| "harvest frictions", "triage pain jots", "boundary harvest"                                                                                               | `fo-harvest`                            |
 | "I have an idea for a change", "analyze this idea and route it", "decompose this feature idea", "does this need an RFC", "should I write an ADR for this" | `fo-idea`                               |
 | "audit this RFC", "check RFC for ecosystem fit", "review RFC against DNA and forward-only rules"                                                          | `fo-idea-audit`                         |
 | "record this architectural decision", "create an ADR", "document a local technical decision"                                                              | `fo-idea-create-adr`                    |
@@ -147,11 +148,12 @@ When the operator expresses an intent in natural language, the agent routes to t
 | "distill knowledge", "compact skill knowledge", "knowledge lifecycle", "promote fix patterns"                                                             | `fo-knowledge-distill`                  |
 | "sync memory from codex", "import external agent knowledge", "recall sessions from other tools", "sync memory from claude code"                           | `fo-memory-sync`                        |
 | "request a contract", "add an outbox entry", "I need something another product provides"                                                                  | `fo-outbox`                             |
+| "harvest portable patterns from code", "extract reusable code pattern to forge", "port this pattern to forge"                                             | `fo-port-harvest`                       |
 | "I found a bug", "file a GitHub issue for this bug", "report a bug conversationally", "interactive QA session"                                            | `fo-qa`                                 |
 | "execute remediation", "run the remediation proposal", "close the remediation proposal", "исполни remediation proposal"                                   | `fo-remediate`                          |
 | "reproduce the bug", "reproduce this defect", "prove it fails first", "reproduction-first", "подтверди дефект тестом"                                     | `fo-reproduce`                          |
 | "проверим всё ли сделали правильно", "проверь изменения", "review this session", "review this code diff", "check code against Forge standards"            | `fo-review`                             |
-| "завершаем", "протокол завершения", "разгребаем", "трения", "friction harvest"                                                                            | `fo-session-retro`                      |
+| "завершаем", "протокол завершения", "разгребаем", "трения", "friction capture"                                                                            | `fo-session-retro`                      |
 | "save this session", "enhance session transcript with annotations", "save session with quality checks"                                                    | `fo-session-save`                       |
 | "ingest external specification", "vendor spec package into docs", "author spec skeleton"                                                                  | `fo-spec-ingest`                        |
 | "закоммитим", "commit after request", "auto-commit changes", "step commit"                                                                                | `fo-step-commit`                        |
@@ -321,6 +323,11 @@ In the creative register, the agent commits changes automatically after each com
 - **Auto-commit does not skip verification** — the agent still runs typecheck/build before committing. Auto-commit means the agent does not ask for permission, not that it skips quality checks.
 - **Auto-commit does not fire in companion mode** — companion mode is pure creative exploration without code changes, so there is nothing to commit.
 - **Auto-commit applies to forge projects** (bootstrapped projects using `forge project.create` or `forge business.create`).
+
+### Live friction capture
+
+When friction slows or blocks the work, capture it immediately as one sentence with `friction.jot` — the journal lives in `.agents/jots/`.
+At a successful integration, close, remediation-release, or substantial-deliverable boundary, invoke `fo-harvest` to triage captured jots and write its receipt.
 
 <!-- forge:end behavioral-layer -->
 

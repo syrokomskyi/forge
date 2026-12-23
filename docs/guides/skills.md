@@ -22,9 +22,9 @@ The AI agent reads skill descriptions and invokes skills based on the user's req
 
 <!-- forge:skills-inventory -->
 
-**41 skills** — 34 fo, 4 shared, 3 meta.
+**43 skills** — 36 fo, 4 shared, 3 meta.
 
-- **fo (34):** `fo-add-tests`, `fo-architecture`, `fo-compass-annotate`, `fo-design-summit`, `fo-doc-audit`, `fo-doctor`, `fo-explore`, `fo-extract-dna`, `fo-fix`, `fo-handoff`, `fo-harvest`, `fo-idea`, `fo-idea-audit`, `fo-idea-create-adr`, `fo-idea-create-rfc`, `fo-idea-enhance`, `fo-idea-i-just-want-to-see-the-plan`, `fo-idea-i-just-want-to-see-the-result`, `fo-idea-implement`, `fo-idea-plan`, `fo-idea-status`, `fo-knowledge-distill`, `fo-memory-sync`, `fo-outbox`, `fo-qa`, `fo-reproduce`, `fo-review`, `fo-session-retro`, `fo-session-save`, `fo-spec-ingest`, `fo-step-commit`, `fo-system-dispatch`, `fo-task-run`, `fo-triage`
+- **fo (36):** `fo-add-tests`, `fo-architecture`, `fo-compass-annotate`, `fo-design-summit`, `fo-doc-audit`, `fo-doctor`, `fo-explore`, `fo-extract-dna`, `fo-fix`, `fo-handoff`, `fo-harvest`, `fo-port-harvest`, `fo-idea`, `fo-idea-audit`, `fo-idea-create-adr`, `fo-idea-create-rfc`, `fo-idea-enhance`, `fo-idea-i-just-want-to-see-the-plan`, `fo-idea-i-just-want-to-see-the-result`, `fo-idea-implement`, `fo-idea-plan`, `fo-idea-status`, `fo-knowledge-distill`, `fo-memory-sync`, `fo-outbox`, `fo-qa`, `fo-remediate`, `fo-reproduce`, `fo-review`, `fo-session-retro`, `fo-session-save`, `fo-spec-ingest`, `fo-step-commit`, `fo-system-dispatch`, `fo-task-run`, `fo-triage`
 - **shared (4):** `grilling`, `my-preferences`, `windows-ai-tooling`, `writing-great-skills`
 - **meta (3):** `forge-bootstrap`, `port-to-forge`, `skill-create`
 
@@ -42,7 +42,7 @@ Skill categories:
 - **Testing & triage** — `fo-add-tests`, `fo-reproduce`, `fo-triage`, `fo-qa`
 - **Exploration & specs** — `fo-explore`, `fo-spec-ingest`
 - **System dispatch** — `fo-system-dispatch`, `fo-task-run`, `fo-outbox`
-- **Process helpers** — `fo-step-commit`, `fo-doc-audit`, `fo-harvest`, `fo-doctor`
+- **Process helpers** — `fo-step-commit`, `fo-doc-audit`, `fo-harvest`, `fo-port-harvest`, `fo-doctor`
 - **Shared** — `grilling` (stress-test plans before implementation), `my-preferences`, `windows-ai-tooling`, `writing-great-skills`
 - **Meta** — `forge-bootstrap`, `port-to-forge`, `skill-create`
 

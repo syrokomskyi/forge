@@ -172,4 +172,9 @@ In the creative register, the agent commits changes automatically after each com
 - **Auto-commit does not fire in companion mode** — companion mode is pure creative exploration without code changes, so there is nothing to commit.
 - **Auto-commit applies to forge projects** (bootstrapped projects using `forge project.create` or `forge business.create`).
 
+### Live friction capture
+
+When friction slows or blocks the work, capture it immediately as one sentence with `friction.jot` — the journal lives in `.agents/jots/`.
+At a successful integration, close, remediation-release, or substantial-deliverable boundary, invoke `fo-harvest` to triage captured jots and write its receipt.
+
 {{extendedLayer}}<!-- forge:end behavioral-layer -->

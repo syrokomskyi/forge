@@ -9,7 +9,7 @@ languagePolicy: ref(PREFERENCES.md)
 bindings:
   requires: []
   optional: [paths.invariantsFile]
-triggerPhrases: ["завершаем", "протокол завершения", "разгребаем", "трения", "friction harvest"]
+triggerPhrases: ["завершаем", "протокол завершения", "разгребаем", "трения", "friction capture"]
 ---
 
 <!--
@@ -33,7 +33,7 @@ triggerPhrases: ["завершаем", "протокол завершения", 
 
 Before starting, read `PREFERENCES.md` at the repository root. If the file is missing or `aiLanguage` is unset, ask the operator once and create the file using the `my-preferences` skill semantics.
 
-Review the current session for discoveries that other agents would benefit from knowing. Categorize each insight and route it to the appropriate durable home. This skill is the **knowledge capture entry point** — it does not duplicate the work of `fo-extract-dna`, `fo-harvest`, or `fo-idea-create-adr`; it triages and delegates.
+Review the current session for discoveries that other agents would benefit from knowing. Categorize each insight and route it to the appropriate durable home. This skill is the **knowledge capture entry point** — it does not duplicate the work of `fo-extract-dna`, `fo-port-harvest`, or `fo-idea-create-adr`; it triages and delegates.
 
 **Insight acceptance is automatic (NON-NEGOTIABLE).** The session-end protocol never asks the operator which insights to keep — every insight that survives the filtering guidance is routed. The triage table is informational visibility, not a selection gate.
 
@@ -60,7 +60,7 @@ When the operator says any of the following, the agent's response is **BLOCKED**
 
 **The agent MUST NOT produce any session-end output (summary, closing block, "session complete" message) before this skill is invoked and its report is presented. Producing a closing summary without running this skill is a CONTRACT VIOLATION.**
 
-This skill IS the session-end protocol — it runs transcript save, temp cleanup, docs.archive, clean tree check, RFC verification, insight triage, the friction autopsy, and produces the closing block. Do not substitute it with a manual summary. The closing block comes from this skill's report, not from the agent directly.
+This skill IS the session-end protocol — it runs transcript save, temp cleanup, docs.archive, clean tree check, RFC verification, insight triage, harvest coverage verification, and produces the closing block. Do not substitute it with a manual summary. The closing block comes from this skill's report, not from the agent directly.
 
 ## Topology branch (NON-NEGOTIABLE precedence)
 
@@ -154,7 +154,7 @@ If the save succeeded, proceed to Step 1. The saved session file will be annotat
 
 ## Pre-retro steps
 
-Before gathering insights, perform these housekeeping steps. **Steps 1–2 are latency, not dependencies** — launch them in a background shell immediately after Step 0 and run insight gathering, insight routing, and the friction autopsy while they execute; synchronize only before Step 3's first `git add` (the archive stages its moves and regenerates artifacts — committing mid-run races the index).
+Before gathering insights, perform these housekeeping steps. **Steps 1–2 are latency, not dependencies** — launch them in a background shell immediately after Step 0 and run insight gathering, insight routing, and harvest verification while they execute; synchronize only before Step 3's first `git add` (the archive stages its moves and regenerates artifacts — committing mid-run races the index).
 
 ### Step 1: Clean up test temp directories
 
@@ -182,7 +182,7 @@ Run the `docs.archive` umbrella command to move terminal RFCs, ADRs, plans, audi
 rtk pnpm exec forge docs.archive
 ```
 
-The run takes minutes on a mature tree — launch it in a **background shell** and continue with insight gathering and the friction autopsy. It touches only `docs/{audits,plans,rfcs,sessions,missions}` plus generated indexes — never the friction store, `.agents/`, or `AGENTS.md`. **Synchronization point:** wait for it to finish before Step 3's `git status`/`git add`; its staged moves and regenerated artifacts are "our" changes committed in Step 3c.
+The run takes minutes on a mature tree — launch it in a **background shell** and continue with insight gathering and harvest verification. It touches only `docs/{audits,plans,rfcs,sessions,missions}` plus generated indexes — never the friction store, `.agents/`, or `AGENTS.md`. **Synchronization point:** wait for it to finish before Step 3's `git status`/`git add`; its staged moves and regenerated artifacts are "our" changes committed in Step 3c.
 
 Prefer the kernel host — under `werkstatt run` the archive regenerates every generated artifact invalidated by the moves (e.g. `docs/ecosystem.generated.yaml`, `docs/rfcs/index.yaml`) and reports them. Under a standalone forge install (`pnpm exec forge docs.archive`) the command still archives but regeneration is skipped with a printed note.
 
@@ -286,7 +286,7 @@ If no RFCs were worked on in this session, skip this step silently.
 ## What this skill is NOT
 
 - It is not `fo-doc-audit` — that skill checks whether existing docs are in sync with code changes. This skill captures **new knowledge** that does not yet exist in any doc.
-- It is not `fo-harvest` — that skill scans for portable code patterns. This skill handles all insight types, including non-code knowledge.
+- It is not `fo-port-harvest` — that skill scans for portable code patterns. This skill handles all insight types, including non-code knowledge.
 - It is not `fo-extract-dna` — that skill formalizes architectural invariants through RFCs and grills the operator by contract. DNA-grade insights are recorded as pending routings in `.agents/memory/daily/<today>.md`, never delegated live during session end.
 - It is not a memory dump — memory DB is one of five routing targets, not the default. Most insights belong in version-controlled files, not ephemeral memory.
 
@@ -299,7 +299,7 @@ Each discovered insight is categorized into exactly one of six types. The catego
 | **Rule** | A convention or behavioral expectation that agents must follow | Nearest applicable `AGENTS.md` | Direct edit by this skill |
 | **Decision** | An architectural choice with rationale that should be preserved | `docs/adrs/` | Delegate to `fo-idea-create-adr` via its accepted-decision fast path (no grilling) |
 | **Invariant** | A cross-workspace architectural rule that warrants DNA status | `ref(forge.yaml bindings.paths.invariantsFile)` | Record pending → suggest `fo-extract-dna` |
-| **Pattern** | A reusable code pattern or abstraction worth porting to forge | canonical Forge source checkout | Record pending → suggest `fo-harvest` in the owning Forge product |
+| **Pattern** | A reusable code pattern or abstraction worth porting to forge | canonical Forge source checkout | Record pending → suggest `fo-port-harvest` in the owning Forge product |
 | **Operator** | A preference, communication style, or behavioral insight about the operator | `.agents/operator-profile.md` | Direct edit by this skill |
 | **Context** | Session-local knowledge with no durable home | `.agents/memory/daily/<today>.md` (default) or `MEMORY.md` (when durable); Memory DB optional mirror | Direct edit (daily log append) or curated edit (MEMORY.md); Memory DB via `create_memory` tool (optional mirror) |
 
@@ -400,7 +400,7 @@ Present each insight with a proposed category and routing:
 | 1 | hydrateFromArtifacts is mandatory when steps write state | Rule | packages/AGENTS.md | Direct edit |
 | 2 | Model registry chosen over hardcoded clients | Decision | docs/adrs/ | fo-idea-create-adr (fast path) |
 | 3 | Gogol ID must not equal phase ID | Invariant | ref(forge.yaml bindings.paths.invariantsFile) | Pending → fo-extract-dna |
-| 4 | Batch AI calls for large-context models | Pattern | packages/forge/ | Pending → fo-harvest |
+| 4 | Batch AI calls for large-context models | Pattern | packages/forge/ | Pending → fo-port-harvest |
 | 5 | Operator prefers concise responses without code blocks | Operator | .agents/operator-profile.md | Direct edit |
 | 6 | Current pipeline state for mission X | Context | `.agents/memory/daily/` or `MEMORY.md` | Direct edit |
 ```
@@ -432,10 +432,10 @@ Do NOT invoke `fo-extract-dna` during session end — its contract grills the op
 
 #### 4d. Pattern → forge (pending)
 
-Do NOT invoke `fo-harvest` during session end — its contract grills the operator on portability per candidate ("no silent ports"). Record a **pending routing** instead:
+Do NOT invoke `fo-port-harvest` during session end — its contract grills the operator on portability per candidate ("no silent ports"). Record a **pending routing** instead:
 
-1. Append to `.agents/memory/daily/<today>.md` under `## Pending insight routings`: `- [HH:MM] pending → fo-harvest: <pattern description>`.
-2. List it in the Step 7 report as a pending item with the suggested follow-up command (`fo-harvest`).
+1. Append to `.agents/memory/daily/<today>.md` under `## Pending insight routings`: `- [HH:MM] pending → fo-port-harvest: <pattern description>`.
+2. List it in the Step 7 report as a pending item with the suggested follow-up command (`fo-port-harvest`).
 
 #### 4e. Operator → operator-profile.md
 
@@ -503,76 +503,15 @@ For each context insight, pick the destination by durability — no operator con
 
 Files are the source of truth; Memory DB is a mirror.
 
-### Friction autopsy — registry write + recurrence flags
+### Harvest coverage verification + catch-up triage
 
-Runs after insight routing (Step 4) and before the commit (Step 5) — every session end, no operator prompts. Friction capture is separate from insight triage: an insight is reusable knowledge; a friction is a problem + price + proposed prevention. The same observation may produce both.
+Runs after insight routing (Step 4) and before the commit (Step 5) — every session end, no operator prompts. This skill no longer reconstructs friction content at session end. It verifies the boundary harvest evidence and delegates catch-up content work to the boundary-harvest skill.
 
-**a. Sweep the session against the signal checklist.** Self-report — walk the list and record every hit:
-
-- A gate or validator failed and was re-run (validate → fix → validate cycles)
-- The same command was retried with different flags before succeeding
-- A command was not known — code/docs had to be searched to discover it
-- The operator corrected a choice mid-flight («нет, не так»)
-- Documentation and code disagreed — the doc was followed first, code was the truth
-- A manual recovery was needed (reconcile → resume → re-ship, manual close)
-- Environment friction — missing tooling, RTK quirks, parallel-agent dirt in the tree
-- The agent's own error — wrong command, wrong scope, mixed commit, bad assumption
-
-Negative filter: one-off external outages (registry 502s, network blips, upstream downtime) are **not** frictions unless they expose a missing guard — a transient cause with no durable lesson appends nothing.
-
-Zero hits → append nothing; the report states «трений не было» in `aiLanguage`. Do not invent frictions to fill the registry.
-
-**b. Normalize a signature per friction.** Matching is `category` + `signature` (agent judgment). Normalize: lowercase, strip volatile tokens (dates, ids, paths, session stamps), keep the mechanism noun — "validator fired late before ship", not "QUEUE-07 fired 2026-10-29 in session x".
-
-**c. Classify into the closed category set:**
-
-| Category | Slowed by | Default artifact |
-| --- | --- | --- |
-| `tooling` | missing/inconvenient command, late gate, cryptic error | RFC draft / validator |
-| `docs` | unwritten convention, lying doc | rule in AGENTS.md / doc fix |
-| `process` | repeated cycles, manual recovery | RFC / runbook |
-| `environment` | toolchain, dev-server, parallel-session dirt | env doc / script |
-| `self` | the agent's own mistake | behavior rule / skill fix |
-
-**Escapes carry a fixture.** A friction recording a gate escape — a defect that reached a rendered page, a deploy channel, or `develop` past all gates — is not complete until the known-bad case exists as a `docs/gate-probes/<contract>/<rule>/fixture.yaml` that fails for the right reason; the catching rule or probe follows it and is proven against it. The friction entry names the fixture path in `artifacts`. Recording the escape without the fixture is allowed only as an interim state — the fixture lands in the same session that found the defect.
-
-**Ownership classification is part of recording.** Before writing, decide which product owns the *fix*, not merely where the friction was observed. Absent `--owner` means the current repository. When the prevention belongs in shared Forge machinery use `--owner forge`; when another registered product owns the code or contract, pass that product id. Never encode ownership only in prose — `owner` is the field the system hub uses to turn project evidence into upstream work. The source record stays in the discovering repository as evidence.
-
-**d. Match against the friction registry.** The store is per-record files `docs/frictions/F-NNNN.yaml` (the legacy `docs/frictions.yaml` is still read until migrated — an absent registry is empty; a stale legacy file is removed once by `rtk pnpm exec forge friction.migrate`, an operator/one-time act, never a retro step). Read the files under `docs/frictions/` — never write them by hand: every write goes through `friction.add`, which reserves the id on the shared surface (safe under parallel retro worktrees) and validates before any file lands.
-
-- **No match** → record via the command:
-
-  ```bash
-  rtk pnpm exec forge friction.add --json \
-    --category <one of the five> \
-    --signature "<normalized match phrase>" \
-    --friction "<what slowed the session — one line>" \
-    --measure "<proposed prevention + artifact type>" \
-    --owner <product-owning-the-fix> \
-    --session <this session's id>
-  ```
-
-  Omit the `--owner` line only when the current repository itself owns the fix; never leave ownership implicit when another product owns it. A refusal exits non-zero and writes no file — fix the named vocabulary field and re-run; never retry by editing a file.
-
-- **Match on `open`** → `friction.add --recurrence-of <F-NNNN>` (increments `recurrences`, sets `lastSeen`, writes no new record); flag it in the report as a recurrence with its proposed documents («рецидив — мера ещё не применена»).
-- **Match on `addressed`** → the prevention failed → `friction.add --recurrence-of <F-NNNN>`, then set `status: escalated` on the record file: recurrences against an already-addressed entry mean the measure did not hold — leave `measure` untouched for review and NEVER append a second docs-rule measure to an entry that already has one — the entry's `measure` must name the mechanical obligation (RFC/ADR id, docs/queues item, repo path, or backticked command token). `escalated` is a holding state: the entry returns to `addressed` only when the mechanism lands, with `measureKind` and `artifacts` updated.
-- **Match on `escalated`** → the friction recurred while its mechanical fix is still pending → `friction.add --recurrence-of <F-NNNN>`, keep `status: escalated`, and flag it in the report as a recurrence pressing on the pending mechanism («рецидив — механическая мера ещё не внедрена»). Do NOT re-escalate, do NOT change `measure` — the counter pressing on an open mechanism is the escalation ladder's backlog pressure signal.
-- A friction the same session already fixed (its measure was written into `AGENTS.md`, an ADR, or a doc during this session) may be added with `--status addressed --artifacts <paths>`.
-
-**e. Self-check the write.** Run `rtk pnpm exec forge friction.validate` after recording — a `fail` must be repaired before continuing.
-
-#### Harvest mode («разгребаем» / «трения» / "friction harvest")
-
-The same skill doubles as the harvest entry point. When the operator invokes it with a harvest phrase rather than a session-end phrase:
-
-1. Read the friction registry (`docs/frictions/F-NNNN.yaml` per-record files; the legacy `docs/frictions.yaml` only if still unmigrated); group `open` entries by category. `escalated` entries are the mechanical backlog — surface them as their own group keyed to the mechanism each `measure` names (RFC/ADR id, queue item, command token), not as new artifact proposals.
-2. Split the batch by ownership before proposing artifacts. Entries without `owner` (or whose owner is the current product) are local prevention work. Entries whose `owner` is another product must NOT become local RFCs/rules/workarounds; route them through the system hub (`system.friction.scan --create`) or report the missing hub/route as the blocker, while the source record remains evidence.
-3. Present the local batch as proposed documents: per group, the prevention artifacts — RFC drafts (via the `fo-idea-create-rfc` friction fast-path), ADRs (accepted-decision fast-path), rules/doc fixes (direct instruction-layer edits).
-4. Writing happens only on «пиши» (or an explicit equivalent). Until then the batch is a proposal — plan confirmation is not an implementation command.
-5. On «пиши» execute each local artifact, then flip the served entries `open → addressed` in their per-record files (`docs/frictions/F-NNNN.yaml` — a single-record edit, not a registry rewrite) with `artifacts` populated with the created paths/ids, and re-run `friction.validate`.
-6. Recurrence-flagged entries (step d) jump the queue — they appear in every retro report immediately without waiting for a harvest.
-
-**Instruction-layer write allow-list.** Under an explicit «пиши» harvest command only, this skill may directly edit: `AGENTS.md` files, canonical `SKILL.md` files only when already working in the owning Forge source checkout, `docs/authoring/*.md`, `.agents/operator-profile.md`, `.agents/memory/**`. `.agents/skills/` is always a runtime twin, never canonical source. Everything else — code, RFCs, ADRs — goes through the owning skills; a draft RFC is created via the `fo-idea-create-rfc` friction fast-path, never written directly.
+1. Run `rtk pnpm exec forge friction.harvest.status --json` (or the workspace-built Forge equivalent in the forge authoring repository). The command is read-only and always exits 0; read `verdict`, `openJots`, `uncoveredTriggers`, and `warnings` from its output.
+2. `covered` → state that harvest coverage is covered; no friction content work is needed.
+3. `gaps` or nonzero open jots → invoke `fo-harvest` once as catch-up triage for the uncovered boundary/open jots, then re-run `friction.harvest.status` and report the final verdict honestly. If the catch-up cannot complete, keep the warning visible; never hide or block the close.
+4. `no-activity` → report the declared degradation reason when present. Missing telemetry is an observability degradation, not proof that no friction existed.
+5. Never hand-edit `.agents/jots/`, never reconstruct friction narratives from the transcript as the primary capture path, and never invent frictions to fill the registry. Live capture happens at the moment of pain through `friction.jot`; boundary triage owns content judgment and writes its receipt through `friction.harvest.receipt`.
 
 ### 5. Commit
 
@@ -613,7 +552,7 @@ Present a concise summary in `aiLanguage`. **ALL labels, headings, column names,
 | 1 | ... | Rule | packages/AGENTS.md | committed |
 | 2 | ... | Decision | fo-idea-create-adr (fast path) | ADR-XXXX created |
 | 3 | ... | Invariant | `.agents/memory/daily/` pending → fo-extract-dna | pending |
-| 4 | ... | Pattern | `.agents/memory/daily/` pending → fo-harvest | pending |
+| 4 | ... | Pattern | `.agents/memory/daily/` pending → fo-port-harvest | pending |
 | 5 | ... | Operator | .agents/operator-profile.md | committed |
 | 6 | ... | Context | `.agents/memory/` | saved |
 
@@ -645,9 +584,9 @@ Recommended session-end sequence: `fo-doc-audit` → `fo-session-retro` → `fo-
 
 - **Document-only.** This skill must not modify, create, or delete source code files. The only files it may directly edit are `AGENTS.md` files (for rule insights), `.agents/operator-profile.md` (for operator insights), `.agents/memory/**` files (for context insights and pending routings), the per-record files under `docs/frictions/` for harvest status flips (new records go through `friction.add`), and — under an explicit harvest «пиши» command only — `SKILL.md` files under `.agents/skills/` and `packages/forge/skills/` plus `docs/authoring/*.md`. All other routing is via delegation to skills that own their output.
 - **No `.agents/rules/` files.** Rules live in `AGENTS.md` files, which are loaded into every agent's system prompt. `.agents/**` is reference/historical only per root AGENTS.md, except `.agents/memory/` (active context store), `.agents/skills/` (synced by forge), and `.agents/operator-profile.md` (written by this skill).
-- **Delegation, not duplication.** Decision insights delegate to `fo-idea-create-adr` via its accepted-decision fast path; DNA and pattern insights are recorded as pending routings for `fo-extract-dna`/`fo-harvest`, never delegated live at session end. Do not create ADRs, RFCs, or forge packages directly.
+- **Delegation, not duplication.** Decision insights delegate to `fo-idea-create-adr` via its accepted-decision fast path; DNA and pattern insights are recorded as pending routings for `fo-extract-dna`/`fo-port-harvest`, never delegated live at session end. Do not create ADRs, RFCs, or forge packages directly.
 - **Insight acceptance is automatic (NON-NEGOTIABLE).** Every insight in the triage table is routed without asking the operator — no `ask_user_question` for insight selection, context destination, or profile review. Commits are never prompted for either: session-attributed changes commit unconditionally, unattributed files are left untouched and reported (Step 3d). The only operator-facing gate that remains inside the protocol is the unrelated non-terminal RFC status prompt (Step 4c of Pre-retro steps); the PREFERENCES.md bootstrap ask at skill start is a setup exception, not a session-end gate.
-- **No interactive heavyweight routing at session end.** `fo-extract-dna` and `fo-harvest` grill the operator by contract — record pending routings in `.agents/memory/daily/<today>.md` instead of invoking them. `fo-idea-create-adr` runs only via its documented accepted-decision fast path.
+- **No interactive heavyweight routing at session end.** `fo-extract-dna` and `fo-port-harvest` grill the operator by contract — record pending routings in `.agents/memory/daily/<today>.md` instead of invoking them. `fo-idea-create-adr` runs only via its documented accepted-decision fast path.
 - **Minimal edits.** Add rules in the most concise actionable form. Do not rewrite existing sections.
 - **Read before edit.** Always read the target `AGENTS.md` before editing to preserve structure and avoid duplicates.
 - **Commit only your own files.** Stage only `AGENTS.md` files this skill edited. Delegated skills commit their own output. See `_shared/fo-pipeline-conventions.md` §Commit discipline.
