@@ -229,8 +229,8 @@ export function checkMemoryLayerHealth(workspaceRoot: string): MemoryLayerHealth
   // anchoring, and parent-directory patterns); the line evaluator is only the
   // non-git init scaffold fallback.
   const gitignoreCoversDaily = effectiveIgnoreCoverage(workspaceRoot, `${MEMORY_DIR}/${DAILY_DIR}/.health-probe.md`, `${MEMORY_DIR}/${DAILY_DIR}/`);
-  const jotsProbe = jotFiles.length > 0 ? `.agents/jots/${jotFiles[0]}` : ".agents/jots/.health-probe.ndjson";
-  const gitignoreCoversJots = effectiveIgnoreCoverage(workspaceRoot, jotsProbe, JOTS_GITIGNORE_ENTRY);
+  const jotsProbes = jotFiles.length > 0 ? jotFiles.map((file) => `.agents/jots/${file}`) : [".agents/jots/.health-probe.ndjson"];
+  const gitignoreCoversJots = jotsProbes.every((probe) => effectiveIgnoreCoverage(workspaceRoot, probe, JOTS_GITIGNORE_ENTRY));
 
   const budget = resolveMemoryBudget(workspaceRoot);
 
