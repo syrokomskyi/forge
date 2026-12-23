@@ -59,7 +59,7 @@ import {
   type RfcRefResolution,
 } from "../references.ts";
 import { SEAM_MINIMUM, substrateRank, type Substrate } from "../manifest-schema.ts";
-import { normalizeRelPath, settingsFromForgeDoc } from "../workspace.ts";
+import { normalizeRelPath, normalizeTimeoutMs, settingsFromForgeDoc } from "../workspace.ts";
 import {
   anchorWeakenings,
   byteWeakenings,
@@ -74,7 +74,7 @@ import {
 } from "./frozen.ts";
 import { deriveOrigin, rfcPath, readReviewRecords } from "./origin.ts";
 import { checkTarget, GateRepo, sha256 } from "./repo.ts";
-import { runOracle } from "./runner.ts";
+import { liveOracleGroups, runOracle } from "./runner.ts";
 import {
   BUNDLE_LIMITATIONS,
   CORRECTNESS_BUNDLE_SCHEMA,
@@ -747,20 +747,29 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
   // flip must not change the verdict — same commit-derived surface as the
   // manifest entries above.
   const section = (now.forgeDoc["correctness"] ?? {}) as Record<string, unknown>;
-  const rawTimeout = section["oracleTimeoutMs"];
-  // intAsBigInt parses every YAML int as BigInt — coerce before the >0 check.
-  const parsedTimeout = typeof rawTimeout === "bigint" ? Number(rawTimeout) : rawTimeout;
-  // CX-39/CX-48: Infinity or > 2³¹−1 overflows Node's setTimeout into a
-  // ~1ms fire — fabricated CORR-GATE-07. A sub-millisecond value (0.5) is
-  // the same class — it can never bound an oracle run; fall to default.
-  const timeoutMs =
-    typeof parsedTimeout === "number" &&
-    Number.isFinite(parsedTimeout) &&
-    parsedTimeout >= 1 &&
-    parsedTimeout <= 0x7fffffff
-      ? parsedTimeout
-      : DEFAULT_ORACLE_TIMEOUT_MS;
+  // CX-39/CX-48 normalization lives in normalizeTimeoutMs (workspace.ts):
+  // Infinity, > 2³¹−1, or sub-millisecond values fall to the default rather
+  // than overflowing Node's setTimeout into a fabricated CORR-GATE-07.
+  const timeoutMs = normalizeTimeoutMs(section["oracleTimeoutMs"], 1) ?? DEFAULT_ORACLE_TIMEOUT_MS;
   const runRoot = mkdtempSync(path.join(os.tmpdir(), "forge-correctness-run-"));
+  // RFC-0093: the integration step kills the gate with SIGTERM when the
+  // declared budget expires — reap every in-flight oracle process group and
+  // the run root, write no bundle, and exit 143, so an interrupted gate never
+  // leaves orphaned oracle trees or partial evidence masquerading as a verdict.
+  const onSigterm = (): void => {
+    if (process.platform !== "win32") {
+      for (const pid of liveOracleGroups()) {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // group already gone
+        }
+      }
+    }
+    rmSync(runRoot, { recursive: true, force: true });
+    process.exit(143);
+  };
+  process.on("SIGTERM", onSigterm);
   let expectedHashes: Set<string> | null = null;
   const expected = async (): Promise<Set<string>> => {
     if (expectedHashes) return expectedHashes;
@@ -772,6 +781,15 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
   };
   const tier = validation.tier;
 
+  // RFC-0093: best-effort oracle-in-flight diagnostic. The count is the
+  // planned non-proof oracle upper bound — self-origin skips and missing
+  // checkRun/files narrow it at runtime, so `count` names the schedule, not
+  // a promise. The line is diagnostic-only, never a verdict input.
+  const oracleCount = (manifest?.entries ?? []).reduce(
+    (n, e) => n + e.oracles.filter((o) => !o.check.startsWith("proof:")).length,
+    0,
+  );
+  let oracleIndex = 0;
   try {
     for (const entry of manifest?.entries ?? []) {
       const bundleEntry: BundleEntry = {
@@ -832,6 +850,10 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         // (5) Run in a fresh per-oracle directory.
         const runDir = path.join(runRoot, entry.id, `o${i}`);
         mkdirSync(runDir, { recursive: true });
+        oracleIndex += 1;
+        process.stderr.write(
+          `forge.correctness.progress ${JSON.stringify({ index: oracleIndex, count: oracleCount, check: oracle.check })}\n`,
+        );
         const run = await runOracle({ cwd: root, template: checkRun, file, runDir, timeoutMs });
         record.command = run.command;
         record.exitCode = run.exitCode;
@@ -1002,6 +1024,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
       entries.push(bundleEntry);
     }
   } finally {
+    process.removeListener("SIGTERM", onSigterm);
     rmSync(runRoot, { recursive: true, force: true });
   }
 

@@ -4,7 +4,10 @@
 checkout's forge install (`<primary>/node_modules/.bin/forge correctness.gate
 --base <sha> --json`) with cwd = the session worktree, after
 hooks/integration-gate.sh passed and before the fast-forward, and translate
-the result into a FLOW-INT-18 refusal or warning.</purpose>
+the result into a FLOW-INT-18 refusal or warning. RFC-0093: the
+forge.correctness.progress line is tail-parsed from the gate's stderr as
+diagnostic-only oracle-in-flight context for the timeout refusal — oracle
+output could spoof the prefix, so it is never a verdict input.</purpose>
 <non-goals>
   <item>Never runs the gate in-process — the code under review must not judge its own gate (RFC-1538 deviation, deliberate).</item>
   <item>Never decides a weakening — `--accept-weakening` is an operator flag passed through verbatim.</item>
@@ -29,12 +32,16 @@ N1 bootstrap degrade only while the base has not adopted the contour (a forge do
 </CHANGE_SUMMARY>
 */
 
+import os from "node:os";
+
 import { join } from "node:path";
 
 import { parse as parseYaml } from "yaml";
 
 import type { Diagnostic, WorkspaceIO } from "../../src/types.ts";
 import { verifierSpawn } from "../../src/utils/verifier-git.ts";
+import { DEFAULT_ORACLE_TIMEOUT_MS } from "../correctness/gate/types.ts";
+import { normalizeTimeoutMs, parseGateTimeoutMs } from "../correctness/workspace.ts";
 import { gitEvidence } from "./git.ts";
 import { authorityRootResolutionForSync } from "../../src/business/runtime.ts";
 
@@ -139,6 +146,65 @@ async function baseAdoptedGate(
   }
 }
 
+/**
+ * RFC-0093: the whole-gate budget for verifierSpawn, read from the
+ * integrating committed forge.yaml (`HEAD:forge.yaml` — the CX-33 committed
+ * side the gate itself judges; the worktree copy is never consulted).
+ * A declared in-range `correctness.gateTimeoutMs` wins; absent, unreadable,
+ * or out-of-range values derive `max(600000, oracleTimeoutMs + 120000)` with
+ * the oracle knob carrying its own CX-39/CX-48 normalization — the derived
+ * budget can never sit below the per-oracle timeout the gate enforces inside.
+ */
+export async function integrateGateBudgetMs(worktree: string): Promise<number> {
+  const derive = (oracleMs: number): number => Math.max(600_000, oracleMs + 120_000);
+  try {
+    const shown = await gitEvidence(worktree, ["show", "HEAD:forge.yaml"]);
+    if (shown.exitCode !== 0) return derive(DEFAULT_ORACLE_TIMEOUT_MS);
+    let doc: unknown;
+    try {
+      doc = parseYaml(shown.stdout);
+    } catch {
+      return derive(DEFAULT_ORACLE_TIMEOUT_MS);
+    }
+    if (doc === null || typeof doc !== "object") return derive(DEFAULT_ORACLE_TIMEOUT_MS);
+    const section = ((doc as Record<string, unknown>)["correctness"] ?? {}) as Record<string, unknown>;
+    if (section["gateTimeoutMs"] !== undefined) {
+      const declared = parseGateTimeoutMs(section["gateTimeoutMs"]);
+      // A declared-but-invalid value is the gate's own CORR-02 verdict — the
+      // step derives rather than copying the defect into its kill budget.
+      if (declared !== null) return declared;
+    }
+    const oracleMs = normalizeTimeoutMs(section["oracleTimeoutMs"], 1) ?? DEFAULT_ORACLE_TIMEOUT_MS;
+    return derive(oracleMs);
+  } catch {
+    return derive(DEFAULT_ORACLE_TIMEOUT_MS);
+  }
+}
+
+/**
+ * RFC-0093: the last `forge.correctness.progress` line of the gate's stderr,
+ * or null. Tail-parse only — oracle output could spoof the prefix, so the
+ * line is diagnostic context for the refusal, never a verdict input.
+ */
+function lastProgressLine(stderr: string): { index: number; count: number; check: string } | null {
+  const prefix = "forge.correctness.progress ";
+  const lines = stderr.split("\n").filter((l) => l.startsWith(prefix));
+  const last = lines[lines.length - 1];
+  if (last === undefined) return null;
+  try {
+    const parsed = JSON.parse(last.slice(prefix.length)) as Record<string, unknown>;
+    if (
+      typeof parsed["index"] !== "number" ||
+      typeof parsed["count"] !== "number" ||
+      typeof parsed["check"] !== "string"
+    )
+      return null;
+    return { index: parsed["index"], count: parsed["count"], check: parsed["check"] };
+  } catch {
+    return null;
+  }
+}
+
 export async function runCorrectnessStep(
   io: WorkspaceIO,
   opts: {
@@ -177,14 +243,47 @@ export async function runCorrectnessStep(
   const args = authorityCli === undefined ? baseArgs : [authorityCli, ...baseArgs];
   if (opts.acceptWeakening) args.push("--accept-weakening", opts.acceptWeakening);
   if (opts.static === true) args.push("--static");
-  let result: { exitCode: number | null; stdout: string; stderr: string };
+  let result: {
+    exitCode: number | null;
+    stdout: string;
+    stderr: string;
+    timedOut?: boolean;
+    signal?: string | null;
+    durationMs?: number;
+  };
   try {
     // The gate child runs on the allowlisted verifier env — io.exec merges
     // over process.env and could never remove a session NODE_OPTIONS/--require
     // preload or a PATH dir carrying a `git` shim that would fabricate the
     // gate's evidence reads (CX-52).
-    result = await verifierSpawn(authorityCli === undefined ? bin : process.execPath, args, { cwd: opts.worktree });
+    const budgetMs = await integrateGateBudgetMs(opts.worktree);
+    result = await verifierSpawn(authorityCli === undefined ? bin : process.execPath, args, {
+      cwd: opts.worktree,
+      timeoutMs: budgetMs,
+    });
     if (result.exitCode === -1) {
+      // RFC-0093: name the death honestly. A timeout kill is failureClass
+      // timeout with budget/elapsed/load and the oracle in flight when the
+      // gate emitted a progress line; a signal death without the timer is
+      // failureClass killed. Neither may launder as "could not start" — that
+      // class is reserved for a spawn that genuinely failed (FLOW-INT-18).
+      const load1m = os.loadavg()[0].toFixed(2);
+      if (result.timedOut === true) {
+        const progress = lastProgressLine(result.stderr);
+        const oracle = progress
+          ? `; oracle in flight: ${progress.check} (${progress.index}/${progress.count})`
+          : "; no oracle in flight (killed before the first oracle run or between runs)";
+        return notRun(
+          `correctness.gate exceeded its budget — failureClass timeout (budgetMs ${budgetMs}, elapsedMs ${result.durationMs ?? "unknown"}, loadAverage1m ${load1m}${oracle})`,
+          "investigate the named oracle or the machine load, then re-run; the budget is correctness.gateTimeoutMs in forge.yaml (derived max(600000, oracleTimeoutMs + 120000) when undeclared)",
+        );
+      }
+      if (result.signal) {
+        return notRun(
+          `correctness.gate was killed externally — failureClass killed (signal ${result.signal}, elapsedMs ${result.durationMs ?? "unknown"}, loadAverage1m ${load1m})`,
+          "probe the machine for the killer (OOM, a foreign session, the operator), then re-run the integration",
+        );
+      }
       return notRun(
         `could not start ${bin}: ${result.stderr.trim() || "spawn failed"}`,
         "repair the primary install, then re-run",

@@ -28,6 +28,16 @@ import { spawn } from "node:child_process";
 
 import { verifierSubprocessEnv } from "../../../src/utils/verifier-git.ts";
 
+// RFC-0093: pids of in-flight oracle process-group leaders. The gate's
+// SIGTERM handler reaps them when the integration step kills the gate at its
+// budget — an orphaned oracle group must never survive the gate that spawned it.
+const liveOraclePids = new Set<number>();
+
+/** RFC-0093: the pids of currently in-flight oracle process-group leaders. */
+export function liveOracleGroups(): readonly number[] {
+  return [...liveOraclePids];
+}
+
 export interface OracleRun {
   command: string;
   exitCode: number | null;
@@ -108,6 +118,7 @@ export function runOracle(opts: {
       });
       return;
     }
+    if (child.pid !== undefined) liveOraclePids.add(child.pid);
     const keep = (chunk: Buffer) => {
       tail = (tail + chunk.toString("utf8")).slice(-4000);
     };
@@ -116,6 +127,7 @@ export function runOracle(opts: {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      if (child.pid !== undefined) liveOraclePids.delete(child.pid);
       try {
         if (child.pid !== undefined && process.platform !== "win32")
           process.kill(-child.pid, "SIGKILL");
@@ -135,6 +147,7 @@ export function runOracle(opts: {
     child.on("error", (err) => {
       if (settled) return;
       settled = true;
+      if (child.pid !== undefined) liveOraclePids.delete(child.pid);
       clearTimeout(timer);
       resolve({
         command,
@@ -148,6 +161,7 @@ export function runOracle(opts: {
     child.on("close", (code) => {
       if (settled) return;
       settled = true;
+      if (child.pid !== undefined) liveOraclePids.delete(child.pid);
       clearTimeout(timer);
       // Reap detached grandchildren the oracle left running.
       try {

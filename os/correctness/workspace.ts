@@ -106,6 +106,25 @@ import {
   type CorrectnessTier,
 } from "./manifest-schema.ts";
 
+
+/**
+ * RFC-0093 (CX-39/CX-48 normalization, single home): coerce a YAML-parsed
+ * timeout leaf — intAsBigInt parses every int as BigInt — to a finite number
+ * in [minMs, 2^31-1], else null. Infinity or an overflowing value would
+ * normalize Node's setTimeout into a ~1ms fire and fabricate a timeout.
+ */
+export function normalizeTimeoutMs(raw: unknown, minMs: number): number | null {
+  const v = typeof raw === "bigint" ? Number(raw) : raw;
+  if (typeof v !== "number" || !Number.isFinite(v) || v < minMs || v > 0x7fffffff) return null;
+  return v;
+}
+
+/** RFC-0093: parse the declared `correctness.gateTimeoutMs` leaf — an integer in [60 000, 2^31-1], else null. */
+export function parseGateTimeoutMs(raw: unknown): number | null {
+  const v = normalizeTimeoutMs(raw, 60_000);
+  return v !== null && Number.isInteger(v) ? v : null;
+}
+
 export interface CorrectnessSettings {
   /** null when forge.yaml is absent or unreadable. */
   config: ForgeConfig | null;
@@ -113,7 +132,9 @@ export interface CorrectnessSettings {
   mode: CorrectnessMode;
   tier: CorrectnessTier;
   /** Raw values that failed the closed sets (CORR-02 inputs). */
-  invalid: { key: "mode" | "tier"; value: unknown }[];
+  invalid: { key: "mode" | "tier" | "gateTimeoutMs"; value: unknown }[];
+  /** RFC-0093: declared whole-gate budget leaf, null when absent or invalid. */
+  gateTimeoutMs: number | null;
   manifestPath: string | null;
   checkRun: string | null;
   invariantsFile: string | null;
@@ -144,12 +165,19 @@ export function readCorrectnessSettings(workspaceRoot: string): CorrectnessSetti
     if (CORRECTNESS_TIERS.includes(rawTier as CorrectnessTier)) tier = rawTier as CorrectnessTier;
     else invalid.push({ key: "tier", value: rawTier });
   }
+  const rawGateTimeout = section["gateTimeoutMs"];
+  let gateTimeoutMs: number | null = null;
+  if (rawGateTimeout !== undefined) {
+    gateTimeoutMs = parseGateTimeoutMs(rawGateTimeout);
+    if (gateTimeoutMs === null) invalid.push({ key: "gateTimeoutMs", value: rawGateTimeout });
+  }
   return {
     config,
     configError,
     mode,
     tier,
     invalid,
+    gateTimeoutMs,
     manifestPath: config?.bindings?.paths?.correctnessManifest ?? null,
     checkRun: config?.bindings?.commands?.checkRun ?? null,
     invariantsFile: config?.bindings?.paths?.invariantsFile ?? null,
@@ -189,6 +217,12 @@ export function settingsFromForgeDoc(
     if (CORRECTNESS_TIERS.includes(rawTier as CorrectnessTier)) tier = rawTier as CorrectnessTier;
     else invalid.push({ key: "tier", value: rawTier });
   }
+  const rawGateTimeout = section["gateTimeoutMs"];
+  let gateTimeoutMs: number | null = null;
+  if (rawGateTimeout !== undefined) {
+    gateTimeoutMs = parseGateTimeoutMs(rawGateTimeout);
+    if (gateTimeoutMs === null) invalid.push({ key: "gateTimeoutMs", value: rawGateTimeout });
+  }
   const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
   // CX-35: replicate `loadForgeConfig`'s schema verdict — a committed
   // forge.yaml that parses but fails the zod schema must surface the same
@@ -211,6 +245,7 @@ export function settingsFromForgeDoc(
     mode,
     tier,
     invalid,
+    gateTimeoutMs,
     manifestPath: str(bindings.paths?.["correctnessManifest"]),
     checkRun: str(bindings.commands?.["checkRun"]),
     invariantsFile: str(bindings.paths?.["invariantsFile"]),

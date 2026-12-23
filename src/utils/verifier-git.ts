@@ -9733,6 +9733,12 @@ export interface VerifierGitResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  /** RFC-0093: true only when the timeout timer ended the child. */
+  timedOut?: boolean;
+  /** RFC-0093: the close-event signal when the child died by one (SIGTERM, SIGKILL, …), else null. */
+  signal?: string | null;
+  /** RFC-0093: wall time from spawn to close. */
+  durationMs?: number;
 }
 
 /**
@@ -9834,13 +9840,49 @@ export async function verifierSpawn(
       });
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
-      const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 120_000);
+      const startedAt = Date.now();
+      // RFC-0093: the timeout sequence is SIGTERM, a 5 000 ms grace, then
+      // SIGKILL — resolution stays bounded by timeoutMs + grace even when the
+      // child never honours SIGTERM. The kill is process-directed, never a
+      // group kill: the gate's expensive descendants (its oracle groups) sit
+      // outside the child's own group by design, so a group kill cannot reach
+      // them, while `detached` would strip terminal signal delivery from
+      // every caller. Oracle groups are the gate's own SIGTERM-handler job.
+      let timedOut = false;
+      let settled = false;
+      const grace = (): void => {
+        if (!settled) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // already gone between the close race and this fire
+          }
+        }
+      };
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // already gone — close will report it
+        }
+        graceTimer = setTimeout(grace, 5_000);
+      }, opts.timeoutMs ?? 120_000);
       child.stdout.on("data", (d: Buffer) => stdoutChunks.push(d));
       child.stderr.on("data", (d: Buffer) => stderrChunks.push(d));
-      const finish = (code: number): void => {
+      const finish = (code: number, signal: string | null): void => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        if (graceTimer !== undefined) clearTimeout(graceTimer);
         const stdoutBytes = Buffer.concat(stdoutChunks);
         const stderrBytes = Buffer.concat(stderrChunks);
+        const meta = {
+          ...(timedOut ? { timedOut: true } : {}),
+          signal: signal ?? null,
+          durationMs: Date.now() - startedAt,
+        };
         // Trusted child output uses the same UTF-8 string-result contract
         // as git evidence: non-round-trippable bytes refuse rather than
         // becoming U+FFFD verdict text.
@@ -9849,13 +9891,14 @@ export async function verifierSpawn(
             exitCode: -1,
             stdout: "",
             stderr: `${EVIDENCE_REFUSED_PREFIX}: non-UTF8 child output unsupported by the byte-exact evidence contract`,
+            ...meta,
           });
           return;
         }
-        resolve({ exitCode: code, stdout: stdoutBytes.toString(), stderr: stderrBytes.toString() });
+        resolve({ exitCode: code, stdout: stdoutBytes.toString(), stderr: stderrBytes.toString(), ...meta });
       };
-      child.on("error", () => finish(-1));
-      child.on("close", (code) => finish(code ?? -1));
+      child.on("error", () => finish(-1, null));
+      child.on("close", (code, signal) => finish(code ?? -1, signal ?? null));
     } catch (e) {
       resolve({ exitCode: -1, stdout: "", stderr: String(e) });
     }

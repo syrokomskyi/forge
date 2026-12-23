@@ -35,6 +35,8 @@ Marker: `POSIX-only-surfaces-must-refuse`
 
 5. No command may silently skip, warn, fabricate success, or invent ad-hoc platform behavior outside this contract.
 
+RFC-0093 oracle-group reaping is POSIX-only hygiene: on `win32` the gate's SIGTERM contract and per-oracle timeout kills name the oracle exit but cannot kill the process group, so oracle descendants are bounded by their own lifetimes exactly as before RFC-0093 — no fabricated reaping is claimed.
+
 Standard remediation text: install Git for Windows and the required toolchain for supported Tier-U surfaces; use WSL or a POSIX machine for surfaces marked `WIN32-VERIFIER-POSIX-ONLY`; follow the owning RFC certification row before treating any other surface as supported.
 
 ## Diagnostic vocabulary

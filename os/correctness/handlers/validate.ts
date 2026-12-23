@@ -231,11 +231,16 @@ export async function validateCorrectnessManifest(
   });
 
   for (const bad of settings.invalid) {
-    const allowed = bad.key === "mode" ? "warn, enforce, exempt" : "standard, high, formal";
+    const expectation =
+      bad.key === "mode"
+        ? "expected one of: warn, enforce, exempt"
+        : bad.key === "tier"
+          ? "expected one of: standard, high, formal"
+          : "expected an integer in [60000, 2147483647] (RFC-0093)";
     add(
       "CORR-02",
       "error",
-      `forge.yaml correctness.${bad.key} "${String(bad.value)}" is invalid — expected one of: ${allowed}`,
+      `forge.yaml correctness.${bad.key} "${String(bad.value)}" is invalid — ${expectation}`,
     );
   }
 

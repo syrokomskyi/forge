@@ -712,7 +712,17 @@ export function policyWeakenings(frozen: FrozenSet, now: CorrectnessSide): Weake
     const has = Object.hasOwn(nowDoc, key);
     const before = had ? baseDoc[key] : undefined;
     const after = has ? nowDoc[key] : undefined;
-    if (had === has && canon(before) === canon(after)) continue;
+    // RFC-0093: `correctness.gateTimeoutMs` bounds only the runtime budget —
+    // it never weakens or strengthens enforcement, so the leaf is carved out
+    // of the canonical comparison on both sides; every other correctness leaf
+    // keeps the contour-key treatment.
+    const neutralize = (v: unknown): unknown => {
+      if (key !== "correctness" || v === null || typeof v !== "object" || Array.isArray(v)) return v;
+      const rec = { ...(v as Record<string, unknown>) };
+      delete rec["gateTimeoutMs"];
+      return rec;
+    };
+    if (had === has && canon(neutralize(before)) === canon(neutralize(after))) continue;
     // RFC-1616 (CX-35/36/45): keys that configure the judging surface itself
     // are never free — a `mutable`/`additive` grant naming `push`,
     // `correctness`, `bindings`, or `paths` must not let a session disable
