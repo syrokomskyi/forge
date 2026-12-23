@@ -11,10 +11,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { ambientIo } from "../../../src/utils/io.ts";
-import type { ForgeRuntimeContext } from "../../../src/types.ts";
-import { appendJotJournalLine, readJotJournals, validateJotJournalLine } from "../journal.ts";
+import type { ForgeRuntimeContext, WorkspaceIO } from "../../../src/types.ts";
+import { appendJotJournalLine, JOT_WRITER_PATTERN, readJotJournals, resolveJotWriter, validateJotJournalLine } from "../journal.ts";
 import { runFrictionJot } from "../handlers/friction-jot.ts";
 import { runHarvestReceipt } from "../handlers/harvest-receipt.ts";
+import { createForgeFrictionModule } from "../friction.module.ts";
 
 let root: string;
 beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), "jot-journal-test-")); });
@@ -48,6 +49,30 @@ const receipt = {
   jotIds: ["J-aaa111"],
   outcomes: [{ type: "friction", id: "F-0001" }, { type: "insight", route: "memory" }, { type: "dropped", reason: "duplicate" }],
 };
+
+
+
+test("long valid flow-session branches derive a bounded deterministic writer", async () => {
+  const slug = "a".repeat(48);
+  const branch = `auto/session-261223-01-${slug}`;
+  const io = {
+    exec: async () => ({ exitCode: 0, stdout: `${branch}\n`, stderr: "" }),
+  } as unknown as WorkspaceIO;
+  const first = await resolveJotWriter(root, undefined, io);
+  const second = await resolveJotWriter(root, undefined, io);
+  expect(first).toBe(second);
+  expect(first).toMatch(JOT_WRITER_PATTERN);
+  expect(first!.length).toBeLessThanOrEqual(63);
+  expect(first).not.toBe(`auto-session-261223-01-${slug}`);
+});
+
+test("writer commands declare FORGE_JOT_WRITER as optional registry env metadata", async () => {
+  const module = await createForgeFrictionModule();
+  for (const name of ["friction.jot", "friction.harvest.receipt"]) {
+    const command = module.commands.find((entry) => entry.name === name);
+    expect(command?.envInputs).toContainEqual({ name: "FORGE_JOT_WRITER", required: false });
+  }
+});
 
 describe("forge/jot-journal@1 transport", () => {
   test("append validates before writing and refuses invalid lines without creating a file", async () => {
@@ -86,6 +111,18 @@ describe("forge/jot-journal@1 transport", () => {
     expect(read.entries.map((entry) => entry.line.kind === "jot" ? entry.line.jotId : "")).toEqual(["J-aaa111", "J-ccc333"]);
     expect(read.malformedLines).toBe(1);
     expect(read.schemaInvalidLines).toBe(1);
+  });
+
+
+  test("a JSON-parseable unterminated final line is crash residue, not a valid observation", async () => {
+    await fs.mkdir(path.join(root, ".agents", "jots"), { recursive: true });
+    const file = path.join(root, ".agents", "jots", "direct-main.ndjson");
+    await fs.writeFile(file, `${JSON.stringify(jot)}\n${JSON.stringify({ ...jot, jotId: "J-tail01", at: "2026-12-23T03:00:00.000Z" })}`);
+    const read = await readJotJournals(root, ambientIo);
+    expect(read.entries).toHaveLength(1);
+    expect(read.entries[0]?.line).toMatchObject({ jotId: "J-aaa111" });
+    expect(read.truncatedTail).toBe(true);
+    expect(read.malformedLines).toBe(0);
   });
 
   test("friction.jot appends one validated line and dry-run writes nothing", async () => {

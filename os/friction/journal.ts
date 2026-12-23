@@ -9,6 +9,7 @@
 <CHANGE_SUMMARY><item>RFC-0091: jot journal schema, validated append, and tolerant projection reader</item></CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -178,12 +179,17 @@ export async function readJotJournals(root: string, io: WorkspaceIO): Promise<Jo
     for (let index = 0; index < lines.length; index++) {
       const raw = lines[index]!;
       const lineNumber = index + 1;
+      // Every unterminated tail is crash residue, even when the bytes happen
+      // to be JSON-parseable: completeness is defined by the newline frame.
+      if (index === lines.length - 1 && !newlineTerminated && raw.trim() !== "") {
+        result.truncatedTail = true;
+        continue;
+      }
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw);
       } catch {
-        if (index === lines.length - 1 && !newlineTerminated) result.truncatedTail = true;
-        else result.malformedLines++;
+        result.malformedLines++;
         continue;
       }
       const validated = validateJotJournalLine(parsed);
@@ -213,7 +219,12 @@ export async function resolveJotWriter(root: string, explicit: string | undefine
     const name = branch.exitCode === 0 ? branch.stdout.trim() : "";
     if (!/^auto\/session-[0-9]{6}-[0-9]{2}-[a-z0-9][a-z0-9-]{2,47}$/.test(name)) return undefined;
     const sanitized = name.replaceAll("/", "-").replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-    return JOT_WRITER_PATTERN.test(sanitized) ? sanitized : undefined;
+    if (JOT_WRITER_PATTERN.test(sanitized)) return sanitized;
+    // Bound valid long flow-session branch derivations deterministically. The
+    // digest suffix keeps collisions improbable without inventing identity.
+    const digest = createHash("sha256").update(sanitized).digest("hex").slice(0, 8);
+    const bounded = `${sanitized.slice(0, 54).replace(/-+$/g, "")}-${digest}`;
+    return JOT_WRITER_PATTERN.test(bounded) ? bounded : undefined;
   } catch {
     return undefined;
   }

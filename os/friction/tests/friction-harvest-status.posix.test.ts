@@ -120,4 +120,10 @@ describe("friction.harvest.status", () => {
     const uncovered = uncoverTriggers([t("late", 2500), t("early", 1000), t("after", 3500)], [receipt]);
     expect(uncovered.map((trigger) => trigger.invocationId)).toEqual(["late", "after"]);
   });
+
+  test("deterministic fallback compares RFC-3339 times numerically across fractional representations", () => {
+    const trigger = { invocationId: "trigger", commandName: "flow.integrate", at: "2026-12-23T10:00:00.000Z", ms: Date.parse("2026-12-23T10:00:00.000Z") };
+    const receipt = { schema: "forge/jot-journal@1" as const, kind: "triage" as const, at: "2026-12-23T10:00:00.001Z", writer: "direct-main", boundary: "flow.integrate" as const, jotsProcessed: 0, jotIds: [], outcomes: [] };
+    expect(uncoverTriggers([trigger], [receipt])).toEqual([]);
+  });
 });

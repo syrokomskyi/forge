@@ -75,7 +75,7 @@ function receiptSessionCompatible(trigger: Trigger, receipt: JotTriageLine): boo
 /** Deterministic exact-first, then boundary/time fallback matching. One receipt covers at most one trigger. */
 export function uncoverTriggers(triggers: Trigger[], receipts: JotTriageLine[]): Trigger[] {
   const uncovered = new Map(triggers.map((trigger) => [trigger.invocationId, trigger]));
-  const remaining = [...receipts].sort((a, b) => a.at.localeCompare(b.at));
+  const remaining = [...receipts].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   for (const receipt of remaining) {
     if (receipt.triggerInvocationId !== undefined && uncovered.has(receipt.triggerInvocationId)) {
       uncovered.delete(receipt.triggerInvocationId);
@@ -85,7 +85,7 @@ export function uncoverTriggers(triggers: Trigger[], receipts: JotTriageLine[]):
   for (const receipt of remaining) {
     if ((receipt as { __covered?: boolean }).__covered === true || receipt.boundary === "wave") continue;
     const candidates = [...uncovered.values()]
-      .filter((trigger) => trigger.commandName === receipt.boundary && receipt.at >= trigger.at && receiptSessionCompatible(trigger, receipt))
+      .filter((trigger) => trigger.commandName === receipt.boundary && Date.parse(receipt.at) >= trigger.ms && receiptSessionCompatible(trigger, receipt))
       .sort((a, b) => a.ms - b.ms);
     const covered = candidates[0];
     if (covered !== undefined) uncovered.delete(covered.invocationId);
@@ -98,7 +98,7 @@ export async function runHarvestStatus(input: ForgeCommandInput, context: ForgeR
   const now = new Date();
   const today = now.toISOString().slice(0, 10)!;
   const sinceRaw = flag(input, "since") ?? today;
-  const untilRaw = flag(input, "until") ?? now.toISOString();
+  const untilRaw = flag(input, "until") ?? today;
   const sinceMs = parseInstant(sinceRaw, false);
   const untilMs = parseInstant(untilRaw, true);
   const warnings: string[] = [];

@@ -43,7 +43,7 @@ function refuse(ruleId: string, message: string): ForgeCommandResult<HarvestRece
 function parseOutcome(raw: string): TriageOutcome | undefined {
   const [type, value] = raw.split(":", 2);
   if (type === "friction" && /^F-\d{4}$/.test(value ?? "")) return { type: "friction", id: value! };
-  if (type === "insight" && (INSIGHT_ROUTES as readonly string[]).includes(value ?? "")) return { type: "insight", route: value as TriageOutcome extends { route: infer R } ? R : never };
+  if (type === "insight" && (INSIGHT_ROUTES as readonly string[]).includes(value ?? "")) return { type: "insight", route: value as (typeof INSIGHT_ROUTES)[number] };
   if (type === "dropped" && (DROP_REASONS as readonly string[]).includes(value ?? "")) return { type: "dropped", reason: value as "noise" | "duplicate" | "not-preventable" | "unclear" };
   return undefined;
 }
