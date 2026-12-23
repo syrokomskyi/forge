@@ -77,7 +77,7 @@ export function uncoverTriggers(triggers: Trigger[], receipts: JotTriageLine[]):
   const uncovered = new Map(triggers.map((trigger) => [trigger.invocationId, trigger]));
   const remaining = [...receipts].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   for (const receipt of remaining) {
-    if (receipt.triggerInvocationId !== undefined && uncovered.has(receipt.triggerInvocationId)) {
+    if (receipt.boundary !== "wave" && receipt.triggerInvocationId !== undefined && uncovered.has(receipt.triggerInvocationId)) {
       uncovered.delete(receipt.triggerInvocationId);
       (receipt as { __covered?: boolean }).__covered = true;
     }

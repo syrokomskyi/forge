@@ -15,6 +15,7 @@
 
 import * as fs from "../utils/sync-fs.ts";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { loadForgeConfig } from "../config/forge-config.ts";
 
 // ---------------------------------------------------------------------------
@@ -99,8 +100,44 @@ function normalizeManagedIgnoreBlocks(existingContent: string): string {
   return updated;
 }
 
-function ignoreEntryPresent(content: string, entry: string): boolean {
-  return content.split(/\r?\n/).some((line) => line.trim() === entry && !line.trimStart().startsWith("#"));
+function fallbackIgnoreEntryPresent(content: string, entry: string): boolean {
+  const positive = new Set([entry, `/${entry}`, entry.replace(/\/$/, ""), `/${entry.replace(/\/$/, "")}`]);
+  const parent = entry.replace(/^(\.agents\/).*$/, ".agents/");
+  if (parent !== entry) {
+    positive.add(parent);
+    positive.add(`/${parent}`);
+    positive.add(parent.replace(/\/$/, ""));
+    positive.add(`/${parent.replace(/\/$/, "")}`);
+  }
+  let covered = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    // Gitignore does not ignore leading whitespace: whitespace-only padding is
+    // literal pattern text. Trailing whitespace is ignored unless escaped.
+    const line = rawLine.replace(/(?<!\\)\s+$/, "");
+    if (line === "" || line.startsWith("#")) continue;
+    if (positive.has(line)) covered = true;
+    if (line.startsWith("!") && positive.has(line.slice(1))) covered = false;
+  }
+  return covered;
+}
+
+function gitCheckIgnore(workspaceRoot: string, repoRelativePath: string): boolean | undefined {
+  try {
+    execFileSync("git", ["check-ignore", "-q", "--", repoRelativePath], { cwd: workspaceRoot, stdio: "ignore" });
+    return true;
+  } catch (error) {
+    const status = typeof error === "object" && error !== null && "status" in error ? (error as { status?: unknown }).status : undefined;
+    if (status === 1) return false;
+    return undefined;
+  }
+}
+
+function effectiveIgnoreCoverage(workspaceRoot: string, repoRelativeProbe: string, entry: string): boolean {
+  const gitVerdict = gitCheckIgnore(workspaceRoot, repoRelativeProbe);
+  if (gitVerdict !== undefined) return gitVerdict;
+  const gitignorePath = path.join(workspaceRoot, ".gitignore");
+  if (!fs.existsSync(gitignorePath)) return false;
+  return fallbackIgnoreEntryPresent(fs.readFileSync(gitignorePath, "utf8"), entry);
 }
 
 export function scaffoldMemoryLayer(workspaceRoot: string): MemoryScaffoldResult {
@@ -181,22 +218,19 @@ export function checkMemoryLayerHealth(workspaceRoot: string): MemoryLayerHealth
     dailyFileCount = entries.filter((e) => e !== GITKEEP).length;
   }
 
-  // Effective ignore coverage is line-oriented; the marker blocks are the
-  // scaffold's write contract, while a deliberate user-owned equivalent line
-  // still counts as coverage for health purposes.
-  let gitignoreCoversDaily = false;
-  let gitignoreCoversJots = false;
-  if (fs.existsSync(gitignorePath)) {
-    const content = fs.readFileSync(gitignorePath, "utf8");
-    gitignoreCoversDaily = ignoreEntryPresent(content, `${MEMORY_DIR}/${DAILY_DIR}/`);
-    gitignoreCoversJots = ignoreEntryPresent(content, JOTS_GITIGNORE_ENTRY);
-  }
-
   const jotsDirPath = path.join(workspaceRoot, ".agents", "jots");
-  let jotFileCount = 0;
-  if (fs.existsSync(jotsDirPath)) {
-    jotFileCount = fs.readdirSync(jotsDirPath).filter((entry) => entry.endsWith(".ndjson")).length;
-  }
+  const jotFiles = fs.existsSync(jotsDirPath)
+    ? fs.readdirSync(jotsDirPath).filter((entry) => entry.endsWith(".ndjson"))
+    : [];
+  const jotFileCount = jotFiles.length;
+
+  // Health reports effective gitignore coverage, not marker text. In a git
+  // worktree git itself is authoritative (including ordering, negation,
+  // anchoring, and parent-directory patterns); the line evaluator is only the
+  // non-git init scaffold fallback.
+  const gitignoreCoversDaily = effectiveIgnoreCoverage(workspaceRoot, `${MEMORY_DIR}/${DAILY_DIR}/.health-probe.md`, `${MEMORY_DIR}/${DAILY_DIR}/`);
+  const jotsProbe = jotFiles.length > 0 ? `.agents/jots/${jotFiles[0]}` : ".agents/jots/.health-probe.ndjson";
+  const gitignoreCoversJots = effectiveIgnoreCoverage(workspaceRoot, jotsProbe, JOTS_GITIGNORE_ENTRY);
 
   const budget = resolveMemoryBudget(workspaceRoot);
 

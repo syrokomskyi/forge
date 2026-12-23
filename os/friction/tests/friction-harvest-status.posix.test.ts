@@ -126,4 +126,10 @@ describe("friction.harvest.status", () => {
     const receipt = { schema: "forge/jot-journal@1" as const, kind: "triage" as const, at: "2026-12-23T10:00:00.001Z", writer: "direct-main", boundary: "flow.integrate" as const, jotsProcessed: 0, jotIds: [], outcomes: [] };
     expect(uncoverTriggers([trigger], [receipt])).toEqual([]);
   });
+
+  test("a wave receipt carrying an exact trigger id still cannot cover a machine command trigger", () => {
+    const trigger = { invocationId: "trigger-wave", commandName: "flow.integrate", at: "2026-12-23T10:00:00.000Z", ms: Date.parse("2026-12-23T10:00:00.000Z") };
+    const receipt = { schema: "forge/jot-journal@1" as const, kind: "triage" as const, at: "2026-12-23T10:05:00.000Z", writer: "direct-main", boundary: "wave" as const, triggerInvocationId: "trigger-wave", jotsProcessed: 0, jotIds: [], outcomes: [] };
+    expect(uncoverTriggers([trigger], [receipt]).map((entry) => entry.invocationId)).toEqual(["trigger-wave"]);
+  });
 });

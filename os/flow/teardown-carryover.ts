@@ -192,15 +192,27 @@ export async function sweepDurableEvidence(
       const rel = toRepoRelative(relative(worktree, source));
       const target = join(primary, rel);
       if (rel.endsWith(".jsonl") || rel.endsWith(".ndjson")) {
-        const sourceLines = (await io.readFile(source)).split("\n").filter((line) => line.trim().length > 0);
-        const existing = (await io.exists(target))
-          ? (await io.readFile(target)).split("\n").filter((line) => line.trim().length > 0)
-          : [];
-        const present = new Set(existing);
-        const missing = sourceLines.filter((line) => !present.has(line));
+        const framed = (text: string): { lines: string[]; tail: string } => {
+          if (text === "") return { lines: [], tail: "" };
+          const parts = text.split("\n");
+          const tail = text.endsWith("\n") ? "" : (parts[parts.length - 1] ?? "");
+          const complete = parts.slice(0, -1).filter((line) => line.trim().length > 0);
+          return { lines: complete, tail };
+        };
+        const sourceFramed = framed(await io.readFile(source));
+        const targetExists = await io.exists(target);
+        const existingFramed = targetExists ? framed(await io.readFile(target)) : { lines: [], tail: "" };
+        const present = new Set(existingFramed.lines);
+        // Only newline-terminated records may merge. A trailing unterminated
+        // fragment is crash residue: dropping it here is deliberate — appending
+        // it with a newline would promote a partial write into a false valid
+        // observation after carry-over.
+        const missing = sourceFramed.lines.filter((line) => !present.has(line));
         if (missing.length > 0) {
           await io.mkdir(dirname(target));
-          await io.appendFile(target, `${missing.join("\n")}\n`);
+          const lines = [...existingFramed.lines, ...missing];
+          const terminated = `${lines.join("\n")}\n`;
+          await io.writeFile(target, existingFramed.tail === "" ? terminated : `${terminated}${existingFramed.tail}`);
         }
         if (!merged.includes(rel)) merged.push(rel);
       } else {

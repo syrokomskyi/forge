@@ -116,7 +116,7 @@ describe("flow.integrate durable-evidence carry-over (F-0495)", () => {
     await gitExec(session.worktree!, ["add", "candidate.txt"]);
     expect((await gitExec(session.worktree!, ["commit", "-m", "candidate"])).exitCode).toBe(0);
     await mkdir(join(session.worktree!, ".agents/jots"), { recursive: true });
-    await writeFile(join(session.worktree!, ".agents/jots/direct-main.ndjson"), '{"n":1}\n{"n":2}\n');
+    await writeFile(join(session.worktree!, ".agents/jots/direct-main.ndjson"), '{"n":1}\n{"n":2}\n{"n":3}');
 
     const result = await integrateFlowBranch(repo, ambientIo, {
       branch: session.branch!, dryRun: false, now: NOW,
@@ -128,6 +128,7 @@ describe("flow.integrate durable-evidence carry-over (F-0495)", () => {
     const journal = (await readFile(join(repo, ".agents/jots/direct-main.ndjson"), "utf8"))
       .split("\n").filter((line) => line.trim().length > 0);
     expect(journal).toEqual(['{"n":1}', '{"n":2}']);
+    expect(await readFile(join(repo, ".agents/jots/direct-main.ndjson"), "utf8")).not.toContain('{"n":3}');
     expect((result.teardown?.durableEvidenceSwept ?? []).some((p) => p.includes(".agents/jots/direct-main.ndjson"))).toBe(true);
   }, 60_000);
 
