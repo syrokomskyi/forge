@@ -1,6 +1,6 @@
 # Skills
 
-Forge ships <!-- forge:skills-count -->41 skills (34 fo + 4 shared + 3 meta)<!-- /forge:skills-count --> — the `fo-` skills are Forge's portable skill set, shared skills are cross-cutting, and meta skills author other skills. The `skills/` tree also carries support material that is not itself a skill — reference documents under `skills/_shared/` (e.g. the agent operating model that skills include by reference) and the `skills/shared/knowledge/` data directory.
+Forge ships <!-- forge:skills-count -->43 skills (36 fo + 4 shared + 3 meta)<!-- /forge:skills-count --> — the `fo-` skills are Forge's portable skill set, shared skills are cross-cutting, and meta skills author other skills. The `skills/` tree also carries support material that is not itself a skill — reference documents under `skills/_shared/` (e.g. the agent operating model that skills include by reference) and the `skills/shared/knowledge/` data directory.
 
 ## How skills work
 
@@ -24,7 +24,7 @@ The AI agent reads skill descriptions and invokes skills based on the user's req
 
 **43 skills** — 36 fo, 4 shared, 3 meta.
 
-- **fo (36):** `fo-add-tests`, `fo-architecture`, `fo-compass-annotate`, `fo-design-summit`, `fo-doc-audit`, `fo-doctor`, `fo-explore`, `fo-extract-dna`, `fo-fix`, `fo-handoff`, `fo-harvest`, `fo-port-harvest`, `fo-idea`, `fo-idea-audit`, `fo-idea-create-adr`, `fo-idea-create-rfc`, `fo-idea-enhance`, `fo-idea-i-just-want-to-see-the-plan`, `fo-idea-i-just-want-to-see-the-result`, `fo-idea-implement`, `fo-idea-plan`, `fo-idea-status`, `fo-knowledge-distill`, `fo-memory-sync`, `fo-outbox`, `fo-qa`, `fo-remediate`, `fo-reproduce`, `fo-review`, `fo-session-retro`, `fo-session-save`, `fo-spec-ingest`, `fo-step-commit`, `fo-system-dispatch`, `fo-task-run`, `fo-triage`
+- **fo (36):** `fo-add-tests`, `fo-architecture`, `fo-compass-annotate`, `fo-design-summit`, `fo-doc-audit`, `fo-doctor`, `fo-explore`, `fo-extract-dna`, `fo-fix`, `fo-handoff`, `fo-harvest`, `fo-idea`, `fo-idea-audit`, `fo-idea-create-adr`, `fo-idea-create-rfc`, `fo-idea-enhance`, `fo-idea-i-just-want-to-see-the-plan`, `fo-idea-i-just-want-to-see-the-result`, `fo-idea-implement`, `fo-idea-plan`, `fo-idea-status`, `fo-knowledge-distill`, `fo-memory-sync`, `fo-outbox`, `fo-port-harvest`, `fo-qa`, `fo-remediate`, `fo-reproduce`, `fo-review`, `fo-session-retro`, `fo-session-save`, `fo-spec-ingest`, `fo-step-commit`, `fo-system-dispatch`, `fo-task-run`, `fo-triage`
 - **shared (4):** `grilling`, `my-preferences`, `windows-ai-tooling`, `writing-great-skills`
 - **meta (3):** `forge-bootstrap`, `port-to-forge`, `skill-create`
 

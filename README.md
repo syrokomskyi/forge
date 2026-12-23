@@ -171,7 +171,7 @@ Instructions, validation and enforcement are distinct levels — see [the verifi
 
 **Agent behavior**
 
-- **41 skills** — the full idea → RFC → plan → implement → review → fix pipeline, grilling, preferences, skill authoring
+- **43 skills** — the full idea → RFC → plan → implement → review → fix pipeline, grilling, preferences, skill authoring
 - **Agent operating model** — EXPLORE/ROUTINE/GOVERNED work modes with explicit authority boundaries (the operator owns intent; the agent owns implementation and escalates rather than guesses at boundaries), a proportionate verification portfolio, and separated completion vocabulary — IMPLEMENTED / VERIFIED / ACCEPTED / RELEASED — shipped as a shared skill and synced by `forge upgrade`
 - **Session audit** — deterministic detectors over saved agent sessions: circumvention, blocker deception, false completion claims
 
@@ -356,7 +356,7 @@ Full API reference: [docs/reference/programmatic-api.md](docs/reference/programm
 | `src/` | Portable core — types, config, skills registry, validators, onboarding. Zero `@warpgogol/*` imports. |
 | `os/` | ForgeModule registrations. All `os/` modules are autonomous except `werkstatt` — the only adapter importing `@warpgogol/werkstatt-engine`. |
 | `bin/` | CLI entrypoint (`forge` command). |
-| `skills/` | <!-- forge:skills-count -->41 skills (34 fo + 4 shared + 3 meta)<!-- /forge:skills-count --> with SKILL.md frontmatter. |
+| `skills/` | <!-- forge:skills-count -->43 skills (36 fo + 4 shared + 3 meta)<!-- /forge:skills-count --> with SKILL.md frontmatter. |
 | `profiles/` | Stack profiles for `scaffold`. |
 
 ---

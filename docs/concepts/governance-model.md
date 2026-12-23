@@ -14,7 +14,7 @@ Every RFC and ADR is tracked. Decision logs are generated automatically. `forge 
 
 ## Agent behavior
 
-Repository-local skills define repeatable workflows. Forge ships 41 skills (34 `fo-` skills + 4 shared + 3 meta) plus the shared agent operating model — EXPLORE/ROUTINE/GOVERNED work modes with explicit authority boundaries and separated completion vocabulary (IMPLEMENTED / VERIFIED / ACCEPTED / RELEASED). Projects can declare their own skill packs with custom prefixes.
+Repository-local skills define repeatable workflows. Forge ships 43 skills (36 `fo-` skills + 4 shared + 3 meta) plus the shared agent operating model — EXPLORE/ROUTINE/GOVERNED work modes with explicit authority boundaries and separated completion vocabulary (IMPLEMENTED / VERIFIED / ACCEPTED / RELEASED). Projects can declare their own skill packs with custom prefixes.
 
 Skills are deployed to `.agents/skills/` by `forge create` and synced by `forge upgrade`. The agent discovers and invokes skills based on their descriptions.
 
