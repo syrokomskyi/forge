@@ -53,6 +53,27 @@ describe("harvest recurrence escalation routing plus retro coverage verification
     expect(retro).not.toContain("Friction autopsy");
   });
 
+
+  test("registry-backlog processing remains present under an unambiguous non-boundary name", () => {
+    expect(retro).toContain("Curated registry-backlog processing");
+    expect(retro).toContain("processes already-curated registry backlog");
+    expect(retro).toContain("does not triage raw jots");
+    expect(retro).toContain("system.friction.scan --create");
+    expect(retro).not.toContain('#### Harvest mode («разгребаем» / «трения» / "friction harvest")');
+  });
+
+  test("boundary harvest procedure pins writer continuity, unnoticed-friction scan, safe ownership, receipt, and compact report", () => {
+    for (const fragment of [
+      "Establish writer continuity",
+      "Scan the just-completed unit first",
+      "Scan repository-wide open jots only when the agent owns them or can attribute them safely",
+      "Write exactly one receipt",
+      "report records written, insights routed, drops, remaining open jots",
+    ]) {
+      expect(skill).toContain(fragment);
+    }
+  });
+
   test("topology branch defines direct control-plane session-end semantics", () => {
     const topology = retro.match(/## Topology branch[\s\S]*?## Worktree-first preamble/);
     expect(topology, "fo-session-retro lacks the topology branch").not.toBeNull();

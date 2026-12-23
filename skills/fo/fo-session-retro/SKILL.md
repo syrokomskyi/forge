@@ -507,11 +507,25 @@ Files are the source of truth; Memory DB is a mirror.
 
 Runs after insight routing (Step 4) and before the commit (Step 5) — every session end, no operator prompts. This skill no longer reconstructs friction content at session end. It verifies the boundary harvest evidence and delegates catch-up content work to the boundary-harvest skill.
 
-1. Run `rtk pnpm exec forge friction.harvest.status --json` (or the workspace-built Forge equivalent in the forge authoring repository). The command is read-only and always exits 0; read `verdict`, `openJots`, `uncoveredTriggers`, and `warnings` from its output.
+1. Run `pnpm exec forge friction.harvest.status --json` (or the workspace-built Forge equivalent in the forge authoring repository). The command is read-only and always exits 0; read `verdict`, `openJots`, `uncoveredTriggers`, and `warnings` from its output.
 2. `covered` → state that harvest coverage is covered; no friction content work is needed.
 3. `gaps` or nonzero open jots → invoke `fo-harvest` once as catch-up triage for the uncovered boundary/open jots, then re-run `friction.harvest.status` and report the final verdict honestly. If the catch-up cannot complete, keep the warning visible; never hide or block the close.
 4. `no-activity` → report the declared degradation reason when present. Missing telemetry is an observability degradation, not proof that no friction existed.
 5. Never hand-edit `.agents/jots/`, never reconstruct friction narratives from the transcript as the primary capture path, and never invent frictions to fill the registry. Live capture happens at the moment of pain through `friction.jot`; boundary triage owns content judgment and writes its receipt through `friction.harvest.receipt`.
+
+
+### Curated registry-backlog processing («разгребаем реестр» / curated friction backlog)
+
+This mode processes already-curated registry backlog. It is separate from `fo-harvest`: it does not triage raw jots and does not write a boundary receipt. When the operator invokes it with a registry-backlog phrase rather than a session-end phrase:
+
+1. Read the friction registry (`docs/frictions/F-NNNN.yaml` per-record files; the legacy `docs/frictions.yaml` only if still unmigrated); group `open` entries by category. `escalated` entries are the mechanical backlog — surface them as their own group keyed to the mechanism each `measure` names (RFC/ADR id, queue item, command token), not as new artifact proposals.
+2. Split the batch by ownership before proposing artifacts. Entries without `owner` (or whose owner is the current product) are local prevention work. Entries whose `owner` is another product must NOT become local RFCs/rules/workarounds; route them through the system hub (`system.friction.scan --create`) or report the missing hub/route as the blocker, while the source record remains evidence.
+3. Present the local batch as proposed documents: per group, the prevention artifacts — RFC drafts (via the `fo-idea-create-rfc` friction fast-path), ADRs (accepted-decision fast-path), rules/doc fixes (direct instruction-layer edits).
+4. Writing happens only on «пиши» (or an explicit equivalent). Until then the batch is a proposal — plan confirmation is not an implementation command.
+5. On «пиши» execute each local artifact, then flip the served entries `open → addressed` in their per-record files (`docs/frictions/F-NNNN.yaml` — a single-record edit, not a registry rewrite) with `artifacts` populated with the created paths/ids, and re-run `friction.validate`.
+6. Recurrence-flagged entries jump the queue — they appear in every retro report immediately without waiting for a backlog-processing run.
+
+**Instruction-layer write allow-list.** Under an explicit «пиши» registry-backlog command only, this skill may directly edit: `AGENTS.md` files, canonical `SKILL.md` files only when already working in the owning Forge source checkout, `docs/authoring/*.md`, `.agents/operator-profile.md`, `.agents/memory/**`. `.agents/skills/` is always a runtime twin, never canonical source. Everything else — code, RFCs, ADRs — goes through the owning skills; a draft RFC is created via the `fo-idea-create-rfc` friction fast-path, never written directly.
 
 ### 5. Commit
 
@@ -563,6 +577,7 @@ Present a concise summary in `aiLanguage`. **ALL labels, headings, column names,
 ### <Left untouched>: <N unattributed dirty files — list each as "<tree>: <path>", or "none">
 ### <Pending outbound>: <N unpushed items (<counts by category>), K held — or "none" when not on the fixed branch model>
 
+### <Harvest coverage>: <covered | gaps | no-activity> — <open jots count>, <uncovered trigger count>, <degradation reason when present>
 ### <Frictions in aiLanguage>
 <appended>: <N new registry entries, one line each with id + category>
 <recurrence flags>: <K — each flagged entry id, its open/addressed match, and the proposed documents or escalation>
@@ -582,7 +597,7 @@ Recommended session-end sequence: `fo-doc-audit` → `fo-session-retro` → `fo-
 
 ## Constraints
 
-- **Document-only.** This skill must not modify, create, or delete source code files. The only files it may directly edit are `AGENTS.md` files (for rule insights), `.agents/operator-profile.md` (for operator insights), `.agents/memory/**` files (for context insights and pending routings), the per-record files under `docs/frictions/` for harvest status flips (new records go through `friction.add`), and — under an explicit harvest «пиши» command only — `SKILL.md` files under `.agents/skills/` and `packages/forge/skills/` plus `docs/authoring/*.md`. All other routing is via delegation to skills that own their output.
+- **Document-only.** This skill must not modify, create, or delete source code files. The only files it may directly edit are `AGENTS.md` files (for rule insights), `.agents/operator-profile.md` (for operator insights), `.agents/memory/**` files (for context insights and pending routings), the per-record files under `docs/frictions/` for registry-backlog status flips (new records go through `friction.add`), and — under an explicit registry-backlog «пиши» command only — `SKILL.md` files under `.agents/skills/` and `packages/forge/skills/` plus `docs/authoring/*.md`. All other routing is via delegation to skills that own their output.
 - **No `.agents/rules/` files.** Rules live in `AGENTS.md` files, which are loaded into every agent's system prompt. `.agents/**` is reference/historical only per root AGENTS.md, except `.agents/memory/` (active context store), `.agents/skills/` (synced by forge), and `.agents/operator-profile.md` (written by this skill).
 - **Delegation, not duplication.** Decision insights delegate to `fo-idea-create-adr` via its accepted-decision fast path; DNA and pattern insights are recorded as pending routings for `fo-extract-dna`/`fo-port-harvest`, never delegated live at session end. Do not create ADRs, RFCs, or forge packages directly.
 - **Insight acceptance is automatic (NON-NEGOTIABLE).** Every insight in the triage table is routed without asking the operator — no `ask_user_question` for insight selection, context destination, or profile review. Commits are never prompted for either: session-attributed changes commit unconditionally, unattributed files are left untouched and reported (Step 3d). The only operator-facing gate that remains inside the protocol is the unrelated non-terminal RFC status prompt (Step 4c of Pre-retro steps); the PREFERENCES.md bootstrap ask at skill start is a setup exception, not a session-end gate.

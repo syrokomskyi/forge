@@ -326,8 +326,8 @@ In the creative register, the agent commits changes automatically after each com
 
 ### Live friction capture
 
-When friction slows or blocks the work, capture it immediately as one sentence with `friction.jot` — the journal lives in `.agents/jots/`.
-At a successful integration, close, remediation-release, or substantial-deliverable boundary, invoke `fo-harvest` to triage captured jots and write its receipt.
+When a friction hurts — a refusal, a retry, a misleading error, a workaround — run `friction.jot` immediately (journal: `.agents/jots/`) and continue.
+After completing a wave — an integration, a closed mission, a finished review sweep, a remediation close, or any substantial deliverable — run the boundary harvest skill (`fo-harvest`).
 
 <!-- forge:end behavioral-layer -->
 
