@@ -61,9 +61,6 @@ const ALLOW = [
   "forge.skill.validate",
   "forge.upgrade",
   "friction.add",
-  "friction.harvest.receipt",
-  "friction.harvest.status",
-  "friction.jot",
   "friction.validate",
   "instructions.budget.validate",
   "knowledge.authz.probe",
@@ -161,6 +158,9 @@ const REQUIRE_PRODUCT = [
  */
 const ALLOW_OPTIONAL_CONTEXT: Array<[string, string]> = [
   ["forge.doctor", "dual-scope diagnostic: root scope without flags, product re-entry with --product"],
+  ["friction.jot", "dual-scope repository-local journal writer: root scope without flags, product re-entry with --product"],
+  ["friction.harvest.receipt", "dual-scope repository-local receipt writer: root scope without flags, product re-entry with --product"],
+  ["friction.harvest.status", "dual-scope repository-local coverage projection: root scope without flags, product re-entry with --product"],
 ];
 
 const REQUIRE_PRODUCT_CONTEXT = [

@@ -164,6 +164,14 @@ test("dual-scope catalog classifies forge.doctor as allow + optional-context (CT
   expect(doctorTopology?.productTargeting).toBe("optional-context");
 });
 
+test("dual-scope catalog classifies RFC-0091 friction boundary commands as optional-context", () => {
+  for (const name of ["friction.jot", "friction.harvest.receipt", "friction.harvest.status"]) {
+    const topology = CONTROL_PLANE_COMMAND_TOPOLOGY[name];
+    expect(topology?.controlPlane, name).toBe("allow");
+    expect(topology?.productTargeting, name).toBe("optional-context");
+  }
+});
+
 test("CLI dual scope: doctor --product re-enters the product checkout instead of diagnosing the root (CTP-10 regression)", async () => {
   await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
   const productRoot = path.join(tempDir, "products", "alpha");
@@ -377,6 +385,36 @@ test("CLI re-enters a product-local plugin command that declares optional-contex
   expect(output.root).toBe(productRoot);
   expect(existsSync(path.join(productRoot, "optional-context-marker"))).toBe(true);
   expect(existsSync(path.join(tempDir, "optional-context-marker"))).toBe(false);
+}, 30000);
+
+test("friction.jot --product re-enters the product journal rather than writing at the authority root", async () => {
+  await writeMinimalBusiness(tempDir, [{ id: "alpha" }]);
+  const productRoot = path.join(tempDir, "products", "alpha");
+
+  const jot = await runCli(tempDir, [
+    "friction.jot",
+    "--product",
+    "alpha",
+    "--writer",
+    "tester",
+    "--pain",
+    "topology probe pain",
+    "--jot-id",
+    "J-topology",
+    "--at",
+    "2026-12-23T00:00:00Z",
+    "--json",
+  ]);
+  expect(jot.code, jot.stderr).toBe(0);
+  expect(existsSync(path.join(productRoot, ".agents", "jots", "tester.ndjson"))).toBe(true);
+  expect(existsSync(path.join(tempDir, ".agents", "jots", "tester.ndjson"))).toBe(false);
+
+  const targetedStatus = await runCli(tempDir, ["friction.harvest.status", "--product", "alpha", "--json"]);
+  expect(targetedStatus.code, targetedStatus.stderr).toBe(0);
+  expect((JSON.parse(targetedStatus.stdout) as { openJots?: number }).openJots).toBe(1);
+  const rootStatus = await runCli(tempDir, ["friction.harvest.status", "--json"]);
+  expect(rootStatus.code, rootStatus.stderr).toBe(0);
+  expect((JSON.parse(rootStatus.stdout) as { openJots?: number }).openJots).toBe(0);
 }, 30000);
 
 test("CLI refuses a context-targeted command without --product before execution", async () => {
