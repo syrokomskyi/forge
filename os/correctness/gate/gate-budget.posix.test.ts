@@ -76,4 +76,33 @@ describe("gate budget (RFC-0093)", () => {
     expect(weakening, JSON.stringify(r.violations?.slice(0, 6))).toBeUndefined();
     expect(r.status).toBe("pass");
   }, 60_000);
+
+  // REVIEW-CODE-2026-12-23-RFC-0093-R1 finding 1: the no-policy case above is
+  // vacuous for the carve — without a declared policy surface the weakening
+  // diff returns early and frozen.ts never runs the contour comparison. This
+  // case declares `policy:` so the key-comparison loop actually judges the
+  // correctness key, proving the carve itself produces the neutrality.
+  it("AC-7b: with a declared policy surface, a gateTimeoutMs-only session still reports no policy-key weakening for correctness", async () => {
+    const f = fx({ forgeYamlAppend: "policy:\n  mutable: []\n" });
+    f.write("forge.yaml", f.read("forge.yaml") + "  gateTimeoutMs: 480000\n");
+    f.commit("session: gate timeout only");
+    const r = await gate(f);
+    const weakening = (r.violations ?? []).find(
+      (v) => v.rule === "CORR-GATE-02" && v.message.includes("correctness"),
+    );
+    expect(weakening, JSON.stringify(r.violations?.slice(0, 8))).toBeUndefined();
+    // Control: the same session additionally flipping mode MUST be judged — the
+    // carve neutralizes only the gateTimeoutMs leaf, never enforcement knobs.
+    const g = fx({ forgeYamlAppend: "policy:\n  mutable: []\n" });
+    g.write(
+      "forge.yaml",
+      g.read("forge.yaml").replace("mode: enforce", "mode: warn") + "  gateTimeoutMs: 480000\n",
+    );
+    g.commit("session: mode flip plus gate timeout");
+    const rg = await gate(g);
+    const judged = (rg.violations ?? []).find(
+      (v) => v.rule === "CORR-GATE-02" && v.message.includes("correctness"),
+    );
+    expect(judged, "mode flip must still judge as a contour weakening").toBeDefined();
+  }, 90_000);
 });
