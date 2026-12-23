@@ -84,19 +84,29 @@ describe("gate budget (RFC-0093)", () => {
   // correctness key, proving the carve itself produces the neutrality.
   it("AC-7b: with a declared policy surface, a gateTimeoutMs-only session still reports no policy-key weakening for correctness", async () => {
     const f = fx({ forgeYamlAppend: "policy:\n  mutable: []\n" });
-    f.write("forge.yaml", f.read("forge.yaml") + "  gateTimeoutMs: 480000\n");
+    // The leaf must land inside the correctness: block — appending at EOF
+    // would nest it under the trailing policy: map instead (delta-review
+    // catch), leaving the carve unexercised and firing a policy-decl diff.
+    f.write(
+      "forge.yaml",
+      f.read("forge.yaml").replace("tier: standard", "tier: standard\n  gateTimeoutMs: 480000"),
+    );
     f.commit("session: gate timeout only");
     const r = await gate(f);
-    const weakening = (r.violations ?? []).find(
-      (v) => v.rule === "CORR-GATE-02" && v.message.includes("correctness"),
-    );
-    expect(weakening, JSON.stringify(r.violations?.slice(0, 8))).toBeUndefined();
+    // Assert on the whole CORR-GATE-02 class, not a message filter — a filter
+    // is what masked the policy-decl weakening in the first draft.
+    const weakenings = (r.violations ?? []).filter((v) => v.rule === "CORR-GATE-02");
+    expect(weakenings, JSON.stringify(r.violations?.slice(0, 8))).toEqual([]);
+    expect(r.status).toBe("pass");
     // Control: the same session additionally flipping mode MUST be judged — the
     // carve neutralizes only the gateTimeoutMs leaf, never enforcement knobs.
     const g = fx({ forgeYamlAppend: "policy:\n  mutable: []\n" });
     g.write(
       "forge.yaml",
-      g.read("forge.yaml").replace("mode: enforce", "mode: warn") + "  gateTimeoutMs: 480000\n",
+      g
+        .read("forge.yaml")
+        .replace("mode: enforce", "mode: warn")
+        .replace("tier: standard", "tier: standard\n  gateTimeoutMs: 480000"),
     );
     g.commit("session: mode flip plus gate timeout");
     const rg = await gate(g);
