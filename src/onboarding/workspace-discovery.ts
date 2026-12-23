@@ -13,6 +13,7 @@ workspace type (app, service, package) by content markers.</purpose>
   <item>RFC-0611: initial workspace discovery and type auto-detection.</item>
   <item>RFC-0640: accept optional workspaceTypes from profile for profile-driven detection, falling back to hardcoded detection when absent.</item>
   <item>RFC-1255: Extracted shared resolveWorkspaceTypes — config.profile wins, then stack-catalog lookup; deduplicates the resolution inlined in runAgentsGenerate/runDoctor and reused by the prettierignore plan.</item>
+  <item>F-0072: skip governed flow worktree siblings (`<repo>@auto-<kind>-…`) — temporary foreign checkouts are not canonical nested workspace surfaces and must not churn consumer .prettierignore blocks.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -32,6 +33,8 @@ export interface WorkspaceDir {
   hasAgentsMd: boolean;
   isGenerated: boolean;
 }
+
+const FLOW_WORKTREE_DIR_PATTERN = /^[^@]+@auto-(?:task|session|fix)-/;
 
 const SKIP_DIRS = new Set([
   "node_modules",
@@ -259,6 +262,10 @@ export function discoverWorkspaces(
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (skipDirs.has(entry.name)) continue;
+      // Governed flow worktrees are siblings materialized as
+      // <repo>@auto-<kind>-… . They are temporary foreign checkouts, never
+      // canonical nested workspace surfaces of the containing root.
+      if (FLOW_WORKTREE_DIR_PATTERN.test(entry.name)) continue;
 
       const childPath = path.join(dirPath, entry.name);
       const relPath = path.relative(workspaceRoot, childPath).replace(/\\/g, "/");

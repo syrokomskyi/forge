@@ -9,6 +9,7 @@ Unit tests for workspace discovery covering its documented public contract and r
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0611: initial workspace discovery tests.</item>
+  <item>F-0072: governed flow worktree siblings are skipped.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -107,6 +108,23 @@ test("discoverWorkspaces skips node_modules, .git, dist, .turbo, .cache, .agents
 
   const workspaces = discoverWorkspaces(tempDir);
   expect(workspaces).toHaveLength(0);
+});
+
+test("F-0072: discoverWorkspaces skips governed flow worktree siblings", async () => {
+  for (const name of [
+    "alpha@auto-session-261223-01-work",
+    "alpha@auto-task-261223-01-work",
+    "alpha@auto-fix-261223-01-work",
+  ]) {
+    await mkdir(join(tempDir, "products", name, "packages", "foreign"), { recursive: true });
+    await writeFile(join(tempDir, "products", name, "packages", "foreign", "package.json"), "{}");
+  }
+  await mkdir(join(tempDir, "products", "alpha", "packages", "real"), { recursive: true });
+  await writeFile(join(tempDir, "products", "alpha", "packages", "real", "package.json"), "{}");
+
+  const paths = discoverWorkspaces(tempDir).map((w) => w.path);
+  expect(paths).toContain("products/alpha/packages/real");
+  expect(paths.some((path) => path.includes("@auto-"))).toBe(false);
 });
 
 test("discoverWorkspaces skips missions, test-fixtures, .stryker-tmp", async () => {

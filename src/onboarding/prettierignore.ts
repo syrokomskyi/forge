@@ -23,6 +23,7 @@ operator-owned.
   <item>RFC-1154: initial implementation — plan/apply + delimited-block reconcile.</item>
   <item>RFC-1255: Enumerate generated AGENTS.md paths (root + nested workspaces via discoverWorkspaces) in the managed block — prettier normalization byte-diverges from the generator render and trips doctor's stale check on every format-on-commit.</item>
   <item>RFC-1550: FIXED_ENTRIES gains `.forge/task/` — forge-owned task scratch paths are prettier-irrelevant and must not be normalized or linted by consumers.</item>
+  <item>F-0071: dry-run preview computes the same managed-block reconcile without writing and reports would-write/would-update plus entry add/remove sets.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -79,6 +80,14 @@ export interface PrettierignorePlanOptions {
 }
 
 export type PrettierignoreResult = "written" | "updated" | "unchanged" | "skipped";
+export type PrettierignoreDryRunResult = "would-write" | "would-update" | "unchanged" | "skipped";
+
+export interface PrettierignorePreview {
+  result: PrettierignoreDryRunResult;
+  entries: string[];
+  added: string[];
+  removed: string[];
+}
 
 function packageJsonUsesPrettier(pkg: Record<string, unknown>): boolean {
   if (typeof pkg["prettier"] !== "undefined") return true;
@@ -264,6 +273,50 @@ export function reconcilePrettierignoreContent(
     ? existing + "\n" + block + "\n"
     : existing + "\n\n" + block + "\n";
   return { next, changed: "updated" };
+}
+
+
+function existingManagedBlockEntries(existing: string): string[] {
+  const beginIdx = existing.indexOf(PRETTIERIGNORE_BLOCK_BEGIN);
+  const endIdx = existing.indexOf(PRETTIERIGNORE_BLOCK_END);
+  if (beginIdx === -1 || endIdx === -1 || endIdx <= beginIdx) return [];
+  return existing
+    .slice(beginIdx + PRETTIERIGNORE_BLOCK_BEGIN.length, endIdx)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
+
+/**
+ * Dry-run twin of applyPrettierignore: compute exactly what the managed-block
+ * reconcile would do without writing. Unbalanced markers follow apply's
+ * operator-owned/fresh-block semantics, so every planned entry is an addition.
+ */
+export async function previewPrettierignore(
+  workspaceRoot: string,
+  plan: PrettierignorePlan,
+  io?: WorkspaceIO,
+): Promise<PrettierignorePreview> {
+  if (!plan.applies) return { result: "skipped", entries: plan.entries, added: [], removed: [] };
+
+  const fio = resolveIo(io);
+  const filePath = path.join(workspaceRoot, ".prettierignore");
+  let existing = "";
+  try {
+    existing = await fio.readFile(filePath);
+  } catch {
+    // File absent — the apply path writes a fresh managed block.
+  }
+
+  const current = existingManagedBlockEntries(existing);
+  const currentSet = new Set(current);
+  const plannedSet = new Set(plan.entries);
+  const added = plan.entries.filter((entry) => !currentSet.has(entry));
+  const removed = current.filter((entry) => !plannedSet.has(entry));
+  if (existing === "") return { result: "would-write", entries: plan.entries, added, removed };
+  const { changed } = reconcilePrettierignoreContent(existing, plan.entries);
+  if (changed === "unchanged") return { result: "unchanged", entries: plan.entries, added, removed };
+  return { result: "would-update", entries: plan.entries, added, removed };
 }
 
 /**

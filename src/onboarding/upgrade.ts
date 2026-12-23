@@ -77,6 +77,8 @@ import {
 import {
   planPrettierignore,
   applyPrettierignore,
+  previewPrettierignore,
+  type PrettierignorePreview,
   type PrettierignoreResult,
 } from "./prettierignore.ts";
 import { generateNestedAgentsMd } from "./nested-agents-generate.ts";
@@ -121,7 +123,9 @@ export interface UpgradeResult {
   // RFC-1154: reconcile phase results (runs on every upgrade incl. noop).
   skillsPruned: string[];
   skillsKeptWithConsumerFiles: string[];
-  prettierignore: PrettierignoreResult;
+  prettierignore: PrettierignoreResult | PrettierignorePreview["result"];
+  /** F-0071: dry-run managed-block preview — exact add/remove surface without writing. */
+  prettierignorePreview?: PrettierignorePreview;
   /** Knowledge entries diverging between package and project — local kept. */
   knowledgeConflicts?: string[];
   /** Repo-relative path of the written conflicts report, when any. */
@@ -661,7 +665,8 @@ async function syncPackSkills(
 /**
  * RFC-1154 reconcile phase — runs on every forge upgrade, including the
  * same-version noop path: markers for synced dirs, prune stale marked dirs,
- * managed .prettierignore block. Idempotent; dry-run passes through.
+ * managed .prettierignore block. Idempotent; dry-run computes the same
+ * prettierignore reconcile as a non-writing preview.
  */
 async function reconcileGeneratedSurface(
   workspaceRoot: string,
@@ -674,7 +679,8 @@ async function reconcileGeneratedSurface(
   knowledgeConflicts: string[];
   skipped: SkippedSkill[];
   prune: PruneResult;
-  prettierignore: PrettierignoreResult;
+  prettierignore: PrettierignoreResult | PrettierignorePreview["result"];
+  prettierignorePreview?: PrettierignorePreview;
   /** Non-fatal reconcile failures — surface as warnings, never block upgrade. */
   warnings: string[];
 }> {
@@ -742,22 +748,23 @@ async function reconcileGeneratedSurface(
     }
   }
 
-  let prettierignore: PrettierignoreResult = "skipped";
-  if (!dryRun) {
-    try {
-      prettierignore = await applyPrettierignore(
-        workspaceRoot,
-        await planPrettierignore(workspaceRoot, config.paths.skillsDir, io, {
-          workspaceTypes: resolveWorkspaceTypes(config, forgeRoot),
-          workspaceSkipDirs: config.bindings?.workspaces?.skipDirs,
-        }),
-        io,
-      );
-    } catch (err) {
-      warnings.push(
-        `.prettierignore reconcile failed: ${(err as Error).message}`,
-      );
+  let prettierignore: PrettierignoreResult | PrettierignorePreview["result"] = "skipped";
+  let prettierignorePreview: PrettierignorePreview | undefined;
+  try {
+    const plan = await planPrettierignore(workspaceRoot, config.paths.skillsDir, io, {
+      workspaceTypes: resolveWorkspaceTypes(config, forgeRoot),
+      workspaceSkipDirs: config.bindings?.workspaces?.skipDirs,
+    });
+    if (dryRun) {
+      prettierignorePreview = await previewPrettierignore(workspaceRoot, plan, io);
+      prettierignore = prettierignorePreview.result;
+    } else {
+      prettierignore = await applyPrettierignore(workspaceRoot, plan, io);
     }
+  } catch (err) {
+    warnings.push(
+      `.prettierignore reconcile failed: ${(err as Error).message}`,
+    );
   }
 
   return {
@@ -776,6 +783,7 @@ async function reconcileGeneratedSurface(
     skipped: [...packResult.skipped, ...pluginResult.skipped],
     prune,
     prettierignore,
+    ...(prettierignorePreview === undefined ? {} : { prettierignorePreview }),
     warnings,
   };
 }
@@ -1408,6 +1416,9 @@ export async function runUpgrade(
         skillsPruned: reconcile.prune.pruned,
         skillsKeptWithConsumerFiles: reconcile.prune.keptWithConsumerFiles,
         prettierignore: reconcile.prettierignore,
+        ...(reconcile.prettierignorePreview === undefined
+          ? {}
+          : { prettierignorePreview: reconcile.prettierignorePreview }),
         knowledgeConflicts: reconcile.knowledgeConflicts,
         knowledgeConflictsReport: noopConflictsReport,
         flow,
@@ -1613,6 +1624,9 @@ export async function runUpgrade(
       skillsPruned: reconcile.prune.pruned,
       skillsKeptWithConsumerFiles: reconcile.prune.keptWithConsumerFiles,
       prettierignore: reconcile.prettierignore,
+      ...(reconcile.prettierignorePreview === undefined
+        ? {}
+        : { prettierignorePreview: reconcile.prettierignorePreview }),
       knowledgeConflicts,
       knowledgeConflictsReport,
       flow,

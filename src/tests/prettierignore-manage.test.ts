@@ -11,6 +11,7 @@ prettier-free consumers.</purpose>
 <CHANGE_SUMMARY>
   <item>RFC-1154: initial prettierignore plan/apply tests.</item>
   <item>RFC-1550: `.forge/task/` block entry + exactly-once-after-regeneration assertion.</item>
+  <item>F-0071/F-0072: dry-run managed-block preview and flow-worktree exclusion.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -22,6 +23,7 @@ import { join } from "node:path";
 import {
   planPrettierignore,
   applyPrettierignore,
+  previewPrettierignore,
   reconcilePrettierignoreContent,
   PRETTIERIGNORE_BLOCK_BEGIN,
   PRETTIERIGNORE_BLOCK_END,
@@ -153,6 +155,50 @@ test("generated AGENTS.md entries — root + marker-bearing nested, hand-written
   // A bare "AGENTS.md" entry would ignore hand-written nested guides too —
   // the root entry must stay anchored.
   expect(plan.entries).not.toContain("AGENTS.md");
+});
+
+test("F-0071: preview reports would-write and the exact added entries without writing", async () => {
+  await withPrettier(tmpDir);
+  const plan = await planPrettierignore(tmpDir);
+  const preview = await previewPrettierignore(tmpDir, plan);
+  expect(preview.result).toBe("would-write");
+  expect(preview.added).toEqual(plan.entries);
+  expect(preview.removed).toEqual([]);
+  expect(existsSync(join(tmpDir, ".prettierignore"))).toBe(false);
+});
+
+test("F-0071: preview reports would-update add/remove sets for an existing managed block", async () => {
+  await withPrettier(tmpDir);
+  await writeFile(
+    join(tmpDir, ".prettierignore"),
+    `dist/\n${PRETTIERIGNORE_BLOCK_BEGIN}\nstale-entry/\n${PRETTIERIGNORE_BLOCK_END}\n`,
+  );
+  const plan = await planPrettierignore(tmpDir);
+  const preview = await previewPrettierignore(tmpDir, plan);
+  expect(preview.result).toBe("would-update");
+  expect(preview.added).toContain(".forge/task/");
+  expect(preview.removed).toContain("stale-entry/");
+});
+
+test("F-0072: generated AGENTS enumeration excludes governed flow worktree siblings", async () => {
+  await withPrettier(tmpDir);
+  const header = buildGeneratedHeader({
+    filePath: "AGENTS.md",
+    ownerCommand: "agents.generate",
+    editable: true,
+  });
+  const sessionPkg = join(tmpDir, "products", "alpha@auto-session-261223-01-work", "packages", "foreign");
+  await mkdir(sessionPkg, { recursive: true });
+  await writeFile(join(sessionPkg, "package.json"), "{}");
+  await writeFile(join(sessionPkg, "AGENTS.md"), `${header}\n# Foreign\n`);
+  const realPkg = join(tmpDir, "products", "alpha", "packages", "real");
+  await mkdir(realPkg, { recursive: true });
+  await writeFile(join(realPkg, "package.json"), "{}");
+  await writeFile(join(realPkg, "AGENTS.md"), `${header}\n# Real\n`);
+
+  const plan = await planPrettierignore(tmpDir);
+  expect(plan.entries).toContain("products/alpha/packages/real/AGENTS.md");
+  expect(plan.entries.some((entry) => entry.includes("@auto-session-"))).toBe(false);
 });
 
 test("reconcile preserves operator content outside the block", async () => {

@@ -16,6 +16,7 @@ Unit tests for upgrade covering its documented public contract and regression-se
 Add the explicit resolver, namespace-aware parsing and validation, safe reference remapping, doctor/upgrade hints, and regression coverage.</item>
   <item>RFC-1515: harden forge flow worktree lifecycle against vanished paths, forge-local state, dead-holder locks and generated drift</item>
   <item>Skill supporting files (non-knowledge reference docs, nested templates) sync verbatim on init/upgrade and join the .forge-managed manifest.</item>
+  <item>F-0071: dry-run previews the managed .prettierignore mutation surface without writing.</item>
   <history>RFC-0543</history>
 </CHANGE_SUMMARY>
 */
@@ -159,6 +160,23 @@ test("forge.upgrade --dry-run writes no files", async () => {
   // forge.yaml should still have no forge section
   const yaml = await readFile(join(tempDir, "forge.yaml"), "utf8");
   expect(yaml).not.toContain("syncedVersion: 0.2.0");
+});
+
+test("F-0071: forge.upgrade --dry-run previews the .prettierignore mutation surface without writing", async () => {
+  await setupForgeSource(tempDir, "0.2.0");
+  await setupConsumerForgeYaml(tempDir, null);
+  await writeFile(join(tempDir, ".prettierrc"), "{}\n", "utf8");
+
+  const result = await runUpgrade(
+    { argv: [], flags: { "dry-run": true } },
+    makeContext(tempDir, true),
+  );
+
+  expect(result.data?.status).toBe("pass");
+  expect(result.data?.prettierignore).toBe("would-write");
+  expect(result.data?.prettierignorePreview?.added).toContain(".forge/task/");
+  expect(result.data?.prettierignorePreview?.removed).toEqual([]);
+  expect(existsSync(join(tempDir, ".prettierignore"))).toBe(false);
 });
 
 test("forge.upgrade with syncedVersion: null performs full sync", async () => {
