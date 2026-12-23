@@ -20,6 +20,7 @@ never force-pushes.</purpose>
   <item>RFC-1517: make pkg-health-10 shipped-set faithful and scan the publish ref</item>
   <item>RFC-1616: close RFC-1616 r12 trust-boundary counterexamples</item>
   <item>RFC-1616: close RFC-1616 r13 trust-boundary counterexamples</item>
+  <item>F-0056: publishTag waits for exact npm registry visibility on ci.publish lines.</item>
   <history>RFC-1491</history>
 </CHANGE_SUMMARY>
 */
@@ -176,6 +177,91 @@ describe("flow.push publications", () => {
       await readFile(join(parent, "packages", "lib-export", "package.json"), "utf8"),
     ) as { devDependencies?: Record<string, string> };
     expect(destPkg.devDependencies?.["@warpgogol/forge"]).toBe("^10.16.2");
+  }, 60_000);
+
+  it("publishTag waits for exact npm registry visibility when extract ci.publish is true (F-0056)", async () => {
+    const { repo, parent } = await initRepoWithOrigin(dirs, {
+      prefix: "flow-pub-",
+      fakeExtract: true,
+    });
+    await addPackageLine(repo);
+    await writeFile(
+      join(repo, "packages", "lib", "extract.config.yaml"),
+      "standalone: true\ndestName: lib-export\nci:\n  publish: true\n",
+    );
+    await gitExec(repo, ["add", "-A"]);
+    await gitExec(repo, ["commit", "-m", "declare ci publish"]);
+    await tag(repo, "lib@2.1.0", "lib", "2.1.0", "minor");
+
+    const urls: string[] = [];
+    let calls = 0;
+    const row = await publishTag(repo, ambientIo, {
+      line: {
+        id: "lib",
+        tagPrefix: "lib@",
+        versionFile: "packages/lib/package.json",
+        paths: ["packages/lib"],
+      },
+      tag: "lib@2.1.0",
+      npmVisibility: {
+        timeoutMs: 1_000,
+        intervalMs: 1,
+        fetchImpl: async (url) => {
+          urls.push(url);
+          calls += 1;
+          return { status: calls === 1 ? 404 : 200, body: "" };
+        },
+        sleep: async () => {},
+      },
+    });
+
+    expect(row.status).toBe("published");
+    expect(row.npmVisibility?.status).toBe("visible");
+    expect(row.npmVisibility?.attempts).toBe(2);
+    expect(urls).toEqual([
+      "https://registry.npmjs.org/lib/2.1.0",
+      "https://registry.npmjs.org/lib/2.1.0",
+    ]);
+    const destPkg = JSON.parse(
+      await readFile(join(parent, "packages", "lib-export", "package.json"), "utf8"),
+    ) as { version?: string };
+    expect(destPkg.version).toBe("2.1.0");
+  }, 60_000);
+
+  it("publishTag fails closed when exact npm visibility times out after the destination push (F-0056)", async () => {
+    const { repo } = await initRepoWithOrigin(dirs, {
+      prefix: "flow-pub-",
+      fakeExtract: true,
+    });
+    await addPackageLine(repo);
+    await writeFile(
+      join(repo, "packages", "lib", "extract.config.yaml"),
+      "standalone: true\ndestName: lib-export\nci:\n  publish: true\n",
+    );
+    await gitExec(repo, ["add", "-A"]);
+    await gitExec(repo, ["commit", "-m", "declare ci publish"]);
+    await tag(repo, "lib@2.1.0", "lib", "2.1.0", "minor");
+
+    const row = await publishTag(repo, ambientIo, {
+      line: {
+        id: "lib",
+        tagPrefix: "lib@",
+        versionFile: "packages/lib/package.json",
+        paths: ["packages/lib"],
+      },
+      tag: "lib@2.1.0",
+      npmVisibility: {
+        timeoutMs: 2,
+        intervalMs: 1,
+        fetchImpl: async () => ({ status: 404, body: "" }),
+        sleep: async () => {},
+      },
+    });
+
+    expect(row.status).toBe("failed");
+    expect(row.destHead).toMatch(/^[0-9a-f]{40}$/);
+    expect(row.npmVisibility?.status).toBe("timeout");
+    expect(row.error).toContain("not certified installable");
   }, 60_000);
 
   it("a baseline-annotated tag reports skipped-baseline and never reaches the extract (AC-6)", async () => {
