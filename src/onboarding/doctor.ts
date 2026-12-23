@@ -1315,45 +1315,40 @@ function checkProfileIdKnown(workspaceRoot: string, forgeRoot: string): DoctorCh
 function checkMemoryLayer(workspaceRoot: string): DoctorCheck {
   const health = checkMemoryLayerHealth(workspaceRoot);
 
+  const dailyLeak = !health.gitignoreCoversDaily && health.dailyFileCount > 0;
+  const jotsLeak = !health.gitignoreCoversJots && health.jotFileCount > 0;
+  const overBudget = health.memoryMdExists && health.memoryMdChars > health.budget;
+
   if (!health.memoryMdExists) {
+    const missingMemoryLeaks = [
+      ...(dailyLeak ? [`${health.dailyFileCount} daily file(s) not covered by .gitignore — add the forge-agent-memory block`] : []),
+      ...(jotsLeak ? [`${health.jotFileCount} jot journal file(s) not covered by .gitignore — add the forge-agent-jots block before local pain narratives can be committed`] : []),
+    ];
     return {
       name: "memory-layer",
-      status: "pass",
-      message: "Memory layer not initialized — run 'forge project.create' or 'forge upgrade' to scaffold .agents/memory/",
+      status: missingMemoryLeaks.length > 0 ? "warn" : "pass",
+      message: missingMemoryLeaks.length > 0
+        ? missingMemoryLeaks.join("; ")
+        : "Memory layer not initialized — run 'forge project.create' or 'forge upgrade' to scaffold .agents/memory/",
     };
   }
 
-  const overBudget = health.memoryMdChars > health.budget;
-  const leakRisk = (!health.gitignoreCoversDaily && health.dailyFileCount > 0) || !health.gitignoreCoversJots;
-
-  if (overBudget && leakRisk) {
-    return {
-      name: "memory-layer",
-      status: "warn",
-      message: `MEMORY.md over budget (${health.memoryMdChars}/${health.budget} chars); ${health.dailyFileCount} daily file(s) untracked by .gitignore — add forge-agent-memory block`,
-    };
-  }
-
-  if (overBudget) {
-    return {
-      name: "memory-layer",
-      status: "warn",
-      message: `MEMORY.md over budget (${health.memoryMdChars}/${health.budget} chars) — compact or promote to skill knowledge`,
-    };
-  }
-
-  if (leakRisk) {
-    return {
-      name: "memory-layer",
-      status: "warn",
-      message: `${health.dailyFileCount} daily file(s) not covered by .gitignore — add forge-agent-memory block to prevent committing ephemeral logs`,
-    };
+  const leaks = [
+    ...(dailyLeak ? [`${health.dailyFileCount} daily file(s) lack forge-agent-memory ignore coverage`] : []),
+    ...(jotsLeak ? [`${health.jotFileCount} jot journal file(s) lack forge-agent-jots ignore coverage`] : []),
+  ];
+  if (overBudget || leaks.length > 0) {
+    const parts = [
+      ...(overBudget ? [`MEMORY.md over budget (${health.memoryMdChars}/${health.budget} chars)`] : []),
+      ...leaks,
+    ];
+    return { name: "memory-layer", status: "warn", message: parts.join("; ") };
   }
 
   return {
     name: "memory-layer",
     status: "pass",
-    message: `MEMORY.md ${health.memoryMdChars}/${health.budget} chars; ${health.dailyFileCount} daily file(s); daily gitignore ${health.gitignoreCoversDaily ? "covers" : "absent"}; jots gitignore ${health.gitignoreCoversJots ? "covers" : "missing"}`,
+    message: `MEMORY.md ${health.memoryMdChars}/${health.budget} chars; ${health.dailyFileCount} daily file(s); ${health.jotFileCount} jot journal file(s); daily gitignore ${health.gitignoreCoversDaily ? "covers" : "absent"}; jots gitignore ${health.gitignoreCoversJots ? "covers" : "absent"}`,
   };
 }
 

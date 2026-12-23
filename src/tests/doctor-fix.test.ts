@@ -133,6 +133,32 @@ test("doctor --fix compacts over-budget MEMORY.md", async () => {
   expect(after).toContain("- keep");
 });
 
+
+test("doctor memory-layer warns only when jot journal files exist without ignore coverage", async () => {
+  await writeFile(join(tempDir, "forge.yaml"), FORGE_YAML, "utf8");
+  await mkdir(join(tempDir, ".agents", "jots"), { recursive: true });
+  await writeFile(join(tempDir, ".agents", "jots", "direct-main.ndjson"), "{}\n", "utf8");
+
+  const uncovered = await runDoctor({ argv: [], flags: {} }, makeContext());
+  const uncoveredCheck = uncovered.data!.checks.find((c) => c.name === "memory-layer");
+  expect(uncoveredCheck!.status).toBe("warn");
+  expect(uncoveredCheck!.message).toContain("jot journal");
+  expect(uncoveredCheck!.message).toContain("forge-agent-jots");
+
+  await writeFile(join(tempDir, ".gitignore"), "# forge-agent-jots\n.agents/jots/\n# /forge-agent-jots\n", "utf8");
+  const covered = await runDoctor({ argv: [], flags: {} }, makeContext());
+  const coveredCheck = covered.data!.checks.find((c) => c.name === "memory-layer");
+  expect(coveredCheck!.status).toBe("pass");
+});
+
+test("doctor memory-layer does not false-positive on missing jot ignore coverage when no journals exist", async () => {
+  await writeFile(join(tempDir, "forge.yaml"), FORGE_YAML, "utf8");
+  const result = await runDoctor({ argv: [], flags: {} }, makeContext());
+  const check = result.data!.checks.find((c) => c.name === "memory-layer");
+  expect(check!.status).toBe("pass");
+  expect(check!.message).not.toContain("lack forge-agent-jots");
+});
+
 test("doctor without --fix produces no fixes array and does not mutate", async () => {
   await writeFile(join(tempDir, "forge.yaml"), FORGE_YAML, "utf8");
   await makeStaleWorkspace();

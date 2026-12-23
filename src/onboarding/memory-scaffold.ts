@@ -28,6 +28,8 @@ export const DEFAULT_MEMORY_BUDGET = 4096;
 
 const MEMORY_DIR = ".agents/memory";
 export const JOTS_GITIGNORE_ENTRY = ".agents/jots/";
+export const JOTS_GITIGNORE_START = "# forge-agent-jots";
+export const JOTS_GITIGNORE_END = "# /forge-agent-jots";
 const DAILY_DIR = "daily";
 const MEMORY_MD = "MEMORY.md";
 const GITKEEP = ".gitkeep";
@@ -64,6 +66,7 @@ export interface MemoryLayerHealth {
   budget: number;
   gitignoreCoversDaily: boolean;
   gitignoreCoversJots: boolean;
+  jotFileCount: number;
   dailyFileCount: number;
   memoryMdExists: boolean;
 }
@@ -72,30 +75,32 @@ export interface MemoryLayerHealth {
 // Scaffold
 // ---------------------------------------------------------------------------
 
-function hasGitignoreBlock(content: string): boolean {
-  return content.includes(MEMORY_GITIGNORE_START) && content.includes(MEMORY_GITIGNORE_END);
+function markerBlock(startMarker: string, entry: string, endMarker: string): string {
+  return `${startMarker}\n${entry}\n${endMarker}`;
 }
 
-function insertGitignoreBlock(existingContent: string): string {
-  const block = `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${JOTS_GITIGNORE_ENTRY}\n${MEMORY_GITIGNORE_END}`;
-
-  if (existingContent.length === 0) {
-    return block + "\n";
+function replaceOrAppendBlock(content: string, startMarker: string, entry: string, endMarker: string): string {
+  const block = markerBlock(startMarker, entry, endMarker);
+  const start = content.indexOf(startMarker);
+  const end = content.indexOf(endMarker, start + startMarker.length);
+  if (start >= 0 && end >= 0) {
+    // The marker-delimited region is forge-owned. Re-rendering it heals both
+    // pre-RFC-0091 missing entries and the first rollout's misplaced jots line.
+    const afterEnd = end + endMarker.length;
+    return `${content.slice(0, start)}${block}${content.slice(afterEnd)}`;
   }
+  const trimmed = content.length === 0 ? "" : (content.endsWith("\n") ? content : `${content}\n`);
+  return `${trimmed}${trimmed === "" ? "" : "\n"}${block}\n`;
+}
 
-  if (hasGitignoreBlock(existingContent)) {
-    // Heal marker blocks written before RFC-0091: keep the user's file stable
-    // apart from inserting the single missing jots entry inside the markers.
-    if (existingContent.includes(JOTS_GITIGNORE_ENTRY)) return existingContent;
-    return existingContent.replace(
-      `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n`,
-      `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${JOTS_GITIGNORE_ENTRY}\n`,
-    );
-  }
+function normalizeManagedIgnoreBlocks(existingContent: string): string {
+  let updated = replaceOrAppendBlock(existingContent, MEMORY_GITIGNORE_START, `${MEMORY_DIR}/${DAILY_DIR}/`, MEMORY_GITIGNORE_END);
+  updated = replaceOrAppendBlock(updated, JOTS_GITIGNORE_START, JOTS_GITIGNORE_ENTRY, JOTS_GITIGNORE_END);
+  return updated;
+}
 
-  // Ensure existing content ends with a newline before appending
-  const trimmed = existingContent.endsWith("\n") ? existingContent : existingContent + "\n";
-  return trimmed + "\n" + block + "\n";
+function ignoreEntryPresent(content: string, entry: string): boolean {
+  return content.split(/\r?\n/).some((line) => line.trim() === entry && !line.trimStart().startsWith("#"));
 }
 
 export function scaffoldMemoryLayer(workspaceRoot: string): MemoryScaffoldResult {
@@ -128,17 +133,12 @@ export function scaffoldMemoryLayer(workspaceRoot: string): MemoryScaffoldResult
     created.push(`${MEMORY_DIR}/${DAILY_DIR}/${GITKEEP}`);
   }
 
-  // .gitignore — add marker block if absent
+  // .gitignore — maintain the two forge-owned marker blocks idempotently.
   const gitignorePath = path.join(workspaceRoot, ".gitignore");
-  if (fs.existsSync(gitignorePath)) {
-    const existing = fs.readFileSync(gitignorePath, "utf8");
-    const updated = insertGitignoreBlock(existing);
-    if (updated !== existing) {
-      fs.writeFileSync(gitignorePath, updated, "utf8");
-      gitignoreUpdated = true;
-    }
-  } else {
-    fs.writeFileSync(gitignorePath, `${MEMORY_GITIGNORE_START}\n${MEMORY_DIR}/${DAILY_DIR}/\n${JOTS_GITIGNORE_ENTRY}\n${MEMORY_GITIGNORE_END}\n`, "utf8");
+  const existing = fs.existsSync(gitignorePath) ? fs.readFileSync(gitignorePath, "utf8") : "";
+  const updated = normalizeManagedIgnoreBlocks(existing);
+  if (updated !== existing) {
+    fs.writeFileSync(gitignorePath, updated, "utf8");
     gitignoreUpdated = true;
   }
 
@@ -181,14 +181,21 @@ export function checkMemoryLayerHealth(workspaceRoot: string): MemoryLayerHealth
     dailyFileCount = entries.filter((e) => e !== GITKEEP).length;
   }
 
-  // Gitignore coverage — markers cover daily memory; RFC-0091 adds the
-  // repository-local jot journal root inside the same marker pair.
+  // Effective ignore coverage is line-oriented; the marker blocks are the
+  // scaffold's write contract, while a deliberate user-owned equivalent line
+  // still counts as coverage for health purposes.
   let gitignoreCoversDaily = false;
   let gitignoreCoversJots = false;
   if (fs.existsSync(gitignorePath)) {
     const content = fs.readFileSync(gitignorePath, "utf8");
-    gitignoreCoversDaily = hasGitignoreBlock(content);
-    gitignoreCoversJots = gitignoreCoversDaily && content.includes(JOTS_GITIGNORE_ENTRY);
+    gitignoreCoversDaily = ignoreEntryPresent(content, `${MEMORY_DIR}/${DAILY_DIR}/`);
+    gitignoreCoversJots = ignoreEntryPresent(content, JOTS_GITIGNORE_ENTRY);
+  }
+
+  const jotsDirPath = path.join(workspaceRoot, ".agents", "jots");
+  let jotFileCount = 0;
+  if (fs.existsSync(jotsDirPath)) {
+    jotFileCount = fs.readdirSync(jotsDirPath).filter((entry) => entry.endsWith(".ndjson")).length;
   }
 
   const budget = resolveMemoryBudget(workspaceRoot);
@@ -198,6 +205,7 @@ export function checkMemoryLayerHealth(workspaceRoot: string): MemoryLayerHealth
     budget,
     gitignoreCoversDaily,
     gitignoreCoversJots,
+    jotFileCount,
     dailyFileCount,
     memoryMdExists,
   };
