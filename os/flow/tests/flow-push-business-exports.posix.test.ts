@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rmrfSettled(dir);
 }, 20_000);
 
-async function businessFixture(opts: { declareExports: boolean }): Promise<{ repo: string; business: string; extractLog: string }> {
+async function businessFixture(opts: { declareExports: boolean; verifierReviewedThrough?: string }): Promise<{ repo: string; business: string; extractLog: string }> {
   const initial = await initRepoWithOrigin(dirs, { prefix: "flow-bizexp-", fakeExtract: true });
   const business = join(initial.parent, "business");
   const products = join(business, "products");
@@ -40,7 +40,11 @@ async function businessFixture(opts: { declareExports: boolean }): Promise<{ rep
     roster: "system/products.yaml",
   };
   if (opts.declareExports) businessBlock["exportsDir"] = "exports";
-  await writeFile(join(business, "forge.yaml"), stringifyYaml({ schema: "forge/config@1", push: { expectedRemote: initial.originUrl }, business: businessBlock }), "utf8");
+  const pushPolicy: Record<string, unknown> = { expectedRemote: initial.originUrl };
+  if (opts.verifierReviewedThrough !== undefined) {
+    pushPolicy["verifierReviewedThrough"] = opts.verifierReviewedThrough;
+  }
+  await writeFile(join(business, "forge.yaml"), stringifyYaml({ schema: "forge/config@1", push: pushPolicy, business: businessBlock }), "utf8");
   await writeFile(
     join(business, "system", "products.yaml"),
     stringifyYaml({ schema: "forge/business-roster@1", products: [{ id: "forge", path: "products/forge", remote: null, profile: "forge-shell", status: "active" }] }),
@@ -91,6 +95,37 @@ async function extractLog(path: string): Promise<string> {
 }
 
 describe("flow.push business export destinations", () => {
+
+  it("F-0055: the root-owned review baseline exempts already-reviewed trailer commits in business topology", async () => {
+    const seeded = await businessFixture({ declareExports: false });
+    const repo = seeded.repo;
+    await writeFile(join(repo, "reviewed.txt"), "reviewed\n", "utf8");
+    await gitExec(repo, ["add", "reviewed.txt"]);
+    await gitExec(repo, ["commit", "-qm", "reviewed verifier evidence\n\nX-Verifier-Report: docs/reviews/reviewed.md"]);
+    const reviewed = (await gitExec(repo, ["rev-parse", "HEAD"])).stdout.trim();
+    await writeFile(
+      join(seeded.business, "forge.yaml"),
+      stringifyYaml({
+        schema: "forge/config@1",
+        push: { expectedRemote: (await gitExec(repo, ["remote", "get-url", "origin"])).stdout.trim(), verifierReviewedThrough: reviewed },
+        business: {
+          schema: "forge/business@1",
+          role: "business-control-plane",
+          mode: "direct",
+          forgeVersion: "11.0.0",
+          productsDir: "products",
+          roster: "system/products.yaml",
+        },
+      }),
+      "utf8",
+    );
+
+    const digest = await collectDigest(repo, ambientIo, { fetch: false });
+    const result = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: true });
+    expect(result.diagnostics.map((d) => d.ruleId), JSON.stringify(result.diagnostics)).not.toContain("FLOW-PUSH-08");
+    expect(result.verifierReviewBaseline).toMatchObject({ status: "applied", declared: reviewed, exempted: [reviewed] });
+    expect(result.diagnostics.some((d) => d.ruleId === "FLOW-PUSH-17")).toBe(true);
+  }, 90_000);
   it("AC-1: missing exportsDir refuses before refs are pushed and before repo-extract spawns", async () => {
     const { repo, extractLog: log } = await businessFixture({ declareExports: false });
     await addPackageLine(repo);

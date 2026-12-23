@@ -19,6 +19,7 @@ path.</purpose>
 <CHANGE_SUMMARY>
   <item>F-0064: export publicationDependencyOverrides for flow.publication.retry and point the FLOW-PUSH-05 fixHint at the governed republication surface</item>
   <item>F-0070: the refs push retries bounded transport transients and never retries refusal-class failures.</item>
+  <item>F-0055: the root-owned verifier review baseline is honored in business topology instead of being dropped with product-local policy.</item>
   <item>RFC-0047: pre-push business export destination preflight</item>
 <item>RFC-1633: serialize evidence consults + bestEffort reader mode (RFC-1633)</item>
 <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
@@ -759,10 +760,20 @@ export async function pushFlow(
     if (rootOwned) {
       // RFC-0043: in a business topology review policy is root-owned. The
       // product-local committed baseline cannot exempt trailer commits across
-      // repository boundaries, so central policy intentionally keeps the
-      // stricter explicit-acceptance path.
+      // repository boundaries, but the control plane's own declared baseline
+      // is the authority-bearing replacement — dropping it made every business
+      // push rescan already-reviewed history (F-0055).
       declaredReview = rootOwned.push.requireVerifierReview;
-      committed = { kind: "missing" };
+      committed =
+        typeof rootOwned.push.verifierReviewedThrough === "string"
+          ? {
+              kind: "doc",
+              doc: {
+                push: { verifierReviewedThrough: rootOwned.push.verifierReviewedThrough },
+              },
+              raw: `push:\n  verifierReviewedThrough: ${rootOwned.push.verifierReviewedThrough}\n`,
+            }
+          : { kind: "missing" };
     }
   } catch {
     committed = { kind: "unverifiable" };
