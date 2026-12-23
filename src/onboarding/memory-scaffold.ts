@@ -202,8 +202,6 @@ export function checkMemoryLayerHealth(workspaceRoot: string): MemoryLayerHealth
   const memoryDir = path.join(workspaceRoot, MEMORY_DIR);
   const dailyDirPath = path.join(memoryDir, DAILY_DIR);
   const memoryMdPath = path.join(memoryDir, MEMORY_MD);
-  const gitignorePath = path.join(workspaceRoot, ".gitignore");
-
   // MEMORY.md char count
   let memoryMdChars = 0;
   const memoryMdExists = fs.existsSync(memoryMdPath);
