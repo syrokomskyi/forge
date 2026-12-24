@@ -21,6 +21,7 @@ the expectation instead of trusting the declared expectationSource.
   <item>Declarations compare acceptance-time vs current bytes; a loosen-then-restore within range stays unchanged.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0096: showManyTyped carries the cat-file batch envelope object type and size so consumers reproduce per-read show envelopes exactly</item>
   <item>RFC-1616: caller-side flux ride-out on the origin single-read channels — transient bookkeeping flux retries within a bounded budget, honest answers never re-read (CX-r32-A sanction)</item>
   <item>RFC-1616: close RFC-1616 r13 trust-boundary counterexamples</item>
   <item>RFC-1616: close RFC-1616 r14 trust-boundary counterexamples</item>

@@ -19,7 +19,7 @@ enumeration and the scan falls back to the exact per-commit path.
   <item>Merge and root commits route by the authoritative %P parent list rather than by output-shape inference; root commits reproduce today's unverifiable verdict exactly even though git log would print their full add diff.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
-  <item>RFC-0096: initial batched claim/delta readers with structural framing validation</item>
+  <item>RFC-0096: initial batched claim/delta readers with structural framing validation — sha-set plus count framing defence, %P merge/root routing, scan-wide fail-closed fallback</item>
 </CHANGE_SUMMARY>
 */
 

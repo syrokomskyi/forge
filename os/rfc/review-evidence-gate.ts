@@ -7,6 +7,7 @@ verdicts before flow.integrate may land the branch.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0096: claimEvidence reads the range in one batched consult when framing validates, falling back scan-wide to the verbatim per-commit path</item>
   <item>RFC-0088 review r2 F-8/F-9: verified-revert net delta judged from the fork point; RFC document lookup shared (locateRfcDocument)</item>
 <item>RFC-0083: expose the review gate runtime artifact identity</item>
 <item>RFC-0031: direct runtime classifier wiring</item>

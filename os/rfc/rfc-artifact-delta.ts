@@ -9,6 +9,7 @@ unprovable mutation closed before independent-review freshness is consulted.</pu
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0096: scanRfcArtifactDeltas batched delta reads with %P merge/root routing, typed showMany content batching reproducing the legacy show envelope exactly, scan-wide fallback</item>
   <item>RFC-0031: initial terminal lifecycle artifact-delta classifier</item>
   <item>RFC-0031: dependency-injected runtime classifier wiring</item>
   <item>RFC-0088: terminal-reverted class for violations cleared by a verified git revert</item>

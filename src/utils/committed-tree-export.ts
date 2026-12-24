@@ -11,6 +11,7 @@
   <item>Committed paths and symlink targets are bounded to the export root; out-of-bounds links degrade to plain target text.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>RFC-0096: parseCatFileBatchTyped typed core carries envelope type+size; parseCatFileBatchBytes derives</item>
   <item>RFC-0076: extract the hardened committed-tree export so base-authority construction can reuse the same byte-faithful boundary</item>
 </CHANGE_SUMMARY>
 */
