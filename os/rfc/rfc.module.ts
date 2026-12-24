@@ -63,6 +63,7 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
   const { runRfcEvidenceSync } = await import("./handlers/rfc-evidence-sync.ts");
   const { runRfcVerifyWorkspace } = await import("./verify-workspace.ts");
   const { runRfcReviewDispatch } = await import("./handlers/review-dispatch.ts");
+  const { runRfcReviewLint } = await import("./handlers/review-lint.ts");
   // ── rfc.list ─────────────────────────────────────────────────────────────;
   return {
     name: "rfc",
@@ -209,6 +210,45 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         // The gate derives rfc-validate's domain from this declaration.
         reads: ["docs/rfcs/**", "docs/specs/**", "docs/architecture-dna.md", "forge.yaml"],
         execute: runRfcValidate,
+      },
+      {
+        name: "rfc.review.lint",
+        mutatesState: false,
+        execOnReadOnly: true,
+        contract: "rfc",
+        rules: [
+          { id: "REVIEW-LINT-01", severity: "error" },
+          { id: "REVIEW-LINT-02", severity: "error" },
+          { id: "REVIEW-LINT-03", severity: "error" },
+          { id: "REVIEW-LINT-04", severity: "error" },
+          { id: "REVIEW-LINT-05", severity: "error" },
+          { id: "REVIEW-LINT-06", severity: "error" },
+          { id: "REVIEW-LINT-07", severity: "error" },
+          { id: "REVIEW-LINT-08", severity: "error" },
+        ],
+        cacheable: false,
+        description:
+          "RFC-0092: lint one uncommitted fo-review report against the review-evidence gate's own predicates — " +
+          "canonical path, persisted contract, findings schema, capture completeness, candidate freshness, ordering — " +
+          "so contract errors surface before the report becomes immutable evidence.",
+        scope: "workspace",
+        flags: {
+          file: {
+            kind: "string",
+            description: "The drafted report path, tracked or not (required).",
+          },
+          "expect-candidate": {
+            kind: "string",
+            description: "The revision the report must name as candidateSha (default: HEAD).",
+          },
+        },
+        reads: [
+          "docs/reviews/**",
+          "docs/remediation/events/**",
+          "forge.yaml",
+          ".git/**",
+        ],
+        execute: runRfcReviewLint,
       },
       {
         name: "rfc.command-lifecycle.validate",

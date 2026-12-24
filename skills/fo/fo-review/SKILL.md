@@ -393,9 +393,13 @@ The table is uniform across kinds — severity and status drive verdict arithmet
 - `status: open` on an observation is malformed. If the consequence is material, classify it `warning` or `critical` instead. Security, privacy, truthfulness, reliability, data integrity, accessibility, inclusivity, and constitutional-floor consequences must not be under-classified because the patch looks small.
 - Pure taste remains unrecorded. Deferral is not a waiver, dispute, or permission to forget: capture creates remediation backlog truth.
 
+### Lint before capture
+
+Before any capture or commit, the report file is placed at its canonical workspace-relative path uncommitted and machine-linted: invoke `rfc.review.lint --file <workspace-relative-report-path> --json` in the target workspace, resolving the Forge invocation exactly as step 4 of the independent-review ceremony prescribes (workspace-built `node packages/forge/dist/bin/cli.js` in the Forge authoring repository, the authority-bearing pinned runtime elsewhere). The lint judges the same grammar the integration gate will judge — canonical path and filename, persisted-contract frontmatter, forge/review-findings@2 entries and verdict arithmetic, capture completeness, candidate shape and freshness — and exits non-zero with one finding per violation. Fix every `error` finding in place and re-lint until the verdict is `pass` with zero error findings; a lint failure is never committed and never worked around, because the gate will refuse the same evidence after commit with a full re-review cycle as the only escape. `notEvaluated` honesty surfaces (an unresolvable git read, a malformed capture event) are treated as failures for the pre-commit judgment: repair the cause or wait, never commit past them. Only then is capture generated against the now-stable bytes.
+
 ### Capture at report persistence
 
-When the dispatcher persists a v2 report, it invokes `remediation.capture --review <workspace-relative-report-path> --json` in the target workspace before committing the evidence. The report plus every capture event artifact travel in the same evidence commit whenever capture mutates the repository. There is no pre-v2/prose fallback. If capture fails, the evidence round is invalid: repair the structured report or capture input and rerun; never hand-edit canonical remediation events.
+When the dispatcher persists a v2 report — lint-clean per the preceding subsection — it invokes `remediation.capture --review <workspace-relative-report-path> --json` in the target workspace before committing the evidence. The report plus every capture event artifact travel in the same evidence commit whenever capture mutates the repository. There is no pre-v2/prose fallback. If capture fails, the evidence round is invalid: repair the structured report or capture input and rerun; never hand-edit canonical remediation events.
 
 ### 6. Produce the report
 
