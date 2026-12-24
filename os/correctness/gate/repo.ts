@@ -369,9 +369,17 @@ export function checkTarget(check: string): string | null {
   // Leading and trailing runs — absolute spellings, terminal slashes and
   // terminal dots — are preserved byte-exactly.
   const ordinary = segments.map((seg) => seg !== "" && seg !== ".");
-  const out = segments.filter((seg, i) => {
+  const collapsed = segments.filter((seg, i) => {
     if (seg !== "" && seg !== ".") return true;
     return !(ordinary.slice(0, i).some(Boolean) && ordinary.slice(i + 1).some(Boolean));
   });
-  return out.join("/");
+  // Leading "." segments are OS-insignificant everywhere (a dot component
+  // never changes resolution context), so `./x` and `x` are the same file
+  // and MUST share one dedupe key — except when the path carries a ".."
+  // component: there git's own cwd-relative resolution of the leading-./
+  // form is verdict-significant (a pre-change behavior, however questionable),
+  // so the spelling is preserved byte-exactly and never canonicalized at all.
+  if (collapsed.includes("..")) return raw;
+  const joined = collapsed.join("/");
+  return joined.replace(/^(\.\/)*/, "");
 }

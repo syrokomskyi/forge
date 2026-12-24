@@ -58,6 +58,17 @@ describe("checkTarget canonicalization contract (RFC-0094 review round 2)", () =
     expect(checkTarget("test:a/ b.ts")).toBe("a/ b.ts");
   });
 
+  it("collapses leading dot segments when no .. is present — ./x and x share one dedupe key (finding-15)", () => {
+    expect(checkTarget("test:././a/b.ts")).toBe("a/b.ts");
+    expect(checkTarget("test:./././a/b.ts")).toBe("a/b.ts");
+    expect(checkTarget("test:a/./b/./c.ts")).toBe("a/b/c.ts");
+  });
+
+  it("preserves leading dots byte-exactly when a .. component is present — git cwd-relative semantics unchanged", () => {
+    expect(checkTarget("test:./a/../b.ts")).toBe("a/../b.ts");
+    expect(checkTarget("test:././a/../b.ts")).toBe("./a/../b.ts");
+  });
+
   it("keeps canonical spellings identical — no double encoding", () => {
     expect(checkTarget("test:a/b.ts")).toBe("a/b.ts");
     expect(checkTarget("test:./a/b.ts")).toBe("a/b.ts");
