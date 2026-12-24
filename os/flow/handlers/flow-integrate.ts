@@ -1872,6 +1872,7 @@ async function integrateFlowBranchAttempt(
           gateScriptSha256: await scriptIdentitySha256(io, REVIEW_EVIDENCE_GATE_SCRIPT_PATH),
         };
         const reviewPreexisting = (await readPhaseVerdict(io, common, "review-evidence-gate", reviewInputs)) !== null;
+        const reviewStart = Date.now();
         const reviewEvidence = await measuredVerdictPhase({
           phase: "review-evidence-gate",
           inputs: reviewInputs,
@@ -1907,6 +1908,7 @@ async function integrateFlowBranchAttempt(
             phase: "review-evidence-gate",
             outcome: "refused",
             ruleId: reviewEvidence.terminalViolations.length > 0 ? "FLOW-INT-22" : "FLOW-INT-21",
+            durationMs: Date.now() - reviewStart,
           });
           return {
             status: "skipped",
@@ -1917,6 +1919,7 @@ async function integrateFlowBranchAttempt(
         primePhases.push({
           phase: "review-evidence-gate",
           outcome: reviewPreexisting ? "reused" : "ok",
+          durationMs: Date.now() - reviewStart,
         });
 
         // Phase 2 — repository-gate.
@@ -1929,6 +1932,7 @@ async function integrateFlowBranchAttempt(
           ),
         };
         const gatePreexisting = (await readPhaseVerdict(io, common, "repository-gate", gateInputs)) !== null;
+        const gateStart = Date.now();
         const gate = await measuredVerdictPhase({
           phase: "repository-gate",
           cacheable: hookAuthority.containmentProven,
@@ -1970,6 +1974,7 @@ async function integrateFlowBranchAttempt(
             phase: "repository-gate",
             outcome: "refused",
             ruleId: "FLOW-INT-05",
+            durationMs: Date.now() - gateStart,
             ...(gate.reportPath !== undefined ? { reportPath: gate.reportPath } : {}),
           });
           return {
@@ -1981,6 +1986,7 @@ async function integrateFlowBranchAttempt(
         primePhases.push({
           phase: "repository-gate",
           outcome: gatePreexisting ? "reused" : "ok",
+          durationMs: Date.now() - gateStart,
           ...(gate.reportPath !== undefined ? { reportPath: gate.reportPath } : {}),
         });
 
@@ -1994,6 +2000,7 @@ async function integrateFlowBranchAttempt(
           gateScriptSha256: await scriptIdentitySha256(io, correctnessCliPath),
         };
         const correctnessPreexisting = (await readPhaseVerdict(io, common, "correctness-gate", correctnessInputs)) !== null;
+        const correctnessStart = Date.now();
         const correctness = await measuredVerdictPhase({
           phase: "correctness-gate",
           cacheable: opts.acceptWeakening === undefined &&
@@ -2039,6 +2046,7 @@ async function integrateFlowBranchAttempt(
             phase: "correctness-gate",
             outcome: "refused",
             ruleId: "FLOW-INT-18",
+            durationMs: Date.now() - correctnessStart,
             ...(correctness.bundlePath !== undefined ? { reportPath: correctness.bundlePath } : {}),
           });
           return {
@@ -2050,6 +2058,7 @@ async function integrateFlowBranchAttempt(
         primePhases.push({
           phase: "correctness-gate",
           outcome: correctnessPreexisting ? "reused" : "ok",
+          durationMs: Date.now() - correctnessStart,
           ...(correctness.bundlePath !== undefined ? { reportPath: correctness.bundlePath } : {}),
         });
 
