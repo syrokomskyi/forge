@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.3.0] — Unreleased
+
+### Added
+
+- `rfc.review.lint` (RFC-0092): lint one drafted fo-review report before it is committed, through the integrate gate's own predicates — canonical path and filename, persisted-contract frontmatter, forge/review-findings@2 entries and verdict arithmetic, capture completeness over the joint-commit substrate, candidate shape and freshness, newest-review ordering prediction and dispatch receipt binding (REVIEW-LINT-01..08). The integration gate refuses malformed review evidence only after it is committed and immutable, costing a full re-review cycle per contract error; the lint surfaces the same judgment while the draft can still be fixed in place, exits 1 with one finding per violation, keeps `--json` stdout machine-clean, and declares `notEvaluated` honesty surfaces (ordering tie-breaks, vacuous empty-range freshness, failed git probes) instead of reporting unproven surfaces as passed. The `fo-review` skill lints the draft at its canonical path before capture and commits only a passing report jointly with its capture events.
+- Integration phase-timing coverage (RFC-0097): every second of `flow.integrate` now lands in a named phase — `startup` anchored at entry, signpost segments (`resolve`, `dirty-consult`) attributing the straight-line consultations between measured phases, per-validator `preflight:<validator>` sub-phases, and a `recording` phase for lifecycle bookkeeping. Lock acquisition carries `lock-wait` attribution with `waitedFor`/`budgetMs`/`endedBy`; foreign-operation waits in preflight accumulate across re-consults with `endedBy ∈ {cleared, budget, refused}` and the FLOW-INT-03 refusal naming the waited duration. Signpost segments suspend inside nested measurements so nothing is double-counted. The integrate/integrate-refusal journal events and gate-run records carry `phaseTimings` plus `unattributedMs` — including the throw path — and the pretty output prints the timing breakdown on success and refusal alike, so the minutes that used to vanish between phases are now visible by name.
+
+### Fixed
+
+- Verifier-spawn honesty in the correctness gate (RFC-0093): the spawn no longer kills silently — SIGTERM with a five-second grace before SIGKILL, directed at the process rather than a group that could never reach the detached oracles. The gate budget is read from the session's committed `forge.yaml` through the same channel the gate itself is judged by: a declared `correctness.gateTimeoutMs` within bounds wins, otherwise the budget derives as `max(600000, oracleTimeoutMs + 120000)`, ending the contradiction of a 300-second oracle under a 120-second gate. Timeouts now refuse as `failureClass: timeout` with budget, elapsed time, load average and the in-flight oracle named; external kills refuse as `failureClass: killed` with the signal; "could not start" is reserved for genuine spawn failures. The gate writes progress lines before each oracle and on SIGTERM kills the in-flight oracle process groups, removes the run root and exits 143 — no orphaned vitest processes. A session that changes only `gateTimeoutMs` no longer counts as correctness weakening, and an invalid value refuses on the committed side.
+
 ## [12.2.1] — Unreleased
 
 ### Fixed
