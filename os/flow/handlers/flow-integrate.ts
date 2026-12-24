@@ -1825,7 +1825,15 @@ async function integrateFlowBranchAttempt(
         // hashed into the fingerprint, so any remediation of it invalidates
         // the primed tuple and the priming cost is wasted deterministically.
         // The freeze's own exclusion predicate is the only honest test.
-        const freezeVisibleDirt = classified.filter(
+        // RFC-0095 review r1 F-10: the scan must be fresh — the predictive
+        // preflight's dirty-tree data is stale by the time priming reaches the
+        // freeze (validators may self-dirty the worktree in between), so
+        // re-scan the porcelain status here, immediately before use.
+        const freshStatus = await git(wtPath, io, ["status", "--porcelain=v1", "--untracked-files=all"]);
+        const freshEntries = freshStatus.exitCode === 0
+          ? freshStatus.stdout.split("\n").filter((line) => line.trim() !== "")
+          : [];
+        const freezeVisibleDirt = classifyDirtyTree(freshEntries).filter(
           (c) => c.path !== ".git" && !isDisposableCachePath(c.path),
         );
         if (freezeVisibleDirt.length > 0) {
