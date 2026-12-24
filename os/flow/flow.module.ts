@@ -18,6 +18,7 @@ the idempotent two-phase repository adoption (FLOW-ADOPT-01..06, -08).</purpose>
   <item>RFC-1638: persist reviewed digests + attest pushed state by input hash</item>
   <item>RFC-1638: review round 1 — payload preimage binding, fail-closed coverage scan, FLOW-PUSH-15</item>
   <item>RFC-1643: committed verifier-review baseline for flow.push</item>
+  <item>RFC-0095: declare --prime for flow.integrate --dry-run verdict priming</item>
   <history>RFC-1486, RFC-1487, RFC-1488, RFC-1490, RFC-1491, RFC-1498, RFC-1502, RFC-1503, RFC-1517, RFC-1528, RFC-1531, RFC-1533, RFC-1537, RFC-1538, RFC-1543, RFC-1568, RFC-1573, RFC-1580, RFC-1589, RFC-1592, RFC-1597, RFC-1599, RFC-1600, RFC-1616, RFC-1626</history>
 </CHANGE_SUMMARY>
 */
@@ -506,6 +507,12 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
             kind: "boolean",
             required: false,
             description: "Evaluate the integration's preconditions without mutating.",
+          },
+          prime: {
+            kind: "boolean",
+            required: false,
+            description:
+              "RFC-0095: with --dry-run, run the three reusable verdict phases on an up-to-date clean branch and persist their pass verdicts for the real run to reuse.",
           },
         },
         envInputs: [

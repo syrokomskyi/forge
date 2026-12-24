@@ -3,7 +3,7 @@
 <purpose>Machine-local pass-verdict records for the reusable integration phases (RFC-0083).</purpose>
 <non-goals><item>No freshness policy, no TTL, no similarity matching — callers bind records to the exact frozen input tuple.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0083: exact-input pass verdict records for integration phases</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0083: exact-input pass verdict records for integration phases</item><item>RFC-0095: deletePhaseVerdict store-hygiene removal for the priming mid-run-change case</item></CHANGE_SUMMARY>
 */
 
 import { createHash } from "node:crypto";
@@ -140,6 +140,23 @@ export async function writePhaseVerdict(
   const path = phaseVerdictPath(commonGitDir, record.phase, record.inputs);
   await io.mkdir(join(commonGitDir, "forge", "phase-verdicts"));
   await writeFileAtomic(path, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+/**
+ * RFC-0095: remove the exact tuple-keyed record for a phase, absent being a
+ * no-op. Store hygiene for the priming mid-run-change case only — correctness
+ * never depends on deletion, because a tuple-keyed entry whose inputs moved is
+ * unreachable either way.
+ */
+export async function deletePhaseVerdict(
+  io: WorkspaceIO,
+  commonGitDir: string,
+  phase: ReusableIntegratePhase,
+  inputs: PhaseVerdictInputs,
+): Promise<void> {
+  const path = phaseVerdictPath(commonGitDir, phase, inputs);
+  if (!(await io.exists(path))) return;
+  await io.rm(path);
 }
 
 /** Hash script bytes after symlink resolution; the extra input binds mode-like execution parameters. */

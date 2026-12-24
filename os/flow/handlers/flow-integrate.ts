@@ -25,6 +25,7 @@ at cleanup without moving develop again.</purpose>
 <item>F-0495/F-0065: generic durable-evidence carry-over before teardown — consumer/plugin-declared durable roots and unhandled builtin shapes preserve into the primary (absence-checked copies, jsonl line-merge), fail-closed on copy error</item>
 <item>dry-run fidelity — warn-level preflight verdicts surface predictively and a mission-workpiece presence warns the FLOW-INT-02 pnpm self-dirtying class before mutation (F-0054/F-0494)</item>
 <item>RFC-0083: reuse exact-input pass verdicts and expose phase outcomes</item>
+<item>RFC-0095: --prime dry-run verdict priming through the in-scope measuredVerdictPhase closure</item>
 <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
 <item>RFC-1622: record RFC-1622 integration phase timings</item>
 <item>RFC-1622: honor RFC-1622 receipt capability</item>
@@ -100,6 +101,7 @@ import {
 } from "../registry.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import {
+  deletePhaseVerdict,
   readPhaseVerdict,
   scriptIdentitySha256,
   writePhaseVerdict,
@@ -184,6 +186,24 @@ export interface FlowIntegrateData {
       message?: string;
       fixHint?: string;
       data?: unknown;
+    }>;
+  };
+  /** RFC-0095: verdict-priming report inside a --dry-run --prime invocation —
+   * skipped never refuses; primed carries the tuple and per-phase outcomes. */
+  prime?: {
+    status: "primed" | "skipped";
+    reason?: string;
+    gateMode?: string;
+    freezeFingerprint?: string;
+    branchTip?: string;
+    rebaseBase?: string;
+    regenerationOwners?: number;
+    phases?: Array<{
+      phase: string;
+      outcome: "ok" | "reused" | "refused" | "not-run";
+      durationMs?: number;
+      ruleId?: string;
+      reportPath?: string | null;
     }>;
   };
   /** RFC-0056 AC-4: post-rebase evidence input generation delta — which
@@ -1196,6 +1216,10 @@ export async function integrateFlowBranch(
 interface IntegrateAttemptOpts {
   branch: string | null;
   dryRun: boolean;
+  /** RFC-0095: inside a dry-run, execute the three reusable verdict phases on
+   * an up-to-date clean branch and persist their pass verdicts for the real
+   * run to reuse (precondition failures skip, never refuse). */
+  prime?: boolean;
   phaseTimings?: FlowPhaseTiming[];
   /** RFC-0097: coverage anchors captured at integrateFlowBranch entry —
    * in-flow wall derivation for embedded callers. */
@@ -1757,6 +1781,317 @@ async function integrateFlowBranchAttempt(
         }
       })()),
     ];
+    // RFC-0095: --prime executes the three reusable verdict phases through
+    // the lexically in-scope measuredVerdictPhase closure — the same closure
+    // the real run uses, so lookup, persistence and timing semantics cannot
+    // diverge. Every precondition failure skips; priming never refuses.
+    let primeReport: FlowIntegrateData["prime"];
+    if (opts.prime === true) {
+      const primePhases: NonNullable<FlowIntegrateData["prime"]>["phases"] = [];
+      const skip = (reason: string): NonNullable<FlowIntegrateData["prime"]> => ({
+        status: "skipped",
+        reason,
+        ...(primePhases.length > 0 ? { phases: primePhases } : {}),
+      });
+      primeReport = await (async (): Promise<NonNullable<FlowIntegrateData["prime"]>> => {
+        if (entry.port !== null) {
+          return skip("port entries have no reusable review-evidence phase — nothing to prime");
+        }
+        if (refusals.length > 0) {
+          return skip(`preflight refusal present: ${refusals[0]!.ruleId ?? "see diagnostics"}`);
+        }
+        const developRes = await git(primary, io, ["rev-parse", "develop"]);
+        const branchRes = await git(primary, io, ["rev-parse", branch]);
+        if (developRes.exitCode !== 0 || branchRes.exitCode !== 0) {
+          return skip("develop or branch tip unreadable");
+        }
+        const primeBase = developRes.stdout.trim();
+        const primeTip = branchRes.stdout.trim();
+        const ancestor = await git(primary, io, ["merge-base", "--is-ancestor", primeBase, primeTip]);
+        if (ancestor.exitCode !== 0) {
+          return skip(`develop moved: branch does not contain develop tip ${primeBase.slice(0, 12)}`);
+        }
+        const blockingDirt = classified.filter(
+          (c) => c.class !== "disposable" && c.class !== "tolerated",
+        );
+        if (blockingDirt.length > 0) {
+          const first = blockingDirt[0]!;
+          return skip(
+            `worktree dirty outside freeze-tolerated paths: ${first.path} (${first.class})` +
+            (blockingDirt.length > 1 ? ` +${blockingDirt.length - 1} more` : ""),
+          );
+        }
+        let primeFingerprint: string;
+        try {
+          primeFingerprint = await worktreeFreeze(wtPath);
+        } catch (error) {
+          return skip(`worktree changed during freeze: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        const regenerationOwners = (await postRebaseOwners(wtPath, io)).length;
+        // The input surface — resolved through the exact expressions the real
+        // run evaluates inside integrateGatePhase (RFC-0095 design: divergence
+        // here is the silent-failure mode, priming succeeds and never reuses).
+        const primeGateMode: IntegrateGateMode | undefined =
+          opts.preLock === true && entry.port === null && opts.lockHeld !== true ? "pre-lock" : undefined;
+        const { resolveGateEngine } = await import("../gate-engine.ts");
+        const engine = await resolveGateEngine(wtPath, primary, io);
+        const authorityResult = await resolveIntegrationAuthority(io, {
+          primary,
+          baseSha: primeBase,
+          candidateSha: primeTip,
+          ...(opts.authorityResolver !== undefined ? { resolver: opts.authorityResolver } : {}),
+          ...(opts.releaseAutomation !== undefined ? { releaseAutomation: "flow.cut" as const } : {}),
+        });
+        if (authorityResult.kind === "refusal") {
+          return skip(`authority resolution refused: ${authorityResult.diagnostic.ruleId}`);
+        }
+        const authorityBinding = authorityResult.kind === "ready" ? authorityResult.binding : undefined;
+        const hookAuthority = authorityRootResolutionForSync(primary);
+        const gateScriptPath = join(hookAuthority.root, "hooks", "integration-gate.sh");
+        const verdictInputBase = {
+          freezeFingerprint: primeFingerprint,
+          branchTip: primeTip,
+          rebaseBase: primeBase,
+        };
+
+        // Phase 1 — review-evidence-gate (mirrors the real run, except
+        // provenGeneratedPaths is empty: no regeneration ran here, and the
+        // exemption set is monotone — a pass without it implies a pass with it).
+        const {
+          evaluateIntegrationReviewEvidence,
+          REVIEW_EVIDENCE_GATE_SCRIPT_PATH,
+        } = await import("../../rfc/review-evidence-gate.ts");
+        let reviewsDir: string | null = null;
+        try {
+          reviewsDir = loadForgeConfig(wtPath).bindings?.paths?.reviewsDir ?? "docs/reviews";
+        } catch {
+          reviewsDir = null;
+        }
+        const reviewInputs = {
+          ...verdictInputBase,
+          gateScriptSha256: await scriptIdentitySha256(io, REVIEW_EVIDENCE_GATE_SCRIPT_PATH),
+        };
+        const reviewPreexisting = (await readPhaseVerdict(io, common, "review-evidence-gate", reviewInputs)) !== null;
+        const reviewEvidence = await measuredVerdictPhase({
+          phase: "review-evidence-gate",
+          inputs: reviewInputs,
+          execute: () =>
+            evaluateIntegrationReviewEvidence({
+              workspaceRoot: wtPath,
+              base: primeBase,
+              head: primeTip,
+              reviewsDir,
+              provenGeneratedPaths: new Set<string>(),
+            }),
+          passes: (result) => result.failures.length === 0 && result.terminalViolations.length === 0,
+          reportPath: () => null,
+          payload: (result) => ({ required: result.required, requiredAdrs: result.requiredAdrs, unverifiable: result.unverifiable }),
+          restore: (payload) => {
+            if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+            const record = payload as { required?: unknown; unverifiable?: unknown };
+            if (!Array.isArray(record.required) || record.required.some((id) => typeof id !== "string")) return null;
+            const requiredAdrs = (record as { requiredAdrs?: unknown }).requiredAdrs;
+            if (requiredAdrs !== undefined && (!Array.isArray(requiredAdrs) || requiredAdrs.some((id) => typeof id !== "string"))) return null;
+            if (record.unverifiable !== false) return null;
+            return {
+              required: [...record.required],
+              requiredAdrs: Array.isArray(requiredAdrs) ? [...requiredAdrs] : [],
+              unverifiable: false,
+              failures: [],
+              terminalViolations: [],
+            };
+          },
+        });
+        if (reviewEvidence.terminalViolations.length > 0 || reviewEvidence.failures.length > 0) {
+          primePhases.push({
+            phase: "review-evidence-gate",
+            outcome: "refused",
+            ruleId: reviewEvidence.terminalViolations.length > 0 ? "FLOW-INT-22" : "FLOW-INT-21",
+          });
+          return {
+            status: "skipped",
+            reason: `review-evidence-gate refused as the real run would (${reviewEvidence.terminalViolations.length > 0 ? "FLOW-INT-22" : "FLOW-INT-21"}); nothing persisted for it`,
+            phases: primePhases,
+          };
+        }
+        primePhases.push({
+          phase: "review-evidence-gate",
+          outcome: reviewPreexisting ? "reused" : "ok",
+        });
+
+        // Phase 2 — repository-gate.
+        const gateInputs = {
+          ...verdictInputBase,
+          gateScriptSha256: await scriptIdentitySha256(
+            io,
+            gateScriptPath,
+            `mode=${primeGateMode ?? "legacy"};target=${opts.target ?? "develop"};engine=${engine.source}`,
+          ),
+        };
+        const gatePreexisting = (await readPhaseVerdict(io, common, "repository-gate", gateInputs)) !== null;
+        const gate = await measuredVerdictPhase({
+          phase: "repository-gate",
+          cacheable: hookAuthority.containmentProven,
+          inputs: gateInputs,
+          execute: () =>
+            runFlowScript(io, "integration-gate", {
+              primary,
+              cwd: engine.root,
+              env: {
+                FLOW_PRIMARY: primary,
+                FLOW_BRANCH: branch,
+                FLOW_BASE_SHA: primeBase,
+                FORGE_FLOW_TARGET: opts.target ?? "develop",
+                ...(authorityBinding !== undefined ? authorityBinding.hookEnv : {}),
+                ...(primeGateMode !== undefined ? { FORGE_GATE_MODE: primeGateMode } : {}),
+              },
+            }),
+          passes: (result) => result.status !== "failed",
+          reportPath: (result) => result.reportPath,
+          payload: (result) => result,
+          restore: (payload) => {
+            if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+            const record = payload as Partial<FlowScriptResult>;
+            if (record.status !== "done" && record.status !== "skipped") return null;
+            if (!("exitCode" in record) || (record.exitCode !== null && typeof record.exitCode !== "number")) return null;
+            if (typeof record.stderrTail !== "string" || typeof record.stdout !== "string") return null;
+            if (record.reportPath !== undefined && record.reportPath !== null && typeof record.reportPath !== "string") return null;
+            return {
+              status: record.status,
+              exitCode: record.exitCode,
+              stderrTail: record.stderrTail,
+              stdout: record.stdout,
+              ...(record.reportPath !== undefined ? { reportPath: record.reportPath } : {}),
+            };
+          },
+        });
+        if (gate.status === "failed") {
+          primePhases.push({
+            phase: "repository-gate",
+            outcome: "refused",
+            ruleId: "FLOW-INT-05",
+            ...(gate.reportPath !== undefined ? { reportPath: gate.reportPath } : {}),
+          });
+          return {
+            status: "skipped",
+            reason: `repository-gate refused as the real run would (FLOW-INT-05); nothing persisted for it`,
+            phases: primePhases,
+          };
+        }
+        primePhases.push({
+          phase: "repository-gate",
+          outcome: gatePreexisting ? "reused" : "ok",
+          ...(gate.reportPath !== undefined ? { reportPath: gate.reportPath } : {}),
+        });
+
+        // Phase 3 — correctness-gate.
+        const { runCorrectnessStep } = await import("../correctness-step.ts");
+        const correctnessAuthority = authorityRootResolutionForSync(primary);
+        const correctnessCliPath = authorityBinding?.correctnessCliPath ??
+          join(correctnessAuthority.root, "node_modules", ".bin", "forge");
+        const correctnessInputs = {
+          ...verdictInputBase,
+          gateScriptSha256: await scriptIdentitySha256(io, correctnessCliPath),
+        };
+        const correctnessPreexisting = (await readPhaseVerdict(io, common, "correctness-gate", correctnessInputs)) !== null;
+        const correctness = await measuredVerdictPhase({
+          phase: "correctness-gate",
+          cacheable: opts.acceptWeakening === undefined &&
+            (authorityBinding !== undefined || correctnessAuthority.containmentProven),
+          inputs: correctnessInputs,
+          execute: () =>
+            runCorrectnessStep(io, {
+              primary,
+              worktree: wtPath,
+              base: primeBase,
+              ...(authorityBinding !== undefined ? { authorityCliPath: authorityBinding.correctnessCliPath } : {}),
+              ...(opts.acceptWeakening ? { acceptWeakening: opts.acceptWeakening } : {}),
+            }),
+          passes: (result) => result.refusal === undefined && (result.status === "pass" || result.status === "exempt"),
+          fails: (result) => result.refusal !== undefined,
+          reportPath: (result) => result.bundlePath,
+          payload: (result) => result,
+          restore: (payload) => {
+            if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+            const record = payload as {
+              status?: unknown;
+              bundlePath?: unknown;
+              acceptedWeakening?: unknown;
+              refusal?: unknown;
+              warning?: unknown;
+            };
+            const status: "pass" | "exempt" | null = record.status === "pass" ? "pass" : record.status === "exempt" ? "exempt" : null;
+            if (status === null) return null;
+            if (record.refusal !== undefined) return null;
+            if (!("bundlePath" in record) || (record.bundlePath !== null && typeof record.bundlePath !== "string")) return null;
+            if (!("acceptedWeakening" in record) || (record.acceptedWeakening !== null && typeof record.acceptedWeakening !== "string")) return null;
+            if (record.warning !== undefined && (record.warning === null || typeof record.warning !== "object" || Array.isArray(record.warning))) return null;
+            return {
+              status,
+              bundlePath: typeof record.bundlePath === "string" ? record.bundlePath : null,
+              acceptedWeakening: typeof record.acceptedWeakening === "string" ? record.acceptedWeakening : null,
+              ...(record.warning !== undefined ? { warning: record.warning as Diagnostic } : {}),
+            };
+          },
+        });
+        if (correctness.refusal !== undefined || (correctness.status !== "pass" && correctness.status !== "exempt")) {
+          primePhases.push({
+            phase: "correctness-gate",
+            outcome: "refused",
+            ruleId: "FLOW-INT-18",
+            ...(correctness.bundlePath !== undefined ? { reportPath: correctness.bundlePath } : {}),
+          });
+          return {
+            status: "skipped",
+            reason: `correctness-gate refused as the real run would (FLOW-INT-18); nothing persisted for it`,
+            phases: primePhases,
+          };
+        }
+        primePhases.push({
+          phase: "correctness-gate",
+          outcome: correctnessPreexisting ? "reused" : "ok",
+          ...(correctness.bundlePath !== undefined ? { reportPath: correctness.bundlePath } : {}),
+        });
+
+        // Mid-run re-check — mirrors the real run's FLOW-INT-28 freeze
+        // recheck. The delete is store hygiene: a tuple-keyed entry under a
+        // moved tuple is unreachable either way, but the store stays legible.
+        const tipAfter = await git(primary, io, ["rev-parse", branch]);
+        let moved = tipAfter.exitCode !== 0 || tipAfter.stdout.trim() !== primeTip;
+        if (!moved) {
+          try {
+            moved = (await worktreeFreeze(wtPath)) !== primeFingerprint;
+          } catch {
+            moved = true;
+          }
+        }
+        if (moved) {
+          await deletePhaseVerdict(io, common, "review-evidence-gate", reviewInputs);
+          await deletePhaseVerdict(io, common, "repository-gate", gateInputs);
+          await deletePhaseVerdict(io, common, "correctness-gate", correctnessInputs);
+          return {
+            status: "skipped",
+            reason: "branch changed during priming — the verdicts written above were deleted; they would be unreachable under the moved tuple anyway",
+            phases: primePhases,
+          };
+        }
+        return {
+          status: "primed",
+          ...(primeGateMode !== undefined ? { gateMode: primeGateMode } : { gateMode: "legacy" }),
+          freezeFingerprint: primeFingerprint,
+          branchTip: primeTip,
+          rebaseBase: primeBase,
+          regenerationOwners,
+          phases: primePhases,
+        };
+      })();
+      if (primeReport.status === "primed") {
+        opts.onProgress?.(`prime: persisted pass verdicts for ${primeReport.phases?.length ?? 0} phases under the frozen tuple`);
+      } else {
+        opts.onProgress?.(`prime: skipped — ${primeReport.reason ?? "unknown"}`);
+      }
+    }
+
     return {
       branch,
       integrated: false,
@@ -1766,6 +2101,7 @@ async function integrateFlowBranchAttempt(
       gate: null,
       cleanedUp: false,
       ...(toleratedState.length > 0 ? { toleratedState } : {}),
+      ...(primeReport !== undefined ? { prime: primeReport } : {}),
       // RFC-0056 AC-2: the structured gate surface — pass/refuse/warn/
       // notEvaluated with stable rule ids — rides the dry-run envelope.
       preflight: {
@@ -3830,9 +4166,15 @@ export async function runFlowIntegrate(
   if (waitLockSeconds !== undefined && (!Number.isFinite(waitLockSeconds) || waitLockSeconds < 0 || String(waitLockFlag).trim() === "")) {
     throw new Error("flow.integrate --wait-lock requires a finite nonnegative number of seconds");
   }
+  // RFC-0095 AC-6: --prime is valid only together with --dry-run — a usage
+  // error is a programmer error and throws, exactly as --wait-lock above.
+  if (input.flags["prime"] === true && !(context.dryRun || input.flags["dry-run"] === true)) {
+    throw new Error("flow.integrate --prime requires --dry-run; priming persists verdicts for a later real run and never integrates");
+  }
   const data = await integrateFlowBranch(repoRoot, io, {
     branch: typeof branchFlag === "string" ? branchFlag : null,
     dryRun: context.dryRun || input.flags["dry-run"] === true,
+    prime: input.flags["prime"] === true,
     onProgress: (m) => logger.info(`  ${m}`),
     invoke: context.invoke,
     commandRegistry: context.commandRegistry,
