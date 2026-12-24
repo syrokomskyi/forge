@@ -17,6 +17,7 @@ unprovable mutation closed before independent-review freshness is consulted.</pu
 
 import { parseRfcFile } from "./frontmatter-io.ts";
 import { rfcCertificationMutationOnly } from "./handlers/implement-stamp-deviations.ts";
+import { readDeltaRecords, type CommitDeltaRecord } from "./review-evidence-batched.ts";
 import type { OriginGit } from "./verification-origin.ts";
 
 export type RfcArtifactDeltaClass =
@@ -268,6 +269,141 @@ async function baseTerminalStatuses(git: OriginGit, base: string): Promise<Map<s
   return statuses;
 }
 
+/**
+ * RFC-0096 batched scan path. Three phases: per-commit entries are already in
+ * hand (merges re-read per-commit exactly as the legacy read, root commits
+ * reproduce the legacy failure verdict), then every RFC content spec across
+ * the whole range resolves through ONE showMany consult, then classification
+ * iterates commits and groups in the same order the legacy loop would.
+ */
+async function scanDeltasBatched(
+  git: OriginGit,
+  terminal: Map<string, boolean>,
+  records: CommitDeltaRecord[],
+  classify: (input: RfcArtifactDeltaInput) => RfcArtifactDeltaVerdict,
+): Promise<{ verdicts: RfcArtifactDeltaVerdict[]; unverifiable: boolean; terminalIds: string[] }> {
+  let unverifiable = false;
+  interface PendingGroup {
+    rfcId: string;
+    commit: string;
+    group: Array<NameStatusEntry & { rfcId: string }>;
+    beforePath: string | null;
+    afterPath: string | null;
+    preclassified: RfcArtifactDeltaVerdict | null;
+  }
+  const pending: PendingGroup[] = [];
+  for (const record of records) {
+    const commit = record.sha;
+    if (record.parents.length === 0) {
+      // Root commit: the legacy `diff <c>^ <c>` read errors, so the legacy
+      // scan flags unverifiable and emits no verdicts for this commit.
+      // The batched stream's add-vs-empty output must NOT be consumed here.
+      unverifiable = true;
+      continue;
+    }
+    let raw: string | null = record.entriesRaw;
+    if (record.parents.length > 1) {
+      // Merge: git log prints no name-status — re-read exactly as the legacy path.
+      raw = await git.run(["diff", "--name-status", "--find-renames", "-z", `${commit}^`, commit]);
+      if (raw === null) {
+        unverifiable = true;
+        continue;
+      }
+    }
+    const entries = parseNameStatusZ(raw)
+      .flatMap((entry) => {
+        const paths = [entry.oldPath, entry.path].filter((p): p is string => p !== undefined);
+        const rfcId = paths.map(rfcArtifactPathId).find((id) => id !== null) ?? null;
+        return rfcId === null ? [] : [{ ...entry, rfcId }];
+      });
+    const byRfc = new Map<string, typeof entries>();
+    for (const entry of entries) {
+      const list = byRfc.get(entry.rfcId) ?? [];
+      list.push(entry);
+      byRfc.set(entry.rfcId, list);
+    }
+    for (const [rfcId, group] of byRfc) {
+      const modified = group.find((entry) => !/^[ADRC]/.test(entry.status) || entry.status.startsWith("M"));
+      const renamed = group.find((entry) => entry.status.startsWith("R"));
+      const added = group.find((entry) => entry.status.startsWith("A"));
+      const deleted = group.find((entry) => entry.status.startsWith("D"));
+      const beforePath = renamed?.oldPath ?? deleted?.path ?? modified?.path ?? null;
+      const afterPath = renamed?.path ?? added?.path ?? modified?.path ?? null;
+      if (group.length > 2 || (group.length === 2 && renamed === undefined && (added === undefined || deleted === undefined))) {
+        pending.push({
+          rfcId,
+          commit,
+          group,
+          beforePath,
+          afterPath,
+          preclassified: {
+            rfcId,
+            commit,
+            paths: group.flatMap((entry) => [entry.oldPath, entry.path].filter((p): p is string => p !== undefined)),
+            class: "unclassified",
+            terminalInBase: terminal.get(rfcId) === true,
+            blocking: terminal.get(rfcId) === true,
+            reason: "multiple unmatched RFC artifact deltas in one commit",
+          },
+        });
+        continue;
+      }
+      pending.push({ rfcId, commit, group, beforePath, afterPath, preclassified: null });
+    }
+  }
+  // Phase two: every content spec across the whole range in one showMany consult.
+  const specKeys: string[] = [];
+  const specIndex = new Map<string, number>();
+  for (const item of pending) {
+    if (item.preclassified !== null) continue;
+    for (const spec of [
+      item.beforePath === null ? null : `${item.commit}^:${item.beforePath}`,
+      item.afterPath === null ? null : `${item.commit}:${item.afterPath}`,
+    ]) {
+      if (spec !== null && !specIndex.has(spec)) {
+        specIndex.set(spec, specKeys.length);
+        specKeys.push(spec);
+      }
+    }
+  }
+  // Parity partition: showMany's spec guard degrades specs carrying \n\r\0
+  // or `@{` to per-entry null (verification-origin.ts:249-256), but the legacy
+  // `git show` argv read resolves those byte-exact paths fine — such specs are
+  // attacker-controllable filenames, so they must keep the legacy per-spec read
+  // rather than silently degrading to a null-content verdict divergence.
+  const guardCompatible = (spec: string): boolean => spec.length > 0 && !/[\n\r\0]/.test(spec) && !spec.includes("@{");
+  const batchSpecs = specKeys.filter(guardCompatible);
+  const batched = git.showMany !== undefined && batchSpecs.length > 0 ? await git.showMany(batchSpecs) : null;
+  const useBatch = batched !== null && batched.length === batchSpecs.length;
+  const batchIndex = new Map(batchSpecs.map((spec, index) => [spec, index] as const));
+  const readContent = async (spec: string): Promise<string | null> => {
+    if (guardCompatible(spec) && useBatch) return batched[batchIndex.get(spec)!] ?? null;
+    return git.run(["show", spec]);
+  };
+  // Phase three: classify in commit-then-group order, exactly as the legacy loop.
+  const verdicts: RfcArtifactDeltaVerdict[] = [];
+  for (const item of pending) {
+    if (item.preclassified !== null) {
+      verdicts.push(item.preclassified);
+      continue;
+    }
+    const beforeContent = item.beforePath === null ? null : await readContent(`${item.commit}^:${item.beforePath}`);
+    const afterContent = item.afterPath === null ? null : await readContent(`${item.commit}:${item.afterPath}`);
+    const paths = [...new Set(item.group.flatMap((entry) => [entry.oldPath, entry.path].filter((p): p is string => p !== undefined)))];
+    verdicts.push(classify({
+      rfcId: item.rfcId,
+      commit: item.commit,
+      terminalInBase: terminal.get(item.rfcId) === true,
+      beforePath: item.beforePath,
+      afterPath: item.afterPath,
+      beforeContent,
+      afterContent,
+      paths,
+    }));
+  }
+  return { verdicts, unverifiable, terminalIds: [...terminal].filter(([, isTerminal]) => isTerminal).map(([id]) => id).sort() };
+}
+
 /** Scan every commit in base..head and classify every RFC artifact delta. */
 export async function scanRfcArtifactDeltas(
   git: OriginGit,
@@ -278,9 +414,16 @@ export async function scanRfcArtifactDeltas(
   const terminal = await baseTerminalStatuses(git, base);
   const commitsRaw = await git.run(["rev-list", "--reverse", `${base}..${head}`]);
   if (terminal === null || commitsRaw === null) return { verdicts: [], unverifiable: true, terminalIds: [] };
+  const shas = commitsRaw.split("\n").map((line) => line.trim()).filter(Boolean);
+  // RFC-0096: one batched consult for the whole range when framing validates;
+  // any failure or mismatch falls back scan-wide to the exact per-commit path.
+  const batched = await readDeltaRecords(git, base, head, shas);
+  if (batched !== null) {
+    return scanDeltasBatched(git, terminal, batched, classify);
+  }
   const verdicts: RfcArtifactDeltaVerdict[] = [];
   let unverifiable = false;
-  for (const commit of commitsRaw.split("\n").map((line) => line.trim()).filter(Boolean)) {
+  for (const commit of shas) {
     const raw = await git.run(["diff", "--name-status", "--find-renames", "-z", `${commit}^`, commit]);
     if (raw === null) {
       unverifiable = true;

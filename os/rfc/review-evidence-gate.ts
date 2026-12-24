@@ -29,6 +29,7 @@ import {
   scanRfcArtifactDeltas,
   type RfcArtifactDeltaVerdict,
 } from "./rfc-artifact-delta.ts";
+import { readClaimRecords } from "./review-evidence-batched.ts";
 import { analyzeReverts, forkPoint, locateRfcDocument, type RevertPair } from "./terminal-delta.ts";
 
 /** Runtime artifact whose bytes identify the in-process review-evidence gate for RFC-0083 verdict reuse. */
@@ -125,8 +126,21 @@ async function claimEvidence(git: OriginGit, base: string, head: string): Promis
       precise.add(rfcId);
       preciseClaims.set(`${rfcId}\0${commit}`, { rfcId, commit });
     };
-    for (const sha of commitsRaw.split("\n").map((line) => line.trim()).filter(Boolean)) {
-      const record = await git.run(["log", "-1", "--format=%s%x1f%(trailers:key=X-RFC,valueonly,separator=%x00)%x1f%(trailers:key=Implements,valueonly,separator=%x00)%x1f%(trailers:key=X-ADR,valueonly,separator=%x00)%x1f%B", sha]);
+    const shas = commitsRaw.split("\n").map((line) => line.trim()).filter(Boolean);
+    // RFC-0096: one batched consult for the whole range when framing validates;
+    // any failure or mismatch falls back scan-wide to the exact per-commit path.
+    const batched = await readClaimRecords(git, base, head, shas);
+    const records: Array<{ sha: string; record: string | null }> = batched ?? [];
+    if (batched === null) {
+      // Scan-wide fallback: the exact pre-change per-commit sequential reads.
+      for (const sha of shas) {
+        records.push({
+          sha,
+          record: await git.run(["log", "-1", "--format=%s%x1f%(trailers:key=X-RFC,valueonly,separator=%x00)%x1f%(trailers:key=Implements,valueonly,separator=%x00)%x1f%(trailers:key=X-ADR,valueonly,separator=%x00)%x1f%B", sha]),
+        });
+      }
+    }
+    for (const { sha, record } of records) {
       if (record === null) {
         unverifiable = true;
         continue;
