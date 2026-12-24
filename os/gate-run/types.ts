@@ -60,6 +60,8 @@ export interface GateRunRecord {
   reportPath?: string;
   /** Phase timings supplied by flow.integrate, including retries. */
   phaseTimings?: GateRunPhaseTiming[];
+  /** RFC-0097: wall time no phase accounts for — the coverage remainder. */
+  unattributedMs?: number;
   /** mission.validate */
   missionId?: string;
 }

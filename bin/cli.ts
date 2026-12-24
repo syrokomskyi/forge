@@ -804,6 +804,7 @@ async function main(): Promise<void> {
         const dataRecord = resultData !== null && typeof resultData === "object" && !Array.isArray(resultData)
           ? resultData as {
               phaseTimings?: GateRunRecord["phaseTimings"];
+              unattributedMs?: number;
               gate?: { reportPath?: unknown };
             }
           : undefined;
@@ -818,6 +819,7 @@ async function main(): Promise<void> {
             ...(result?.summary ? { summary: result.summary } : {}),
             ...(reportPath !== undefined ? { reportPath } : {}),
             ...(dataRecord?.phaseTimings !== undefined ? { phaseTimings: dataRecord.phaseTimings } : {}),
+            ...(dataRecord?.unattributedMs !== undefined ? { unattributedMs: dataRecord.unattributedMs } : {}),
           },
           gateRun.io,
         );
@@ -831,10 +833,24 @@ async function main(): Promise<void> {
   } catch (error) {
     if (gateRun !== null) {
       try {
+        // RFC-0097: a propagating error still carries the accumulated
+        // timings — coverage survives exactly the failures where it matters.
+        const thrown = error as {
+          flowPhaseTimings?: GateRunRecord["phaseTimings"];
+          flowUnattributedMs?: number;
+        };
         await finishGateRun(
           gateRun.common,
           gateRun.record,
-          { exitCode: 1 },
+          {
+            exitCode: 1,
+            ...(thrown.flowPhaseTimings !== undefined
+              ? { phaseTimings: thrown.flowPhaseTimings }
+              : {}),
+            ...(thrown.flowUnattributedMs !== undefined
+              ? { unattributedMs: thrown.flowUnattributedMs }
+              : {}),
+          },
           gateRun.io,
         );
       } catch {

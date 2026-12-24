@@ -966,6 +966,8 @@ export async function evaluateContentValidators(opts: {
   commandNames: ReadonlySet<string>;
   deferManifestValidation?: boolean;
   onProgress?: (line: string) => void;
+  /** RFC-0097: content-validator sub-phase attribution (name, durationMs). */
+  onSubPhase?: (name: string, durationMs: number) => void;
   runGit: typeof git;
 }): Promise<{
   checked: string[];
@@ -977,7 +979,22 @@ export async function evaluateContentValidators(opts: {
   manifestDriftRegenerates?: boolean;
   refuse?: PreflightRefuse;
 }> {
-  const { io, contentInvoke, commandNames } = opts;
+  const { io, contentInvoke: rawContentInvoke, commandNames } = opts;
+  // RFC-0097: every content-validator invocation is sub-phase attributed —
+  // the shadowing wrapper means no call site inside this function changes.
+  const contentInvoke =
+    rawContentInvoke === undefined
+      ? undefined
+      : (async (
+          ...invokeArgs: Parameters<NonNullable<typeof rawContentInvoke>>
+        ): ReturnType<NonNullable<typeof rawContentInvoke>> => {
+          const start = Date.now();
+          try {
+            return await rawContentInvoke(...invokeArgs);
+          } finally {
+            opts.onSubPhase?.(invokeArgs[0], Date.now() - start);
+          }
+        }) as NonNullable<typeof rawContentInvoke>;
   const checked: string[] = [];
   const skipped: PreflightSkip[] = [];
   const deferred: string[] = [];
@@ -1178,6 +1195,16 @@ export async function runIntegratePreflight(
      */
     waitForeignSeconds?: number;
     onProgress?: (line: string) => void;
+    /** RFC-0097: foreign-wait outcome — fired once per preflight when a wait
+     * actually happened, with the accumulated wait attribution. */
+    onForeignWait?: (info: {
+      waitedMs: number;
+      waitedFor?: string;
+      budgetMs: number;
+      endedBy: "cleared" | "budget" | "refused";
+    }) => void;
+    /** RFC-0097: content-validator sub-phase attribution (name, durationMs). */
+    onSubPhase?: (name: string, durationMs: number) => void;
     commandRegistry?: CommandRegistry;
     /** Test seam — overrides the live inventory union (registry + command manifest). */
     commands?: ForgeRegisteredCommandInfo[];
@@ -1339,6 +1366,21 @@ export async function runIntegratePreflight(
     );
     return { claims, primaryDirty, verdict };
   };
+  // RFC-0097: foreign-wait attribution — the accumulator opens at the first
+  // wait sleep and closes when the loop exits; interleaved re-consults are
+  // part of the wait they serve.
+  let foreignWaitSince: number | null = null;
+  let foreignWaitHolders: string | undefined;
+  const emitForeignWait = (outcome: "cleared" | "budget" | "refused"): void => {
+    if (foreignWaitSince === null) return;
+    opts.onForeignWait?.({
+      waitedMs: Date.now() - foreignWaitSince,
+      ...(foreignWaitHolders !== undefined ? { waitedFor: foreignWaitHolders } : {}),
+      budgetMs: waitForeignMs,
+      endedBy: outcome,
+    });
+    foreignWaitSince = null;
+  };
   let unprovenSince: number | null = null;
   for (;;) {
     let consult: {
@@ -1366,6 +1408,7 @@ export async function runIntegratePreflight(
         opts.onProgress?.(
           `primary surface unprovable mid-read — waiting up to ${Math.ceil((retryUntil - Date.now()) / 1000)}s`,
         );
+        foreignWaitSince ??= Date.now();
         await new Promise((r) =>
           setTimeout(r, Math.min(30_000, Math.max(0, retryUntil - Date.now()))),
         );
@@ -1396,6 +1439,8 @@ export async function runIntegratePreflight(
       opts.onProgress?.(
         `primary held by foreign op(s): ${holders.join("; ")} — waiting up to ${Math.ceil((foreignDeadline - Date.now()) / 1000)}s`,
       );
+      foreignWaitSince ??= Date.now();
+      foreignWaitHolders = holders.join("; ");
       await new Promise((r) => setTimeout(r, Math.min(30_000, foreignDeadline - Date.now())));
       continue;
     }
@@ -1414,6 +1459,14 @@ export async function runIntegratePreflight(
         verdict.foreignInFlight.length > 0
           ? ` — in-flight holder(s): ${verdict.foreignInFlight.map((f) => `${f.holder.command} ${f.holder.opId} (pid ${f.holder.pid})`).join("; ")}`
           : "";
+      // Budget expiry is the deadline passing mid-wait; a refusal inside the
+      // budget (the dirt turned unattributed, the primary left develop) is
+      // the wait being interrupted, not spent.
+      // RFC-0097 AC-4: the refusal names the waited duration — captured before
+      // the emission resets the accumulator.
+      const foreignWaitedMs =
+        foreignWaitSince !== null ? Date.now() - foreignWaitSince : null;
+      emitForeignWait(Date.now() >= foreignDeadline ? "budget" : "refused");
       return {
         ok: false,
         checked,
@@ -1443,7 +1496,9 @@ export async function runIntegratePreflight(
           fixHint:
             primaryBranch !== "develop"
               ? "switch the primary to develop and commit or revert its tracked changes, then re-run — the branch stays rebased"
-              : `${FOREIGN_PRIMARY_DIRT_HINT}, then re-run`,
+              : (foreignWaitedMs !== null
+                  ? `waited ${Math.round(foreignWaitedMs / 1000)}s of the ${Math.round(waitForeignMs / 1000)}s foreign budget — `
+                  : "") + `${FOREIGN_PRIMARY_DIRT_HINT}, then re-run`,
           data: {
             unattributed: verdict.unattributed.map((line) => line.slice(3).trim()),
             entries: verdict.unattributed.map((line) => {
@@ -1467,6 +1522,7 @@ export async function runIntegratePreflight(
     primaryClean = true;
     break;
   }
+  emitForeignWait("cleared");
   if (!primaryClean && primaryBranch !== "develop") {
     return {
       ok: false,
@@ -1484,6 +1540,7 @@ export async function runIntegratePreflight(
 
   // (3)–(5) content validators — one shared arm (RFC-0090).
   const content = await evaluateContentValidators({
+    onSubPhase: opts.onSubPhase,
     primary: opts.primary,
     branch: opts.branch,
     io,

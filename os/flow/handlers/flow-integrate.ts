@@ -157,10 +157,21 @@ export interface FlowPhaseTiming {
   freezeFingerprint?: string;
   /** Refusal rule when the phase itself produced one. */
   ruleId?: string;
+  /** RFC-0097: wait phases — what the wait observed (lock holder or foreign surface). */
+  waitedFor?: string;
+  /** RFC-0097: the budget the wait ran under. */
+  budgetMs?: number;
+  /** RFC-0097: how the wait ended — cleared, budget exhausted, or refused externally. */
+  endedBy?: "cleared" | "budget" | "refused";
+  /** RFC-0097: sub-phase attribution — entries carrying a parent are excluded
+   * from the coverage sum because the parent span already covers their time. */
+  parent?: string;
 }
 
 export interface FlowIntegrateData {
   phaseTimings?: FlowPhaseTiming[];
+  /** RFC-0097: wall time no phase accounts for — coverage remainder, clamped ≥0. */
+  unattributedMs?: number;
   /** RFC-0056: the structured predictive preflight surface — present on
    * dry-run envelopes; real integration reuses the same evaluation model. */
   preflight?: {
@@ -284,6 +295,10 @@ function foreignDirtWarning(
     fixHint: FOREIGN_PRIMARY_DIRT_HINT,
   };
 }
+
+// RFC-0097: module-level alias so the attempt scope can shadow `refuse` with
+// a signpost-flushing variant while still delegating here.
+const moduleRefuse = refuse;
 
 function refuse(
   ruleId: string,
@@ -475,6 +490,7 @@ async function cleanupIntegrated(
   journalGateMode?: { gateMode: string; lockHeldMs: number; preLockAttempts: number },
   expectedBranchTip?: string,
   allowDurableStateRemoval = false,
+  journalTimings?: { phaseTimings: FlowPhaseTiming[]; unattributedMs: number },
 ): Promise<{ cleanedUp: boolean; diagnostics: Diagnostic[]; gate: FlowScriptResult | null; processScan?: import("../resident-processes.ts").ResidentProcessScan; machineLocalRemoved?: string[]; regenerableRemoved?: string[]; durableStateRelocated?: DurableStateRelocation[]; residentOutcomes?: Array<{ pid: number; command: string; stopped: boolean }>; memorySwept?: string[]; countersJournalMerged?: boolean; directoryRemoved?: boolean; durableEvidenceSwept?: string[] }> {
   let processScan: import("../resident-processes.ts").ResidentProcessScan | undefined;
   const toleratedPathsForJournal: string[] = [];
@@ -497,6 +513,14 @@ async function cleanupIntegrated(
         detail: journalEvent === "backmerge" ? `back-merged into develop` : `integrated into develop`,
         teardown: "pending",
         base: journalBase,
+        // RFC-0097: timings snapshot at journal time — the teardown phase
+        // tail is still in flight and lands only on the run record.
+        ...(journalTimings !== undefined
+          ? {
+              phaseTimings: journalTimings.phaseTimings.map((t) => ({ ...t })),
+              unattributedMs: journalTimings.unattributedMs,
+            }
+          : {}),
         ...(journalToleratedDirt !== undefined && journalToleratedDirt.length > 0
           ? { toleratedDirt: journalToleratedDirt }
           : {}),
@@ -1024,10 +1048,25 @@ export async function integrateFlowBranch(
   opts: Parameters<typeof integrateFlowBranchAttempt>[2],
 ): Promise<FlowIntegrateData> {
   const phaseTimings: FlowPhaseTiming[] = [];
+  // RFC-0097: the startup phase accounts for runtime boot — process spawn to
+  // handler entry — so the coverage wall can anchor at record start rather
+  // than the first in-flow timestamp. process.uptime() is the only honest
+  // measure of spawn-to-entry; every other delta in the flow is Date.now().
+  phaseTimings.push({
+    phase: "startup",
+    attempt: 1,
+    durationMs: Math.round(process.uptime() * 1000),
+    disposition: "completed",
+    outcome: "ok",
+  });
+  const enteredAt = Date.now();
+  const startupMs = Math.round(process.uptime() * 1000);
   // RFC-0054: lifecycle recording observes the canonical integrate path —
   // best-effort, never a refusal source; dry-run records nothing.
   const lifecycleBranch = opts.branch;
   let lifecycleCommon: string | null = null;
+  const preRecordingStart = Date.now();
+  let preRecordingMs = 0;
   if (opts.dryRun !== true && lifecycleBranch !== null) {
     try {
       const { recordLifecycleBestEffort, lifecycleActor } = await import("../session-lifecycle.ts");
@@ -1042,8 +1081,42 @@ export async function integrateFlowBranch(
       /* lifecycle is audit, not gate */
     }
   }
-  const data = await integrateFlowBranchAttempt(repoRoot, io, { ...opts, phaseTimings });
+  // RFC-0097: coverage arithmetic — the wall is process lifetime (startup
+  // plus in-flow time); sub-phases carrying a parent are already covered by
+  // the parent span and stay out of the sum.
+  const unattributed = (): number => {
+    // Wall = startup + in-flow time. Anchoring at entry (not raw process
+    // uptime) keeps the arithmetic honest for embedded callers whose process
+    // outlives the invocation — cli-spawned runs are identical either way.
+    const wall = startupMs + (Date.now() - enteredAt);
+    const covered = phaseTimings.reduce(
+      (acc, t) => (t.parent === undefined ? acc + t.durationMs : acc),
+      0,
+    );
+    return Math.max(0, wall - covered);
+  };
+  let data: FlowIntegrateData;
+  preRecordingMs = Date.now() - preRecordingStart;
+  const attemptOpts = {
+    ...opts,
+    phaseTimings,
+    timingAnchor: { enteredAt, startupMs },
+  };
+  try {
+    data = await integrateFlowBranchAttempt(repoRoot, io, attemptOpts);
+    // RFC-0097: close whatever consult segment the attempt tail left open.
+    attemptOpts.signpostFlush?.();
+  } catch (error) {
+    attemptOpts.signpostFlush?.();
+    // RFC-0097: a propagating error still carries the accumulated timings —
+    // the run-record surface reads them off the error so coverage survives
+    // exactly the failures where it matters most. The error rethrows unchanged.
+    (error as { flowPhaseTimings?: FlowPhaseTiming[] }).flowPhaseTimings = phaseTimings;
+    (error as { flowUnattributedMs?: number }).flowUnattributedMs = unattributed();
+    throw error;
+  }
   data.phaseTimings = phaseTimings;
+  const recordingStart = Date.now();
   if (lifecycleCommon !== null && lifecycleBranch !== null) {
     try {
       const { recordLifecycleBestEffort, lifecycleActor } = await import("../session-lifecycle.ts");
@@ -1067,6 +1140,20 @@ export async function integrateFlowBranch(
       /* lifecycle is audit, not gate */
     }
   }
+  // RFC-0097: the recording phase is appended BEFORE the refusal journal
+  // write so the journal snapshot carries it — otherwise the whole
+  // lifecycle/journal bookkeeping span masquerades as unattributed time in
+  // exactly the evidence meant to account for it. The entry's duration is
+  // finalized after the write lands (the write itself is part of the phase).
+  const recordingEntry = {
+    phase: "recording",
+    attempt: 1,
+    durationMs: preRecordingMs + (Date.now() - recordingStart),
+    disposition: "completed" as const,
+    outcome: "ok" as const,
+  };
+  phaseTimings.push(recordingEntry);
+  data.unattributedMs = unattributed();
   const error = data.diagnostics.find((d) => d.severity === "error");
   // RFC-0034: a landed merge is never a refusal — teardown failures journal
   // as integrate-teardown failed, so the refusal surface is for pre-merge
@@ -1090,11 +1177,19 @@ export async function integrateFlowBranch(
         // RFC-1532: the refused attempt's report links here too — the journal
         // answers "which gate report belongs to this refusal" in one field.
         ...(data.gate?.reportPath ? { gateReport: data.gate.reportPath } : {}),
+        // RFC-0097: the refusal journal carries the complete timing surface —
+        // the attempt has ended, so nothing is still in flight.
+        ...(data.phaseTimings !== undefined ? { phaseTimings: data.phaseTimings } : {}),
+        ...(data.unattributedMs !== undefined ? { unattributedMs: data.unattributedMs } : {}),
       });
     } catch {
       /* journal is audit, not gate */
     }
   }
+  // RFC-0097: finalize the phase — the journal write above is part of it.
+  // In cold-start processes the dynamic imports here are material.
+  recordingEntry.durationMs = preRecordingMs + (Date.now() - recordingStart);
+  data.unattributedMs = unattributed();
   return data;
 }
 
@@ -1102,6 +1197,12 @@ interface IntegrateAttemptOpts {
   branch: string | null;
   dryRun: boolean;
   phaseTimings?: FlowPhaseTiming[];
+  /** RFC-0097: coverage anchors captured at integrateFlowBranch entry —
+   * in-flow wall derivation for embedded callers. */
+  timingAnchor?: { enteredAt: number; startupMs: number };
+  /** RFC-0097: the attempt publishes its segment flush here so the outer
+   * wrapper can close coverage on every exit path, throws included. */
+  signpostFlush?: () => void;
   now?: Date;
   onProgress?: (m: string) => void;
   /** Caller already holds the integration lock (flow.cut/fix releases). */
@@ -1225,6 +1326,10 @@ async function integrateFlowBranchAttempt(
     failed: (result: T) => boolean = () => false,
     details: (result: T | undefined) => Partial<FlowPhaseTiming> = () => ({}),
   ): Promise<T> => {
+    // RFC-0097: an open signpost segment suspends for the duration of a
+    // measured phase and resumes after — segment spans never double-count
+    // measured time, so coverage can sum both kinds of entries honestly.
+    const suspended = suspendSegment();
     const start = Date.now();
     let result: T | undefined;
     let disposition: FlowPhaseTiming["disposition"] = "failed";
@@ -1241,8 +1346,57 @@ async function integrateFlowBranchAttempt(
         outcome: disposition === "completed" ? "ok" : "refused",
         ...details(result),
       });
+      resumeSegment(suspended);
     }
   };
+
+  // RFC-0097: signpost segments attribute the straight-line consults between
+  // measured phases without restructuring control flow — a segment opens at a
+  // signpost, closes at the next one, and is flushed by any refusal exit.
+  // Segments never overlap measured phases: the last pre-measure signpost
+  // closes before measure("preflight") opens.
+  let openSegment: { phase: string; startedAt: number } | null = null;
+  const signpost = (phase: string | null): void => {
+    const at = Date.now();
+    if (openSegment !== null) {
+      opts.phaseTimings?.push({
+        phase: openSegment.phase,
+        attempt: attemptNumber,
+        durationMs: at - openSegment.startedAt,
+        disposition: "completed",
+        outcome: "ok",
+      });
+    }
+    openSegment = phase === null ? null : { phase, startedAt: at };
+  };
+  // Suspension is shared by measure() and the verdict-cache lookup: both
+  // count their own spans as phase time, so the enclosing segment must not.
+  const suspendSegment = (): { phase: string; elapsedMs: number } | null => {
+    if (openSegment === null) return null;
+    const suspended = { phase: openSegment.phase, elapsedMs: Date.now() - openSegment.startedAt };
+    openSegment = null;
+    return suspended;
+  };
+  const resumeSegment = (suspended: { phase: string; elapsedMs: number } | null): void => {
+    if (suspended !== null) {
+      openSegment = { phase: suspended.phase, startedAt: Date.now() - suspended.elapsedMs };
+    }
+  };
+
+  // Shadow the module-level refusal builder for the whole attempt scope:
+  // every refusal exit flushes the open segment first, so attribution
+  // survives the refusal paths where coverage matters most.
+  const refuse = (
+    ...args: Parameters<typeof moduleRefuse>
+  ): ReturnType<typeof moduleRefuse> => {
+    signpost(null);
+    return moduleRefuse(...args);
+  };
+
+  // RFC-0097: the attempt preamble (registry/entry resolution before the gate
+  // phase) is resolution work — the segment opens here, not inside the phase.
+  signpost("resolve");
+  opts.signpostFlush = () => signpost(null);
 
   /** RFC-0083: reuse only a pass verdict keyed by the exact frozen tuple; otherwise execute and persist success. */
   const measuredVerdictPhase = async <T>(config: {
@@ -1265,17 +1419,24 @@ async function integrateFlowBranchAttempt(
       if (cached !== null) {
         const restored = config.restore(cached.payload);
         if (restored !== null) {
-          opts.phaseTimings?.push({
-            phase: config.phase,
-            attempt: attemptNumber,
-            durationMs: Date.now() - lookupStart,
-            disposition: "completed",
-            outcome: "ok",
-            reused: true,
-            recordedAt: cached.recordedAt,
-            freezeFingerprint: config.inputs.freezeFingerprint,
-            ...(cached.reportPath !== undefined ? { reportPath: cached.reportPath } : {}),
-          });
+          // RFC-0097: the lookup span is phase time — suspend the enclosing
+          // segment exactly as measure() would, or coverage double-counts it.
+          const suspended = suspendSegment();
+          try {
+            opts.phaseTimings?.push({
+              phase: config.phase,
+              attempt: attemptNumber,
+              durationMs: Date.now() - lookupStart,
+              disposition: "completed",
+              outcome: "ok",
+              reused: true,
+              recordedAt: cached.recordedAt,
+              freezeFingerprint: config.inputs.freezeFingerprint,
+              ...(cached.reportPath !== undefined ? { reportPath: cached.reportPath } : {}),
+            });
+          } finally {
+            resumeSegment(suspended);
+          }
           opts.onProgress?.(`${config.phase}: reusing pass verdict recorded at ${cached.recordedAt}`);
           return restored;
         }
@@ -1858,6 +2019,7 @@ async function integrateFlowBranchAttempt(
 
   const integrateGatePhase = async (gateModeEnv?: IntegrateGateMode): Promise<GatePhaseResult> => {
     attemptNumber += 1;
+    signpost("resolve");
     const developBefore = (await git(primary, io, ["rev-parse", "develop"])).stdout.trim();
     const hasBranch = await branchExists(primary, io, branch);
 
@@ -2006,6 +2168,7 @@ async function integrateFlowBranchAttempt(
         { vanished: true },
       );
     }
+    signpost("dirty-consult");
     let dirty = await statusDirty(branchWorktree, io);
     if (dirty.toleratedState.length > 0) {
       opts.onProgress?.(`tolerated forge-local state: ${dirty.toleratedState.join(", ")}`);
@@ -2195,6 +2358,7 @@ async function integrateFlowBranchAttempt(
     // is captured for the post-rebase delta report (AC-4), and the predictive
     // review verdict is visible before the rebase without hard-refusing on
     // evidence a rebase could still supply.
+    signpost("resolve");
     const { evaluateIntegrationPreflight, preflightVerdictOf, evidenceInputGenerationDelta } = await import("../integration-preflight.ts");
     // Defensive degrade: when the preflight evidence surface itself is
     // unreadable the integrate sequence keeps its pre-RFC-0056 behavior —
@@ -2255,6 +2419,29 @@ async function integrateFlowBranchAttempt(
         "preflight",
         async () =>
           runIntegratePreflight({
+            onSubPhase: (name, durationMs) => {
+              opts.phaseTimings?.push({
+                phase: `preflight:${name}`,
+                attempt: attemptNumber,
+                durationMs,
+                disposition: "completed",
+                outcome: "ok",
+                parent: "preflight",
+              });
+            },
+            onForeignWait: (info) => {
+              opts.phaseTimings?.push({
+                phase: "foreign-wait",
+                attempt: attemptNumber,
+                durationMs: info.waitedMs,
+                disposition: "completed",
+                outcome: "ok",
+                ...(info.waitedFor !== undefined ? { waitedFor: info.waitedFor } : {}),
+                budgetMs: info.budgetMs,
+                endedBy: info.endedBy,
+                parent: "preflight",
+              });
+            },
             primary,
             branchWorktree,
             branch,
@@ -2387,7 +2574,10 @@ async function integrateFlowBranchAttempt(
     // port entries keep their merge shape and skip the scan.
     if (entry.port === null) {
       const { scanDuplicateGovernanceIds } = await import("../dup-id-scan.ts");
-      const dups = await scanDuplicateGovernanceIds(primary, io, "develop", branch);
+      const dups = await measure(
+        "duplicate-id-scan",
+        () => scanDuplicateGovernanceIds(primary, io, "develop", branch),
+      );
       if (!dups.complete) {
         return refuse(
           "FLOW-INT-19",
@@ -3081,7 +3271,13 @@ async function integrateFlowBranchAttempt(
     const fluxDeadline = Date.now() + GATE_PHASE_FLUX_MS;
     for (;;) {
       try {
-        return await integrateGatePhase(gateModeEnv);
+        // RFC-0097: the finally flushes whatever consult segment is still open
+        // at any phase exit — success, refusal, or throw alike.
+        try {
+          return await integrateGatePhase(gateModeEnv);
+        } finally {
+          signpost(null);
+        }
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (!msg.includes(EVIDENCE_REFUSED_PREFIX) || Date.now() >= fluxDeadline) {
@@ -3090,9 +3286,19 @@ async function integrateFlowBranchAttempt(
         opts.onProgress?.(
           `primary surface unprovable mid-read — retrying the gate phase consult (up to ${Math.ceil((fluxDeadline - Date.now()) / 1000)}s)`,
         );
+        const fluxSleepStart = Date.now();
         await new Promise((r) =>
           setTimeout(r, Math.min(5_000, Math.max(0, fluxDeadline - Date.now()))),
         );
+        opts.phaseTimings?.push({
+          phase: "flux-retry",
+          attempt: attemptNumber,
+          durationMs: Date.now() - fluxSleepStart,
+          disposition: "completed",
+          outcome: "ok",
+          budgetMs: GATE_PHASE_FLUX_MS,
+          endedBy: "cleared",
+        });
       }
     }
   };
@@ -3413,6 +3619,29 @@ async function integrateFlowBranchAttempt(
 
   const lockOpts = {
     waitMs: opts.lockWaitMs ?? INTEGRATE_LOCK_WAIT_MS,
+    onAcquired: (info: {
+      waitedMs: number;
+      holder?: { pid: number; host?: string; at: string; bootId?: string; command?: string };
+    }) => {
+      // RFC-0097: the wait is the lock-wait phase's time — shrink any open
+      // consult segment by the same span so coverage never double-counts.
+      const openSegAcq = openSegment as { phase: string; startedAt: number } | null;
+      if (openSegAcq !== null) openSegAcq.startedAt += info.waitedMs;
+      opts.phaseTimings?.push({
+        phase: "lock-wait",
+        attempt: attemptNumber,
+        durationMs: info.waitedMs,
+        disposition: "completed",
+        outcome: "ok",
+        ...(info.holder !== undefined
+          ? {
+              waitedFor: `pid ${info.holder.pid}${info.holder.host !== undefined ? ` on ${info.holder.host}` : ""} since ${info.holder.at}`,
+            }
+          : {}),
+        budgetMs: opts.lockWaitMs ?? INTEGRATE_LOCK_WAIT_MS,
+        endedBy: "cleared" as const,
+      });
+    },
     staleMs: INTEGRATE_LOCK_STALE_MS,
     heartbeatMs: 30_000,
     progressEveryMs: 60_000,
@@ -3435,6 +3664,25 @@ async function integrateFlowBranchAttempt(
         : await withFlowLock(lockPath, lockOpts, integrateInner, io);
   } catch (error) {
     if (error instanceof LockTimeoutError) {
+      // RFC-0097: same exclusion on the refusal path — the consumed budget
+      // belongs to the lock-wait entry, not to the open consult segment.
+      // (The cast defeats CFA narrowing — segments mutate through closures.)
+      const openSeg = openSegment as { phase: string; startedAt: number } | null;
+      if (openSeg !== null) openSeg.startedAt += error.waitedMs;
+      opts.phaseTimings?.push({
+        phase: "lock-wait",
+        attempt: attemptNumber,
+        durationMs: error.waitedMs,
+        disposition: "failed",
+        outcome: "refused",
+        ...(error.holder !== undefined
+          ? {
+              waitedFor: `pid ${error.holder.pid}${error.holder.host !== undefined ? ` on ${error.holder.host}` : ""} since ${error.holder.at}`,
+            }
+          : {}),
+        budgetMs: lockOpts.waitMs,
+        endedBy: (error.waitedMs >= lockOpts.waitMs ? "budget" : "refused") as "budget" | "refused",
+      });
       // RFC-1515 AC-4: a refused attempt reports the holder on the first
       // try — the lock payload names pid/host/at/heldMs plus a disposition
       // computed by the same dead-holder classifier withFlowLock uses.
@@ -3458,6 +3706,9 @@ async function integrateFlowBranchAttempt(
     throw error;
   }
 
+  // RFC-0097: the post-merge revalidation consults (freeze recheck, worktree
+  // resolution) are a coverage segment; measure("teardown") suspends it.
+  signpost("resolve");
   // Only error-severity diagnostics are refusals — warnings (e.g. the
   // FLOW-INT-16 primary-engine notice) must not skip cleanup and journaling.
   if (!inner.integrated || inner.diagnostics.some((d) => d.severity === "error")) return inner;
@@ -3510,6 +3761,19 @@ async function integrateFlowBranchAttempt(
         : undefined,
       inner.frozenBranchTip,
       opts.allowDurableStateRemoval === true,
+      {
+        phaseTimings: opts.phaseTimings ?? [],
+        unattributedMs: Math.max(
+          0,
+          (opts.timingAnchor !== undefined
+            ? opts.timingAnchor.startupMs + (Date.now() - opts.timingAnchor.enteredAt)
+            : Math.round(process.uptime() * 1000)) -
+            (opts.phaseTimings ?? []).reduce(
+              (acc, t) => (t.parent === undefined ? acc + t.durationMs : acc),
+              0,
+            ),
+        ),
+      },
     ),
     (result) => !result.cleanedUp,
     (result) => {
@@ -3631,6 +3895,24 @@ export async function runFlowIntegrate(
       if (data.autocommitSha !== undefined) {
         logger.info(`  autocommit: ${data.autocommitSha.slice(0, 9)} (${SWEEP_COMMIT_SUBJECT})`);
       }
+    }
+    // RFC-0097: the accounted wall in one compact line — top-level phases
+    // aggregated by name (repeat entries sum), zero-duration entries and
+    // sub-phases skipped, the coverage remainder named at the tail. Prints on
+    // refusals too — the wait-versus-work question matters most exactly there.
+    if (data.phaseTimings !== undefined && data.phaseTimings.length > 0) {
+      const totals = new Map<string, number>();
+      for (const t of data.phaseTimings) {
+        if (t.parent !== undefined || t.durationMs <= 0) continue;
+        totals.set(t.phase, (totals.get(t.phase) ?? 0) + t.durationMs);
+      }
+      const parts = [...totals.entries()].map(
+        ([phase, ms]) => `${phase} ${(ms / 1000).toFixed(1)}s`,
+      );
+      if (data.unattributedMs !== undefined && data.unattributedMs > 0) {
+        parts.push(`unattributed ${(data.unattributedMs / 1000).toFixed(1)}s`);
+      }
+      logger.info(`  timings:   ${parts.join(" · ")}`);
     }
   }
 

@@ -202,6 +202,23 @@ export interface FlowJournalEvent {
   missions?: string[];
   /** RFC-0035: relocation report for closed mission directories. */
   durableStateRelocated?: Array<{ id: string; from: string; to: string }>;
+  /** RFC-0097: integration phase timings — snapshot at journal-write time
+   * for integrate (teardown tail in flight), complete for integrate-refusal. */
+  phaseTimings?: Array<{
+    phase: string;
+    attempt: number;
+    durationMs: number;
+    disposition: string;
+    outcome?: string;
+    reused?: boolean;
+    ruleId?: string;
+    waitedFor?: string;
+    budgetMs?: number;
+    endedBy?: string;
+    parent?: string;
+  }>;
+  /** RFC-0097: wall time no phase accounted for at journal-write time. */
+  unattributedMs?: number;
   /** hold only — the new (base, sha] range of every replayed item. */
   rewrites?: Array<{
     branch: string;
@@ -337,6 +354,8 @@ export async function appendJournal(
   if (event.missions !== undefined) line.missions = event.missions;
   if (event.durableStateRelocated !== undefined) line.durableStateRelocated = event.durableStateRelocated;
   if (event.rewrites !== undefined) line.rewrites = event.rewrites;
+  if (event.phaseTimings !== undefined) line.phaseTimings = event.phaseTimings;
+  if (event.unattributedMs !== undefined) line.unattributedMs = event.unattributedMs;
   await io.appendFile(file, `${JSON.stringify(line)}\n`);
 }
 

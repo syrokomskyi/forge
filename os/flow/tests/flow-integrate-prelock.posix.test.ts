@@ -201,15 +201,27 @@ describe("flow.integrate pre-lock gate (RFC-1589)", () => {
     expect(data.integrated).toBe(true);
     expect(data.gateMode).toBe("pre-lock");
     expect(data.preLockAttempts).toBe(1);
+    // RFC-0097: the coverage vocabulary now brackets the measured phases —
+    // startup/resolve/dirty-consult segments, the validator sub-phase, and
+    // the recording tail are all part of the accounted wall.
     expect(data.phaseTimings?.map((entry) => entry.phase)).toEqual([
+      "startup",
+      "resolve",
+      "resolve",
+      "dirty-consult",
+      "preflight:ecosystem.manifest.validate",
       "preflight",
+      "duplicate-id-scan",
       "rebase",
       "regeneration",
       "review-evidence-gate",
       "repository-gate",
       "correctness-gate",
+      "resolve",
       "finalization",
       "teardown",
+      "resolve",
+      "recording",
     ]);
     expect(data.phaseTimings?.every((entry) => entry.attempt === 1 && entry.durationMs >= 0)).toBe(
       true,

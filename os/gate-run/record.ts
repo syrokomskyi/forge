@@ -132,6 +132,7 @@ export async function finishGateRun(
     summary?: string;
     reportPath?: string;
     phaseTimings?: GateRunRecord["phaseTimings"];
+    unattributedMs?: number;
   },
   io: WorkspaceIO,
 ): Promise<void> {
@@ -143,6 +144,7 @@ export async function finishGateRun(
     ...(result.summary ? { summary: result.summary } : {}),
     ...(result.reportPath ? { reportPath: result.reportPath } : {}),
     ...(result.phaseTimings ? { phaseTimings: result.phaseTimings } : {}),
+    ...(result.unattributedMs !== undefined ? { unattributedMs: result.unattributedMs } : {}),
   };
   await saveGateRun(commonGitDir, finished, io);
 }

@@ -66,6 +66,13 @@ export interface FlowLockOptions {
   now?: () => number;
   /** Injectable sleep for tests. */
   sleep?: (ms: number) => Promise<void>;
+  /** RFC-0097: fired once after a contended acquisition clears — never for
+   * a first-try acquisition. Carries the observed wait and the last holder
+   * payload so callers can attribute the wait to a named phase. */
+  onAcquired?: (info: {
+    waitedMs: number;
+    holder?: { pid: number; host?: string; at: string; bootId?: string; command?: string };
+  }) => void;
   /** RFC-1633: extra fields merged into the written lock payload (e.g.
    * `command` on evidence-consult.lock) — readers ignore unknown keys. */
   extraContent?: Record<string, unknown>;
@@ -78,6 +85,8 @@ export interface FlowLockOptions {
 /** Thrown when the wait budget elapses while a live lock is held. */
 export class LockTimeoutError extends Error {
   readonly lockPath: string;
+  /** RFC-0097: the wait budget actually consumed before the refusal. */
+  readonly waitedMs: number;
   /** RFC-1515: last observed holder payload — absent when the lock file was
    * unreadable or vanished between polls ("holder unknown"). */
   readonly holder?: {
@@ -94,6 +103,7 @@ export class LockTimeoutError extends Error {
   ) {
     super(`lock ${lockPath} still held after ${waitedMs} ms`);
     this.name = "LockTimeoutError";
+    this.waitedMs = waitedMs;
     this.lockPath = lockPath;
     this.holder = holder;
   }
@@ -290,6 +300,10 @@ export async function withFlowLock<T>(
   const now = opts.now ?? (() => Date.now());
   const sleep = opts.sleep ?? defaultSleep;
   const deadline = now() + opts.waitMs;
+  const waitStartedAt = now();
+  let lastObservedHolder:
+    | { pid: number; host?: string; at: string; bootId?: string; command?: string }
+    | null = null;
   let nextProgress = now() + (opts.progressEveryMs ?? Number.POSITIVE_INFINITY);
 
   const ownBootId = currentBootId();
@@ -308,12 +322,19 @@ export async function withFlowLock<T>(
     const acquired = await tryAcquire(lockPath, content);
     if (acquired) {
       heldPayload = { pid: process.pid, at, token: acquisitionToken };
+      if (lastObservedHolder !== null) {
+        opts.onAcquired?.({
+          waitedMs: now() - waitStartedAt,
+          holder: lastObservedHolder,
+        });
+      }
       break;
     }
 
     // RFC-1504: a dead holder's lock is claimed and retried at once —
     // before the age rule, so a crashed process never makes anyone wait.
     const holder = await readHolder(lockPath, io.readFile, now());
+    if (holder !== null) lastObservedHolder = holder;
     if (holder?.token !== undefined && (await lockReleaseMarkerExists(lockPath, holder.token))) {
       // Release is marker-first and the holder never deletes the shared path.
       // The marker proves the prior critical section is over; removing the
