@@ -102,7 +102,7 @@ describe("RFC-0094 AC-5 (memoisation shapes): multi-RFC-citation parity", () => 
       "---\nid: RFC-0002\nstatus: accepted\n---\n## Acceptance criteria\n\n- [ ] AC-1: x (evidence: probe:AC-1)\n",
     );
     const rfcBase = f.commit("rfcs");
-    const rfcEntry = (ref, id) => `  - id: ${id}
+    const rfcEntry = (ref: string, id: string) => `  - id: ${id}
     source: rfc-ac
     ref: ${ref}
     seam: other
@@ -122,7 +122,7 @@ describe("RFC-0094 AC-5 (memoisation shapes): multi-RFC-citation parity", () => 
       ),
     );
     f.commit("entries");
-    const runOpts = (tag) => ({ base: rfcBase, bundleDir: path.join(f.root, `.bundles-${tag}`) });
+    const runOpts = (tag: string) => ({ base: rfcBase, bundleDir: path.join(f.root, `.bundles-${tag}`) });
     const fresh = await runCorrectnessGate(f.root, runOpts("on"));
     const legacy = await runCorrectnessGate(f.root, { ...runOpts("off"), dedupeMemo: false });
     expect(fresh.ok && legacy.ok).toBe(true);

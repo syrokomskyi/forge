@@ -347,8 +347,19 @@ export function checkTarget(check: string): string | null {
   if (idx === -1) return null;
   const kind = check.slice(0, idx).trim();
   if (kind !== "test" && kind !== "type" && kind !== "proof") return null;
-  return check
+  const raw = check
     .slice(idx + 1)
     .trim()
     .replace(/^\.\//, "");
+  // RFC-0094: collapse interior empty and "." segments — `a//b` and `a/./b`
+  // are the same OS file as `a/b` in every filesystem (never symlink-sensitive),
+  // so origin reads, review keying, the dedupe key and the spawn argv must all
+  // see the one canonical spelling for the dedupe contract's "same file" to be
+  // reachable at all. `..` segments are preserved verbatim: lexical resolution
+  // is not OS-faithful through symlinked directories, so those spellings keep
+  // failing git resolution and stay fail-closed exactly as before.
+  return raw
+    .split("/")
+    .filter((seg) => seg !== "" && seg !== ".")
+    .join("/");
 }
