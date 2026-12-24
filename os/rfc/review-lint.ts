@@ -163,7 +163,7 @@ export async function lintReviewReport(input: ReviewLintInput): Promise<ReviewLi
         ));
       }
       for (const malformed of capture.malformed.slice(0, 3)) {
-        findings.push(finding("REVIEW-LINT-04", `${review.reviewId}: malformed remediation event evidence: ${malformed}`, undefined, "warning"));
+        findings.push(finding("REVIEW-LINT-04", `${review.reviewId}: malformed remediation event evidence: ${malformed}`, undefined, "error"));
       }
     }
   }
@@ -196,7 +196,10 @@ export async function lintReviewReport(input: ReviewLintInput): Promise<ReviewLi
   }
 
   // REVIEW-LINT-06 — post-candidate freshness: no blocking mutation in candidateSha..HEAD.
-  if (candidate !== undefined && /^[0-9a-f]{40}$/i.test(candidate) && git.runExit !== undefined) {
+  if (candidate !== undefined && /^[0-9a-f]{40}$/i.test(candidate)) {
+    if (git.runExit === undefined) {
+      notEvaluated.push({ rule: "REVIEW-LINT-06", reason: "ancestry could not be probed (runExit unavailable on this git port)" });
+    } else {
     const ancestry = await git.runExit(["merge-base", "--is-ancestor", candidate, "HEAD"]);
     if (ancestry !== null && ancestry.code !== 0) {
       findings.push(finding(
@@ -216,9 +219,15 @@ export async function lintReviewReport(input: ReviewLintInput): Promise<ReviewLi
           `commit(s) in ${candidate.slice(0, 12)}..HEAD mutate implementation surface or committed canonical review evidence${detail}`,
           "name the post-bookkeeping HEAD as candidateSha and re-review, or confine intervening commits to evidence additions",
         ));
+      } else if (candidate === head) {
+        notEvaluated.push({
+          rule: "REVIEW-LINT-06",
+          reason: "candidateSha equals HEAD — the candidateSha..HEAD range is empty and the freshness rule passes vacuously; nothing post-candidate is being proven",
+        });
       }
     } else {
-      notEvaluated.push({ rule: "REVIEW-LINT-06", reason: "ancestry could not be probed (runExit unavailable)" });
+      notEvaluated.push({ rule: "REVIEW-LINT-06", reason: "the ancestry probe itself failed — freshness is unproven rather than passed" });
+    }
     }
   }
 
@@ -228,6 +237,7 @@ export async function lintReviewReport(input: ReviewLintInput): Promise<ReviewLi
     const ids = new Set([...(review.rfcIds ?? []), ...(review.rfcId !== undefined ? [review.rfcId] : [])]);
     if (ids.size > 0) {
       const overlapping = committed.filter((other) => {
+        if (other.path === rel) return false;
         const otherIds = new Set([...(other.rfcIds ?? []), ...(other.rfcId !== undefined ? [other.rfcId] : [])]);
         return [...ids].some((id) => otherIds.has(id));
       });

@@ -114,7 +114,10 @@ describe("rfc.review.lint capture completeness (RFC-0092)", () => {
         git: gitStub(),
       });
       const lint04 = result.findings.filter((f) => f.rule === "REVIEW-LINT-04" && f.severity === "error");
-      expect(lint04.length).toBe(1);
+      // gate parity: the finding stays missing AND the internally inconsistent event is malformed
+      // evidence — the gate refuses on both counts, so the lint must error on both too
+      expect(lint04.some((f) => f.message.includes("lacks an exact capture event"))).toBe(true);
+      expect(lint04.some((f) => f.message.includes("malformed remediation event evidence"))).toBe(true);
     } finally {
       ws.cleanup();
     }

@@ -56,6 +56,10 @@ describe("rfc.review.lint parity with the gate (RFC-0092)", () => {
       const committedReview = await parseCommittedReview(REL, readFileSync(join(root, REL), "utf8"), "docs/reviews");
       expect(persistedReviewContractFailures(committedReview)).toEqual([]);
       expect(core).toEqual([]);
+      // F-1 control: the same report committed at HEAD must not outrank itself under REVIEW-LINT-07
+      commit(root, "review evidence", { [REL]: report });
+      const committedResult = await lintReviewReport({ workspaceRoot: root, file: REL, git: head });
+      expect(committedResult.findings.filter((f) => f.rule === "REVIEW-LINT-07" && f.severity === "error")).toEqual([]);
     } finally {
       cleanup();
     }
