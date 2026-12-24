@@ -1817,7 +1817,12 @@ async function integrateFlowBranchAttempt(
         // branches before rebase (FLOW-INT-21), so priming them is
         // deterministic waste. Mirror the cheap structural check exactly.
         const mergeCount = await git(wtPath, io, ["rev-list", "--merges", "--count", `${primeBase}..HEAD`]);
-        if (mergeCount.exitCode === 0 && mergeCount.stdout.trim() !== "0") {
+        // RFC-0095 review r2 F-11: unreadable topology evidence fails CLOSED —
+        // the real run refuses exactly this case (FLOW-INT-21).
+        if (mergeCount.exitCode !== 0) {
+          return skip("branch topology evidence unreadable — the real run refuses this case before the reusable phases");
+        }
+        if (mergeCount.stdout.trim() !== "0") {
           return skip("branch contains merge commits — the real run refuses linearization before the reusable phases (FLOW-INT-21)");
         }
         // RFC-0095 review r1 F-03: the precondition is freeze-VISIBILITY, not
@@ -1829,13 +1834,28 @@ async function integrateFlowBranchAttempt(
         // preflight's dirty-tree data is stale by the time priming reaches the
         // freeze (validators may self-dirty the worktree in between), so
         // re-scan the porcelain status here, immediately before use.
-        const freshStatus = await git(wtPath, io, ["status", "--porcelain=v1", "--untracked-files=all"]);
-        const freshEntries = freshStatus.exitCode === 0
-          ? freshStatus.stdout.split("\n").filter((line) => line.trim() !== "")
-          : [];
-        const freezeVisibleDirt = classifyDirtyTree(freshEntries).filter(
-          (c) => c.path !== ".git" && !isDisposableCachePath(c.path),
-        );
+        // RFC-0095 review r2 F-11: a failed status read fails CLOSED — treating
+        // it as a clean tree would prime candidates the real run refuses.
+        const scanFreezeVisibleDirt = async (): Promise<Array<{ path: string; class: string }> | null> => {
+          const status = await git(wtPath, io, ["status", "--porcelain=v1", "--untracked-files=all"]);
+          if (status.exitCode !== 0) return null;
+          const lines = status.stdout.split("\n").filter((line) => line.trim() !== "");
+          // RFC-0095 review r2 F-03 residual: visibility must mirror the freeze
+          // exactly. The freeze skips disposable-cache paths during the walk but
+          // RE-INCLUDES tracked cache files — so an untracked (`??`) entry under
+          // a cache path is invisible, while every tracked-state entry there
+          // (modified, staged, deleted) is hashed and therefore visible.
+          return classifyDirtyTree(lines).filter((c, i) => {
+            if (c.path === ".git") return false;
+            const xy = lines[i]!.slice(0, 2);
+            if (xy === "??" && isDisposableCachePath(c.path)) return false;
+            return true;
+          });
+        };
+        const freezeVisibleDirt = await scanFreezeVisibleDirt();
+        if (freezeVisibleDirt === null) {
+          return skip("worktree status evidence unreadable — priming would guess at the freeze boundary");
+        }
         if (freezeVisibleDirt.length > 0) {
           const first = freezeVisibleDirt[0]!;
           return skip(
@@ -1848,6 +1868,21 @@ async function integrateFlowBranchAttempt(
           primeFingerprint = await worktreeFreeze(wtPath);
         } catch (error) {
           return skip(`worktree changed during freeze: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        // RFC-0095 review r2 F-10 residual: persistent dirt created in the
+        // scan-to-freeze window is invisible to the end-of-run fingerprint
+        // recheck because BOTH hashes include it — only a second scan after
+        // the freeze closes that window.
+        const postFreezeDirt = await scanFreezeVisibleDirt();
+        if (postFreezeDirt === null) {
+          return skip("worktree status evidence unreadable after freeze — priming would guess at the freeze boundary");
+        }
+        if (postFreezeDirt.length > 0) {
+          const first = postFreezeDirt[0]!;
+          return skip(
+            `worktree dirty in freeze-visible paths: ${first.path} (${first.class})` +
+            (postFreezeDirt.length > 1 ? ` +${postFreezeDirt.length - 1} more` : ""),
+          );
         }
         // RFC-0095 review r1 F-07: the real run computes owners with the
         // verification base — the count must predict what it will execute.
