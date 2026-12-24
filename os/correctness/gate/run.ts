@@ -891,7 +891,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         // later reference reuses the run — the judgement below still reads
         // the shared runDir per reference, never cached parsed inputs (the
         // anchor-events array is mutated per judgement).
-        const dedupeKey = `${checkRun}\0${normalizeRelPath(file)}`;
+        const dedupeKey = `${checkRun}\0${file}`;
         oracleIndex += 1;
         let hit = dedupe ? oracleRuns.get(dedupeKey) : undefined;
         const reused = hit !== undefined;

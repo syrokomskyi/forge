@@ -352,15 +352,26 @@ export function checkTarget(check: string): string | null {
     .slice(idx + 1)
     .trim()
     .replace(/^\.\//, "");
-  // RFC-0094: collapse interior empty and "." segments — `a//b` and `a/./b`
-  // are the same OS file as `a/b` in every filesystem (never symlink-sensitive),
-  // so origin reads, review keying, the dedupe key and the spawn argv must all
-  // see the one canonical spelling for the dedupe contract's "same file" to be
-  // reachable at all. `..` segments are preserved verbatim: lexical resolution
-  // is not OS-faithful through symlinked directories, so those spellings keep
-  // failing git resolution and stay fail-closed exactly as before.
-  return raw
-    .split("/")
-    .filter((seg) => seg !== "" && seg !== ".")
-    .join("/");
+  // RFC-0094: collapse ONLY interior empty and "." segments — `a//b` and
+  // `a/./b` resolve to the same OS file as `a/b` in every filesystem because
+  // symlink resolution is component-by-component and empty/dot interior
+  // components never change the resolution context. Everything else is
+  // preserved byte-exactly: leading empty segments (absolute spellings),
+  // trailing empty or dot segments (require a directory in POSIX), ".."
+  // components (lexical resolution is not OS-faithful through symlinks, and
+  // git's own leading-"./" relative resolution of them is preserved
+  // verbatim), backslashes and significant whitespace (ordinary POSIX
+  // filename characters). Non-canonical spellings then keep failing git
+  // resolution exactly as before and never reach execution — fail closed.
+  const segments = raw.split("/");
+  // An empty/dot segment collapses only when it is truly interior: some
+  // ordinary (non-empty, non-dot) segment exists both before and after it.
+  // Leading and trailing runs — absolute spellings, terminal slashes and
+  // terminal dots — are preserved byte-exactly.
+  const ordinary = segments.map((seg) => seg !== "" && seg !== ".");
+  const out = segments.filter((seg, i) => {
+    if (seg !== "" && seg !== ".") return true;
+    return !(ordinary.slice(0, i).some(Boolean) && ordinary.slice(i + 1).some(Boolean));
+  });
+  return out.join("/");
 }
