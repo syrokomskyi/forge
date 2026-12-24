@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.4.0] — Unreleased
+
+### Added
+
+- Make correctness-gate cost proportional to distinct oracle and requirement-origin work (RFC-0094). Repeated references to the same ingestion-canonical oracle file share one attested execution with explicit `reusedFrom` provenance; per-run git history walks and RFC implementation-range resolution are memoised; and bundle cost telemetry now distinguishes oracle references, actual oracle runs, and git-read operation classes. The optimization is acceptance-probed against independent verdict-parity fixtures, including memoisation-heavy multi-RFC requirement-origin shapes.
+
+### Fixed
+
+- Anchor managed-product outbound push remotes in the root-owned business roster rather than a single fleet-wide `push.expectedRemote` fallback. In multi-product business topology, the exact physical repository root now selects that product's roster remote, while the root-wide value remains only a fallback for legacy/control-plane topology. This closes the structural FLOW-PUSH-14 mismatch in which one fleet-wide remote could never match every managed product.
+- Harden correctness-gate oracle path identity at ingestion. Interior empty and dot segments collapse only where both sides are ordinary path segments; leading absolute, trailing-slash, terminal-dot, literal backslash, whitespace, and `..` spellings remain byte-distinct or fail closed instead of being silently repaired. The oracle dedupe key is the exact ingestion-canonical file string, preventing distinct POSIX files from sharing one verdict-bearing run, and leading `./` compatibility is preserved where git's cwd-relative resolution is verdict-significant.
+
 ## [12.3.1] — Unreleased
 
 ### Fixed
