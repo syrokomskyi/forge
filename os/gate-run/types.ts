@@ -32,6 +32,14 @@ export interface GateRunPhaseTiming {
   reportPath?: string | null;
   freezeFingerprint?: string;
   ruleId?: string;
+  /** RFC-0097: what a wait phase waited for (lock holder, foreign operation). */
+  waitedFor?: string;
+  /** RFC-0097: the wait budget the phase consumed or cleared inside. */
+  budgetMs?: number;
+  /** RFC-0097: how a wait ended — cleared, budget exhausted, or refused. */
+  endedBy?: "cleared" | "budget" | "refused";
+  /** RFC-0097: child rows carry their parent phase and stay out of coverage sums. */
+  parent?: string;
 }
 
 export interface GateRunRecord {

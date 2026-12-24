@@ -65,14 +65,27 @@ describe("flow.integrate timing coverage (RFC-0097)", () => {
     await gitExec(session.worktree!, ["add", "candidate.txt"]);
     await gitExec(session.worktree!, ["commit", "-m", "add candidate"]);
 
+    const bracketStart = Date.now();
     const data = await integrateFlowBranch(repo, ambientIo, {
       branch: session.branch!,
       dryRun: false,
       now: NOW,
     });
+    const bracketElapsedMs = Date.now() - bracketStart;
     expect(data.integrated).toBe(true);
     expect(data.unattributedMs).toBeTypeOf("number");
     const timings = data.phaseTimings ?? [];
+    // Independent wall bracket: the ratio covered/(covered+unattributed) is
+    // structurally blind to double-counting (inflates both sides) and to a
+    // fabricated zero remainder — only an external clock catches either.
+    const startupMs = timings.find((t) => t.phase === "startup")?.durationMs ?? 0;
+    const coveredMs = timings.reduce(
+      (acc, t) => (t.parent === undefined ? acc + t.durationMs : acc),
+      0,
+    );
+    const wallBudgetMs = startupMs + bracketElapsedMs + 500;
+    expect(coveredMs).toBeLessThanOrEqual(wallBudgetMs);
+    expect(coveredMs + data.unattributedMs!).toBeLessThanOrEqual(wallBudgetMs);
     // the coverage vocabulary exists: startup + resolve/dirty segments + measured phases
     const phases = new Set(timings.map((t) => t.phase));
     expect(phases.has("startup")).toBe(true);

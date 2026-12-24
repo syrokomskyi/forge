@@ -1414,14 +1414,16 @@ async function integrateFlowBranchAttempt(
   }): Promise<T> => {
     const cacheable = config.cacheable !== false;
     if (!opts.noPhaseReuse && cacheable) {
+      // RFC-0097: the lookup span is phase time on a hit — the enclosing
+      // segment suspends BEFORE the await, or the wait lands in both the
+      // segment and the phase entry. On a miss the lookup is consult glue
+      // and the resumed segment absorbs it exactly once.
+      const suspended = suspendSegment();
       const lookupStart = Date.now();
       const cached = await readPhaseVerdict(io, common, config.phase, config.inputs);
       if (cached !== null) {
         const restored = config.restore(cached.payload);
         if (restored !== null) {
-          // RFC-0097: the lookup span is phase time — suspend the enclosing
-          // segment exactly as measure() would, or coverage double-counts it.
-          const suspended = suspendSegment();
           try {
             opts.phaseTimings?.push({
               phase: config.phase,
@@ -1441,6 +1443,7 @@ async function integrateFlowBranchAttempt(
           return restored;
         }
       }
+      resumeSegment(suspended);
     }
 
     const executeStart = Date.now();
