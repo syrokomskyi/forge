@@ -106,6 +106,12 @@ export interface BundleOracle {
   durationMs: number;
   anchorEvents: { anchor: string; ok: boolean; reason?: string }[];
   covers: boolean;
+  /** RFC-0094: present on a deduplicated reference — logical pointer to the
+      owning oracle record in the same bundle (`<entry id>/o<oracle index>` of
+      the first reference that spawned the shared run), never a filesystem
+      path. The reused record carries durationMs 0 and the executed run's
+      command/exitCode/timedOut. */
+  reusedFrom?: string;
 }
 
 export interface BundleEntry {
@@ -131,6 +137,17 @@ export interface CorrectnessBundle {
       `CORR-GATE-01` "a git read failed" (CX-59/CX-69). */
   unreadableReads?: string[];
   limitations: string[];
+  /** RFC-0094: informational cost record — no rule reads it. gitReads counts
+      unique memoised reads actually attempted; gitReadsMemoised counts
+      lookups served from a memo without a new attempt. */
+  cost?: {
+    oracleReferences: number;
+    oracleRuns: number;
+    gitReads: number;
+    gitReadsMemoised: number;
+    gitReadsByOp?: Record<string, number>;
+    elapsedMs: number;
+  };
 }
 
 export const BUNDLE_LIMITATIONS = [

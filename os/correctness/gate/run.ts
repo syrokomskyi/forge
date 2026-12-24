@@ -74,7 +74,7 @@ import {
 } from "./frozen.ts";
 import { deriveOrigin, rfcPath, readReviewRecords } from "./origin.ts";
 import { checkTarget, GateRepo, sha256 } from "./repo.ts";
-import { liveOracleGroups, runOracle } from "./runner.ts";
+import { liveOracleGroups, runOracle, type OracleRun } from "./runner.ts";
 import {
   BUNDLE_LIMITATIONS,
   CORRECTNESS_BUNDLE_SCHEMA,
@@ -112,6 +112,14 @@ export interface GateOptions {
    * without writing a correctness bundle a real run could mistake for a pass.
    */
   static?: boolean;
+  /**
+   * RFC-0094: test/escape machinery — when false, oracle dedupe and the
+   * per-run git-read memoisation are disabled so the pre-RFC-0094 algorithm
+   * can run for parity comparison (and as an operator kill switch). Default
+   * true. No verdict reads it; the blobCache memo predates the RFC and is
+   * not governed by the flag.
+   */
+  dedupeMemo?: boolean;
 }
 
 export type GateOutcome =
@@ -269,6 +277,13 @@ async function forgeYamlOnlyFrozenKeys(
 
 export async function runCorrectnessGate(root: string, options: GateOptions): Promise<GateOutcome> {
   const repo = new GateRepo(root);
+  repo.memoEnabled = options.dedupeMemo !== false;
+  const gateStartMs = Date.now();
+  // RFC-0094 counters live ahead of every finish() call — the exempt and
+  // early-refusal paths reach finish before the oracle loop, and a
+  // TDZ-referenced counter would crash the verdict instead of reporting it.
+  let oracleIndex = 0;
+  let oracleRunCount = 0;
   const base = await repo.revParse(options.base);
   if (!base)
     return { ok: false, usageError: `--base ${options.base} does not resolve to a commit` };
@@ -454,12 +469,26 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
       }
       if (status !== "fail") status = "fail";
     }
+    // RFC-0094: informational cost record. oracleReferences counts references
+    // that reached the spawn decision (self-origin/proof/missing-checkRun
+    // skips never spawn in any world); zeros are the truthful shape of a
+    // gate that never reached the oracle phase. No rule reads it.
+    const memoAttemptsTotal = Object.values(repo.memoAttempts).reduce((a, b) => a + b, 0);
+    const memoHitsTotal = Object.values(repo.memoHits).reduce((a, b) => a + b, 0);
     const bundle: CorrectnessBundle = {
       ...bundleBase,
       entries,
       weakenings,
       violations,
       ...(repo.unreadableReads.length > 0 ? { unreadableReads: [...repo.unreadableReads] } : {}),
+      cost: {
+        oracleReferences: oracleIndex,
+        oracleRuns: oracleRunCount,
+        gitReads: memoAttemptsTotal,
+        gitReadsMemoised: memoHitsTotal,
+        gitReadsByOp: { ...repo.memoAttempts },
+        elapsedMs: Date.now() - gateStartMs,
+      },
     };
     const admitted =
       admittedRefs.size > 0
@@ -789,7 +818,15 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
     (n, e) => n + e.oracles.filter((o) => !o.check.startsWith("proof:")).length,
     0,
   );
-  let oracleIndex = 0;
+  // RFC-0094: within one gate run an oracle process is deduplicated by
+  // (checkRun template, normalized file) — two references sharing the key
+  // are provably the same command against the same bytes (cwd and timeoutMs
+  // are run-invariant). Failed or timed-out runs are reused as failed,
+  // never re-run. The rangeCache memoises the RFC implementation-range
+  // history walk per (head, rfcRelPath). Both die with the run.
+  const dedupe = options.dedupeMemo !== false;
+  const oracleRuns = new Map<string, { run: OracleRun; runDir: string; ownerRef: string }>();
+  const rangeCache = new Map<string, Promise<{ base: string | null; head: string }>>();
   try {
     for (const entry of manifest?.entries ?? []) {
       const bundleEntry: BundleEntry = {
@@ -815,6 +852,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
           reviews,
           checkFile: file,
           integrationBase: base,
+          rangeCache: dedupe ? rangeCache : undefined,
         });
         const record: BundleOracle = {
           check: oracle.check,
@@ -847,18 +885,34 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
           );
           continue;
         }
-        // (5) Run in a fresh per-oracle directory.
-        const runDir = path.join(runRoot, entry.id, `o${i}`);
-        mkdirSync(runDir, { recursive: true });
+        // (5) RFC-0094: one spawn per distinct (checkRun, normalized file).
+        // The first reference runs into a directory keyed by that pair; a
+        // later reference reuses the run — the judgement below still reads
+        // the shared runDir per reference, never cached parsed inputs (the
+        // anchor-events array is mutated per judgement).
+        const dedupeKey = `${checkRun}\0${normalizeRelPath(file)}`;
         oracleIndex += 1;
+        let hit = dedupe ? oracleRuns.get(dedupeKey) : undefined;
+        const reused = hit !== undefined;
         process.stderr.write(
-          `forge.correctness.progress ${JSON.stringify({ index: oracleIndex, count: oracleCount, check: oracle.check })}\n`,
+          `forge.correctness.progress ${JSON.stringify({ index: oracleIndex, count: oracleCount, check: oracle.check, ...(reused ? { reused: true } : {}) })}\n`,
         );
-        const run = await runOracle({ cwd: root, template: checkRun, file, runDir, timeoutMs });
+        if (!hit) {
+          const freshDir = dedupe
+            ? path.join(runRoot, "o", sha256(dedupeKey).slice(0, 16))
+            : path.join(runRoot, entry.id, `o${i}`);
+          mkdirSync(freshDir, { recursive: true });
+          const run0 = await runOracle({ cwd: root, template: checkRun, file, runDir: freshDir, timeoutMs });
+          oracleRunCount += 1;
+          hit = { run: run0, runDir: freshDir, ownerRef: `${entry.id}/o${i}` };
+          if (dedupe) oracleRuns.set(dedupeKey, hit);
+        }
+        const { run, runDir } = hit;
+        if (reused) record.reusedFrom = hit.ownerRef;
         record.command = run.command;
         record.exitCode = run.exitCode;
         record.timedOut = run.timedOut;
-        record.durationMs = run.durationMs;
+        record.durationMs = reused ? 0 : run.durationMs;
         if (run.failureClass !== "none") {
           add(
             "CORR-GATE-07",

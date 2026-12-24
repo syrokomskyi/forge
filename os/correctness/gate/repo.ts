@@ -30,6 +30,42 @@ export class GateRepo {
   private readonly blobCache = new Map<string, string | null>();
 
   /**
+   * RFC-0094: per-run memo for repeated git reads. Keys carry every input of
+   * the read (`${op}\0${rev-or-argv}\0${rel}`); values are the settled
+   * promise so concurrent callers share one attempt. An unreadable outcome
+   * is memoised as unreadable — within one run a read is never retried into
+   * a different answer. Nothing persists beyond the owning gate run: the
+   * repo object itself is per-run. `memoEnabled` is the RFC-0094 parity
+   * escape — when false the lookup is skipped and every call executes
+   * (blobCache predates the RFC and is NOT governed by the flag).
+   */
+  private readonly memo = new Map<string, Promise<unknown>>();
+  memoEnabled = true;
+  /** RFC-0094: informational counters feeding the bundle cost record. */
+  readonly memoAttempts: Record<string, number> = {};
+  readonly memoHits: Record<string, number> = {};
+
+  /**
+   * Run `fn` once per unique key within this repo's lifetime. The unreadable
+   * flag fires inside `fn` on the single actual attempt — a memo hit returns
+   * before any flagging, extending the blobCache precedent.
+   */
+  memoRead<T>(op: string, key: string, fn: () => Promise<T>): Promise<T> {
+    const full = `${op}\0${key}`;
+    if (this.memoEnabled) {
+      const hitv = this.memo.get(full);
+      if (hitv !== undefined) {
+        this.memoHits[op] = (this.memoHits[op] ?? 0) + 1;
+        return hitv as Promise<T>;
+      }
+    }
+    this.memoAttempts[op] = (this.memoAttempts[op] ?? 0) + 1;
+    const p = fn();
+    if (this.memoEnabled) this.memo.set(full, p as Promise<unknown>);
+    return p;
+  }
+
+  /**
    * Listing reads that returned null (spawn failure, timeout, corrupt object).
    * A failed `ls-tree`/`diff`/`grep` is NOT an empty result — mapping it to
    * `[]` silently empties the frozen set or launders foreign files through
@@ -111,6 +147,22 @@ export class GateRepo {
     label: string,
     okCodes: readonly number[] = [0],
   ): Promise<number | null> {
+    // RFC-0094: only the merge-base --is-ancestor verdict read is memoised —
+    // its inputs are fully named by the argv and the okCodes set, and it is
+    // the one exit-code read repeated per oracle reference inside a run.
+    if (args[0] === "merge-base") {
+      return this.memoRead("exitCode:merge-base", `${args.join("\x1f")}\0${okCodes.join(",")}`, () =>
+        this.exitCodeRaw(args, label, okCodes),
+      );
+    }
+    return this.exitCodeRaw(args, label, okCodes);
+  }
+
+  private async exitCodeRaw(
+    args: string[],
+    label: string,
+    okCodes: readonly number[],
+  ): Promise<number | null> {
     let code: number | null;
     if (this.git.runExit) {
       code = (await this.git.runExit(args))?.code ?? null;
@@ -133,10 +185,12 @@ export class GateRepo {
    * carries (RFC-1615 review CX-61/62/63).
    */
   async show(rev: string, rel: string): Promise<string | null> {
-    const out = await this.git.run(["show", `${rev}:${rel}`]);
-    if (out === null && (await this.blob(rev, rel)) !== null)
-      this.unreadableReads.push(`show ${rev}:${rel}`);
-    return out;
+    return this.memoRead("show", `${rev}\0${rel}`, async () => {
+      const out = await this.git.run(["show", `${rev}:${rel}`]);
+      if (out === null && (await this.blob(rev, rel)) !== null)
+        this.unreadableReads.push(`show ${rev}:${rel}`);
+      return out;
+    });
   }
 
   /**
@@ -148,7 +202,14 @@ export class GateRepo {
    */
   async blob(rev: string, rel: string): Promise<string | null> {
     const key = `${rev}:${rel}`;
-    if (this.blobCache.has(key)) return this.blobCache.get(key)!;
+    if (this.blobCache.has(key)) {
+      // RFC-0094: blob is one of the memoised reads the cost record counts —
+      // instrumented here rather than through memoRead because this cache
+      // predates the RFC and is not governed by the parity toggle.
+      this.memoHits["blob"] = (this.memoHits["blob"] ?? 0) + 1;
+      return this.blobCache.get(key)!;
+    }
+    this.memoAttempts["blob"] = (this.memoAttempts["blob"] ?? 0) + 1;
     const out = await this.listing(
       ["ls-tree", "-z", rev, "--", `:(literal)${rel}`],
       `ls-tree ${rev}:${rel}`,
@@ -194,6 +255,10 @@ export class GateRepo {
 
   /** Body of the last commit (≤ head) touching `rel`, or null. */
   async lastCommitBody(head: string, rel: string): Promise<{ sha: string; body: string } | null> {
+    return this.memoRead("lastCommitBody", `${head}\0${rel}`, () => this.lastCommitBodyRaw(head, rel));
+  }
+
+  private async lastCommitBodyRaw(head: string, rel: string): Promise<{ sha: string; body: string } | null> {
     // `:(literal)` — a glob-metachar filename (`x[1].sh`, `*.sh`) must not
     // match sibling paths and borrow their verifier commits (RFC-1615
     // review CX-26).
@@ -219,12 +284,14 @@ export class GateRepo {
 
   /** Body of an exact commit — a failed read flags (never "no trailers"). */
   async commitBody(sha: string): Promise<string | null> {
-    const out = await this.git.run(["log", "-1", "--format=%B", sha]);
-    if (out === null) {
-      this.unreadableReads.push(`log -1 ${sha}`);
-      return null;
-    }
-    return out;
+    return this.memoRead("commitBody", sha, async () => {
+      const out = await this.git.run(["log", "-1", "--format=%B", sha]);
+      if (out === null) {
+        this.unreadableReads.push(`log -1 ${sha}`);
+        return null;
+      }
+      return out;
+    });
   }
 
   /**
@@ -234,10 +301,16 @@ export class GateRepo {
    * yes must not read the failure as proof (CX-71).
    */
   async lastTouchVerifier(head: string, rel: string): Promise<"yes" | "no" | "unreadable"> {
-    const before = this.unreadableReads.length;
-    const last = await this.lastCommitBody(head, rel);
-    if (last === null && this.unreadableReads.length > before) return "unreadable";
-    return last !== null && hasVerifierTrailers(last.body) ? "yes" : "no";
+    // RFC-0094: memoise the whole verdict, not just the underlying read —
+    // the "unreadable" answer is derived from the unreadableReads flag
+    // delta, and a memo hit does not re-flag, so caching only the read
+    // would silently decay a repeated unreadable verdict to "no".
+    return this.memoRead("lastTouchVerifier", `${head}\0${rel}`, async () => {
+      const before = this.unreadableReads.length;
+      const last = await this.lastCommitBody(head, rel);
+      if (last === null && this.unreadableReads.length > before) return "unreadable";
+      return last !== null && hasVerifierTrailers(last.body) ? "yes" : "no";
+    });
   }
 
   /**

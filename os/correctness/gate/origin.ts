@@ -92,10 +92,20 @@ export async function rfcPath(
   const dirNorm = normalizeRelPath(rfcsDir);
   // "." keeps the pathspec valid when rfcsDir is the repo root — an empty
   // argv element is a fatal pathspec, not an empty listing (CX-115).
-  const listing = await repo.listing(
-    ["ls-tree", "-r", "-z", "--name-only", head, "--", dirNorm || "."],
-    `ls-tree ${rfcsDir}`,
-  );
+  // RFC-0094: the listing depends only on (head, rfcsDir) — the per-RFC
+  // ranking below is in-memory — so one memoised read serves every RFC id
+  // cited across the manifest's entries.
+  const readListing = () =>
+    repo.listing(
+      ["ls-tree", "-r", "-z", "--name-only", head, "--", dirNorm || "."],
+      `ls-tree ${rfcsDir}`,
+    );
+  // Reduced test harnesses stub GateRepo with only the pre-RFC-0094 method
+  // surface — a missing memoRead degrades to the uncached read, never a
+  // crash (never let a missing capability classify as a concrete verdict).
+  const listing = await (typeof repo.memoRead === "function"
+    ? repo.memoRead("rfcPathListing", `${head}\0${dirNorm || "."}`, readListing)
+    : readListing());
   const prefix = `${rfcId.toLowerCase()}-`;
   // Parity with the worktree `findRfcFile` (references.ts): the RFC lives
   // directly under rfcsDir or somewhere inside its `archive/` subtree —
@@ -141,6 +151,10 @@ export async function deriveOrigin(opts: {
   checkFile: string | null;
   /** The develop tip the session integrates into (requirement origin needs acceptance before it). */
   integrationBase?: string;
+  /** RFC-0094: per-gate-run memo for the RFC implementation-range history
+      walk, keyed `${head}\0${rfcRelPath}` — the walk depends only on the
+      fixed HEAD and the RFC file, never on which manifest entry cites it. */
+  rangeCache?: Map<string, Promise<{ base: string | null; head: string }>>;
 }): Promise<OriginResult> {
   const { repo, head, checkFile } = opts;
   if (!checkFile) return { origin: "self", viaTrailer: false, detail: "check has no file target" };
@@ -169,9 +183,24 @@ export async function deriveOrigin(opts: {
       ? await rfcPath(repo, opts.integrationBase ?? head, opts.rfcsDir, rfcId)
       : null;
     if (rel) {
-      const range = await resolveImplementationRange(repo.git, rel, (l) =>
-        repo.unreadableReads.push(l),
-      );
+      const rangeKey = `${head}\0${rel}`;
+      let rangePromise = opts.rangeCache?.get(rangeKey);
+      // Counter access is guarded: reduced harnesses stub GateRepo without
+      // the RFC-0094 surface, and a missing capability must never classify
+      // as a verdict — the counters are informational only.
+      if (rangePromise === undefined) {
+        if (repo.memoAttempts)
+          repo.memoAttempts["resolveImplementationRange"] =
+            (repo.memoAttempts["resolveImplementationRange"] ?? 0) + 1;
+        rangePromise = resolveImplementationRange(repo.git, rel, (l) =>
+          repo.unreadableReads.push(l),
+        );
+        opts.rangeCache?.set(rangeKey, rangePromise);
+      } else if (repo.memoHits) {
+        repo.memoHits["resolveImplementationRange"] =
+          (repo.memoHits["resolveImplementationRange"] ?? 0) + 1;
+      }
+      const range = await rangePromise;
       // The acceptance must predate the integration base — a session cannot
       // accept (or create) the governing RFC together with its own test.
       // merge-base exit 1 is the "not an ancestor" verdict, not a failure —
