@@ -16,26 +16,31 @@ import { analyzeReviewFindingsV2, REVIEW_FINDINGS_V2_SCHEMA } from "../rfc/revie
 import { remediationEventSchema } from "./schemas.ts";
 import { remediationEventIntegrityProblem } from "./event-integrity.ts";
 
-export async function missingDeferredCaptures(
-  git: OriginGit,
+export interface RemediationEventBytes {
+  path: string;
+  content: string;
+}
+
+/**
+ * RFC-0092: the capture-matching core over an explicit event substrate — the
+ * committed-store gate and the pre-commit lint feed different byte sources
+ * (git objects vs worktree files) through exactly one matching implementation.
+ */
+export function missingDeferredCapturesInEvents(
   review: CommittedReview,
-): Promise<{ missing: string[]; malformed: string[]; unverifiable: boolean }> {
+  events: RemediationEventBytes[],
+): { missing: string[]; malformed: string[]; unverifiable: boolean } {
   if (review.findingsSchema !== REVIEW_FINDINGS_V2_SCHEMA || typeof review.reportSha256 !== "string") {
     return { missing: [], malformed: [], unverifiable: false };
   }
   const analysis = analyzeReviewFindingsV2(review.observations);
   const deferred = analysis.deferredObservations;
   if (deferred.length === 0) return { missing: [], malformed: [], unverifiable: false };
-  const listing = await git.run(["ls-tree", "-r", "--name-only", "HEAD", "docs/remediation/events"]);
-  if (listing === null) return { missing: [], malformed: [], unverifiable: true };
-  const paths = listing.split("\n").map((line) => line.trim()).filter((line) => line.endsWith(".yaml"));
   const matched = new Set<string>();
   const malformed: string[] = [];
   const wanted = new Map(deferred.map((entry) => [entry.findingId, entry] as const));
   const seenIds = new Set<string>();
-  for (const path of paths) {
-    const content = await git.run(["show", `HEAD:${path}`]);
-    if (content === null) return { missing: [], malformed, unverifiable: true };
+  for (const { path, content } of events) {
     try {
       const parsed = remediationEventSchema.safeParse(parseYaml(content));
       if (!parsed.success) {
@@ -72,4 +77,25 @@ export async function missingDeferredCaptures(
     malformed,
     unverifiable: false,
   };
+}
+
+export async function missingDeferredCaptures(
+  git: OriginGit,
+  review: CommittedReview,
+): Promise<{ missing: string[]; malformed: string[]; unverifiable: boolean }> {
+  if (review.findingsSchema !== REVIEW_FINDINGS_V2_SCHEMA || typeof review.reportSha256 !== "string") {
+    return { missing: [], malformed: [], unverifiable: false };
+  }
+  const analysis = analyzeReviewFindingsV2(review.observations);
+  if (analysis.deferredObservations.length === 0) return { missing: [], malformed: [], unverifiable: false };
+  const listing = await git.run(["ls-tree", "-r", "--name-only", "HEAD", "docs/remediation/events"]);
+  if (listing === null) return { missing: [], malformed: [], unverifiable: true };
+  const paths = listing.split("\n").map((line) => line.trim()).filter((line) => line.endsWith(".yaml"));
+  const events: RemediationEventBytes[] = [];
+  for (const path of paths) {
+    const content = await git.run(["show", `HEAD:${path}`]);
+    if (content === null) return { missing: [], malformed: [], unverifiable: true };
+    events.push({ path, content });
+  }
+  return missingDeferredCapturesInEvents(review, events);
 }

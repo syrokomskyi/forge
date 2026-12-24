@@ -96,7 +96,7 @@ const DEVIATION_ENTRY_PATTERN = /^-\s+([A-Za-z0-9._-]+)\s+\(review\s+([A-Za-z0-9
 const DEVIATIONS_HEADING = /^## Deviations\s*$/m;
 const RESOLUTIONS = new Set(["fix", "amend"]);
 
-function frontmatterOf(content: string): Record<string, unknown> | null {
+export function frontmatterOf(content: string): Record<string, unknown> | null {
   const match = content.match(/^---\n([\s\S]*?)\n---/);
   if (!match) return null;
   try {
@@ -141,151 +141,172 @@ export async function collectCommittedReviews(
     contents = [];
     for (const spec of specs) contents.push(await git.run(["show", spec]));
   }
-  const malformedTypedField = (fm: Record<string, unknown> | null): boolean => {
-    if (fm === null) return false;
-    const stringArrayFieldMalformed = (key: string, requireNonEmpty = false): boolean => {
-      if (!(key in fm)) return false;
-      const value = fm[key];
-      return !Array.isArray(value) ||
-        (requireNonEmpty && value.length === 0) ||
-        value.some((entry) => typeof entry !== "string" || entry.trim() === "");
-    };
-    const reviewerRecord = fm["reviewer"] !== null && typeof fm["reviewer"] === "object" && !Array.isArray(fm["reviewer"])
-      ? fm["reviewer"] as Record<string, unknown>
-      : null;
-    return (
-      (reviewerRecord !== null && "backend" in reviewerRecord && typeof reviewerRecord["backend"] !== "string") ||
-      ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || !/^RFC-\d{4}$/.test(fm["rfcId"]))) ||
-      ("rfcIds" in fm && (!Array.isArray(fm["rfcIds"]) || (fm["rfcIds"] as unknown[]).length === 0 || (fm["rfcIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^RFC-\d{4}$/.test(entry)))) ||
-      ("adrId" in fm && (typeof fm["adrId"] !== "string" || !/^ADR-\d{4}$/.test(fm["adrId"]))) ||
-      ("adrIds" in fm && (!Array.isArray(fm["adrIds"]) || (fm["adrIds"] as unknown[]).length === 0 || (fm["adrIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^ADR-\d{4}$/.test(entry)))) ||
-      stringArrayFieldMalformed("filesReviewed") ||
-      stringArrayFieldMalformed("contractImpactSurfaces") ||
-      ("observations" in fm && !Array.isArray(fm["observations"])) ||
-      ("candidateSha" in fm && typeof fm["candidateSha"] !== "string") ||
-      ("findingsSchema" in fm && typeof fm["findingsSchema"] !== "string") ||
-      ("verdict" in fm && typeof fm["verdict"] !== "string") ||
-      ("blockLevel" in fm && typeof fm["blockLevel"] !== "string") ||
-      ("contractSemantics" in fm && typeof fm["contractSemantics"] !== "string") ||
-      ("reviewer" in fm && (typeof fm["reviewer"] !== "object" || fm["reviewer"] === null || Array.isArray(fm["reviewer"]))) ||
-      ("designDeviations" in fm && (
-        !Array.isArray(fm["designDeviations"]) ||
-        (fm["designDeviations"] as unknown[]).some((entry) =>
-          entry === null ||
-          typeof entry !== "object" ||
-          Array.isArray(entry) ||
-          typeof (entry as Record<string, unknown>)["id"] !== "string" ||
-          ((entry as Record<string, unknown>)["id"] as string).trim() === "" ||
-          typeof (entry as Record<string, unknown>)["resolution"] !== "string" ||
-          !RESOLUTIONS.has((entry as Record<string, unknown>)["resolution"] as string) ||
-          ("rfc" in (entry as Record<string, unknown>) && typeof (entry as Record<string, unknown>)["rfc"] !== "string") ||
-          ("summary" in (entry as Record<string, unknown>) && typeof (entry as Record<string, unknown>)["summary"] !== "string")
-        )
-      ))
-    );
-  };
-  const legacyReviewArtifact = (fm: Record<string, unknown> | null, path: string): boolean => {
-    if (fm === null || !path.endsWith(".md")) return false;
-    const modernMarker = ["reviewId", "reviewer", "blockLevel", "contractSemantics", "filesReviewed", "observations", "escalation"]
-      .some((key) => key in fm);
-    if (modernMarker) return false;
-    const oldReviewKeys = ["verdict", "diffRange", "candidateSha", "isolation", "reviewerModel"]
-      .filter((key) => typeof fm[key] === "string" && (fm[key] as string).trim() !== "");
-    return typeof fm["verdict"] === "string" && typeof fm["diffRange"] === "string" && oldReviewKeys.length >= 3;
-  };
   const reviews: CommittedReview[] = [];
-  const canonicalReviewFilename = (path: string): boolean => {
-    const prefix = `${normalizedReviewsDir}/code/`;
-    if (!path.startsWith(prefix)) return false;
-    const parts = path.slice(prefix.length).split("/");
-    if (parts.length !== 2) return false;
-    const [moduleFolder, basename] = parts;
-    const match = /^review-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(.+)\.md$/.exec(basename ?? "");
-    if (match === null || match[6] !== moduleFolder) return false;
-    const [year, month, day, hour, minute] = match.slice(1, 6).map(Number);
-    if (hour > 23 || minute > 59) return false;
-    const instant = new Date(Date.UTC(year, month - 1, day));
-    return instant.getUTCFullYear() === year && instant.getUTCMonth() === month - 1 && instant.getUTCDate() === day;
-  };
   for (let i = 0; i < paths.length; i++) {
-    const path = paths[i]!;
-    const content = contents[i] ?? null;
-    const fm = content === null ? null : frontmatterOf(content);
-    const reviewId =
-      fm && typeof fm["reviewId"] === "string" && fm["reviewId"].trim() !== ""
-        ? fm["reviewId"]
-        : `malformed:${path.split("/").pop() ?? path}`;
-    const reviewer = fm?.["reviewer"];
-    reviews.push({
-      path,
-      reviewId,
-      malformed: fm === null || malformedTypedField(fm) || (!canonicalReviewFilename(path) && !legacyReviewArtifact(fm, path)),
-      noncanonical: !canonicalReviewFilename(path),
-      legacy: legacyReviewArtifact(fm, path),
-      rfcId: fm && typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
-      rfcIds: fm && Array.isArray(fm["rfcIds"])
-        ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
-        : undefined,
-      adrId: fm && typeof fm["adrId"] === "string" ? fm["adrId"] : undefined,
-      adrIds: fm && Array.isArray(fm["adrIds"])
-        ? (fm["adrIds"] as unknown[]).filter((x): x is string => typeof x === "string")
-        : undefined,
-      isolation:
-        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolation"] === "string"
-          ? ((reviewer as Record<string, unknown>)["isolation"] as string)
-          : undefined,
-      isolationFallback:
-        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolationFallback"] === "string"
-          ? ((reviewer as Record<string, unknown>)["isolationFallback"] as string)
-          : undefined,
-      blockLevel: fm && typeof fm["blockLevel"] === "string" ? fm["blockLevel"] : undefined,
-      contractSemantics: fm && typeof fm["contractSemantics"] === "string" ? fm["contractSemantics"] : undefined,
-      contractImpactSurfaces: fm && Array.isArray(fm["contractImpactSurfaces"])
-        ? (fm["contractImpactSurfaces"] as unknown[]).filter((x): x is string => typeof x === "string")
-        : undefined,
-      candidateSha: fm && typeof fm["candidateSha"] === "string" ? fm["candidateSha"] : undefined,
-      reviewerSkill:
-        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["skill"] === "string"
-          ? ((reviewer as Record<string, unknown>)["skill"] as string)
-          : undefined,
-      reviewerModel:
-        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["model"] === "string"
-          ? ((reviewer as Record<string, unknown>)["model"] as string)
-          : undefined,
-      reviewerBackend:
-        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["backend"] === "string"
-          ? ((reviewer as Record<string, unknown>)["backend"] as string)
-          : undefined,
-      reviewerSelection:
-        reviewer !== null && typeof reviewer === "object" &&
-        (reviewer as Record<string, unknown>)["selection"] !== null &&
-        typeof (reviewer as Record<string, unknown>)["selection"] === "object" &&
-        !Array.isArray((reviewer as Record<string, unknown>)["selection"])
-          ? ((reviewer as Record<string, unknown>)["selection"] as Record<string, unknown>)
-          : undefined,
-      dispatchReceipt:
-        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceipt"] === "string"
-          ? ((reviewer as Record<string, unknown>)["dispatchReceipt"] as string)
-          : undefined,
-      dispatchReceiptSha256:
-        reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceiptSha256"] === "string"
-          ? ((reviewer as Record<string, unknown>)["dispatchReceiptSha256"] as string)
-          : undefined,
-      date: fm && typeof fm["date"] === "string" ? fm["date"] : undefined,
-      observations: fm && Array.isArray(fm["observations"]) ? (fm["observations"] as unknown[]) : undefined,
-      reportSha256: content === null ? undefined : createHash("sha256").update(content).digest("hex"),
-      findingsSchema: fm && typeof fm["findingsSchema"] === "string" ? fm["findingsSchema"] : undefined,
-      verdict: fm && typeof fm["verdict"] === "string" ? fm["verdict"] : undefined,
-      escalation: fm && typeof fm["escalation"] === "string" ? fm["escalation"] : undefined,
-      diffRange: fm && typeof fm["diffRange"] === "string" ? fm["diffRange"] : undefined,
-      filesReviewed: fm && Array.isArray(fm["filesReviewed"])
-        ? (fm["filesReviewed"] as unknown[]).filter((x): x is string => typeof x === "string")
-        : undefined,
-      deviations: fm ? deviationList(fm) : [],
-    });
+    reviews.push(parseCommittedReview(paths[i]!, contents[i] ?? null, normalizedReviewsDir));
   }
   return reviews;
 }
+
+// RFC-0092: extracted to module level so the review lint shares exactly one
+// implementation with the gate (behavior-preserving move, no body edits).
+const malformedTypedField = (fm: Record<string, unknown> | null): boolean => {
+  if (fm === null) return false;
+  const stringArrayFieldMalformed = (key: string, requireNonEmpty = false): boolean => {
+    if (!(key in fm)) return false;
+    const value = fm[key];
+    return !Array.isArray(value) ||
+      (requireNonEmpty && value.length === 0) ||
+      value.some((entry) => typeof entry !== "string" || entry.trim() === "");
+  };
+  const reviewerRecord = fm["reviewer"] !== null && typeof fm["reviewer"] === "object" && !Array.isArray(fm["reviewer"])
+    ? fm["reviewer"] as Record<string, unknown>
+    : null;
+  return (
+    (reviewerRecord !== null && "backend" in reviewerRecord && typeof reviewerRecord["backend"] !== "string") ||
+    ("rfcId" in fm && (typeof fm["rfcId"] !== "string" || !/^RFC-\d{4}$/.test(fm["rfcId"]))) ||
+    ("rfcIds" in fm && (!Array.isArray(fm["rfcIds"]) || (fm["rfcIds"] as unknown[]).length === 0 || (fm["rfcIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^RFC-\d{4}$/.test(entry)))) ||
+    ("adrId" in fm && (typeof fm["adrId"] !== "string" || !/^ADR-\d{4}$/.test(fm["adrId"]))) ||
+    ("adrIds" in fm && (!Array.isArray(fm["adrIds"]) || (fm["adrIds"] as unknown[]).length === 0 || (fm["adrIds"] as unknown[]).some((entry) => typeof entry !== "string" || !/^ADR-\d{4}$/.test(entry)))) ||
+    stringArrayFieldMalformed("filesReviewed") ||
+    stringArrayFieldMalformed("contractImpactSurfaces") ||
+    ("observations" in fm && !Array.isArray(fm["observations"])) ||
+    ("candidateSha" in fm && typeof fm["candidateSha"] !== "string") ||
+    ("findingsSchema" in fm && typeof fm["findingsSchema"] !== "string") ||
+    ("verdict" in fm && typeof fm["verdict"] !== "string") ||
+    ("blockLevel" in fm && typeof fm["blockLevel"] !== "string") ||
+    ("contractSemantics" in fm && typeof fm["contractSemantics"] !== "string") ||
+    ("reviewer" in fm && (typeof fm["reviewer"] !== "object" || fm["reviewer"] === null || Array.isArray(fm["reviewer"]))) ||
+    ("designDeviations" in fm && (
+      !Array.isArray(fm["designDeviations"]) ||
+      (fm["designDeviations"] as unknown[]).some((entry) =>
+        entry === null ||
+        typeof entry !== "object" ||
+        Array.isArray(entry) ||
+        typeof (entry as Record<string, unknown>)["id"] !== "string" ||
+        ((entry as Record<string, unknown>)["id"] as string).trim() === "" ||
+        typeof (entry as Record<string, unknown>)["resolution"] !== "string" ||
+        !RESOLUTIONS.has((entry as Record<string, unknown>)["resolution"] as string) ||
+        ("rfc" in (entry as Record<string, unknown>) && typeof (entry as Record<string, unknown>)["rfc"] !== "string") ||
+        ("summary" in (entry as Record<string, unknown>) && typeof (entry as Record<string, unknown>)["summary"] !== "string")
+      )
+    ))
+  );
+};
+
+const legacyReviewArtifact = (fm: Record<string, unknown> | null, path: string): boolean => {
+  if (fm === null || !path.endsWith(".md")) return false;
+  const modernMarker = ["reviewId", "reviewer", "blockLevel", "contractSemantics", "filesReviewed", "observations", "escalation"]
+    .some((key) => key in fm);
+  if (modernMarker) return false;
+  const oldReviewKeys = ["verdict", "diffRange", "candidateSha", "isolation", "reviewerModel"]
+    .filter((key) => typeof fm[key] === "string" && (fm[key] as string).trim() !== "");
+  return typeof fm["verdict"] === "string" && typeof fm["diffRange"] === "string" && oldReviewKeys.length >= 3;
+};
+
+export const canonicalReviewFilename = (path: string, normalizedReviewsDir: string): boolean => {
+  const prefix = `${normalizedReviewsDir}/code/`;
+  if (!path.startsWith(prefix)) return false;
+  const parts = path.slice(prefix.length).split("/");
+  if (parts.length !== 2) return false;
+  const [moduleFolder, basename] = parts;
+  const match = /^review-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(.+)\.md$/.exec(basename ?? "");
+  if (match === null || match[6] !== moduleFolder) return false;
+  const [year, month, day, hour, minute] = match.slice(1, 6).map(Number);
+  if (hour > 23 || minute > 59) return false;
+  const instant = new Date(Date.UTC(year, month - 1, day));
+  return instant.getUTCFullYear() === year && instant.getUTCMonth() === month - 1 && instant.getUTCDate() === day;
+};
+
+
+// RFC-0092: the per-report assembly extracted from collectCommittedReviews —
+// takes bytes plus a path so uncommitted report files parse through exactly
+// the same grammar the gate applies to committed evidence.
+export function parseCommittedReview(
+  path: string,
+  content: string | null,
+  normalizedReviewsDir: string,
+): CommittedReview {
+  const fm = content === null ? null : frontmatterOf(content);
+  const reviewId =
+    fm && typeof fm["reviewId"] === "string" && fm["reviewId"].trim() !== ""
+      ? fm["reviewId"]
+      : `malformed:${path.split("/").pop() ?? path}`;
+  const reviewer = fm?.["reviewer"];
+  return {
+    path,
+    reviewId,
+    malformed: fm === null || malformedTypedField(fm) || (!canonicalReviewFilename(path, normalizedReviewsDir) && !legacyReviewArtifact(fm, path)),
+    noncanonical: !canonicalReviewFilename(path, normalizedReviewsDir),
+    legacy: legacyReviewArtifact(fm, path),
+    rfcId: fm && typeof fm["rfcId"] === "string" ? fm["rfcId"] : undefined,
+    rfcIds: fm && Array.isArray(fm["rfcIds"])
+      ? (fm["rfcIds"] as unknown[]).filter((x): x is string => typeof x === "string")
+      : undefined,
+    adrId: fm && typeof fm["adrId"] === "string" ? fm["adrId"] : undefined,
+    adrIds: fm && Array.isArray(fm["adrIds"])
+      ? (fm["adrIds"] as unknown[]).filter((x): x is string => typeof x === "string")
+      : undefined,
+    isolation:
+      reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolation"] === "string"
+        ? ((reviewer as Record<string, unknown>)["isolation"] as string)
+        : undefined,
+    isolationFallback:
+      reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["isolationFallback"] === "string"
+        ? ((reviewer as Record<string, unknown>)["isolationFallback"] as string)
+        : undefined,
+    blockLevel: fm && typeof fm["blockLevel"] === "string" ? fm["blockLevel"] : undefined,
+    contractSemantics: fm && typeof fm["contractSemantics"] === "string" ? fm["contractSemantics"] : undefined,
+    contractImpactSurfaces: fm && Array.isArray(fm["contractImpactSurfaces"])
+      ? (fm["contractImpactSurfaces"] as unknown[]).filter((x): x is string => typeof x === "string")
+      : undefined,
+    candidateSha: fm && typeof fm["candidateSha"] === "string" ? fm["candidateSha"] : undefined,
+    reviewerSkill:
+      reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["skill"] === "string"
+        ? ((reviewer as Record<string, unknown>)["skill"] as string)
+        : undefined,
+    reviewerModel:
+      reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["model"] === "string"
+        ? ((reviewer as Record<string, unknown>)["model"] as string)
+        : undefined,
+    reviewerBackend:
+      reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["backend"] === "string"
+        ? ((reviewer as Record<string, unknown>)["backend"] as string)
+        : undefined,
+    reviewerSelection:
+      reviewer !== null && typeof reviewer === "object" &&
+      (reviewer as Record<string, unknown>)["selection"] !== null &&
+      typeof (reviewer as Record<string, unknown>)["selection"] === "object" &&
+      !Array.isArray((reviewer as Record<string, unknown>)["selection"])
+        ? ((reviewer as Record<string, unknown>)["selection"] as Record<string, unknown>)
+        : undefined,
+    dispatchReceipt:
+      reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceipt"] === "string"
+        ? ((reviewer as Record<string, unknown>)["dispatchReceipt"] as string)
+        : undefined,
+    dispatchReceiptSha256:
+      reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["dispatchReceiptSha256"] === "string"
+        ? ((reviewer as Record<string, unknown>)["dispatchReceiptSha256"] as string)
+        : undefined,
+    date: fm && typeof fm["date"] === "string" ? fm["date"] : undefined,
+    observations: fm && Array.isArray(fm["observations"]) ? (fm["observations"] as unknown[]) : undefined,
+    reportSha256: content === null ? undefined : createHash("sha256").update(content).digest("hex"),
+    findingsSchema: fm && typeof fm["findingsSchema"] === "string" ? fm["findingsSchema"] : undefined,
+    verdict: fm && typeof fm["verdict"] === "string" ? fm["verdict"] : undefined,
+    escalation: fm && typeof fm["escalation"] === "string" ? fm["escalation"] : undefined,
+    diffRange: fm && typeof fm["diffRange"] === "string" ? fm["diffRange"] : undefined,
+    filesReviewed: fm && Array.isArray(fm["filesReviewed"])
+      ? (fm["filesReviewed"] as unknown[]).filter((x): x is string => typeof x === "string")
+      : undefined,
+    deviations: fm ? deviationList(fm) : [],
+  };
+}
+
+export const reviewOrderKey = (path: string): string => {
+  const name = path.split("/").pop() ?? path;
+  const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})-.+\.md$/.exec(name);
+  return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}` : "0000";
+};
 
 /**
  * `(id, reviewId)` pairs from the RFC's `## Deviations` section.
@@ -640,7 +661,7 @@ function programCompletionOnlyManifestMutation(before: string, after: string): b
   }
 }
 
-async function blockingImplementationEntries(
+export async function blockingImplementationEntries(
   git: OriginGit,
   beforeSpec: string,
   afterSpec: string,
@@ -792,7 +813,7 @@ async function rebasedImplementationUnchanged(
   return true;
 }
 
-async function rawImplementationUnchanged(
+export async function rawImplementationUnchanged(
   git: OriginGit,
   candidateSha: string,
   allowedRfcIds: ReadonlySet<string>,
@@ -935,7 +956,7 @@ export function persistedReviewContractFailures(review: CommittedReview): string
   return failures;
 }
 
-async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview, reviewsDir?: string): Promise<string | null> {
+export async function dispatchReceiptFailure(git: OriginGit, review: CommittedReview, reviewsDir?: string): Promise<string | null> {
   const needsSuccess = review.isolation === "subagent" && (review.reviewerBackend === "opencode" || (typeof review.reviewerModel === "string" && review.reviewerModel.startsWith("opencode-go/")));
   const needsMissing = review.isolation === "isolated-inline" && review.isolationFallback === "no-subagent-primitive";
   if (!needsSuccess && !needsMissing) return null;
@@ -991,11 +1012,6 @@ export async function evaluateIndependentReviewGate(input: {
   if (unparseable.length > 0) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: committed review evidence contains unparseable or malformed report(s): ${unparseable.map((r) => r.path).join(", ")}`, fixHint: "repair or remove the malformed committed review report(s); corrupt or wrongly shaped evidence cannot grant a closable verdict" }] };
   }
-  const reviewOrderKey = (path: string): string => {
-    const name = path.split("/").pop() ?? path;
-    const match = /^review-(\d{4}-\d{2}-\d{2})-(\d{2})-(\d{2})-.+\.md$/.exec(name);
-    return match ? `${match[1]}T${match[2]}:${match[3] ?? "00"}` : "0000";
-  };
   const boundUnordered = reviews.filter(
     (r) => targetIsAdr
       ? r.adrId === targetId || r.adrIds?.includes(targetId) === true
