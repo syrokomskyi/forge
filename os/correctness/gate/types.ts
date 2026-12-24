@@ -8,6 +8,7 @@ oracle origins, the `forge/oracle-review@1` record schema, and the
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0094: bundle cost record vocabulary (oracleReferences/oracleRuns/gitReads/gitReadsMemoised/gitReadsByOp/elapsedMs) and optional reusedFrom on oracle records</item>
   <item>RFC-1580: initial gate contracts.</item>
   <item>RFC-1580: correctness.gate and the flow.integrate step
 

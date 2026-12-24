@@ -13,6 +13,7 @@ oracle never covers an entry.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0094: implementation-range history walk memoised per (head, rfcRelPath) through the run-scoped rangeCache</item>
   <item>RFC-1615: harden round-15 observations — judge invariantsFile, parity rfc scope, strip binding keys, drop dead readHeadSide</item>
   <item>RFC-1615: close round-16 counterexamples — root-first rfc parity, rfcsDir dot, prune emptied strip containers</item>
   <item>RFC-1615: close CX-115 — substitute dot pathspec when a dir binding normalizes to the repo root</item>

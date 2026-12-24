@@ -8,6 +8,7 @@ the RFC-1330 origin git port (argv exec, DNA-89).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0094: per-run memoised git reads (show/commitBody/merge-base/lastTouchVerifier/rfcPath listing) with unreadable memoised as unreadable; checkTarget canonicalizes interior empty and dot segments</item>
   <item>RFC-1615: close RFC-1615 round-10 counterexamples (CX-56..60)</item>
   <item>RFC-1615: close RFC-1615 round-11 counterexamples (CX-61..67)</item>
   <item>RFC-1615: close RFC-1615 round-12 counterexamples (CX-68..72)</item>
