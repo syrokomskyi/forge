@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.3.1] — Unreleased
+
+### Fixed
+
+- Lint-clean the RFC-0097/0092 probe files. The extracted package's lint gate rejected the 12.3.0 mirror extraction with five `no-unused-vars` errors across the three probe files added in this wave, which blocked npm publication of 12.3.0 after the source and export refs had landed; probe behavior is unchanged. This is the second instance of the same failure mode as 12.2.0 — the extraction verification contour does not run eslint — so the gap is now recorded as a friction entry.
+
 ## [12.3.0] — Unreleased
 
 ### Added
