@@ -464,7 +464,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         violations.push({
           rule: "CORR-GATE-01",
           severity: "error",
-          message: `a git read failed (${repo.unreadableReads.slice(0, 3).join(", ")}${repo.unreadableReads.length > 3 ? " …" : ""}) — the weakening judgement is incomplete; refusing (fail closed)`,
+          message: `a git read failed (${[...new Set(repo.unreadableReads)].slice(0, 3).join(", ")}${new Set(repo.unreadableReads).size > 3 ? " …" : ""}) — the weakening judgement is incomplete; refusing (fail closed)`,
         });
       }
       if (status !== "fail") status = "fail";
@@ -735,7 +735,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         add(
           "CORR-GATE-02",
           repo.unreadableReads.length > 0
-            ? `mixed-weakening: a git read failed (${repo.unreadableReads.slice(0, 3).join(", ")}${repo.unreadableReads.length > 3 ? " …" : ""}) — --accept-weakening cannot prove the diff is isolated`
+            ? `mixed-weakening: a git read failed (${[...new Set(repo.unreadableReads)].slice(0, 3).join(", ")}${new Set(repo.unreadableReads).size > 3 ? " …" : ""}) — --accept-weakening cannot prove the diff is isolated`
             : `mixed-weakening: --accept-weakening needs a session whose diff touches frozen-set paths only; also changed: ${foreign.slice(0, 5).join(", ")}${foreign.length > 5 ? " …" : ""}`,
         );
       }
@@ -750,7 +750,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
   if (repo.unreadableReads.length > 0) {
     add(
       "CORR-GATE-01",
-      `a git read failed (${repo.unreadableReads.slice(0, 3).join(", ")}${repo.unreadableReads.length > 3 ? " …" : ""}) — the weakening judgement is incomplete; refusing (fail closed)`,
+      `a git read failed (${[...new Set(repo.unreadableReads)].slice(0, 3).join(", ")}${new Set(repo.unreadableReads).size > 3 ? " …" : ""}) — the weakening judgement is incomplete; refusing (fail closed)`,
     );
   }
   const weakeningRecords = weakenings.map((w) => ({ ...w, accepted: acceptedReason !== null }));

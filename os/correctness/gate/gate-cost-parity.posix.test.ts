@@ -86,6 +86,57 @@ describe("RFC-0094 AC-5: verdict parity with the pre-change algorithm", () => {
   }, 120000);
 });
 
+describe("RFC-0094 AC-5 (memoisation shapes): multi-RFC-citation parity", () => {
+  it("rfc-ac entries citing shared RFCs — identical verdict surface OFF and ON", async () => {
+    const f = makeGateFixture({});
+    dirs.push(f.root);
+    // Two RFCs committed before the base; an unreviewed oracle so the
+    // requirement path (rfcPath listing, range walk, merge-base) executes.
+    f.write("test/unreviewed.oracle.ts", "export {};\n");
+    f.write(
+      "docs/rfcs/rfc-0001-alpha.md",
+      "---\nid: RFC-0001\nstatus: accepted\n---\n## Acceptance criteria\n\n- [ ] AC-1: x (evidence: probe:AC-1)\n",
+    );
+    f.write(
+      "docs/rfcs/rfc-0002-beta.md",
+      "---\nid: RFC-0002\nstatus: accepted\n---\n## Acceptance criteria\n\n- [ ] AC-1: x (evidence: probe:AC-1)\n",
+    );
+    const rfcBase = f.commit("rfcs");
+    const rfcEntry = (ref, id) => `  - id: ${id}
+    source: rfc-ac
+    ref: ${ref}
+    seam: other
+    anchors: [INV-dispatch-01]
+    oracles:
+      - check: test:test/unreviewed.oracle.ts
+        substrate: L0
+`;
+    const { manifestWith } = await import("./tests/gate-fixture.ts");
+    f.write(
+      "docs/correctness.yaml",
+      manifestWith(
+        rfcEntry("RFC-0001/AC-1", "CM-rfc-a") +
+          rfcEntry("RFC-0001/AC-1", "CM-rfc-b") +
+          rfcEntry("RFC-0002/AC-1", "CM-rfc-c") +
+          rfcEntry("RFC-0002/AC-1", "CM-rfc-d"),
+      ),
+    );
+    f.commit("entries");
+    const runOpts = (tag) => ({ base: rfcBase, bundleDir: path.join(f.root, `.bundles-${tag}`) });
+    const fresh = await runCorrectnessGate(f.root, runOpts("on"));
+    const legacy = await runCorrectnessGate(f.root, { ...runOpts("off"), dedupeMemo: false });
+    expect(fresh.ok && legacy.ok).toBe(true);
+    if (!fresh.ok || !legacy.ok) return;
+    expect(fresh.result.status).toBe(legacy.result.status);
+    expect(surface(fresh.bundle, fresh.result.status)).toEqual(surface(legacy.bundle, legacy.result.status));
+    // The memoisation is real in this shape: fewer unique walks than citations.
+    const walks = fresh.bundle.cost?.gitReadsByOp?.["resolveImplementationRange"] ?? 0;
+    expect(walks, "one walk per distinct RFC, four citing entries").toBe(2);
+    expect((fresh.bundle.cost?.gitReadsMemoised ?? 0) > 0).toBe(true);
+    f.cleanup();
+  }, 120000);
+});
+
 describe("RFC-0094 AC-6: the bundle carries the informational cost record", () => {
   it("cost names oracleReferences, oracleRuns, gitReads, gitReadsMemoised and elapsedMs", async () => {
     const f = makeGateFixture({});
