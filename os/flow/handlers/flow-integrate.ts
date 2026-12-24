@@ -1834,20 +1834,30 @@ async function integrateFlowBranchAttempt(
         // preflight's dirty-tree data is stale by the time priming reaches the
         // freeze (validators may self-dirty the worktree in between), so
         // re-scan the porcelain status here, immediately before use.
-        // RFC-0095 review r2 F-11: a failed status read fails CLOSED — treating
-        // it as a clean tree would prime candidates the real run refuses.
+        // RFC-0095 review r3 F-03: the scan oracle is the SAME hardened
+        // statusDirty the real dirty gate uses — raw porcelain is blind to
+        // validator-planted self-hiding .gitignore rules (CX-142/CX-167/CX-r22),
+        // and anything the scan misses but the freeze hashes is deterministic
+        // priming waste when the real run refuses or remediation invalidates
+        // the tuple. statusDirty throws on evidence refusal — fail-closed by
+        // construction; the catch maps it to a skip, never a refusal.
         const scanFreezeVisibleDirt = async (): Promise<Array<{ path: string; class: string }> | null> => {
-          const status = await git(wtPath, io, ["status", "--porcelain=v1", "--untracked-files=all"]);
-          if (status.exitCode !== 0) return null;
-          const lines = status.stdout.split("\n").filter((line) => line.trim() !== "");
+          let dirty: Awaited<ReturnType<typeof statusDirty>>;
+          try {
+            dirty = await statusDirty(wtPath, io);
+          } catch {
+            return null;
+          }
+          if (dirty.vanished) return null;
           // RFC-0095 review r2 F-03 residual: visibility must mirror the freeze
           // exactly. The freeze skips disposable-cache paths during the walk but
           // RE-INCLUDES tracked cache files — so an untracked (`??`) entry under
           // a cache path is invisible, while every tracked-state entry there
           // (modified, staged, deleted) is hashed and therefore visible.
-          return classifyDirtyTree(lines).filter((c, i) => {
+          const classifiedScan = classifyDirtyTree(dirty.entries);
+          return classifiedScan.filter((c, i) => {
             if (c.path === ".git") return false;
-            const xy = lines[i]!.slice(0, 2);
+            const xy = dirty.entries[i]!.slice(0, 2);
             if (xy === "??" && isDisposableCachePath(c.path)) return false;
             return true;
           });
