@@ -7,6 +7,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
+  <item>multi-product push-anchor fleet defect: root-owned roster remote wins for the matching managed product; one root-wide expectedRemote cannot anchor a multi-product fleet.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -14,7 +15,8 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { businessDiscoverySync } from "../../src/business/runtime.ts";
+import { loadBusinessRoster, resolveInside } from "../../src/business/manifest.ts";
+import { businessDiscoverySync, physicalPath } from "../../src/business/runtime.ts";
 
 export interface RootOwnedPushConfig {
   businessRoot: string;
@@ -44,10 +46,42 @@ export async function readRootOwnedPushConfig(repoRoot: string): Promise<RootOwn
   if (!existsSync(filePath)) throw new Error(`business control-plane forge.yaml is missing: ${filePath}`);
   const doc = parseYaml(await readFile(filePath, "utf8")) as { push?: Record<string, unknown> } | null;
   const raw = doc?.push ?? {};
+  const rootExpectedRemote =
+    typeof raw["expectedRemote"] === "string" && raw["expectedRemote"] !== ""
+      ? raw["expectedRemote"]
+      : undefined;
+
+  // A fleet cannot have one root-wide product remote: the roster is the
+  // root-owned per-product authority and already declares each product's
+  // canonical remote. Match by the exact repository root rather than by the
+  // product-controlled managed manifest id; a session must not be able to
+  // borrow another product's anchor by editing its own declaration.
+  let rosterExpectedRemote: string | undefined;
+  try {
+    const roster = await loadBusinessRoster(businessRoot);
+    const physicalRepoRoot = physicalPath(repoRoot);
+    for (const product of roster.products) {
+      const declaredRoot = resolveInside(businessRoot, product.path);
+      if (physicalPath(declaredRoot) !== physicalRepoRoot) continue;
+      if (typeof product.remote === "string" && product.remote !== "") {
+        rosterExpectedRemote = product.remote;
+      }
+      break;
+    }
+  } catch (error) {
+    throw new Error(
+      `business roster is unreadable — per-product push remote cannot be proven: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
   return {
     businessRoot,
     push: {
-      ...(typeof raw["expectedRemote"] === "string" && raw["expectedRemote"] !== "" ? { expectedRemote: raw["expectedRemote"] } : {}),
+      ...(rosterExpectedRemote !== undefined
+        ? { expectedRemote: rosterExpectedRemote }
+        : rootExpectedRemote !== undefined
+          ? { expectedRemote: rootExpectedRemote }
+          : {}),
       ...(typeof raw["requireVerifierReview"] === "boolean" ? { requireVerifierReview: raw["requireVerifierReview"] } : {}),
       ...(typeof raw["verifierReviewedThrough"] === "string" && raw["verifierReviewedThrough"] !== "" ? { verifierReviewedThrough: raw["verifierReviewedThrough"] } : {}),
     },

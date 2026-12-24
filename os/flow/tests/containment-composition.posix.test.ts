@@ -15,6 +15,7 @@ consistent refusal across both enforcement surfaces.</purpose>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0045: OBS-2/OBS-3 composition coverage pins — containment-unproven input shapes through hook execution and push-policy resolution</item>
+  <item>multi-product push-anchor fleet defect: pin root-owned per-product roster remotes as the push anchor in multi-product topology.</item>
 </CHANGE_SUMMARY>
 */
 
@@ -191,4 +192,36 @@ describe("containment composition — OBS-2/OBS-3 end-to-end pins", () => {
 
     await expect(readRootOwnedPushConfig(primary)).resolves.toBeNull();
   });
+
+  it("multi-product push-anchor: managed-product push anchor comes from the root-owned roster remote, not one fleet-wide expectedRemote", async () => {
+    const business = await dir();
+    await mkdir(join(business, "system"), { recursive: true });
+    await mkdir(join(business, "products", "alpha"), { recursive: true });
+    await mkdir(join(business, "products", "beta"), { recursive: true });
+    await writeFile(
+      join(business, "forge.yaml"),
+      CONTROL_PLANE_YAML.replace(
+        "schema: forge/config@1\n",
+        "schema: forge/config@1\npush:\n  expectedRemote: git@example.test:control-plane.git\n",
+      ),
+      "utf8",
+    );
+    await writeFile(
+      join(business, "system", "business-products.yaml"),
+      "schema: forge/business-roster@1\nproducts:\n" +
+        "  - id: alpha\n    path: products/alpha\n    remote: git@example.test:alpha.git\n    profile: typescript\n    status: active\n" +
+        "  - id: beta\n    path: products/beta\n    remote: git@example.test:beta.git\n    profile: typescript\n    status: active\n",
+      "utf8",
+    );
+
+    await expect(readRootOwnedPushConfig(join(business, "products", "alpha"))).resolves.toMatchObject({
+      businessRoot: business,
+      push: { expectedRemote: "git@example.test:alpha.git" },
+    });
+    await expect(readRootOwnedPushConfig(join(business, "products", "beta"))).resolves.toMatchObject({
+      businessRoot: business,
+      push: { expectedRemote: "git@example.test:beta.git" },
+    });
+  });
+
 });

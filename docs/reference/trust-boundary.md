@@ -17,6 +17,8 @@ In a Forge business, the authority-bearing closure is the business root's npm-re
 
 Product-controlled hooks, arbitrary shell strings, product-local plugin overrides, and product-local Forge binaries are never authority-bearing. Product build/test/validation commands may run only as untrusted subprocesses; their output is evidence. Attestation, integration, correctness, signing, and push decisions are computed by the root-owned runtime from root-owned policy. A product can invalidate its own evidence, but it cannot approve, integrate, sign, or push itself.
 
+For push remote identity in a multi-product fleet, the root-owned **business roster** is the per-product anchor: when the judged repository root exactly matches an active roster entry path, that entry's `remote` supplies `push.expectedRemote` for the anchor check. The scalar `push.expectedRemote` in root `forge.yaml` remains the control-plane/legacy fallback, but it is not a fleet-wide product remote and must not be overwritten merely to make one product pass.
+
 ### Managed-product verifier CI
 
 A managed product must not install `@warpgogol/forge` merely to make a legacy standalone workflow pass. Product CI is **non-authoritative verifier evidence**: it may run read-only validators, but it performs no attestation, no correctness-gate weakening judgment, no integration, no signing, and no push decision.
