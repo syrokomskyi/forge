@@ -373,11 +373,28 @@ async function scanDeltasBatched(
   // rather than silently degrading to a null-content verdict divergence.
   const guardCompatible = (spec: string): boolean => spec.length > 0 && !/[\n\r\0]/.test(spec) && !spec.includes("@{");
   const batchSpecs = specKeys.filter(guardCompatible);
-  const batched = git.showMany !== undefined && batchSpecs.length > 0 ? await git.showMany(batchSpecs) : null;
+  // RFC-0096 review finding 1/2: the batch consult must reproduce the legacy
+  // per-read envelope exactly. `git show` rides a 32 MiB maxBuffer per spawn —
+  // a blob whose bytes exceed it is null through the legacy read — while
+  // cat-file returns raw object bytes of ANY type, where `git show` renders
+  // presentations for non-blob objects. The typed channel carries envelope
+  // type+size so both divergences are reproduced: oversize blobs read as null,
+  // non-blob objects keep the exact legacy per-spec read. Without the typed
+  // capability there is no parity-safe batch at all — degrade per-spec.
+  const LEGACY_SHOW_MAX_BUFFER = 32 * 1024 * 1024;
+  const batched = git.showManyTyped !== undefined && batchSpecs.length > 0 ? await git.showManyTyped(batchSpecs) : null;
   const useBatch = batched !== null && batched.length === batchSpecs.length;
   const batchIndex = new Map(batchSpecs.map((spec, index) => [spec, index] as const));
   const readContent = async (spec: string): Promise<string | null> => {
-    if (guardCompatible(spec) && useBatch) return batched[batchIndex.get(spec)!] ?? null;
+    if (guardCompatible(spec) && useBatch) {
+      const entry = batched[batchIndex.get(spec)!] ?? null;
+      if (entry !== null && entry.type === "blob") {
+        if (entry.bytes.length <= LEGACY_SHOW_MAX_BUFFER) return entry.bytes.toString("utf8");
+        return null;
+      }
+      // Non-blob object types (gitlink commits, trees at hostile positions):
+      // only the legacy `git show` read reproduces the presentation bytes.
+    }
     return git.run(["show", spec]);
   };
   // Phase three: classify in commit-then-group order, exactly as the legacy loop.

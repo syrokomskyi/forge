@@ -41,8 +41,16 @@ export interface CommittedTreeEntry {
  * git resolved, because a loose file written at a real sha's path is served
  * verbatim without the name itself proving the bytes.
  */
-export function parseCatFileBatchBytes(specs: string[], out: Buffer): (Buffer | null)[] | null {
-  const results: (Buffer | null)[] = [];
+export interface CatFileBatchEntry {
+  bytes: Buffer;
+  /** Object type from the batch envelope header (`blob`, `tree`, `commit`, `tag`). */
+  type: string;
+  size: number;
+}
+
+/** Typed core of the cat-file batch parse — one implementation behind both result shapes. */
+export function parseCatFileBatchTyped(specs: string[], out: Buffer): (CatFileBatchEntry | null)[] | null {
+  const results: (CatFileBatchEntry | null)[] = [];
   let off = 0;
   for (const spec of specs) {
     const nl = out.indexOf(0x0a, off);
@@ -62,10 +70,14 @@ export function parseCatFileBatchBytes(specs: string[], out: Buffer): (Buffer | 
       .update(`${meta[2]} ${meta[3]}\0`)
       .update(payload)
       .digest("hex");
-    results.push(hashed === meta[1] ? payload : null);
+    results.push(hashed === meta[1] ? { bytes: payload, type: meta[2]!, size } : null);
     off += size + 1;
   }
   return results;
+}
+
+export function parseCatFileBatchBytes(specs: string[], out: Buffer): (Buffer | null)[] | null {
+  return parseCatFileBatchTyped(specs, out)?.map((entry) => (entry === null ? null : entry.bytes)) ?? null;
 }
 
 /** Parse `git ls-tree -r -z -l` bytes, or return the rejection detail. */

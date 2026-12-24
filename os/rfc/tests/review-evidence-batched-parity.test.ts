@@ -127,3 +127,44 @@ describe("RFC-0096 AC-4: hostile content fails closed into the per-commit path",
     expect(project(result)).toEqual(project(refused));
   }, 120_000);
 });
+
+describe("RFC-0096 review findings: transport-envelope parity", () => {
+  it("a blob exceeding the legacy 32 MiB show envelope reads as null on both paths", async () => {
+    fixture = makeRepo(continuumShape());
+    const repo = fixture.repo;
+    const rfc = rfcPath("RFC-0004");
+    // 34 MiB RFC document: cat-file's 128 MiB aggregate envelope can read it,
+    // but the legacy per-spawn 32 MiB cap cannot — the batched path must
+    // reproduce the null, not the content.
+    const huge = `${sh(repo, ["show", `HEAD:${rfc}`])}\n\n${"x".repeat(34 * 1024 * 1024)}\n`;
+    commit(repo, "docs: inflate rfc\n\nX-RFC: RFC-0004\n", { [rfc]: huge });
+    const countsB = emptyCounts();
+    const result = await evaluateTerminalRfcDelta(countingGit(createOriginGit(repo), countsB), "develop", "HEAD");
+    const countsF = emptyCounts();
+    const refused = await evaluateTerminalRfcDelta(countingGit(createOriginGit(repo), countsF, { refuseBatch: true }), "develop", "HEAD");
+    expect(project(result)).toEqual(project(refused));
+  }, 120_000);
+
+  it("a gitlink at an RFC-shaped position keeps the legacy per-spec presentation read on both paths", async () => {
+    fixture = makeRepo(continuumShape());
+    const repo = fixture.repo;
+    const rfc = rfcPath("RFC-0004");
+    // Replace the RFC document with a gitlink entry (mode 160000) pointing at
+    // the base commit — cat-file would return raw commit-object bytes where
+    // `git show` renders the commit presentation; the batched path must not
+    // consume the raw bytes as frontmatter.
+    const baseSha = sh(repo, ["rev-parse", "develop"]);
+    // Simpler construction: update-index --cacheinfo for the gitlink entry.
+    execFileSync("git", ["rm", "-q", "--cached", rfc], { cwd: repo, env: process.env });
+    execFileSync("git", ["update-index", "--add", "--cacheinfo", `160000,${baseSha},${rfc}`], { cwd: repo, env: process.env });
+    execFileSync("git", ["commit", "-q", "-m", "hostile: gitlink at rfc path\n\nX-RFC: RFC-0004\n"], {
+      cwd: repo,
+      env: { ...process.env, GIT_AUTHOR_NAME: "F", GIT_AUTHOR_EMAIL: "f@f", GIT_COMMITTER_NAME: "F", GIT_COMMITTER_EMAIL: "f@f" },
+    });
+    const countsB = emptyCounts();
+    const result = await evaluateTerminalRfcDelta(countingGit(createOriginGit(repo), countsB), "develop", "HEAD");
+    const countsF = emptyCounts();
+    const refused = await evaluateTerminalRfcDelta(countingGit(createOriginGit(repo), countsF, { refuseBatch: true }), "develop", "HEAD");
+    expect(project(result)).toEqual(project(refused));
+  }, 120_000);
+});

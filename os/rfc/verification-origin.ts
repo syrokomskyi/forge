@@ -33,7 +33,7 @@ the expectation instead of trusting the declared expectationSource.
 
 import { join } from "node:path";
 import { parse as yamlParse } from "yaml";
-import { parseCatFileBatchBytes } from "../../src/utils/committed-tree-export.ts";
+import { parseCatFileBatchTyped, type CatFileBatchEntry } from "../../src/utils/committed-tree-export.ts";
 import { readFileSync } from "../../src/utils/sync-fs.ts";
 import {
   armEvidenceWindowWatch,
@@ -92,6 +92,13 @@ export interface OriginGit {
    * rewrites non-utf8 blobs (CX-116/117 boundary).
    */
   showManyBytes?(specs: string[]): Promise<(Buffer | null)[] | null>;
+  /**
+   * RFC-0096: the type-and-size-faithful twin — same channel, but each entry
+   * carries the object type and size from the batch envelope, so consumers
+   * whose parity contract mirrors `git show` per-read envelopes can reproduce
+   * them exactly (size caps, non-blob routing).
+   */
+  showManyTyped?(specs: string[]): Promise<(CatFileBatchEntry | null)[] | null>;
 }
 
 /**
@@ -218,8 +225,8 @@ export function createOriginGit(workspaceRoot: string): OriginGit {
     if (!reproveEvidenceSurface(workspaceRoot, pf)) return null;
     return r;
   };
-  const runBatchBytes = (specs: string[]): Promise<(Buffer | null)[] | null> =>
-    rideOut(async (): Promise<OriginAttempt<(Buffer | null)[] | null>> => {
+  const runBatchTyped = (specs: string[]): Promise<(CatFileBatchEntry | null)[] | null> =>
+    rideOut(async (): Promise<OriginAttempt<(CatFileBatchEntry | null)[] | null>> => {
       const { ok, pf } = await surfaceState();
       if (!ok || pf === null) return { kind: "flux" };
       // `--batch` is a line protocol: ONE input line ↔ ONE output record.
@@ -268,12 +275,12 @@ export function createOriginGit(workspaceRoot: string): OriginGit {
       // budget cannot re-run it — and a missing object is reported in-band,
       // never through the exit code.
       if (r.exitCode !== 0) return { kind: "answer", value: null };
-      const parsed = parseCatFileBatchBytes(
+      const parsed = parseCatFileBatchTyped(
         sent.filter((s): s is string => s !== null),
         r.stdout,
       );
       if (parsed === null) return { kind: "answer", value: null };
-      const results: (Buffer | null)[] = [];
+      const results: (CatFileBatchEntry | null)[] = [];
       let j = 0;
       for (const s of sent) results.push(s === null ? null : (parsed[j++] ?? null));
       return { kind: "answer", value: results };
@@ -364,8 +371,10 @@ export function createOriginGit(workspaceRoot: string): OriginGit {
         };
       }),
     showMany: async (specs) =>
-      (await runBatchBytes(specs))?.map((b) => (b === null ? null : b.toString("utf8"))) ?? null,
-    showManyBytes: runBatchBytes,
+      (await runBatchTyped(specs))?.map((entry) => (entry === null ? null : entry.bytes.toString("utf8"))) ?? null,
+    showManyBytes: async (specs) =>
+      (await runBatchTyped(specs))?.map((entry) => (entry === null ? null : entry.bytes)) ?? null,
+    showManyTyped: runBatchTyped,
   };
 }
 
