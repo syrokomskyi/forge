@@ -173,6 +173,37 @@ function makeDivergentFixture(): { fixture: GateFixture; sink: string } {
   return { fixture, sink };
 }
 
+function memoHeavyRfcEntries(): EntrySpec[] {
+  return [
+    { id: "CM-range-a-01", source: "rfc-ac", ref: "RFC-0121/AC-1", seam: "other", substrate: "L0" },
+    { id: "CM-range-b-01", source: "rfc-ac", ref: "RFC-0121/AC-2", seam: "other", substrate: "L0" },
+    { id: "CM-range-c-01", source: "rfc-ac", ref: "RFC-0121/AC-1", seam: "other", substrate: "L0" },
+    { id: "CM-range-d-01", source: "rfc-ac", ref: "RFC-0122/AC-1", seam: "other", substrate: "L0" },
+  ];
+}
+
+/**
+ * Multi-RFC requirement-origin shape: the RFCs and oracle are committed once,
+ * the acceptance commit is governed by X-RFC trailers, and no oracle review
+ * exists — origin must therefore travel the rfc-ac requirement path.
+ */
+function makeMemoHeavyRfcFixture(): GateFixture {
+  const emptyRequirements = '<requirements>\n  <meta><document-id>requirements</document-id></meta>\n</requirements>\n';
+  const fixture = fx({
+    mode: "enforce",
+    review: false,
+    extraFiles: {
+      "docs/correctness.yaml": manifestOf(memoHeavyRfcEntries()),
+      "docs/requirements.xml": emptyRequirements,
+      "docs/rfcs/rfc-0121-shared-origin.md": branchRfc("RFC-0121", "accepted", ["AC-1", "AC-2"]),
+      "docs/rfcs/rfc-0122-other-origin.md": branchRfc("RFC-0122", "accepted", ["AC-1"]),
+    },
+  });
+  fixture.git(["commit", "--amend", "-qm", "product\n\nX-RFC: RFC-0121\nX-RFC: RFC-0122\n"]);
+  fixture.base = fixture.git(["rev-parse", "HEAD"]);
+  return fixture;
+}
+
 function oracleRecord(out: SuccessfulGate, entryId: string) {
   const entry = out.bundle.entries.find((e) => e.id === entryId);
   if (!entry) throw new Error(`missing bundle entry ${entryId}`);
@@ -497,6 +528,28 @@ describe("RFC-0094 AC-5: verdict parity with the pre-change algorithm", () => {
     expect((uncached.bundle.unreadableReads ?? []).length).toBeGreaterThan(
       (deduped.bundle.unreadableReads ?? []).length,
     );
+  }, 90_000);
+
+  it("matches memoisation-heavy multi-RFC requirement-origin surfaces while reducing repeated history walks", async () => {
+    const f = makeMemoHeavyRfcFixture();
+    const deduped = await runGate(f, true, ".bundles-parity-rfc-on");
+    const uncached = await runGate(f, false, ".bundles-parity-rfc-off");
+
+    expect(deduped.result.status).toBe("pass");
+    expect(uncached.result.status).toBe("pass");
+    expect(deduped.bundle.entries.every((e) => e.oracles[0]?.origin === "requirement")).toBe(true);
+    expect(uncached.bundle.entries.every((e) => e.oracles[0]?.origin === "requirement")).toBe(true);
+    expect(comparableSurface(deduped)).toEqual(comparableSurface(uncached));
+
+    const onOps = deduped.bundle.cost?.gitReadsByOp ?? {};
+    const offOps = uncached.bundle.cost?.gitReadsByOp ?? {};
+    expect(onOps["resolveImplementationRange"]).toBe(2);
+    expect(offOps["resolveImplementationRange"]).toBe(4);
+    expect(onOps["resolveImplementationRange"] ?? 0).toBeLessThan(offOps["resolveImplementationRange"] ?? 0);
+    expect(onOps["rfcPathListing"] ?? 0).toBeLessThan(offOps["rfcPathListing"] ?? 0);
+    expect(onOps["exitCode:merge-base"] ?? 0).toBeLessThan(offOps["exitCode:merge-base"] ?? 0);
+    expect(deduped.bundle.cost?.oracleRuns).toBe(1);
+    expect(uncached.bundle.cost?.oracleRuns).toBe(4);
   }, 90_000);
 });
 
