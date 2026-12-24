@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import { lintReviewReport } from "../review-lint.ts";
-import { gitStub, makeWorkspace, reportDocument, HEAD_SHA, CANDIDATE_SHA } from "./review-lint-fixture.ts";
+import { gitStub, makeWorkspace, reportDocument, CANDIDATE_SHA } from "./review-lint-fixture.ts";
 
 const REL = "docs/reviews/code/packages-forge/review-2026-12-24-09-00-packages-forge.md";
 

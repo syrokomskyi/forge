@@ -16,7 +16,7 @@ import { lintReviewReport } from "../review-lint.ts";
 import { parseCommittedReview, persistedReviewContractFailures, rawImplementationUnchanged } from "../handlers/implement-stamp-deviations.ts";
 import { missingDeferredCaptures } from "../../remediation/capture-gate.ts";
 import { commit, makeRepo, writeFiles } from "./terminal-fixtures.ts";
-import { reportDocument, HEAD_SHA } from "./review-lint-fixture.ts";
+import { reportDocument } from "./review-lint-fixture.ts";
 
 const FORGE_YAML = [
   "schema: forge/config@1",

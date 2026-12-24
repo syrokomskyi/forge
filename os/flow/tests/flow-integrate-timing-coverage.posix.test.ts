@@ -13,7 +13,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ambientIo } from "../../../src/utils/io.ts";
 import { integrateFlowBranch } from "../handlers/flow-integrate.ts";
 import { openFlowBranch } from "../handlers/flow-open.ts";
-import { readJournal, commonGitDir } from "../registry.ts";
 import { evaluateContentValidators } from "../preflight.ts";
 import { git } from "../git.ts";
 import { gitExec, initRepo, rmrfSettled } from "./helpers.ts";
@@ -101,7 +100,7 @@ describe("flow.integrate timing coverage (RFC-0097)", () => {
       primary: repo,
       branch: "develop",
       io: ambientIo,
-      contentInvoke: (async (name: string) => {
+      contentInvoke: (async (_name: string) => {
         await new Promise((r) => setTimeout(r, 5));
         return { ok: true } as never;
       }) as never,
