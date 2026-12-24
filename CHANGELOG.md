@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.5.0] — Unreleased
+
+### Added
+
+- `flow.integrate --dry-run --prime` (RFC-0095): a branch already up to date with develop and clean can now pre-pay the reusable integration phases outside the lock window. The primed dry-run computes the same frozen verdict tuple the real run will compute — executing the review-evidence, repository, and correctness phases with real-run code, oracles included — and persists pass verdicts through the same `writePhaseVerdict` channel the real run uses, so a subsequent integration reuses them through the existing RFC-0083 lookup unchanged. Priming is precondition-gated and fail-closed: merge topology, a develop tip moving during priming, freeze-visible disposable dirt (including git-invisible dirt hidden behind self-ignoring `.gitignore` rules), correctness refusal, or any persistence failure each skips priming with a named reason rather than persisting a verdict the real run could not reuse, and the report never claims `primed` for verdicts that were not persisted. Per-phase durations are recorded so the saved lock-window time is visible in the prime report.
+
+### Changed
+
+- Review-evidence commit-history reads are batched (RFC-0096): the scan's per-commit object reads collapse into one batched consult per scan instead of 2N+2 spawned processes, framed by sha-set membership and count validation (forgery can only add entries, so content-byte scanning is unnecessary), with merge and root commits routed by the authoritative `%P` parent list. The batched transport reproduces the legacy per-spec envelope exactly — typed batch-envelope parsing caps oversize blobs at the same boundary per-spec `git show` imposed and reads non-blob objects per-spec — so no verdict can invert depending on which transport served the read. Any framing anomaly falls back scan-wide to the verbatim pre-change algorithm.
+
 ## [12.4.0] — Unreleased
 
 ### Added
