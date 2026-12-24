@@ -51,6 +51,7 @@ import type {
 } from "../../../src/types.ts";
 import { resolveIo } from "../../../src/utils/io.ts";
 import { worktreeFreeze } from "../worktree-freeze.ts";
+import { isDisposableCachePath } from "../disposable-cache.ts";
 import { containsNodeModulesSegment, type IgnoredPathVerdict } from "../ignored-path-taxonomy.ts";
 import { assertDurableStateSafeToRemove, type DurableStateRelocation } from "../durable-state.ts";
 import { sweepSessionMemory, mergeCountersJournal, sweepDurableEvidence } from "../teardown-carryover.ts";
@@ -200,7 +201,7 @@ export interface FlowIntegrateData {
     regenerationOwners?: number;
     phases?: Array<{
       phase: string;
-      outcome: "ok" | "reused" | "refused" | "not-run";
+      outcome: "ok" | "reused" | "refused" | "not-run" | "uncacheable" | "not-persisted";
       durationMs?: number;
       ruleId?: string;
       reportPath?: string | null;
@@ -1811,14 +1812,27 @@ async function integrateFlowBranchAttempt(
         if (ancestor.exitCode !== 0) {
           return skip(`develop moved: branch does not contain develop tip ${primeBase.slice(0, 12)}`);
         }
-        const blockingDirt = classified.filter(
-          (c) => c.class !== "disposable" && c.class !== "tolerated",
+        // RFC-0095 review r1 F-04: the ancestor check alone does not predict
+        // reaching the reusable phases — the real run refuses merge-topology
+        // branches before rebase (FLOW-INT-21), so priming them is
+        // deterministic waste. Mirror the cheap structural check exactly.
+        const mergeCount = await git(wtPath, io, ["rev-list", "--merges", "--count", `${primeBase}..HEAD`]);
+        if (mergeCount.exitCode === 0 && mergeCount.stdout.trim() !== "0") {
+          return skip("branch contains merge commits — the real run refuses linearization before the reusable phases (FLOW-INT-21)");
+        }
+        // RFC-0095 review r1 F-03: the precondition is freeze-VISIBILITY, not
+        // the remediation dirt class — a disposable-class scratch.log is still
+        // hashed into the fingerprint, so any remediation of it invalidates
+        // the primed tuple and the priming cost is wasted deterministically.
+        // The freeze's own exclusion predicate is the only honest test.
+        const freezeVisibleDirt = classified.filter(
+          (c) => c.path !== ".git" && !isDisposableCachePath(c.path),
         );
-        if (blockingDirt.length > 0) {
-          const first = blockingDirt[0]!;
+        if (freezeVisibleDirt.length > 0) {
+          const first = freezeVisibleDirt[0]!;
           return skip(
-            `worktree dirty outside freeze-tolerated paths: ${first.path} (${first.class})` +
-            (blockingDirt.length > 1 ? ` +${blockingDirt.length - 1} more` : ""),
+            `worktree dirty in freeze-visible paths: ${first.path} (${first.class})` +
+            (freezeVisibleDirt.length > 1 ? ` +${freezeVisibleDirt.length - 1} more` : ""),
           );
         }
         let primeFingerprint: string;
@@ -1827,7 +1841,9 @@ async function integrateFlowBranchAttempt(
         } catch (error) {
           return skip(`worktree changed during freeze: ${error instanceof Error ? error.message : String(error)}`);
         }
-        const regenerationOwners = (await postRebaseOwners(wtPath, io)).length;
+        // RFC-0095 review r1 F-07: the real run computes owners with the
+        // verification base — the count must predict what it will execute.
+        const regenerationOwners = (await postRebaseOwners(wtPath, io, { verificationBase: primeBase })).length;
         // The input surface — resolved through the exact expressions the real
         // run evaluates inside integrateGatePhase (RFC-0095 design: divergence
         // here is the silent-failure mode, priming succeeds and never reuses).
@@ -1871,19 +1887,26 @@ async function integrateFlowBranchAttempt(
           ...verdictInputBase,
           gateScriptSha256: await scriptIdentitySha256(io, REVIEW_EVIDENCE_GATE_SCRIPT_PATH),
         };
-        const reviewPreexisting = (await readPhaseVerdict(io, common, "review-evidence-gate", reviewInputs)) !== null;
+        // RFC-0095 review r1 F-05/F-08: outcome truth comes from an execute
+        // sentinel inside the closure call, not an existence precheck — a cache
+        // hit never invokes execute, a restore-rejected payload re-executes and
+        // is reported as the fresh execution it is. Persistence is re-verified
+        // after the closure returns.
+        let reviewExecuted = false;
         const reviewStart = Date.now();
         const reviewEvidence = await measuredVerdictPhase({
           phase: "review-evidence-gate",
           inputs: reviewInputs,
-          execute: () =>
-            evaluateIntegrationReviewEvidence({
+          execute: () => {
+            reviewExecuted = true;
+            return evaluateIntegrationReviewEvidence({
               workspaceRoot: wtPath,
               base: primeBase,
               head: primeTip,
               reviewsDir,
               provenGeneratedPaths: new Set<string>(),
-            }),
+            });
+          },
           passes: (result) => result.failures.length === 0 && result.terminalViolations.length === 0,
           reportPath: () => null,
           payload: (result) => ({ required: result.required, requiredAdrs: result.requiredAdrs, unverifiable: result.unverifiable }),
@@ -1916,9 +1939,10 @@ async function integrateFlowBranchAttempt(
             phases: primePhases,
           };
         }
+        const reviewPersisted = (await readPhaseVerdict(io, common, "review-evidence-gate", reviewInputs)) !== null;
         primePhases.push({
           phase: "review-evidence-gate",
-          outcome: reviewPreexisting ? "reused" : "ok",
+          outcome: !reviewExecuted ? "reused" : reviewPersisted ? "ok" : "not-persisted",
           durationMs: Date.now() - reviewStart,
         });
 
@@ -1931,14 +1955,15 @@ async function integrateFlowBranchAttempt(
             `mode=${primeGateMode ?? "legacy"};target=${opts.target ?? "develop"};engine=${engine.source}`,
           ),
         };
-        const gatePreexisting = (await readPhaseVerdict(io, common, "repository-gate", gateInputs)) !== null;
+        let gateExecuted = false;
         const gateStart = Date.now();
         const gate = await measuredVerdictPhase({
           phase: "repository-gate",
           cacheable: hookAuthority.containmentProven,
           inputs: gateInputs,
-          execute: () =>
-            runFlowScript(io, "integration-gate", {
+          execute: () => {
+            gateExecuted = true;
+            return runFlowScript(io, "integration-gate", {
               primary,
               cwd: engine.root,
               env: {
@@ -1949,7 +1974,8 @@ async function integrateFlowBranchAttempt(
                 ...(authorityBinding !== undefined ? authorityBinding.hookEnv : {}),
                 ...(primeGateMode !== undefined ? { FORGE_GATE_MODE: primeGateMode } : {}),
               },
-            }),
+            });
+          },
           passes: (result) => result.status !== "failed",
           reportPath: (result) => result.reportPath,
           payload: (result) => result,
@@ -1983,9 +2009,10 @@ async function integrateFlowBranchAttempt(
             phases: primePhases,
           };
         }
+        const gatePersisted = (await readPhaseVerdict(io, common, "repository-gate", gateInputs)) !== null;
         primePhases.push({
           phase: "repository-gate",
-          outcome: gatePreexisting ? "reused" : "ok",
+          outcome: !gateExecuted ? "reused" : gatePersisted ? "ok" : hookAuthority.containmentProven ? "not-persisted" : "uncacheable",
           durationMs: Date.now() - gateStart,
           ...(gate.reportPath !== undefined ? { reportPath: gate.reportPath } : {}),
         });
@@ -1999,21 +2026,24 @@ async function integrateFlowBranchAttempt(
           ...verdictInputBase,
           gateScriptSha256: await scriptIdentitySha256(io, correctnessCliPath),
         };
-        const correctnessPreexisting = (await readPhaseVerdict(io, common, "correctness-gate", correctnessInputs)) !== null;
+        const correctnessCacheable = opts.acceptWeakening === undefined &&
+          (authorityBinding !== undefined || correctnessAuthority.containmentProven);
+        let correctnessExecuted = false;
         const correctnessStart = Date.now();
         const correctness = await measuredVerdictPhase({
           phase: "correctness-gate",
-          cacheable: opts.acceptWeakening === undefined &&
-            (authorityBinding !== undefined || correctnessAuthority.containmentProven),
+          cacheable: correctnessCacheable,
           inputs: correctnessInputs,
-          execute: () =>
-            runCorrectnessStep(io, {
+          execute: () => {
+            correctnessExecuted = true;
+            return runCorrectnessStep(io, {
               primary,
               worktree: wtPath,
               base: primeBase,
               ...(authorityBinding !== undefined ? { authorityCliPath: authorityBinding.correctnessCliPath } : {}),
               ...(opts.acceptWeakening ? { acceptWeakening: opts.acceptWeakening } : {}),
-            }),
+            });
+          },
           passes: (result) => result.refusal === undefined && (result.status === "pass" || result.status === "exempt"),
           fails: (result) => result.refusal !== undefined,
           reportPath: (result) => result.bundlePath,
@@ -2055,9 +2085,10 @@ async function integrateFlowBranchAttempt(
             phases: primePhases,
           };
         }
+        const correctnessPersisted = (await readPhaseVerdict(io, common, "correctness-gate", correctnessInputs)) !== null;
         primePhases.push({
           phase: "correctness-gate",
-          outcome: correctnessPreexisting ? "reused" : "ok",
+          outcome: !correctnessExecuted ? "reused" : correctnessPersisted ? "ok" : correctnessCacheable ? "not-persisted" : "uncacheable",
           durationMs: Date.now() - correctnessStart,
           ...(correctness.bundlePath !== undefined ? { reportPath: correctness.bundlePath } : {}),
         });
@@ -2067,6 +2098,10 @@ async function integrateFlowBranchAttempt(
         // moved tuple is unreachable either way, but the store stays legible.
         const tipAfter = await git(primary, io, ["rev-parse", branch]);
         let moved = tipAfter.exitCode !== 0 || tipAfter.stdout.trim() !== primeTip;
+        // RFC-0095 review r1 F-09: develop moving mid-prime strands the entries
+        // under the old rebaseBase — unreachable forever; report honestly.
+        const developAfter = await git(primary, io, ["rev-parse", "develop"]);
+        let developMoved = developAfter.exitCode !== 0 || developAfter.stdout.trim() !== primeBase;
         if (!moved) {
           try {
             moved = (await worktreeFreeze(wtPath)) !== primeFingerprint;
@@ -2074,13 +2109,27 @@ async function integrateFlowBranchAttempt(
             moved = true;
           }
         }
-        if (moved) {
+        if (moved || developMoved) {
           await deletePhaseVerdict(io, common, "review-evidence-gate", reviewInputs);
           await deletePhaseVerdict(io, common, "repository-gate", gateInputs);
           await deletePhaseVerdict(io, common, "correctness-gate", correctnessInputs);
           return {
             status: "skipped",
-            reason: "branch changed during priming — the verdicts written above were deleted; they would be unreachable under the moved tuple anyway",
+            reason: developMoved && !moved
+              ? "develop moved during priming — the verdicts written above were deleted; they would be unreachable under the old rebaseBase anyway"
+              : "branch changed during priming — the verdicts written above were deleted; they would be unreachable under the moved tuple anyway",
+            phases: primePhases,
+          };
+        }
+        // RFC-0095 review r1 F-05: top-level primed asserts persistence, not
+        // mere execution — if every phase failed to persist (or is deliberately
+        // uncacheable), nothing exists for the real run to reuse and the report
+        // must say so.
+        const persistedCount = primePhases.filter((p) => p.outcome === "ok" || p.outcome === "reused").length;
+        if (persistedCount === 0) {
+          return {
+            status: "skipped",
+            reason: "every phase passed but nothing was persisted — verdicts are uncacheable in this configuration or the store writes failed",
             phases: primePhases,
           };
         }
@@ -2095,7 +2144,8 @@ async function integrateFlowBranchAttempt(
         };
       })();
       if (primeReport.status === "primed") {
-        opts.onProgress?.(`prime: persisted pass verdicts for ${primeReport.phases?.length ?? 0} phases under the frozen tuple`);
+        const persisted = primeReport.phases?.filter((p) => p.outcome === "ok" || p.outcome === "reused").length ?? 0;
+        opts.onProgress?.(`prime: ${persisted} pass verdict(s) available for reuse under the frozen tuple`);
       } else {
         opts.onProgress?.(`prime: skipped — ${primeReport.reason ?? "unknown"}`);
       }
