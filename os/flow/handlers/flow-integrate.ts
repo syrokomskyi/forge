@@ -2154,7 +2154,7 @@ async function integrateFlowBranchAttempt(
         // RFC-0095 review r1 F-09: develop moving mid-prime strands the entries
         // under the old rebaseBase — unreachable forever; report honestly.
         const developAfter = await git(primary, io, ["rev-parse", "develop"]);
-        let developMoved = developAfter.exitCode !== 0 || developAfter.stdout.trim() !== primeBase;
+        const developMoved = developAfter.exitCode !== 0 || developAfter.stdout.trim() !== primeBase;
         if (!moved) {
           try {
             moved = (await worktreeFreeze(wtPath)) !== primeFingerprint;
