@@ -51,8 +51,20 @@ try {
     encoding: "utf8",
     env: CHILD_ENV,
   });
-  const manifest = JSON.parse(manifestOut)[0];
   const pkgContent = JSON.parse(readFileSync(join(FORGE_ROOT, "package.json"), "utf8"));
+  // npm changed `pack --dry-run --json` output shape: an array of entries up to
+  // npm 11.21.x, an object keyed by package name in the npm bundled with node
+  // 24.24.0. Accept both; fail with a diagnostic rather than a TypeError when
+  // neither shape yields an entry.
+  const packedShape = JSON.parse(manifestOut);
+  const manifest = Array.isArray(packedShape)
+    ? packedShape[0]
+    : (packedShape[pkgContent.name] ?? Object.values(packedShape)[0]);
+  if (!manifest || typeof manifest !== "object") {
+    throw new Error(
+      `npm pack --dry-run --json yielded no manifest entry (first 200 chars: ${manifestOut.slice(0, 200)})`,
+    );
+  }
   if (manifest.version !== pkgContent.version) {
     throw new Error(
       `packed version is ${manifest.version}, expected ${pkgContent.version} from package.json`,
