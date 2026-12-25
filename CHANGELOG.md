@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.5.1] — Unreleased
+
+### Fixed
+
+- Lint-clean the RFC-0095 prime-integration handler. The extracted package's lint gate rejected the 12.5.0 mirror extraction with a `prefer-const` error on `developMoved` in `os/flow/handlers/flow-integrate.ts`, which skipped the publish job and would have blocked npm publication of 12.5.0 had it not already been published locally; runtime behavior is unchanged (`let` to `const` on a never-reassigned binding). This is the third instance of the failure mode recorded in 12.3.1 — the extraction verification contour does not run eslint, and the monorepo's own verification paths (scoped verification, full vitest suite, cut-time extract verification) do not either, so lint defects in probe or product code remain invisible until the public mirror's CI. The removal of the unreachable `publish.yml` workflow from the private monorepo is also included: publication is sanctioned only through the extraction mirror whose generated `ci.yml` publish job authenticates against the mirror repository's secret, and the wrong-repo twin already misled one release session into an unauthenticatable dispatch.
+
 ## [12.5.0] — Unreleased
 
 ### Added
