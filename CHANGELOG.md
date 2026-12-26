@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.6.0] — Unreleased
+
+### Fixed
+
+- `flow.integrate` judges the branch, not develop's own moves, before its rebase (RFC-0099; control-plane frictions F-0127 and F-0166). The pre-rebase review-evidence path delta is now three-dot (`merge-base(develop, HEAD)..HEAD`), so RFC files that only develop accepted or stamped after the fork are never required to carry branch review evidence nor judged terminal-mutated by the branch; post-rebase verdicts are unchanged because the merge-base then equals the base. A `friction.validate` refusal on a registry the branch never touched, which develop changed since the fork, is deferred to the rebased candidate: the dry-run warns FLOW-INT-14 predictively, and the real run re-runs `friction.validate` after the rebase and refuses there only if the violation survives. Review-evidence refusals that remain while develop moved carry `data.preRebase` and name the rebase escape, and degrade to a warning when develop's own delta carries review evidence the rebase may supply.
+
+### Added
+
+- `flow.integrate --dry-run` evaluates a `merge-topology` gate before the approval and review gates, reporting the same FLOW-INT-21 merge refusal the real run applies, with a fixHint to drop the merge and let `flow.integrate` rebase by itself. `terminalViolationFixHint` never recommends `git revert` for a merge commit: a FLOW-INT-22 violation carried by a merge's first-parent diff names the merge and gives the same escape.
+
 ## [12.5.1] — Unreleased
 
 ### Fixed

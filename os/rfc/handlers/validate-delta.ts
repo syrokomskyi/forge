@@ -119,7 +119,7 @@ export async function collectDeltaViolations(opts: {
     for (const verdict of terminal.blocking) {
       if (!inScope(verdict.rfcId)) continue;
       opts.addViolation(verdict.rfcId, fileOf(verdict.rfcId, verdict.paths[0]), "V-60",
-        `${verdict.rfcId} is terminal at ${base}; commit ${verdict.commit.slice(0, 12)} ${verdict.class}: ${verdict.reason ?? "semantic mutation outside lifecycle bookkeeping"} (FLOW-INT-22 will refuse) — fix: ${terminalViolationFixHint([verdict], terminal.inexactReverts)}`);
+        `${verdict.rfcId} is terminal at ${base}; commit ${verdict.commit.slice(0, 12)} ${verdict.class}: ${verdict.reason ?? "semantic mutation outside lifecycle bookkeeping"} (FLOW-INT-22 will refuse) — fix: ${terminalViolationFixHint([verdict], terminal.inexactReverts, terminal.mergeCommits)}`);
     }
     for (const verdict of terminal.reverted) {
       if (!inScope(verdict.rfcId)) continue;

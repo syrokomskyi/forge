@@ -25,6 +25,7 @@ at cleanup without moving develop again.</purpose>
 <item>F-0495/F-0065: generic durable-evidence carry-over before teardown — consumer/plugin-declared durable roots and unhandled builtin shapes preserve into the primary (absence-checked copies, jsonl line-merge), fail-closed on copy error</item>
 <item>dry-run fidelity — warn-level preflight verdicts surface predictively and a mission-workpiece presence warns the FLOW-INT-02 pnpm self-dirtying class before mutation (F-0054/F-0494)</item>
 <item>RFC-0083: reuse exact-input pass verdicts and expose phase outcomes</item>
+<item>RFC-0099: dry-run merge-topology refusal first; deferred friction.validate re-judged on the rebased candidate (F-0127/F-0166)</item>
 <item>RFC-0095: --prime dry-run verdict priming through the in-scope measuredVerdictPhase closure</item>
 <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
 <item>RFC-1622: record RFC-1622 integration phase timings</item>
@@ -1681,6 +1682,7 @@ async function integrateFlowBranchAttempt(
       io,
       base: "develop",
       sessionBase: entry.baseSha,
+      mergeTopology: entry.port === null,
       ...(entry.port === null
         ? {
             contentValidation: {
@@ -1799,7 +1801,7 @@ async function integrateFlowBranchAttempt(
           return skip("port entries have no reusable review-evidence phase — nothing to prime");
         }
         if (refusals.length > 0) {
-          return skip(`preflight refusal present: ${refusals[0]!.ruleId ?? "see diagnostics"}`);
+          return skip(`preflight refusal present: ${refusals[0]!.ruleId ?? "see diagnostics"} (${refusals[0]!.gate} gate)`);
         }
         const developRes = await git(primary, io, ["rev-parse", "develop"]);
         const branchRes = await git(primary, io, ["rev-parse", branch]);
@@ -2823,6 +2825,7 @@ async function integrateFlowBranchAttempt(
         io,
         base: "develop",
         sessionBase: entry.baseSha,
+        mergeTopology: entry.port === null,
       });
     } catch {
       preflight = {
@@ -2858,6 +2861,8 @@ async function integrateFlowBranchAttempt(
     // their own FLOW-INT-09/10 semantics); first failure refuses before the
     // rebase and before the gate spawns.
     let manifestValidationDeferred = false;
+    // RFC-0099 (F-0127): friction.validate deferred to the rebased candidate.
+    let frictionValidationDeferred: import("../preflight.ts").PreRebaseDeferral | undefined;
     if (entry.port === null) {
       manifestValidationDeferred =
         opts.invoke?.manifestReceiptV1 === true &&
@@ -2910,6 +2915,8 @@ async function integrateFlowBranchAttempt(
       );
       toleratedDirt = preflight.tolerated;
       foreignDirt = preflight.foreignDirt ?? [];
+      frictionValidationDeferred = preflight.frictionValidationDeferred;
+      if (frictionValidationDeferred !== undefined) opts.onProgress?.(frictionValidationDeferred.message);
       for (const skipped of preflight.skipped) {
         opts.onProgress?.(
           skipped.reason === "no-invoke"
@@ -3124,6 +3131,24 @@ async function integrateFlowBranchAttempt(
         );
       }
       postRebaseRegen = regen ?? undefined;
+      // RFC-0099: the post-rebase half of the F-0127 deferral — the inherited
+      // friction registry is judged again on the rebased candidate, at full
+      // strength, before the freeze.
+      if (frictionValidationDeferred !== undefined) {
+        const { revalidateDeferredFrictions } = await import("../preflight.ts");
+        const refusal = await revalidateDeferredFrictions({
+          primary,
+          branchWorktree,
+          io,
+          invoke: opts.invoke,
+          invokeRoot: opts.invokeRoot ?? repoRoot,
+          commandRegistry: opts.commandRegistry,
+          ...(opts.standaloneInvokeFactory !== undefined ? { standaloneInvokeFactory: opts.standaloneInvokeFactory } : {}),
+        });
+        if (refusal !== null) {
+          return refuse(refusal.ruleId, refusal.message, refusal.fixHint, { branch, developBefore, rebased: true }, refusal.data);
+        }
+      }
     }
 
     // RFC-0056 AC-4: the post-rebase evidence input generation is compared
@@ -3222,7 +3247,7 @@ async function integrateFlowBranchAttempt(
         return refuse(
           "FLOW-INT-22",
           `${first.rfcId} is terminal; ${first.reason ?? "semantic mutation is not implementation-reviewable lifecycle bookkeeping"}`,
-          terminalViolationFixHint(reviewEvidence.terminalViolations, reviewEvidence.inexactReverts),
+          terminalViolationFixHint(reviewEvidence.terminalViolations, reviewEvidence.inexactReverts, reviewEvidence.mergeCommits),
           { branch, developBefore, rebased: true },
           { terminalRfcs: reviewEvidence.terminalViolations },
         );

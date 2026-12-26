@@ -14,6 +14,7 @@ closed by the RFC: adding a check requires an amendment.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+<item>RFC-0099: friction.validate refusals inherited from the fork point and touched by develop since are deferred to the rebased candidate (F-0127)</item>
 <item>RFC-0088/RFC-0090: content validators shared with the dry-run (bindContentInvoke, evaluateContentValidators); unreadable branch delta refuses FLOW-INT-13 (review r1 F-3)</item>
 <item>RFC-1616: close r25 trust-boundary counterexamples — pseudo-ref fingerprinting, resolved-path mutation ownership, origin/scratch spawn watches, transient-refusal retry</item>
 <item>RFC-1622: bind RFC-1622 manifest regeneration to rendered bytes</item>
@@ -857,6 +858,8 @@ export interface IntegratePreflightResult {
   /** RFC-1599: primary-checkout dirt while a live session worktree exists —
    * surfaced as a warning diagnostic by the handler, never a refusal. */
   foreignDirt?: ForeignDirtEntry[];
+  /** RFC-0099: friction.validate deferred to the rebased candidate (F-0127). */
+  frictionValidationDeferred?: PreRebaseDeferral;
   refuse?: PreflightRefuse;
 }
 
@@ -977,6 +980,8 @@ export async function evaluateContentValidators(opts: {
   deferred: string[];
   /** Manifest drift is the sole violation and a post-rebase owner regenerates it. */
   manifestDriftRegenerates?: boolean;
+  /** RFC-0099: friction.validate refused on an inherited registry develop has since changed — re-judged after the rebase. */
+  frictionValidationDeferred?: PreRebaseDeferral;
   refuse?: PreflightRefuse;
 }> {
   const { io, contentInvoke: rawContentInvoke, commandNames } = opts;
@@ -1000,6 +1005,7 @@ export async function evaluateContentValidators(opts: {
   const deferred: string[] = [];
   let manifestDriftRegenerates = false;
   const resolvable = (name: string) => contentInvoke !== undefined && commandNames.has(name);
+  let frictionValidationDeferred: PreRebaseDeferral | undefined;
   // (3) ecosystem.manifest.validate — stale generated manifest is a
   // recoverable violation (RFC-1546): the failure is recorded and the
   // remaining checks still run. Only when the drift is the SOLE violation
@@ -1117,7 +1123,27 @@ export async function evaluateContentValidators(opts: {
   if (resolvable("friction.validate")) {
     checked.push("friction.validate");
     const result = await contentInvoke!("friction.validate", {});
-    if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
+    const frictionRefused = result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0);
+    // RFC-0099 (F-0127): a refusal on a registry the branch never touched,
+    // which develop has changed since the fork, is the fork point's state —
+    // the rebase absorbs develop's registry. Defer to the rebased candidate.
+    const inherited = frictionRefused
+      ? await inheritedRegistryDeferral(opts.primary, io, opts.runGit, opts.branch, FRICTION_REGISTRY_PATHS)
+      : null;
+    if (frictionRefused && inherited !== null) {
+      deferred.push("friction.validate");
+      frictionValidationDeferred = {
+        ...inherited,
+        ruleId: "FLOW-INT-14",
+        message:
+          `predictive: friction.validate refused on the un-rebased branch (${result.summary ?? `exit ${result.exitCode}`}) — ` +
+          `the branch never touched the friction registry and develop changed it since the fork ${inherited.fork.slice(0, 12)} (develop is ${inherited.developTip.slice(0, 12)}); ` +
+          `the real integrate rebases first and re-runs friction.validate on the rebased candidate`,
+        fixHint:
+          "no action needed if develop repaired the registry: flow.integrate rebases onto develop by itself and judges friction.validate again after the rebase (or rebase the session branch onto develop yourself and re-run)",
+      };
+      opts.onProgress?.("preflight: friction.validate deferred to the rebased candidate (registry inherited from the fork point, changed on develop since)");
+    } else if (frictionRefused) {
       return {
         checked,
         skipped,
@@ -1165,7 +1191,85 @@ export async function evaluateContentValidators(opts: {
     }
   }
 
-  return { checked, skipped, targets, deferred, ...(manifestDriftRegenerates ? { manifestDriftRegenerates } : {}) };
+  return {
+    checked,
+    skipped,
+    targets,
+    deferred,
+    ...(manifestDriftRegenerates ? { manifestDriftRegenerates } : {}),
+    ...(frictionValidationDeferred !== undefined ? { frictionValidationDeferred } : {}),
+  };
+}
+
+/** RFC-0099: a pre-rebase verdict deferred to the rebased candidate because develop moved. */
+export interface PreRebaseDeferral {
+  ruleId: string;
+  message: string;
+  fixHint: string;
+  fork: string;
+  developTip: string;
+}
+
+/** The friction registry surface (RFC-1590 per-record store plus the legacy single file). */
+export const FRICTION_REGISTRY_PATHS = ["docs/frictions", "docs/frictions.yaml"] as const;
+
+/**
+ * RFC-0099: the inherited-repair discriminator. Non-null only when develop
+ * moved since the fork, the branch's own delta (develop...branch) touches none
+ * of `paths`, and develop's delta since the fork (fork..develop) touches at
+ * least one — the violation is the fork point's, and the rebase replaces it
+ * with develop's registry. Any unreadable input returns null (no deferral:
+ * the refusal stands, fail closed).
+ */
+export async function inheritedRegistryDeferral(
+  primary: string,
+  io: WorkspaceIO,
+  runGit: typeof git,
+  branch: string,
+  paths: readonly string[],
+): Promise<{ fork: string; developTip: string } | null> {
+  const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  const tip = await runGit(primary, io, ["rev-parse", "--verify", "develop^{commit}"]);
+  const fork = await runGit(primary, io, ["merge-base", "develop", branch]);
+  const developTip = tip.stdout.trim();
+  const forkSha = fork.stdout.trim();
+  if (tip.exitCode !== 0 || fork.exitCode !== 0 || !SHA.test(developTip) || !SHA.test(forkSha)) return null;
+  if (forkSha === developTip) return null;
+  const own = await runGit(primary, io, ["diff", "--name-only", `develop...${branch}`, "--", ...paths]);
+  if (own.exitCode !== 0 || own.stdout.trim() !== "") return null;
+  const developSide = await runGit(primary, io, ["diff", "--name-only", forkSha, developTip, "--", ...paths]);
+  if (developSide.exitCode !== 0 || developSide.stdout.trim() === "") return null;
+  return { fork: forkSha, developTip };
+}
+
+/**
+ * RFC-0099: re-run a deferred friction.validate on the rebased candidate —
+ * the real run's post-rebase half of the F-0127 deferral. Binds the content
+ * invoke afresh (same authority rules as the preflight) and refuses
+ * FLOW-INT-14 when the violation survives the rebase or cannot be judged.
+ */
+export async function revalidateDeferredFrictions(opts: Parameters<typeof bindContentInvoke>[0]): Promise<PreflightRefuse | null> {
+  const binding = await bindContentInvoke(opts);
+  if (binding.refuse !== undefined) return binding.refuse;
+  if (binding.contentInvoke === undefined || !binding.commandNames.has("friction.validate")) {
+    return {
+      ruleId: "FLOW-INT-14",
+      message: "the deferred friction.validate could not run on the rebased candidate — the validator is no longer resolvable",
+      fixHint: "restore the friction.validate command in the live inventory and re-run flow.integrate",
+      data: { command: "friction.validate", deferred: true },
+    };
+  }
+  const result = await binding.contentInvoke("friction.validate", {});
+  if (result.ok === false || (result.exitCode !== undefined && result.exitCode !== 0)) {
+    return {
+      ruleId: "FLOW-INT-14",
+      message: `friction.validate refused on the rebased candidate — ${result.summary ?? `exit ${result.exitCode}`}`,
+      fixHint:
+        "repair the friction registry (e.g. a duplicate id — friction.validate names the violation), commit, then re-run flow.integrate",
+      data: { command: "friction.validate", summary: result.summary, rebased: true },
+    };
+  }
+  return null;
 }
 
 /**
@@ -1562,6 +1666,7 @@ export async function runIntegratePreflight(
     skipped,
     tolerated,
     ...(foreignDirt.length > 0 ? { foreignDirt } : {}),
+    ...(content.frictionValidationDeferred !== undefined ? { frictionValidationDeferred: content.frictionValidationDeferred } : {}),
   };
 }
 

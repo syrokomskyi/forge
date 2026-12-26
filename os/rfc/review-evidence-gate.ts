@@ -7,6 +7,7 @@ verdicts before flow.integrate may land the branch.</purpose>
 <non-goals><item>No review authorship judgment beyond the committed frontmatter contract.</item></non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0099: branch-only (three-dot) path delta before the rebase; merge commits reported and never given revert advice</item>
   <item>RFC-0096: claimEvidence reads the range in one batched consult when framing validates, falling back scan-wide to the verbatim per-commit path</item>
   <item>RFC-0088 review r2 F-8/F-9: verified-revert net delta judged from the fork point; RFC document lookup shared (locateRfcDocument)</item>
 <item>RFC-0083: expose the review gate runtime artifact identity</item>
@@ -66,6 +67,8 @@ export interface IntegrationReviewEvidenceResult {
   terminalReverted?: RfcArtifactDeltaVerdict[];
   /** RFC-0088: commits that claim to revert a violating commit but are not its exact inverse. */
   inexactReverts?: RevertPair[];
+  /** RFC-0099: merge commits in the judged range (present when terminal candidates exist). */
+  mergeCommits?: string[];
 }
 
 function inertAdrProcessPath(path: string): boolean {
@@ -178,7 +181,20 @@ export interface TerminalRfcDeltaResult {
   /** Verdicts cleared by a verified revert (class terminal-reverted). */
   reverted: RfcArtifactDeltaVerdict[];
   inexactReverts: RevertPair[];
+  /** RFC-0099: merge commits of base..head (full shas) — the fixHint never advises reverting one. */
+  mergeCommits: string[];
   unverifiable: boolean;
+}
+
+/** RFC-0099: merge commits of base..head, from the authoritative parent lists; null when unreadable. */
+export async function rangeMergeCommits(git: OriginGit, base: string, head: string): Promise<string[] | null> {
+  const raw = await git.run(["rev-list", "--parents", `${base}..${head}`]);
+  if (raw === null) return null;
+  return raw
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length > 2)
+    .map((parts) => parts[0]!);
 }
 
 /**
@@ -213,8 +229,11 @@ export async function evaluateTerminalRfcDelta(
     });
   }
   if (candidates.length === 0) {
-    return { scan, blocking: [], reverted: [], inexactReverts: [], unverifiable };
+    return { scan, blocking: [], reverted: [], inexactReverts: [], mergeCommits: [], unverifiable };
   }
+  // RFC-0099: an unreadable parent list names no merge — the RFC-0088 hint
+  // stands; the verdict itself never depends on this read.
+  const mergeCommits = (await rangeMergeCommits(git, base, head)) ?? [];
   // An unreadable revert surface clears nothing (fail closed) — it does not
   // make the whole delta unverifiable.
   const reverts = await analyzeReverts((args) => git.run(args), `${base}..${head}`);
@@ -296,7 +315,15 @@ export async function evaluateTerminalRfcDelta(
         : { ...verdict, reason: `${verdict.reason ?? verdict.class}; revert ${inexact.revert.slice(0, 12)} is not the exact inverse of ${inexact.reverted.slice(0, 12)}` });
     }
   }
-  return { scan, blocking, reverted, inexactReverts: reverts.inexact, unverifiable };
+  return { scan, blocking, reverted, inexactReverts: reverts.inexact, mergeCommits, unverifiable };
+}
+
+/** RFC-0099: the escape for a merge in a session branch — shared by FLOW-INT-21 merge topology and FLOW-INT-22. */
+export function dropMergeFixHint(merges: readonly string[]): string {
+  const named = merges.map((sha) => sha.slice(0, 12));
+  const which = named.length === 0 ? "the merge commit(s)" : named.length === 1 ? `merge ${named[0]}` : `merges ${named.join(", ")}`;
+  const first = named[0] ?? "<merge>";
+  return `drop ${which}: rebuild the branch from the commit before it (\`${first}^1\`) and re-apply only the branch's own later commits — a branch reset that needs operator approval. Do not revert the merge and do not merge develop again: flow.integrate rebases the branch onto develop by itself`;
 }
 
 /**
@@ -306,7 +333,16 @@ export async function evaluateTerminalRfcDelta(
 export function terminalViolationFixHint(
   violations: readonly RfcArtifactDeltaVerdict[],
   inexactReverts: readonly RevertPair[] = [],
+  mergeCommits: readonly string[] = [],
 ): string {
+  // RFC-0099: a merge commit's first-parent diff carries develop's own
+  // changes — reverting it would undo them on the next rebase. Never advise it.
+  const merges = new Set(mergeCommits);
+  const mergeViolations = [...new Set(violations.filter((v) => merges.has(v.commit)).map((v) => v.commit))];
+  if (mergeViolations.length > 0) {
+    const ids = [...new Set(violations.filter((v) => merges.has(v.commit)).map((v) => v.rfcId))].join(", ");
+    return `${mergeViolations.map((sha) => sha.slice(0, 12)).join(", ")} ${mergeViolations.length === 1 ? "is a merge commit" : "are merge commits"} whose first-parent diff carries develop's own changes to ${ids}, not a branch mutation; ${dropMergeFixHint(mergeViolations)}`;
+  }
   const commits = [...new Set(violations.map((v) => v.commit.slice(0, 12)))];
   const inexact = inexactReverts.filter((entry) => violations.some((v) => v.commit === entry.reverted));
   if (inexact.length > 0) {
@@ -341,7 +377,11 @@ async function analyzeRfcImplementationDelta(
   const terminalIds = new Set(scan.terminalIds);
   const terminalViolations = terminal.blocking;
 
-  const diff = await git.run(["diff", "--name-only", base, head]);
+  // RFC-0099: branch-only delta — merge-base(base, head)..head. Before the
+  // rebase a two-dot diff counts every file develop changed since the fork as
+  // branch-touched (F-0166); after it the merge-base is the base, so the
+  // post-rebase verdict is unchanged.
+  const diff = await git.run(["diff", "--name-only", `${base}...${head}`]);
   if (diff === null) unverifiable = true;
   const paths = (diff ?? "").split("\n").map((p) => p.trim()).filter(Boolean);
   const scannedArtifactIds = new Set(scan.verdicts.map((verdict) => verdict.rfcId));
@@ -386,6 +426,7 @@ async function analyzeRfcImplementationDelta(
     terminalViolations,
     terminalReverted: terminal.reverted,
     inexactReverts: terminal.inexactReverts,
+    mergeCommits: terminal.mergeCommits,
     artifactImplementationIds: [...artifactIds].sort(),
   };
 }
@@ -435,5 +476,6 @@ export async function evaluateIntegrationReviewEvidence(input: {
     terminalViolations: analyzed.terminalViolations,
     ...(analyzed.terminalReverted !== undefined && analyzed.terminalReverted.length > 0 ? { terminalReverted: analyzed.terminalReverted } : {}),
     ...(analyzed.inexactReverts !== undefined && analyzed.inexactReverts.length > 0 ? { inexactReverts: analyzed.inexactReverts } : {}),
+    ...(analyzed.mergeCommits !== undefined && analyzed.mergeCommits.length > 0 ? { mergeCommits: analyzed.mergeCommits } : {}),
   };
 }

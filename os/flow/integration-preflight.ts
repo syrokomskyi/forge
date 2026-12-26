@@ -13,12 +13,12 @@ generation.</purpose>
   <item>The bounded validator chain of RFC-1528 keeps its own ordering inside the integrate sequence; this model binds its verdict when the chain already ran.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0090 review r1 F-3/F-6: unreadable content-validation targets refuse; correctness-static data names the judging binary</item><item>RFC-0090: content-validation and correctness-static gates — the real preflight's validator arm and correctness.gate --static evaluated predictively; FLOW-INT-02 warning when the dry-run dirties the worktree</item><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0099: merge-topology gate first; pre-rebase verdicts caused by develop moving carry data.preRebase and name the rebase escape; deferred friction.validate warns predictively</item><item>RFC-0090 review r1 F-3/F-6: unreadable content-validation targets refuse; correctness-static data names the judging binary</item><item>RFC-0090: content-validation and correctness-static gates — the real preflight's validator arm and correctness.gate --static evaluated predictively; FLOW-INT-02 warning when the dry-run dirties the worktree</item><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
 */
 
 import type { CommandRegistry, ForgeInvokeCommand, WorkspaceIO } from "../../src/types.ts";
 import { evaluateImplementationApproval } from "../rfc/implementation-approval-gate.ts";
-import { evaluateIntegrationReviewEvidence, terminalViolationFixHint } from "../rfc/review-evidence-gate.ts";
+import { dropMergeFixHint, evaluateIntegrationReviewEvidence, terminalViolationFixHint } from "../rfc/review-evidence-gate.ts";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
 import { closeStatusFingerprint } from "./session-lifecycle.ts";
 import { git, gitEvidence, statusDirty } from "./git.ts";
@@ -30,6 +30,7 @@ export type PreflightVerdict = "pass" | "refuse" | "warn" | "notEvaluated";
 export const PREFLIGHT_GATES = [
   "registration",
   "dirty-tree",
+  "merge-topology",
   "implementation-approval",
   "review-evidence",
   "content-validation",
@@ -96,6 +97,8 @@ export async function evaluateIntegrationPreflight(input: {
   sessionBase?: string | null;
   /** When false, expensive/non-observable gates degrade to notEvaluated. */
   evaluateReviewEvidence?: boolean;
+  /** RFC-0099: judge merge topology (FLOW-INT-21) — false for back-merge ports, whose tip is a merge by design. */
+  mergeTopology?: boolean;
   /**
    * RFC-0090: evaluate the content validators (FLOW-INT-12/13/14) exactly as
    * the real preflight does. The real run omits it — its own bounded
@@ -138,6 +141,52 @@ export async function evaluateIntegrationPreflight(input: {
         "commit or revert the uncommitted changes inside the session worktree, or remediate with --auto-clean / --autocommit, then re-run",
       data: { entries: classified, classes: summarizeClasses(classified), toleratedState: dirty.toleratedState },
     });
+  }
+
+  // RFC-0099: develop-moved discriminator — every pre-rebase verdict whose
+  // cause may exist only because develop moved names the judged surface.
+  const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+  const forkRes = await gitEvidence(input.worktree, ["merge-base", base, "HEAD"]);
+  const tipRes = await gitEvidence(input.worktree, ["rev-parse", "--verify", `${base}^{commit}`]);
+  const forkSha = forkRes.exitCode === 0 ? forkRes.stdout.trim() : "";
+  const developTip = tipRes.exitCode === 0 ? tipRes.stdout.trim() : "";
+  const preRebase =
+    SHA.test(forkSha) && SHA.test(developTip) && forkSha !== developTip ? { fork: forkSha, developTip } : undefined;
+  const preRebaseNote =
+    preRebase === undefined
+      ? ""
+      : ` — judged on the un-rebased branch: develop moved from ${preRebase.fork.slice(0, 12)} to ${preRebase.developTip.slice(0, 12)} since the fork; the real integrate rebases first and judges again`;
+
+  // RFC-0099: merge topology — the exact structural check the real run
+  // applies before its rebase (FLOW-INT-21), reported before the review and
+  // terminal gates so the dry-run and the real run agree on the first refusal.
+  if (input.mergeTopology === false) {
+    gates.push({ gate: "merge-topology", verdict: "notEvaluated", message: "back-merge port: the tip is a merge by design" });
+  } else {
+    const merges = await gitEvidence(input.worktree, ["rev-list", "--merges", `${base}..HEAD`]);
+    const mergeShas = merges.exitCode === 0 ? merges.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+    if (merges.exitCode !== 0) {
+      gates.push({
+        gate: "merge-topology",
+        verdict: "refuse",
+        ruleId: "FLOW-INT-21",
+        message: "the branch topology is unreadable — independent-review freshness cannot be proven before rebase",
+        fixHint: "repair the branch git evidence surface, then re-run flow.integrate",
+      });
+    } else if (mergeShas.length > 0) {
+      gates.push({
+        gate: "merge-topology",
+        verdict: "refuse",
+        ruleId: "FLOW-INT-21",
+        message:
+          "the branch contains merge commits — rebasing would linearize merge-only semantic changes before review freshness could judge them" +
+          ` (${mergeShas.map((sha) => sha.slice(0, 12)).join(", ")})`,
+        fixHint: dropMergeFixHint(mergeShas),
+        data: { mergeCommits: mergeShas },
+      });
+    } else {
+      gates.push({ gate: "merge-topology", verdict: "pass" });
+    }
   }
 
   // implementation approval — observable.
@@ -185,8 +234,9 @@ export async function evaluateIntegrationPreflight(input: {
         verdict: "refuse",
         ruleId: "FLOW-INT-22",
         message: `${first.rfcId} is terminal; ${first.reason ?? "semantic mutation is not implementation-reviewable lifecycle bookkeeping"}`,
-        fixHint: terminalViolationFixHint(review.terminalViolations, review.inexactReverts),
+        fixHint: terminalViolationFixHint(review.terminalViolations, review.inexactReverts, review.mergeCommits),
         data: {
+          ...(preRebase !== undefined ? { preRebase } : {}),
           terminalRfcs: review.terminalViolations,
           ...(review.terminalReverted !== undefined && review.terminalReverted.length > 0 ? { terminalReverted: review.terminalReverted } : {}),
         },
@@ -199,14 +249,34 @@ export async function evaluateIntegrationPreflight(input: {
       });
     } else if (review.failures.length > 0) {
       const first = review.failures[0]!;
+      // RFC-0099: when develop's own delta since the fork carries review
+      // evidence, the rebase may supply what is missing here — the dry-run
+      // warns predictively instead of hard-refusing; the real run judges the
+      // rebased candidate at full strength (step 3c).
+      let rebaseSuppliesEvidence = false;
+      if (preRebase !== undefined && reviewsDir !== null) {
+        const developReviews = await gitEvidence(input.worktree, ["diff", "--name-only", preRebase.fork, preRebase.developTip, "--", reviewsDir]);
+        rebaseSuppliesEvidence = developReviews.exitCode === 0 && developReviews.stdout.trim() !== "";
+      }
       gates.push({
         gate: "review-evidence",
-        verdict: "refuse",
+        verdict: rebaseSuppliesEvidence ? "warn" : "refuse",
         ruleId: "FLOW-INT-21",
-        message: first.message,
+        message:
+          `${first.message}${preRebaseNote}` +
+          (rebaseSuppliesEvidence ? `; develop changed ${reviewsDir} since the fork, so the rebase may supply this evidence` : ""),
         fixHint:
+          (preRebase !== undefined
+            ? "flow.integrate rebases onto develop by itself and re-judges review evidence on the rebased candidate (or rebase the session branch onto develop and re-run the dry-run); if the refusal names an RFC the branch itself changed, "
+            : "") +
           "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
-        data: { requiredReviews: review.required, requiredAdrReviews: review.requiredAdrs, failures: review.failures },
+        data: {
+          ...(preRebase !== undefined ? { preRebase } : {}),
+          ...(rebaseSuppliesEvidence ? { rebaseMaySupplyEvidence: true } : {}),
+          requiredReviews: review.required,
+          requiredAdrReviews: review.requiredAdrs,
+          failures: review.failures,
+        },
       });
     } else if (review.terminalReverted !== undefined && review.terminalReverted.length > 0) {
       // RFC-0088: a cleared terminal violation is non-blocking but never
@@ -272,7 +342,19 @@ export async function evaluateIntegrationPreflight(input: {
           : {}),
         ...(changedPaths.length > 0 ? { worktreeChanged: changedPaths } : {}),
       };
-      if (content.refuse !== undefined) {
+      const deferral = (content as { frictionValidationDeferred?: import("./preflight.ts").PreRebaseDeferral }).frictionValidationDeferred;
+      if (content.refuse === undefined && deferral !== undefined) {
+        // RFC-0099 (F-0127): the refusal is the fork point's registry, which
+        // the rebase replaces — predictive warning, never a hard refusal here.
+        gates.push({
+          gate: "content-validation",
+          verdict: "warn",
+          ruleId: deferral.ruleId,
+          message: deferral.message,
+          fixHint: deferral.fixHint,
+          data: { ...data, preRebase: { fork: deferral.fork, developTip: deferral.developTip }, deferredToRebase: ["friction.validate"] },
+        });
+      } else if (content.refuse !== undefined) {
         gates.push({
           gate: "content-validation",
           verdict: "refuse",
