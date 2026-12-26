@@ -10,6 +10,7 @@ refusals that remain while develop moved as pre-rebase predictions.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0099 review r1 F-1/N-2: canonical-report evidence for the AC-7 downgrade, unrelated-file negative probe, real-run merge hint parity</item>
   <item>RFC-0099: AC-3/AC-5/AC-7 probes</item>
 </CHANGE_SUMMARY>
 */
@@ -99,6 +100,7 @@ describe("RFC-0099 AC-3: merge topology is refused first with the drop-the-merge
     expect(real.integrated).toBe(false);
     const refused = real.diagnostics.find((d) => d.ruleId === "FLOW-INT-21");
     expect(topology?.message).toContain(refused!.message);
+    expect(refused?.fixHint).toBe(topology?.fixHint);
   }, 60_000);
 });
 
@@ -185,15 +187,30 @@ describe("RFC-0099 AC-7: remaining review-evidence refusals are labelled pre-reb
     expect((gate?.data as { preRebase?: { fork?: string } }).preRebase?.fork).toMatch(/^[0-9a-f]{40}$/);
   }, 60_000);
 
-  it("warns instead of refusing when develop's own delta carries review evidence", async () => {
+  it("warns instead of refusing when develop's own delta adds a canonical report binding the refused RFC", async () => {
     const { repo, branch } = await unreviewedBranch("review-supplied");
-    await commitAll(repo, "docs(reviews): land a review on develop", { "docs/reviews/code/app/notes.txt": "review\n" });
+    await commitAll(repo, "docs(reviews): land a review on develop", {
+      "docs/reviews/code/app/review-2026-12-26-11-00-app.md": "---\nreviewId: REVIEW-X\nrfcIds:\n- RFC-0020\n---\n\n# review\n",
+    });
     const dry = await integrateFlowBranch(repo, ambientIo, { branch, dryRun: true, now: NOW });
     const gate = dry.preflight!.gates.find((g) => g.gate === "review-evidence");
     expect(gate?.verdict).toBe("warn");
     expect(gate?.ruleId).toBe("FLOW-INT-21");
     expect((gate?.data as { rebaseMaySupplyEvidence?: boolean }).rebaseMaySupplyEvidence).toBe(true);
     expect(dry.diagnostics.some((d) => d.ruleId === "FLOW-INT-21" && d.severity === "warning")).toBe(true);
+  }, 60_000);
+
+  it("an unrelated file under the reviews directory on develop keeps the refusal (review r1 F-1)", async () => {
+    const { repo, branch } = await unreviewedBranch("review-unrelated");
+    await commitAll(repo, "docs(reviews): readme and another RFC's review", {
+      "docs/reviews/README.md": "reviews\n",
+      "docs/reviews/code/app/review-2026-12-26-11-05-app.md": "---\nreviewId: REVIEW-Y\nrfcIds:\n- RFC-0038\n---\n\n# review\n",
+    });
+    const dry = await integrateFlowBranch(repo, ambientIo, { branch, dryRun: true, now: NOW });
+    const gate = dry.preflight!.gates.find((g) => g.gate === "review-evidence");
+    expect(gate?.verdict).toBe("refuse");
+    expect(gate?.message).toContain("judged on the un-rebased branch");
+    expect((gate?.data as { rebaseMaySupplyEvidence?: boolean }).rebaseMaySupplyEvidence).toBeUndefined();
   }, 60_000);
 
   it("is unchanged when develop did not move", async () => {

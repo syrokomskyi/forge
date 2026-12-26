@@ -341,7 +341,7 @@ export function terminalViolationFixHint(
   const mergeViolations = [...new Set(violations.filter((v) => merges.has(v.commit)).map((v) => v.commit))];
   if (mergeViolations.length > 0) {
     const ids = [...new Set(violations.filter((v) => merges.has(v.commit)).map((v) => v.rfcId))].join(", ");
-    return `${mergeViolations.map((sha) => sha.slice(0, 12)).join(", ")} ${mergeViolations.length === 1 ? "is a merge commit" : "are merge commits"} whose first-parent diff carries develop's own changes to ${ids}, not a branch mutation; ${dropMergeFixHint(mergeViolations)}`;
+    return `${mergeViolations.map((sha) => sha.slice(0, 12)).join(", ")} ${mergeViolations.length === 1 ? "is a merge commit" : "are merge commits"} whose first-parent diff carries the merged-in changes to ${ids} (develop's own, when develop was merged), not a branch-authored mutation; ${dropMergeFixHint(mergeViolations)}`;
   }
   const commits = [...new Set(violations.map((v) => v.commit.slice(0, 12)))];
   const inexact = inexactReverts.filter((entry) => violations.some((v) => v.commit === entry.reverted));

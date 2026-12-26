@@ -3083,7 +3083,10 @@ async function integrateFlowBranchAttempt(
         return refuse(
           "FLOW-INT-21",
           "the branch contains merge commits — rebasing would linearize merge-only semantic changes before review freshness could judge them",
-          "rebuild the integration branch as a linear patch series and obtain a fresh independent review before integration",
+          // RFC-0099 (review r1 N-2): the same escape the dry-run names.
+          (await import("../../rfc/review-evidence-gate.ts")).dropMergeFixHint(
+            (await git(branchWorktree, io, ["rev-list", "--merges", `${rebaseBase}..HEAD`])).stdout.split("\n").map((l) => l.trim()).filter(Boolean),
+          ),
           { branch, developBefore },
         );
       }

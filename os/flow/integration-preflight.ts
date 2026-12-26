@@ -16,6 +16,8 @@ generation.</purpose>
 <CHANGE_SUMMARY><item>RFC-0099: merge-topology gate first; pre-rebase verdicts caused by develop moving carry data.preRebase and name the rebase escape; deferred friction.validate warns predictively</item><item>RFC-0090 review r1 F-3/F-6: unreadable content-validation targets refuse; correctness-static data names the judging binary</item><item>RFC-0090: content-validation and correctness-static gates — the real preflight's validator arm and correctness.gate --static evaluated predictively; FLOW-INT-02 warning when the dry-run dirties the worktree</item><item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and its remedy; verified-revert clearing surfaces as a warn verdict</item><item>durable-evidence paths predict carry-over instead of refusal — predicted refusers are the unrecognized protected paths outside the durable class (F-0495/F-0065)</item><item>teardown-safety is honestly observable pre-mutation — the read-only ignored-path scan predicts the FLOW-INT-04 classification in the dry-run (F-0054)</item><item>RFC-0056: structured predictive preflight evaluation model</item></CHANGE_SUMMARY>
 */
 
+import { parse as parseYaml } from "yaml";
+
 import type { CommandRegistry, ForgeInvokeCommand, WorkspaceIO } from "../../src/types.ts";
 import { evaluateImplementationApproval } from "../rfc/implementation-approval-gate.ts";
 import { dropMergeFixHint, evaluateIntegrationReviewEvidence, terminalViolationFixHint } from "../rfc/review-evidence-gate.ts";
@@ -66,6 +68,40 @@ export interface IntegrationPreflightEvaluation {
   evaluatedAt: string;
   inputGeneration: PreflightInputGeneration;
   gates: PreflightGateVerdict[];
+}
+
+const CANONICAL_REVIEW = /(?:^|\/)review-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-[^/]+\.md$/;
+
+/**
+ * RFC-0099 (review r1 F-1): does develop's own delta since the fork add or
+ * change a canonical review report whose frontmatter `rfcIds`/`adrIds` names
+ * one of `ids`? Any unreadable input answers false (the refusal stands).
+ */
+async function developBindsReview(
+  worktree: string,
+  preRebase: { fork: string; developTip: string },
+  reviewsDir: string,
+  ids: ReadonlySet<string>,
+): Promise<boolean> {
+  const changed = await gitEvidence(worktree, ["diff", "--name-only", "--diff-filter=AM", preRebase.fork, preRebase.developTip, "--", reviewsDir]);
+  if (changed.exitCode !== 0) return false;
+  for (const path of changed.stdout.split("\n").map((l) => l.trim()).filter((l) => CANONICAL_REVIEW.test(l))) {
+    const blob = await gitEvidence(worktree, ["show", `${preRebase.developTip}:${path}`]);
+    if (blob.exitCode !== 0) continue;
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(blob.stdout);
+    if (fm === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(fm[1]!);
+    } catch {
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object") continue;
+    const record = parsed as { rfcIds?: unknown; adrIds?: unknown };
+    const named = [record.rfcIds, record.adrIds].flatMap((v) => (Array.isArray(v) ? v : [])).map((v) => String(v).toUpperCase());
+    if (named.some((id) => ids.has(id))) return true;
+  }
+  return false;
 }
 
 /** Lines of `a` absent from `b` (porcelain status comparison). */
@@ -159,7 +195,8 @@ export async function evaluateIntegrationPreflight(input: {
 
   // RFC-0099: merge topology — the exact structural check the real run
   // applies before its rebase (FLOW-INT-21), reported before the review and
-  // terminal gates so the dry-run and the real run agree on the first refusal.
+  // terminal gates so the dry-run surfaces the merge refusal (and its escape)
+  // instead of steering the operator toward a revert of the merge.
   if (input.mergeTopology === false) {
     gates.push({ gate: "merge-topology", verdict: "notEvaluated", message: "back-merge port: the tip is a merge by design" });
   } else {
@@ -249,22 +286,24 @@ export async function evaluateIntegrationPreflight(input: {
       });
     } else if (review.failures.length > 0) {
       const first = review.failures[0]!;
-      // RFC-0099: when develop's own delta since the fork carries review
-      // evidence, the rebase may supply what is missing here — the dry-run
-      // warns predictively instead of hard-refusing; the real run judges the
-      // rebased candidate at full strength (step 3c).
-      let rebaseSuppliesEvidence = false;
-      if (preRebase !== undefined && reviewsDir !== null) {
-        const developReviews = await gitEvidence(input.worktree, ["diff", "--name-only", preRebase.fork, preRebase.developTip, "--", reviewsDir]);
-        rebaseSuppliesEvidence = developReviews.exitCode === 0 && developReviews.stdout.trim() !== "";
-      }
+      // RFC-0099: when develop's own delta since the fork adds or changes a
+      // canonical review report binding an id this refusal names, the rebase
+      // may supply what is missing here — the dry-run warns predictively
+      // instead of hard-refusing; the real run judges the rebased candidate at
+      // full strength (step 3c). An unrelated file under reviewsDir is not
+      // evidence (review r1 F-1).
+      const failingIds = new Set(review.failures.flatMap((f) => [f.rfcId, f.adrId]).filter((id): id is string => typeof id === "string"));
+      const rebaseSuppliesEvidence =
+        preRebase !== undefined && reviewsDir !== null && failingIds.size > 0
+          ? await developBindsReview(input.worktree, preRebase, reviewsDir, failingIds)
+          : false;
       gates.push({
         gate: "review-evidence",
         verdict: rebaseSuppliesEvidence ? "warn" : "refuse",
         ruleId: "FLOW-INT-21",
         message:
           `${first.message}${preRebaseNote}` +
-          (rebaseSuppliesEvidence ? `; develop changed ${reviewsDir} since the fork, so the rebase may supply this evidence` : ""),
+          (rebaseSuppliesEvidence ? `; develop added or changed a review report binding ${[...failingIds].join(", ")} since the fork, so the rebase may supply this evidence` : ""),
         fixHint:
           (preRebase !== undefined
             ? "flow.integrate rebases onto develop by itself and re-judges review evidence on the rebased candidate (or rebase the session branch onto develop and re-run the dry-run); if the refusal names an RFC the branch itself changed, "
@@ -336,7 +375,13 @@ export async function evaluateIntegrationPreflight(input: {
       const data = {
         checked: content.checked,
         skipped: content.skipped,
-        notEvaluated: content.deferred.map((check) => ({ check, reason: "deferred to post-rebase regeneration by the real run" })),
+        notEvaluated: content.deferred.map((check) => ({
+          check,
+          reason:
+            check === "friction.validate"
+              ? "deferred: re-run on the rebased candidate by the real run (RFC-0099)"
+              : "deferred to post-rebase regeneration by the real run",
+        })),
         ...(content.targets !== undefined
           ? { targets: content.targets.ids, dependents: content.targets.dependents }
           : {}),
