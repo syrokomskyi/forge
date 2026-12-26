@@ -47,6 +47,7 @@ import {
 } from "./dirty-classify.ts";
 import { currentBranch, git, statusTracked, worktreeList, type DirtyStatus } from "./git.ts";
 import { contentValidationTargets } from "../rfc/terminal-delta.ts";
+import { FRICTION_DIR, LEGACY_FRICTION_FILE } from "../friction/store.ts";
 import { computeForeignDirt, type ForeignDirtEntry } from "./primary-dirt.ts";
 import { commonGitDir } from "./registry.ts";
 import { canonicalRepoDir } from "../../src/utils/repo-path.ts";
@@ -1211,7 +1212,7 @@ export interface PreRebaseDeferral {
 }
 
 /** The friction registry surface (RFC-1590 per-record store plus the legacy single file). */
-export const FRICTION_REGISTRY_PATHS = ["docs/frictions", "docs/frictions.yaml"] as const;
+export const FRICTION_REGISTRY_PATHS = [FRICTION_DIR, LEGACY_FRICTION_FILE] as const;
 
 /**
  * RFC-0099: the inherited-repair discriminator. Non-null only when develop
