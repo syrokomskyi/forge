@@ -21,6 +21,7 @@ import { parse as parseYaml } from "yaml";
 import type { CommandRegistry, ForgeInvokeCommand, WorkspaceIO } from "../../src/types.ts";
 import { evaluateImplementationApproval } from "../rfc/implementation-approval-gate.ts";
 import { dropMergeFixHint, evaluateIntegrationReviewEvidence, terminalViolationFixHint } from "../rfc/review-evidence-gate.ts";
+import { canonicalReviewFilename } from "../rfc/handlers/implement-stamp-deviations.ts";
 import { loadForgeConfig } from "../../src/config/forge-config.ts";
 import { closeStatusFingerprint } from "./session-lifecycle.ts";
 import { git, gitEvidence, statusDirty } from "./git.ts";
@@ -70,22 +71,23 @@ export interface IntegrationPreflightEvaluation {
   gates: PreflightGateVerdict[];
 }
 
-const CANONICAL_REVIEW = /(?:^|\/)review-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-[^/]+\.md$/;
-
 /**
- * RFC-0099 (review r1 F-1): does develop's own delta since the fork add or
- * change a canonical review report whose frontmatter `rfcIds`/`adrIds` names
- * one of `ids`? Any unreadable input answers false (the refusal stands).
+ * RFC-0099 (review r1 F-1, r2 F-2/F-3): the subset of `ids` named by the
+ * `rfcIds`/`adrIds` of a canonical review report — by the evidence gate's own
+ * recognizer — that develop added or changed since the fork. Unreadable input
+ * covers nothing (the refusal stands).
  */
-async function developBindsReview(
+async function developReviewCoverage(
   worktree: string,
   preRebase: { fork: string; developTip: string },
   reviewsDir: string,
   ids: ReadonlySet<string>,
-): Promise<boolean> {
+): Promise<Set<string>> {
+  const covered = new Set<string>();
+  const normalizedReviewsDir = reviewsDir.replace(/\/+$/, "");
   const changed = await gitEvidence(worktree, ["diff", "--name-only", "--diff-filter=AM", preRebase.fork, preRebase.developTip, "--", reviewsDir]);
-  if (changed.exitCode !== 0) return false;
-  for (const path of changed.stdout.split("\n").map((l) => l.trim()).filter((l) => CANONICAL_REVIEW.test(l))) {
+  if (changed.exitCode !== 0) return covered;
+  for (const path of changed.stdout.split("\n").map((l) => l.trim()).filter((l) => canonicalReviewFilename(l, normalizedReviewsDir))) {
     const blob = await gitEvidence(worktree, ["show", `${preRebase.developTip}:${path}`]);
     if (blob.exitCode !== 0) continue;
     const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(blob.stdout);
@@ -99,9 +101,9 @@ async function developBindsReview(
     if (parsed === null || typeof parsed !== "object") continue;
     const record = parsed as { rfcIds?: unknown; adrIds?: unknown };
     const named = [record.rfcIds, record.adrIds].flatMap((v) => (Array.isArray(v) ? v : [])).map((v) => String(v).toUpperCase());
-    if (named.some((id) => ids.has(id))) return true;
+    for (const id of named) if (ids.has(id)) covered.add(id);
   }
-  return false;
+  return covered;
 }
 
 /** Lines of `a` absent from `b` (porcelain status comparison). */
@@ -286,17 +288,20 @@ export async function evaluateIntegrationPreflight(input: {
       });
     } else if (review.failures.length > 0) {
       const first = review.failures[0]!;
-      // RFC-0099: when develop's own delta since the fork adds or changes a
-      // canonical review report binding an id this refusal names, the rebase
+      // RFC-0099: when develop's own delta since the fork adds or changes
+      // canonical review reports binding every id this refusal names, the rebase
       // may supply what is missing here — the dry-run warns predictively
       // instead of hard-refusing; the real run judges the rebased candidate at
       // full strength (step 3c). An unrelated file under reviewsDir is not
       // evidence (review r1 F-1).
       const failingIds = new Set(review.failures.flatMap((f) => [f.rfcId, f.adrId]).filter((id): id is string => typeof id === "string"));
-      const rebaseSuppliesEvidence =
-        preRebase !== undefined && reviewsDir !== null && failingIds.size > 0
-          ? await developBindsReview(input.worktree, preRebase, reviewsDir, failingIds)
-          : false;
+      // Every refused id must be covered — one uncovered id still refuses the
+      // real run, so partial coverage keeps the refusal (review r2 F-2).
+      const coveredIds =
+        preRebase !== undefined && reviewsDir !== null
+          ? await developReviewCoverage(input.worktree, preRebase, reviewsDir, failingIds)
+          : new Set<string>();
+      const rebaseSuppliesEvidence = failingIds.size > 0 && [...failingIds].every((id) => coveredIds.has(id));
       gates.push({
         gate: "review-evidence",
         verdict: rebaseSuppliesEvidence ? "warn" : "refuse",

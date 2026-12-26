@@ -213,6 +213,27 @@ describe("RFC-0099 AC-7: remaining review-evidence refusals are labelled pre-reb
     expect((gate?.data as { rebaseMaySupplyEvidence?: boolean }).rebaseMaySupplyEvidence).toBeUndefined();
   }, 60_000);
 
+  it("a report outside the canonical <reviewsDir>/code/<module>/ path keeps the refusal (review r2 F-3)", async () => {
+    const { repo, branch } = await unreviewedBranch("review-noncanonical");
+    await commitAll(repo, "docs(reviews): scratch report", {
+      "docs/reviews/scratch/review-2026-12-26-11-00-app.md": "---\nreviewId: REVIEW-Z\nrfcIds:\n- RFC-0020\n---\n\n# review\n",
+    });
+    const dry = await integrateFlowBranch(repo, ambientIo, { branch, dryRun: true, now: NOW });
+    expect(dry.preflight!.gates.find((g) => g.gate === "review-evidence")?.verdict).toBe("refuse");
+  }, 60_000);
+
+  it("a develop report binding only some of the refused RFCs keeps the refusal (review r2 F-2)", async () => {
+    const { repo, worktree, branch } = await unreviewedBranch("review-partial");
+    await commitAll(worktree, "fix: second change\n\nX-RFC: RFC-0021", { "packages/app/src/index.ts": "export const x = 3;\n" });
+    await commitAll(repo, "docs(reviews): land a review on develop", {
+      "docs/reviews/code/app/review-2026-12-26-11-00-app.md": "---\nreviewId: REVIEW-X\nrfcIds:\n- RFC-0020\n---\n\n# review\n",
+    });
+    const dry = await integrateFlowBranch(repo, ambientIo, { branch, dryRun: true, now: NOW });
+    const gate = dry.preflight!.gates.find((g) => g.gate === "review-evidence");
+    expect((gate?.data as { requiredReviews?: string[] }).requiredReviews).toEqual(["RFC-0020", "RFC-0021"]);
+    expect(gate?.verdict).toBe("refuse");
+  }, 60_000);
+
   it("is unchanged when develop did not move", async () => {
     const { repo, branch } = await unreviewedBranch("review-still");
     const dry = await integrateFlowBranch(repo, ambientIo, { branch, dryRun: true, now: NOW });
