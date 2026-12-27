@@ -62,11 +62,6 @@ export function normalizeRefusalShape(detail: string): string {
     .trim();
 }
 
-interface WindowedEvents {
-  integrate: FlowJournalEvent[];
-  refusal: FlowJournalEvent[];
-}
-
 function inWindow(at: string | undefined, sinceMs: number, untilMs: number): boolean {
   if (at === undefined) return false;
   const t = Date.parse(at);

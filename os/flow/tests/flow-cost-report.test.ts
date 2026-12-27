@@ -135,10 +135,10 @@ describe("flow.cost.report projection (RFC-0105)", () => {
       { workspaceRoot: repo, logger, outputFormat: "json", io: ambientIo } as never,
     );
     expect(result.exitCode).toBe(0);
-    expect(result.data.schema).toBe("forge/flow-cost-report@1");
-    expect(result.data.runs.integrate).toBe(0);
-    expect(result.data.phases).toEqual([]);
-    expect(result.data.runs.timedShare).toBe(1);
+    expect(result.data!.schema).toBe("forge/flow-cost-report@1");
+    expect(result.data!.runs.integrate).toBe(0);
+    expect(result.data!.phases).toEqual([]);
+    expect(result.data!.runs.timedShare).toBe(1);
     // nothing written: the journal file must not exist
     const journalPath = join(repo, ".git", "forge", "journal.jsonl");
     await expect(import("node:fs/promises").then((fs) => fs.stat(journalPath))).rejects.toThrow();
@@ -165,9 +165,9 @@ describe("flow.cost.report projection (RFC-0105)", () => {
       { workspaceRoot: repo, logger, outputFormat: "json", io: ambientIo } as never,
     );
     expect(result.exitCode).toBe(0);
-    expect(result.data.runs.integrate).toBe(1);
-    expect(result.data.runs.refusal).toBe(1);
-    expect(result.data.phases.find((p) => p.phase === "correctness-gate")!.totalMs).toBe(8_000);
-    expect(result.data.refusals[0]!.shape).toBe("develop is not a flow session/task branch");
+    expect(result.data!.runs.integrate).toBe(1);
+    expect(result.data!.runs.refusal).toBe(1);
+    expect(result.data!.phases.find((p) => p.phase === "correctness-gate")!.totalMs).toBe(8_000);
+    expect(result.data!.refusals[0]!.shape).toBe("develop is not a flow session/task branch");
   }, 30_000);
 });
