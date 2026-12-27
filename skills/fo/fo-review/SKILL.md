@@ -401,6 +401,8 @@ Before any capture or commit, the report file is placed at its canonical workspa
 
 When the dispatcher persists a v2 report — lint-clean per the preceding subsection — it invokes `remediation.capture --review <workspace-relative-report-path> --json` in the target workspace before committing the evidence. The report plus every capture event artifact travel in the same evidence commit whenever capture mutates the repository. There is no pre-v2/prose fallback. If capture fails, the evidence round is invalid: repair the structured report or capture input and rerun; never hand-edit canonical remediation events.
 
+After the evidence commit lands, prove the committed binding before closing or integrating: invoke `forge rfc.review.lint --target <RFC-NNNN> --json` in the target workspace. The target mode replays the integration gate's own binding evaluation against committed state at HEAD — a green verdict means the binding chain the gate will consult is already closed; a failure names the gate's own refusal while repair is still a cheap local iteration rather than a lost integration cycle. The mode honestly does not answer integration-time questions (integration-base ancestry, the rebased freshness variant) — those remain the integration consult's province, and the result says so under `notEvaluated`.
+
 ### 6. Produce the report
 
 Present the findings in this structure in `aiLanguage`. **Translate all labels, headings, and axis names to `aiLanguage`** — the template below is structural only. Only identifiers (file paths, DNA invariant ids, RFC/ADR ids) stay untranslated. Keep it concise — each finding is one to three sentences with evidence (quote the code line, cite the file path, or reference the DNA invariant).

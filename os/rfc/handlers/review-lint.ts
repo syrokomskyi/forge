@@ -3,7 +3,9 @@
 <purpose>RFC-0092 rfc.review.lint handler — validates one uncommitted review report against the gate's own predicates.</purpose>
 <non-goals><item>No mutation of any kind — the lint is read-only end to end.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0092: initial review lint handler.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0092: initial review lint handler.</item>
+  <item>RFC-0108: --target flag, mode dispatch, mutual-exclusion usage errors</item>
+</CHANGE_SUMMARY>
 */
 
 import { existsSync } from "node:fs";
@@ -14,12 +16,15 @@ import type {
   ForgeCommandResult,
   ForgeRuntimeContext,
 } from "../../../src/types.ts";
-import { lintReviewReport, type ReviewLintResult } from "../review-lint.ts";
+import { lintReviewBinding, lintReviewReport, type ReviewLintResult } from "../review-lint.ts";
 
 interface ReviewLintCommandData {
   command: "rfc.review.lint";
   status: "pass" | "fail";
+  mode?: "file" | "target";
   file?: string;
+  target?: string;
+  closingReview?: string;
   head?: string;
   verdict?: "pass" | "fail";
   findings?: ReviewLintResult["findings"];
@@ -35,14 +40,62 @@ export async function runRfcReviewLint(
   const { workspaceRoot, logger } = context;
 
   const fileFlag = input.flags["file"];
+  const targetFlag = input.flags["target"];
+  const target = typeof targetFlag === "string" && targetFlag.trim() !== "" ? targetFlag.trim() : undefined;
+  const hasFile = typeof fileFlag === "string" && fileFlag.trim() !== "";
+
+  // RFC-0108: --target enters binding mode — the gate's own evaluator replays
+  // against committed state at HEAD. Neither flag or both flags is a usage error.
+  if (target !== undefined && hasFile) {
+    return {
+      data: {
+        command: "rfc.review.lint",
+        status: "fail",
+        error: "--file and --target are mutually exclusive modes",
+        fixHint: "lint a drafted report with --file before committing it; prove the committed binding with --target after committing",
+      },
+      exitCode: 2,
+      summary: "rfc.review.lint: usage error",
+    };
+  }
+  if (target !== undefined) {
+    if (!/^(RFC|ADR)-\d{4}$/.test(target)) {
+      return {
+        data: {
+          command: "rfc.review.lint",
+          status: "fail",
+          error: `${target}: not an RFC-NNNN or ADR-NNNN target id`,
+          fixHint: "pass --target naming the implemented contract, e.g. --target RFC-0107",
+        },
+        exitCode: 2,
+        summary: "rfc.review.lint: usage error",
+      };
+    }
+    const binding = await lintReviewBinding({ workspaceRoot, target });
+    return {
+      data: {
+        command: "rfc.review.lint",
+        status: binding.verdict,
+        mode: "target",
+        target,
+        verdict: binding.verdict,
+        findings: binding.findings,
+        notEvaluated: binding.notEvaluated,
+        ...(binding.closingReview !== undefined ? { closingReview: binding.closingReview } : {}),
+      },
+      exitCode: binding.verdict === "pass" ? 0 : 1,
+      summary: `rfc.review.lint --target ${target}: ${binding.verdict}`,
+    };
+  }
+
   const file = typeof fileFlag === "string" ? fileFlag : undefined;
   if (file === undefined || file.trim() === "") {
     return {
       data: {
         command: "rfc.review.lint",
         status: "fail",
-        error: "missing required --file <path> naming the drafted review report",
-        fixHint: "pass --file docs/reviews/code/<folder>/review-YYYY-MM-DD-HH-MM-<folder>.md",
+        error: "missing required --file <path> naming the drafted review report (or --target <id> for the committed-binding mode)",
+        fixHint: "pass --file docs/reviews/code/<folder>/review-YYYY-MM-DD-HH-MM-<folder>.md before committing, or --target RFC-NNNN to prove the committed binding",
       },
       exitCode: 2,
       summary: "rfc.review.lint: usage error",

@@ -36,6 +36,7 @@ at cleanup without moving develop again.</purpose>
 <item>RFC-0090: the dry-run evaluates the content-validation and correctness-static gates</item>
 <item>RFC-0089: integrate output carries the correctness gate admittedBranchRfcs</item>
   <history> ADR-0128, ADR-0130, RFC-0029, RFC-0045, RFC-1487, RFC-1490, RFC-1491, RFC-1504, RFC-1509, RFC-1515, RFC-1528, RFC-1531, RFC-1532, RFC-1536, RFC-1537, RFC-1538, RFC-1543, RFC-1544, RFC-1545, RFC-1574, RFC-1580, RFC-1589, RFC-1597, RFC-1598, RFC-1599, RFC-1600, RFC-1602, RFC-1616, RFC-1619 </history>
+  <item>RFC-0108: FLOW-INT-21 fallback fixHint names rfc.review.lint --target with the failing id</item>
 </CHANGE_SUMMARY>
 */
 
@@ -3284,7 +3285,7 @@ async function integrateFlowBranchAttempt(
         return refuse(
           "FLOW-INT-21",
           `${first.message}${deltaNote}`,
-          first.fixHint ?? "obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate",
+          first.fixHint ?? `obtain closable independent review evidence through the close-time review workflow — fo-review dispatches through rfc.review.dispatch with the configured default model — then close the session and re-run flow.integrate; prove the committed binding beforehand with forge rfc.review.lint --target ${first.rfcId ?? first.adrId ?? "<id>"}`,
           { branch, developBefore, rebased: true },
           {
             requiredReviews: reviewEvidence.required, requiredAdrReviews: reviewEvidence.requiredAdrs,

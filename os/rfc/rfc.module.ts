@@ -33,6 +33,7 @@ The remediation landed in the preceding commit; full package
 regression 410 files / 4827 tests green, forge typecheck clean.</item>
   <history> RFC-0260, RFC-0795, RFC-1097, RFC-1173, RFC-1231, RFC-1237, RFC-1249, RFC-1271, RFC-1306, RFC-1322, RFC-1333, RFC-1351, RFC-1354, RFC-1364, RFC-1453, RFC-1458, RFC-1461, RFC-1463, RFC-1467, RFC-1474, RFC-1482, RFC-1483, RFC-1489, RFC-1516, RFC-1528, RFC-1534, RFC-1536 </history>
   <item>RFC-0107: rfc.review.surface-hash command registration and REVIEW-LINT-09 rule metadata</item>
+  <item>RFC-0108: --target flag metadata and REVIEW-LINT-10 rule registration</item>
 </CHANGE_SUMMARY>
 */
 
@@ -228,6 +229,7 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
           { id: "REVIEW-LINT-07", severity: "error" },
           { id: "REVIEW-LINT-08", severity: "error" },
           { id: "REVIEW-LINT-09", severity: "warning" },
+          { id: "REVIEW-LINT-10", severity: "error" },
         ],
         cacheable: false,
         description:
@@ -238,7 +240,11 @@ export async function createForgeRfcModule(): Promise<ForgeModule> {
         flags: {
           file: {
             kind: "string",
-            description: "The drafted report path, tracked or not (required).",
+            description: "The drafted report path, tracked or not (required unless --target).",
+          },
+          target: {
+            kind: "string",
+            description: "RFC-0108: RFC-NNNN/ADR-NNNN — replay the gate's own binding evaluation against committed state at HEAD (mutually exclusive with --file).",
           },
           "expect-candidate": {
             kind: "string",

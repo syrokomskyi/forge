@@ -8,6 +8,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY><item>RFC-0092: initial review lint module.</item>
   <item>RFC-0107: REVIEW-LINT-09 copy-staleness — recomputed candidate surface hash verified against the embedded value with the correct mechanical value in the fixHint</item>
+  <item>RFC-0108: lintReviewBinding target mode — the gate evaluator replays against committed state at HEAD with honest integration-time notEvaluated annotation</item>
 </CHANGE_SUMMARY>
 */
 
@@ -33,6 +34,7 @@ import {
 } from "../remediation/capture-gate.ts";
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
 import { implementationSurfaceHash } from "./implementation-surface-hash.ts";
+import { evaluateIndependentReviewGate } from "./handlers/implement-stamp-deviations.ts";
 
 export type ReviewLintRule =
   | "REVIEW-LINT-01"
@@ -43,7 +45,8 @@ export type ReviewLintRule =
   | "REVIEW-LINT-06"
   | "REVIEW-LINT-07"
   | "REVIEW-LINT-08"
-  | "REVIEW-LINT-09";
+  | "REVIEW-LINT-09"
+  | "REVIEW-LINT-10";
 
 export interface ReviewLintFinding {
   rule: ReviewLintRule;
@@ -316,3 +319,58 @@ export async function lintReviewReport(input: ReviewLintInput): Promise<ReviewLi
 /** Content-derived report hash helper exported for probes and the handler's usage diagnostics. */
 export const reportSha256Of = (content: string): string =>
   createHash("sha256").update(content).digest("hex");
+
+export interface ReviewBindingLintInput {
+  workspaceRoot: string;
+  /** The RFC/ADR id whose committed binding is evaluated. */
+  target: string;
+  git?: OriginGit;
+}
+
+export interface ReviewBindingLintResult {
+  target: string;
+  verdict: "pass" | "fail";
+  findings: ReviewLintFinding[];
+  notEvaluated: Array<{ rule: string; reason: string }>;
+  /** The closing review path the gate named on success. */
+  closingReview?: string;
+}
+
+/**
+ * RFC-0108 target mode: replay the gate's own binding evaluation against the
+ * committed state at HEAD. The evaluator is called, never reimplemented —
+ * integrationBase is omitted (the stamp-time variant), so ancestry against
+ * the integration base and the rebased freshness variant are honestly
+ * annotated as integration-time questions rather than copied locally.
+ * RFC-0107 dividend: for hash-carrying reports the content comparison at
+ * HEAD is already a local question and the evaluator answers it fully.
+ */
+export async function lintReviewBinding(input: ReviewBindingLintInput): Promise<ReviewBindingLintResult> {
+  const git = input.git ?? createOriginGit(input.workspaceRoot);
+  const reviewsDir =
+    loadForgeConfig(input.workspaceRoot).bindings?.paths?.reviewsDir ?? "docs/reviews";
+  const normalizedReviewsDir = reviewsDir.replace(/\/+$/, "");
+
+  const result = await evaluateIndependentReviewGate({
+    rfcId: input.target,
+    git,
+    reviewsDir: normalizedReviewsDir,
+  });
+  const findings: ReviewLintFinding[] = result.errors.map((error) => ({
+    rule: "REVIEW-LINT-10" as const,
+    severity: "error" as const,
+    message: error.message,
+    ...(error.fixHint !== undefined ? { fixHint: error.fixHint } : {}),
+    gateRule: "RFC-IMP-17" as const,
+  }));
+  return {
+    target: input.target,
+    verdict: findings.length === 0 ? "pass" : "fail",
+    findings,
+    notEvaluated: [{
+      rule: "REVIEW-LINT-10",
+      reason: "integration-base ancestry and the rebased freshness variant are integration-time inputs — the integration consult evaluates them against the real base; the binding chain, evidence integrity and (for hash-carrying reports) content freshness are fully evaluated here",
+    }],
+    ...(result.review !== undefined ? { closingReview: result.review } : {}),
+  };
+}

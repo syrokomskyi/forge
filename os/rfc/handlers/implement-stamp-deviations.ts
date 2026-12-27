@@ -34,6 +34,7 @@ sequential show loop for stubs. rfc.validate memoizes the index once
 per run and V-49 consumes it — identical diagnostics, one batched read.</item>
   <history> RFC-0029 </history>
   <item>RFC-0107: content-keyed freshness oracle branch — hash-carrying reports close by content, never topology; hash-diff divergent-path refusal; candidateSurfaceHash extraction; certificationProjection extraction import</item>
+  <item>RFC-0108: binding-missing fixHints name rfc.review.lint --target as the pre-integration verification step</item>
 </CHANGE_SUMMARY>
 */
 
@@ -992,7 +993,7 @@ export async function evaluateIndependentReviewGate(input: {
   );
   const modernBound = boundUnordered.filter((r) => r.legacy !== true);
   if (modernBound.length === 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: no committed independent fo-review report binds this target (pre-contract legacy artifacts do not count)`, fixHint: "run fo-review in independent mode and commit the persisted modern report before stamping" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: no committed independent fo-review report binds this target (pre-contract legacy artifacts do not count)`, fixHint: `run fo-review in independent mode and commit the persisted modern report, then prove the binding before integrating with forge rfc.review.lint --target ${input.rfcId}` }] };
   }
   if (modernBound.some((r) => reviewOrderKey(r.path) === "0000")) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: committed review evidence has a nonconforming filename and cannot be ordered`, fixHint: "persist reviews as review-<YYYY-MM-DD>-<HH-mm>-<module>.md or remove/repair nonconforming evidence" }] };
@@ -1027,7 +1028,7 @@ export async function evaluateIndependentReviewGate(input: {
     return b.path.localeCompare(a.path);
   });
   if (bound.length === 0) {
-    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: no committed independent fo-review report carries target id: ${targetId}`, fixHint: "run fo-review in independent mode and commit the persisted report before stamping" }] };
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: no committed independent fo-review report carries target id: ${targetId}`, fixHint: `run fo-review in independent mode and commit the persisted report, then prove the binding before integrating with forge rfc.review.lint --target ${input.rfcId}` }] };
   }
   if (orderingUnverifiable) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: same-minute committed reviews cannot be ordered by commit evidence`, fixHint: "commit the deciding independent review in a later commit or use distinct minute-precision review filenames; ambiguous newest evidence cannot close the gate" }] };
