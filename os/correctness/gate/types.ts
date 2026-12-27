@@ -9,6 +9,7 @@ oracle origins, the `forge/oracle-review@1` record schema, and the
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0100: outcome capture — OracleOutcome/OracleOutputTail/CoveredReason contracts, verifierTrailer on weakening records</item>
+  <item>RFC-0102: ShadowEnforceVerdict — the counterfactual enforce verdict recorded on warn-mode bundles</item>
   <item>RFC-0094: bundle cost record vocabulary (oracleReferences/oracleRuns/gitReads/gitReadsMemoised/gitReadsByOp/elapsedMs) and optional reusedFrom on oracle records</item>
   <item>RFC-1580: initial gate contracts.</item>
   <item>RFC-1580: correctness.gate and the flow.integrate step
@@ -50,6 +51,19 @@ export const GATE_RULE_IDS: readonly GateRuleId[] = [
 ];
 
 export type OracleOrigin = "verified" | "requirement" | "self";
+
+/** RFC-0102: the counterfactual enforce verdict over the identical judgement
+ *  inputs — computed in warn mode only, never a verdict input. `scope:
+ *  "static"` marks an oracle-free pass (RFC-0090 --static, --policy-only,
+ *  exempt contour) whose shadow covers only the static-derivable subset:
+ *  CORR-GATE-04/05/07 require executed oracles and are structurally absent
+ *  there, so a green static shadow means "enforce would pass on everything
+ *  a static pass can see", never "enforce would pass". */
+export interface ShadowEnforceVerdict {
+  scope: "full" | "static";
+  verdict: "pass" | "refuse";
+  refusingViolations: { rule: GateRuleId; message: string }[];
+}
 
 /** RFC-0100: bundle-facing projection of the runner's `failureClass`
  *  ("none" | "exit" | "timeout" | "spawn") — one computation, documented
@@ -187,6 +201,9 @@ export interface CorrectnessBundle {
       `CORR-GATE-01` "a git read failed" (CX-59/CX-69). */
   unreadableReads?: string[];
   limitations: string[];
+  /** RFC-0102: the counterfactual enforce verdict — present exactly when the
+      gate mode is warn. Evidence output, never a verdict input. */
+  shadowEnforce?: ShadowEnforceVerdict;
   /** RFC-0094: informational cost record — no rule reads it. gitReads counts
       unique memoised reads actually attempted; gitReadsMemoised counts
       lookups served from a memo without a new attempt. */
@@ -219,6 +236,10 @@ export interface CorrectnessGateResult {
   /** RFC-0090: present on a `--static` run — no oracle executed, no bundle written (bundlePath is ""). */
   static?: true;
   oracles?: "notEvaluated";
+  /** RFC-0102: the counterfactual enforce verdict — present exactly when the
+      gate mode is warn; scope "static" on oracle-free passes. Evidence output
+      for the integration step's informational line, never a verdict input. */
+  shadowEnforce?: ShadowEnforceVerdict;
 }
 
 /** RFC-0089: one branch-added RFC admitted for CORR-03 resolution. */

@@ -88,6 +88,27 @@ CORR-03 resolves `rfc-ac` references at the integration base. An RFC that does n
 | `CORR-GATE-07` | error in `enforce` | an oracle run exits non-zero, cannot start, or times out |
 | `CORR-GATE-08` | error in `enforce` | an entry left without a covering oracle |
 
+## Shadow enforcement verdict (RFC-0102)
+
+In `mode: warn` the gate additionally computes and records the **shadow enforcement verdict** —
+what enforce mode would have refused over the identical judgement inputs. It is a pure
+re-severitying of the already-computed violations (CORR-GATE-03..08 as errors), computed in the
+same pass as the warn downgrade so the two can never drift. The shadow is evidence output, never
+a verdict input: no refusal, exit code, severity, or integration outcome is affected.
+
+- The bundle carries `shadowEnforce: { scope, verdict, refusingViolations }` exactly when the
+  gate mode is `warn`; `verdict: "refuse"` lists the rules enforce would refuse on.
+- `scope: "full"` on a real gate run; `scope: "static"` on an oracle-free pass (`--static`,
+  `--policy-only`, exempt contour) — there the shadow covers only the static-derivable subset,
+  because CORR-GATE-04/05/07 require executed oracles. A green static shadow means "enforce
+  would pass on everything a static pass can see", never "enforce would pass".
+- `flow.integrate` prints one explicit counterfactual line when the shadow refuses, labeled
+  shadow; the dry-run's `correctness-static` section carries the static-scope shadow.
+- Parity is pinned by test: for identical judgement inputs the warn shadow equals the real
+  enforce verdict, including the RFC-0094 dedupe shapes with divergent per-entry judgements.
+- Graduation policy: the shadow-refusal rate over a window is the measured input to the
+  warn→enforce graduation decision (RFC-0103).
+
 ## Test-side helpers (`@warpgogol/forge/correctness`)
 
 Imported only from test code — production code emits plain JSON log lines.

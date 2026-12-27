@@ -57,6 +57,13 @@ export interface CorrectnessStepResult {
   violations?: { rule: string; severity: string; message: string }[];
   /** RFC-0090: the authority forge rejected `--static` (it predates RFC-0090). */
   staticUnsupported?: true;
+  /** RFC-0102: the gate's counterfactual enforce verdict — evidence output
+   *  for the integration step's informational line, never a verdict input. */
+  shadowEnforce?: {
+    scope: string;
+    verdict: string;
+    refusingViolations: Array<{ rule: string; message: string }>;
+  };
 }
 
 interface GateJson {
@@ -66,6 +73,11 @@ interface GateJson {
   admittedBranchRfcs?: Array<{ rfcId: string; resolvedAt: string; review: string; refs: number }>;
   violations?: { rule: string; severity: string; message: string }[];
   diagnostics?: { ruleId?: string; message?: string }[];
+  shadowEnforce?: {
+    scope?: string;
+    verdict?: string;
+    refusingViolations?: Array<{ rule?: string; message?: string }>;
+  };
 }
 
 function parseJson(stdout: string): GateJson | null {
@@ -364,6 +376,7 @@ export async function runCorrectnessStep(
       bundlePath,
       acceptedWeakening: null,
       ...(data.violations !== undefined ? { violations: data.violations } : {}),
+      ...parseShadow(data),
       refusal: {
         message: `correctness.gate refused the integration${mixed ? " (mixed-weakening)" : ""}: ${detail}${errors.length > 8 ? ` …and ${errors.length - 8} more` : ""}${bundlePath ? ` — bundle ${bundlePath}` : ""}`,
         fixHint:
@@ -376,7 +389,28 @@ export async function runCorrectnessStep(
     bundlePath,
     acceptedWeakening: data.acceptedWeakening ?? null,
     ...(data.violations !== undefined ? { violations: data.violations } : {}),
+    ...parseShadow(data),
     ...(Array.isArray(data.admittedBranchRfcs) && data.admittedBranchRfcs.length > 0 ? { admittedBranchRfcs: data.admittedBranchRfcs } : {}),
+  };
+}
+
+/** RFC-0102: pass the gate's shadow enforcement verdict through when present
+ *  and well-formed — evidence output, never a verdict input. */
+function parseShadow(data: GateJson): CorrectnessStepResult["shadowEnforce"] {
+  const s = data.shadowEnforce;
+  if (s === null || typeof s !== "object") return {};
+  if (s.verdict !== "pass" && s.verdict !== "refuse") return {};
+  const refusing = Array.isArray(s.refusingViolations)
+    ? s.refusingViolations
+        .filter((v) => v !== null && typeof v === "object" && typeof v.rule === "string" && typeof v.message === "string")
+        .map((v) => ({ rule: v.rule as string, message: v.message as string }))
+    : [];
+  return {
+    shadowEnforce: {
+      scope: typeof s.scope === "string" ? s.scope : "full",
+      verdict: s.verdict,
+      refusingViolations: refusing,
+    },
   };
 }
 

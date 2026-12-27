@@ -3432,8 +3432,14 @@ async function integrateFlowBranchAttempt(
       );
     }
     if (correctness.warning) warnings.push(correctness.warning);
+    // RFC-0102: when the shadow refuses, the integration output names the
+    // counterfactual explicitly — labeled shadow, never a failure.
+    const shadowNote =
+      correctness.shadowEnforce?.verdict === "refuse"
+        ? ` — shadow-enforce: WOULD REFUSE [${correctness.shadowEnforce.refusingViolations.map((v) => v.rule).join(", ")}] (${correctness.shadowEnforce.scope === "static" ? "static scope" : "counterfactual"}, no effect)`
+        : "";
     opts.onProgress?.(
-      `correctness gate: ${correctness.status}${correctness.bundlePath ? ` (${correctness.bundlePath})` : ""}`,
+      `correctness gate: ${correctness.status}${correctness.bundlePath ? ` (${correctness.bundlePath})` : ""}${shadowNote}`,
     );
 
     try {

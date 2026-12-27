@@ -464,6 +464,10 @@ export async function evaluateIntegrationPreflight(input: {
           ? { authorityNote: "authoring runtime active: the real run judges with the base-built authority (RFC-0076), not the primary install" }
           : {}),
         ...(step.admittedBranchRfcs !== undefined ? { admittedBranchRfcs: step.admittedBranchRfcs } : {}),
+        // RFC-0102: the static pass's PARTIAL shadow — scope "static" means
+        // only the static-derivable subset was visible; CORR-GATE-04/05/07
+        // need executed oracles and are structurally absent here.
+        ...(step.shadowEnforce !== undefined ? { shadowEnforce: step.shadowEnforce } : {}),
       };
       const firstRule = (v: { rule: string; message: string }) => /^(CORR-\d+)\b/.exec(v.message)?.[1] ?? v.rule;
       if (step.staticUnsupported === true) {

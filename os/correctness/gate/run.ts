@@ -83,6 +83,7 @@ import {
   DEFAULT_ORACLE_TIMEOUT_MS,
   type BundleEntry,
   type BundleOracle,
+  type ShadowEnforceVerdict,
   type CorrectnessBundle,
   type CorrectnessGateResult,
   type GateRuleId,
@@ -135,6 +136,33 @@ const DOWNGRADE_IN_WARN: ReadonlySet<GateRuleId> = new Set([
   "CORR-GATE-07",
   "CORR-GATE-08",
 ]);
+
+/**
+ * RFC-0102: compute the shadow enforcement verdict — what enforce mode would
+ * have refused over the identical judgement inputs — and apply the warn
+ * downgrade in the same pass, so the shadow and the severity mutation can
+ * never drift apart. Pure re-severitying of already-computed violations;
+ * the shadow is evidence output, never a verdict input. `scope: "static"`
+ * marks an oracle-free pass whose shadow covers only the static-derivable
+ * subset (CORR-GATE-04/05/07 need executed oracles and are structurally
+ * absent there).
+ */
+function downgradeWithShadow(
+  violations: GateViolation[],
+  mode: string,
+  scope: "full" | "static",
+): ShadowEnforceVerdict | undefined {
+  if (mode !== "warn") return undefined;
+  const refusing = violations
+    .filter((v) => DOWNGRADE_IN_WARN.has(v.rule))
+    .map((v) => ({ rule: v.rule, message: v.message }));
+  for (const v of violations) if (DOWNGRADE_IN_WARN.has(v.rule)) v.severity = "warning";
+  return {
+    scope,
+    verdict: refusing.length > 0 ? "refuse" : "pass",
+    refusingViolations: refusing,
+  };
+}
 
 function readJson<T>(file: string): T | null {
   try {
@@ -453,6 +481,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
     entries: BundleEntry[],
     weakenings: (Weakening & { accepted: boolean })[],
     accepted: string | null,
+    shadow?: ShadowEnforceVerdict,
   ): Promise<GateOutcome> => {
     // commonDir's own read can flag — resolve it before the late check so the
     // flag counts (CX-69).
@@ -481,6 +510,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
       entries,
       weakenings,
       violations,
+      ...(shadow ? { shadowEnforce: shadow } : {}),
       ...(repo.unreadableReads.length > 0 ? { unreadableReads: [...repo.unreadableReads] } : {}),
       cost: {
         oracleReferences: oracleIndex,
@@ -514,6 +544,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
           acceptedWeakening: accepted,
           static: true,
           oracles: "notEvaluated",
+          ...(shadow ? { shadowEnforce: shadow } : {}),
           ...admitted,
         },
       };
@@ -548,6 +579,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         violations,
         weakenings,
         acceptedWeakening: accepted,
+        ...(shadow ? { shadowEnforce: shadow } : {}),
         ...admitted,
       },
     };
@@ -784,11 +816,11 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
   // (CX-29): the contour runs no oracles, only the policy diff.
   // RFC-0090 --static ends here too, but keeps the manifest verdicts above.
   if (options.policyOnly || exemptContour || options.static === true) {
-    if (mode === "warn") {
-      for (const v of violations) if (DOWNGRADE_IN_WARN.has(v.rule)) v.severity = "warning";
-    }
+    // RFC-0102: oracle-free pass — the shadow covers only the
+    // static-derivable subset and is labeled as such.
+    const shadow = downgradeWithShadow(violations, mode, "static");
     const status = violations.some((v) => v.severity === "error") ? "fail" : "pass";
-    return finish(status, [], weakeningRecords, acceptedReason);
+    return finish(status, [], weakeningRecords, acceptedReason, shadow);
   }
 
   // (3)–(8) per entry.
@@ -1160,9 +1192,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
   }
 
   // (10) Verdict.
-  if (mode === "warn") {
-    for (const v of violations) if (DOWNGRADE_IN_WARN.has(v.rule)) v.severity = "warning";
-  }
+  const shadow = downgradeWithShadow(violations, mode, "full");
   const status = violations.some((v) => v.severity === "error") ? "fail" : "pass";
-  return finish(status, entries, weakeningRecords, acceptedReason);
+  return finish(status, entries, weakeningRecords, acceptedReason, shadow);
 }
