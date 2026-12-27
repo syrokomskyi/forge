@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.7.0] — Unreleased
+
+### Added
+
+- Oracle outcome capture in the correctness bundle (RFC-0100): every executed oracle record carries `outcome` (the bundle-facing projection of the runner's `failureClass` — one computation, documented mapping) and, exactly on non-pass records, a bounded 4 096-byte merged arrival-order `outputTail` with a truncation flag and the incremental sha256 of the complete stream — drained continuously, so a chatty oracle can never fill a pipe and deadlock the gate. Entries left uncovered carry `coveredReason`, the first matching cause in the gate's judgement order (the enum gains `origin-tier` and `no-proof` for high/formal tiers); weakening records for frozen-file, policy-file, and oracle-removed kinds carry `verifierTrailer`. Capture is evidence output, never a verdict input — the verdict surface is byte-identical with and without it, test-pinned.
+- `correctness.value.report` (RFC-0101): observational value measurement over the cwd product's correctness substrate — gate bundles ordered by filename-embedded run time, the integration journal, git history, and the product's own friction records — with a closed metric catalog and per-metric fidelity labels. The normative episode algorithm classifies every oracle-failure episode as `genuine-catch | oracle-repair | environmental-or-flake | confounded | unresolved` from three-dot symmetric differences over consecutive bundle heads. Read-only by construction; `--write` refuses an existing path (committed baselines are evidence); `--compare` refuses cross-version recomputation. Observational only — no significance statistics, no causal claims, no per-agent scoreboards.
+- Shadow enforcement verdicts in the correctness gate (RFC-0102): in `mode: warn` the gate additionally computes what enforce mode would have refused over the identical judgement inputs — a pure re-severitying computed in the same pass as the warn downgrade, so the shadow and the downgrade cannot drift. The bundle and result carry `shadowEnforce` exactly when the mode is warn; `scope: "static"` labels the oracle-free passes whose shadow covers only the static-derivable subset. `flow.integrate` prints one explicit counterfactual line when the shadow refuses; the dry-run's `correctness-static` section carries the static shadow. Parity against real enforce verdicts is test-pinned, including the RFC-0094 dedupe shapes with divergent per-entry judgements.
+- Enforcement graduation doctrine (RFC-0103): the three-posture ladder (`exempt | graduated-warn | enforce`) with the four graduation preconditions G-1..G-4 — shadow health (≤ 10 % shadow-refusal over a cadence-relative window, an explicit policy parameter), no open episodes, coverage honesty, and a recorded `forge/correctness-posture-decision@1` — plus the rollback rule and the adoption-honesty rules (crystallization-first, execute-or-exempt, sizing) in the manifest reference.
+
 ## [12.6.0] — Unreleased
 
 ### Fixed
