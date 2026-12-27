@@ -395,8 +395,9 @@ export async function runCorrectnessStep(
 }
 
 /** RFC-0102: pass the gate's shadow enforcement verdict through when present
- *  and well-formed — evidence output, never a verdict input. */
-function parseShadow(data: GateJson): CorrectnessStepResult["shadowEnforce"] {
+ *  and well-formed — evidence output, never a verdict input. Returns a
+ *  spreadable partial so call sites stay uniform. */
+function parseShadow(data: GateJson): { shadowEnforce?: CorrectnessStepResult["shadowEnforce"] } {
   const s = data.shadowEnforce;
   if (s === null || typeof s !== "object") return {};
   if (s.verdict !== "pass" && s.verdict !== "refuse") return {};
