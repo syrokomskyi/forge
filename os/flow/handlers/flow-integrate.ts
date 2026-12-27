@@ -412,10 +412,16 @@ async function resolveEntry(
   repoRoot: string,
   io: WorkspaceIO,
   branch: string,
-): Promise<{ common: string; entry: FlowRegistryEntry } | { common: string; entry: null }> {
+): Promise<{ common: string; entry: FlowRegistryEntry; openBranches: string[] } | { common: string; entry: null; openBranches: string[] }> {
   const common = await commonGitDir(io, repoRoot);
   const registry = await readRegistry(io, common);
-  return { common, entry: registry.branches.find((b) => b.name === branch) ?? null };
+  return {
+    common,
+    entry: registry.branches.find((b) => b.name === branch) ?? null,
+    // RFC-0106: the open-branch surface travels with the resolution so a
+    // non-session-branch refusal can name what IS open without a second read.
+    openBranches: registry.branches.map((b) => b.name),
+  };
 }
 
 function processAlive(pid: number): boolean {
@@ -1523,7 +1529,7 @@ async function integrateFlowBranchAttempt(
     }
     throw error;
   }
-  const { common, entry } = resolved;
+  const { common, entry, openBranches } = resolved;
   if (entry === null) {
     // The already-integrated idempotence below exists for flow session/task
     // branches only. A name outside the branch grammar — develop, main, or
@@ -1531,11 +1537,19 @@ async function integrateFlowBranchAttempt(
     // is trivially an ancestor of itself, so without this gate every bare
     // invocation on a mainline checkout reported vacuous success.
     if (parseFlowBranch(branch) === null) {
+      // RFC-0106: the refusal names what is actually open — a grammar template
+      // alone left agents retrying the same wrong invocation (fleet journals
+      // 2026-12: the most frequent refusal class, rising).
+      const shown = openBranches.slice(0, 5);
+      const fixHint = shown.length > 0
+        ? `open flow branches in this repository: ${shown.map((name) => `${name} — integrate it with: forge flow.integrate --branch ${name}`).join("; ")}${openBranches.length > shown.length ? `; …and ${openBranches.length - shown.length} more` : ""}`
+        : "no flow session is open in this repository — there is nothing to integrate; run flow.status to inspect the repository state";
       return refuse(
         "FLOW-INT-06",
         `${branch} is not a flow session/task branch`,
-        "pass --branch auto/<kind>-<YYMMDD>-<NN>-<slug> explicitly",
+        fixHint,
         { branch },
+        { openBranches },
       );
     }
     // RFC-1538: a second integrate after a successful one finds no entry —
