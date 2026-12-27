@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.7.1] — Unreleased
+
+### Added
+
+- Content-keyed review freshness (RFC-0107): the independent-review freshness contract now binds the reviewer's verdict to the canonical implementation-surface content hash of the reviewed tree rather than to commit topology. The hash enumerates `implementationSurface()` paths — git blob shas for ordinary files, sha256 of the shared certification projection for RFC documents — so bookkeeping commits, stamp ceremonies, rebases, regeneration folds, and the reviewed candidate landing in the integration base all leave freshness closed, while any semantic implementation-content edit still refuses, now naming the exact divergent paths by hash-diff across rebases where range scans cannot evaluate. Reports committed before this contract evaluate by the legacy sha-scan unchanged — each report is judged by exactly one oracle. New read-only command `rfc.review.surface-hash` prints the canonical hash of a tree spec; `rfc.review.dispatch` result surfaces carry the mechanically computed `candidateSurfaceHash` beside the receipt; `rfc.review.lint` recomputes the hash at the report's candidate and warns on pasted or stale values with the correct value in the fixHint (REVIEW-LINT-09). The `fo-review` skill documents the embedding as copy-exactly — never agent arithmetic.
+- Committed-binding verdict before integration (RFC-0108): `rfc.review.lint --target RFC-NNNN` replays the gate's own binding evaluation against committed state at HEAD — never a reimplemented copy — so an agent learns whether the binding chain closes at the evidence commit, one full integration cycle earlier than the FLOW-INT-21 refusal that used to be the first oracle. Integration-time questions (integration-base ancestry, the rebased freshness variant) are honestly annotated under `notEvaluated`; for hash-carrying reports the content comparison at HEAD is already a local question and the mode evaluates it fully. The binding-missing fixHints in the evaluator and the FLOW-INT-21 fallback now name the exact verification invocation, and the `fo-review` skill gains the closing step: commit evidence, then prove the binding with the target-mode lint before integrating.
+
 ## [12.7.0] — Unreleased
 
 ### Added
