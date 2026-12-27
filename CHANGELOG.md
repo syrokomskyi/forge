@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.7.2] — Unreleased
+
+### Fixed
+
+- `correctness.value.report` now declares `--write` in `mutatingFlags` (RFC-0101). The default report invocation remains read-only and executable on a read-only workpiece, while downstream mutation-cone scanners can classify the explicit baseline-writing flag honestly instead of treating the command as an undeclared mutation.
+- The business command-topology catalog classifies the newly shipped RFC-0101/RFC-0105/RFC-0107 command surfaces (`correctness.value.report`, `flow.cost.report`, and `rfc.review.surface-hash`), closing the undeclared-command debt exposed by scoped verification.
+
 ## [12.7.1] — Unreleased
 
 ### Added
