@@ -27,6 +27,7 @@ import type { ForgeModule } from "../../src/forge-module.ts";
 
 export async function createForgeFlowModule(): Promise<ForgeModule> {
   const { runFlowCheck } = await import("./handlers/flow-check.ts");
+  const { runFlowCostReport } = await import("./handlers/flow-cost-report.ts");
   const { runFlowClose } = await import("./handlers/flow-close.ts");
   const { runFlowDigest } = await import("./handlers/flow-digest.ts");
   const { runFlowDiscard } = await import("./handlers/flow-discard.ts");
@@ -1193,6 +1194,52 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           },
         },
         execute: runFlowPublicationRetry,
+      },
+      {
+        name: "flow.cost.report",
+        description:
+          "Read-only integration cost projection (RFC-0105): the flow journal's " +
+          "phaseTimings aggregated into the per-phase cost table (runs, totals, " +
+          "median, p90, max, wall share) plus the normalized refusal taxonomy — " +
+          "shas, branch names and numbers folded — over --days (default 14) or " +
+          "--since/--until. Missing or pre-instrumentation journals yield an " +
+          "empty but valid report; the command writes nothing.",
+        scope: "workspace",
+        contract: "flow",
+        rules: [],
+        mutatesState: false,
+        idempotency: "rerun-safe",
+        execOnReadOnly: true,
+        mutatingFlags: [],
+        writes: [],
+        generates: [],
+        coverage: "operator",
+        coverageNote: "integration economics visibility — RFC-0105",
+        reads: [".git/**"],
+        cacheable: false,
+        flags: {
+          days: {
+            kind: "string",
+            required: false,
+            description: "Window length in days counted back from --until (default 14).",
+          },
+          since: {
+            kind: "string",
+            required: false,
+            description: "ISO date or datetime — window start (overrides --days).",
+          },
+          until: {
+            kind: "string",
+            required: false,
+            description: "ISO date or datetime — window end (default now).",
+          },
+        },
+        envInputs: [
+          { name: "COMSPEC", required: false },
+          { name: "PATHEXT", required: false },
+          { name: "PATH", required: false },
+        ],
+        execute: runFlowCostReport,
       },
       {
         name: "flow.status",
