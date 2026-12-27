@@ -6,6 +6,7 @@ a product without bundles reports absent metrics with coverage metadata
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0101: missing-data and capture-boundary probes</item>
+  <item>RFC-0101: pin the `--write` mutation declaration boundary on the command metadata</item>
 </CHANGE_SUMMARY>
 */
 // test-adjacency: central — exercises computeValueReport honesty directly
@@ -17,6 +18,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { computeValueReport } from "../../../src/correctness/value-report.ts";
+import { createForgeCorrectnessModule } from "../correctness.module.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -49,6 +51,16 @@ function treeState(root: string): string {
   walk(root, "");
   return lines.sort().join("\n");
 }
+
+describe("RFC-0101 command declaration boundary", () => {
+  it("correctness.value.report declares --write as its explicit mutating flag", async () => {
+    const module = await createForgeCorrectnessModule();
+    const command = module.commands.find((entry) => entry.name === "correctness.value.report");
+    expect(command?.mutatesState).toBe(false);
+    expect(command?.execOnReadOnly).toBe(true);
+    expect(command?.mutatingFlags).toEqual(["write"]);
+  });
+});
 
 describe("RFC-0101 AC-5: missing data stays missing, never zero", () => {
   it("a product with no bundles reports empty coverage and no metrics", () => {

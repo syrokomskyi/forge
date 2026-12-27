@@ -26,6 +26,7 @@ Add os/correctness/gate (frozen set at --base, weakening diff incl. byte changes
   <item>RFC-1615: declare and freeze the policy surface at integration</item>
   <item>RFC-0090: correctness.gate declares --static</item>
   <item>RFC-0101: correctness.value.report — observational value measurement</item>
+  <item>RFC-0101: declare correctness.value.report --write as the explicit mutatingFlags gate for downstream mutation scanners</item>
   <history>RFC-1578</history>
 </CHANGE_SUMMARY>
 */
@@ -206,6 +207,8 @@ export async function createForgeCorrectnessModule(): Promise<ForgeModule> {
         rules: [],
         mutatesState: false,
         execOnReadOnly: true,
+        // `--write` upgrades this invocation to the real adapter — the only write.
+        mutatingFlags: ["write"],
         reads: ["forge.yaml"],
         cacheable: false,
         flags: {
