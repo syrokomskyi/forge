@@ -109,6 +109,57 @@ a verdict input: no refusal, exit code, severity, or integration outcome is affe
 - Graduation policy: the shadow-refusal rate over a window is the measured input to the
   warn→enforce graduation decision (RFC-0103).
 
+## Enforcement graduation ladder (RFC-0103)
+
+A product's correctness posture is exactly one of `exempt`, `graduated-warn`, or `enforce` —
+never accidental, always a recorded operator decision with cited evidence:
+
+1. **`exempt`** — no contour, no cost, no benefit. Correct for products without
+   integration-critical correctness anchors.
+2. **`graduated-warn`** — the contour executes oracles; oracle outcomes are advisory; shadow
+   verdicts accumulate as evidence. Entry requirements: a real `checkRun`, at least one executed
+   oracle covering a crystallized production lesson, and operator acceptance of the gate-time
+   cost.
+3. **`enforce`** — CORR-GATE-03..08 refuse. Permitted only when **all** graduation preconditions
+   hold, each cited from a `correctness.value.report` window:
+   - **G-1 shadow health**: over the trailing 4 weeks (or the most recent 30 gate bundles,
+     whichever spans more bundles), the shadow-refusal rate is **≤ 10 %** — enforce mode would
+     almost never have fired. The window is cadence-relative by design: it is defined in gate
+     bundles, the contour's own unit of work, so products of different integration rhythm are
+     measured against their own cadence; the 4-week bound is the secondary cap that keeps stale
+     shadow data out.
+   - **G-2 no open episodes**: zero `unresolved` failure episodes in the window.
+   - **G-3 coverage honesty**: zero entries that never executed in the window.
+   - **G-4 operator decision recorded** as a `forge/correctness-posture-decision@1` record
+     citing the report window used.
+
+**Rollback rule**: if the first 4 weeks of enforce produce a real refusal rate materially above
+the shadow prediction, the product returns to `graduated-warn` and the divergence is investigated
+as contour ill-health — oracle flakiness, environmental coupling, or measurement defect — never
+as operator error. Chronic shadow-refusal is a signal about the contour, not about the discipline
+of agents.
+
+**Decision record** (`forge/correctness-posture-decision@1`) — the required shape of any posture
+decision; declared typed shape, machine validation deliberately deferred (RFC-0103 non-goals):
+
+```yaml
+schema: forge/correctness-posture-decision@1
+decision: enforce | graduated-warn | exempt
+product: <id>
+at: <date>
+evidence:
+  reportWindow: <window or report path>
+  shadowRefusalRate: <ratio>          # required for enforce
+  unresolvedEpisodes: <count>         # required for enforce
+  neverExecutedEntries: <count>       # required for enforce
+operator: human:<handle>
+```
+
+A decision record missing the required fields is not a graduation; reviewers treat it as posture
+drift and the product stays at its previous rung. Shadow data absent (pre-RFC-0102 bundles)
+means the window cannot justify enforce — absence of evidence is absence of graduation, never a
+waiver.
+
 ## Test-side helpers (`@warpgogol/forge/correctness`)
 
 Imported only from test code — production code emits plain JSON log lines.

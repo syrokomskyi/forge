@@ -140,3 +140,21 @@ Anchors are read from `docs/invariants.generated.yaml` (RFC-1390 `compass.invari
 ## Promoted acceptance criteria
 
 An RFC frontmatter may carry `promotes: [AC-N, …]` naming criteria that describe lasting behaviour. `rfc.validate` reports V-55 when a listed id is not one of the RFC's criteria. In a project with a manifest binding, `rfc.implement.stamp` refuses (RFC-IMP-16) while a promoted criterion has no entry with `source: rfc-ac` and `ref: RFC-NNNN/AC-N`; without a binding RFC-IMP-16 is a warning. One-off criteria (a command is registered, a file exists) are not promoted.
+
+## Adoption honesty (RFC-0103)
+
+- **Crystallization-first rule**: entries enter a manifest when a production lesson exists to
+  crystallize — a friction, incident, or defect class that already cost the product — never as
+  speculative coverage of imaginary failure modes. Speculative coverage is how manifests grow
+  into ceremony.
+- **Execute-or-exempt rule**: a product either wires real execution (`checkRun` plus at least one
+  executed oracle) or keeps its contour empty. A manifest that cannot execute is measurement
+  debt: it costs static analysis per integration, produces warnings nobody reads, and teaches the
+  fleet that correctness entries are paperwork. Trim it to the entries worth wiring, or set the
+  contour aside deliberately.
+- **Sizing rule**: contours start small — the few highest-value crystallized pins — and grow only
+  by new crystallization. Gate cost scales with entries even when they never run.
+- **Review cadence**: `correctness.value.report` is recomputed per product on the
+  contour-affecting boundaries — before any graduation decision, after any enforcement month,
+  after any runtime upgrade that touches the gate — and the report window is cited in the
+  posture decision record.
