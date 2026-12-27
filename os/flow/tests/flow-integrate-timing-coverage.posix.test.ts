@@ -85,10 +85,13 @@ describe("flow.integrate timing coverage (RFC-0097)", () => {
     const wallBudgetMs = startupMs + bracketElapsedMs + 500;
     expect(coveredMs).toBeLessThanOrEqual(wallBudgetMs);
     expect(coveredMs + data.unattributedMs!).toBeLessThanOrEqual(wallBudgetMs);
-    // the coverage vocabulary exists: startup + resolve/dirty segments + measured phases
+    // the coverage vocabulary exists: startup + resolve-region/dirty segments + measured phases
     const phases = new Set(timings.map((t) => t.phase));
     expect(phases.has("startup")).toBe(true);
-    expect(phases.has("resolve")).toBe(true);
+    // RFC-0104: resolution work is attributed to named regions; the bare
+    // resolve catch-all is gone from every journal entry.
+    expect(phases.has("resolve:registry")).toBe(true);
+    expect(phases.has("resolve")).toBe(false);
     expect(phases.has("dirty-consult")).toBe(true);
     expect(coverageOf(timings, data.unattributedMs!)).toBeGreaterThanOrEqual(0.95);
   }, 120_000);

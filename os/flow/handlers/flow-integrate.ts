@@ -1421,7 +1421,7 @@ async function integrateFlowBranchAttempt(
 
   // RFC-0097: the attempt preamble (registry/entry resolution before the gate
   // phase) is resolution work — the segment opens here, not inside the phase.
-  signpost("resolve");
+  signpost("resolve:registry");
   opts.signpostFlush = () => signpost(null);
 
   /** RFC-0083: reuse only a pass verdict keyed by the exact frozen tuple; otherwise execute and persist success. */
@@ -2472,7 +2472,7 @@ async function integrateFlowBranchAttempt(
 
   const integrateGatePhase = async (gateModeEnv?: IntegrateGateMode): Promise<GatePhaseResult> => {
     attemptNumber += 1;
-    signpost("resolve");
+    signpost("resolve:branch-topology");
     const developBefore = (await git(primary, io, ["rev-parse", "develop"])).stdout.trim();
     const hasBranch = await branchExists(primary, io, branch);
 
@@ -2811,7 +2811,7 @@ async function integrateFlowBranchAttempt(
     // is captured for the post-rebase delta report (AC-4), and the predictive
     // review verdict is visible before the rebase without hard-refusing on
     // evidence a rebase could still supply.
-    signpost("resolve");
+    signpost("resolve:preflight-assembly");
     const { evaluateIntegrationPreflight, preflightVerdictOf, evidenceInputGenerationDelta } = await import("../integration-preflight.ts");
     // Defensive degrade: when the preflight evidence surface itself is
     // unreadable the integrate sequence keeps its pre-RFC-0056 behavior —
@@ -2863,6 +2863,10 @@ async function integrateFlowBranchAttempt(
     let manifestValidationDeferred = false;
     // RFC-0099 (F-0127): friction.validate deferred to the rebased candidate.
     let frictionValidationDeferred: import("../preflight.ts").PreRebaseDeferral | undefined;
+    // RFC-0104: the preflight assembly proper ends here — evaluation, approval
+    // and deferral consults are done. Everything after this signpost is
+    // inter-measured-phase glue of the gate sequence, not assembly.
+    signpost("resolve:gate-consults");
     if (entry.port === null) {
       manifestValidationDeferred =
         opts.invoke?.manifestReceiptV1 === true &&
@@ -4193,7 +4197,7 @@ async function integrateFlowBranchAttempt(
 
   // RFC-0097: the post-merge revalidation consults (freeze recheck, worktree
   // resolution) are a coverage segment; measure("teardown") suspends it.
-  signpost("resolve");
+  signpost("resolve:finalization-prep");
   // Only error-severity diagnostics are refusals — warnings (e.g. the
   // FLOW-INT-16 primary-engine notice) must not skip cleanup and journaling.
   if (!inner.integrated || inner.diagnostics.some((d) => d.severity === "error")) return inner;
