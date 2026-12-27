@@ -5,10 +5,11 @@ the template is split into an argv vector and `{file}` becomes exactly one
 argument (DNA-89, no shell), `FORGE_CORRECTNESS_DIR` points at a fresh
 per-oracle directory, and a timeout kills the run (RFC-1576 timeout class).</purpose>
 <non-goals>
-  <item>No retry, no output parsing — the exit code and the attestation files are the evidence.</item>
+  <item>No retry, no output parsing — the exit code, the bounded output tail (RFC-0100 evidence capture, never parsed for verdicts), and the attestation files are the evidence.</item>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0100: bounded byte-ring output capture with an incremental sha256 of the complete stream and a truncation flag on every resolve path</item>
   <item>RFC-1580: correctness.gate and the flow.integrate step
 
 Add os/correctness/gate (frozen set at --base, weakening diff incl. byte changes without verifier trailers and frozen exempt mode, git-derived oracle origin with forge/oracle-review@1 records, argv oracle runner with timeout, schema-hash substrate attestation, anchor events, tier high/formal, forge/correctness-bundle@1), the correctness.gate command, test-side helpers @warpgogol/forge/correctness, bindings.paths.oracleReviewsDir, and flow.integrate spawning the primary install's gate after hooks/integration-gate.sh (FLOW-INT-18, --accept-weakening with an X-Correctness-Weakening trailer commit). Flow and system test primaries get a stand-in forge binary; integration warnings now survive the cleanup report.</item>
@@ -24,9 +25,25 @@ N1 bootstrap degrade only while the base has not adopted the contour (a forge do
 </CHANGE_SUMMARY>
 */
 
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 
 import { verifierSubprocessEnv } from "../../../src/utils/verifier-git.ts";
+
+/** RFC-0100: the merged arrival-order tail cap in bytes. The ring drains
+ *  continuously — a chatty oracle can never fill a pipe and deadlock the
+ *  gate, and bytes beyond the cap are discarded as they arrive. */
+const TAIL_CAP_BYTES = 4096;
+
+/** RFC-0100: the tail evidence of one resolve path — the retained text, the
+ *  truncation flag, and the sha256 of the complete stream. */
+function tailEvidence(tail: string, truncated: boolean, sha: string) {
+  return { outputTail: tail, tailTruncated: truncated, tailSha256: sha };
+}
+
+function hashText(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
 
 // RFC-0093: pids of in-flight oracle process-group leaders. The gate's
 // SIGTERM handler reaps them when the integration step kills the gate at its
@@ -46,6 +63,12 @@ export interface OracleRun {
   /** RFC-1576 failure class. */
   failureClass: "none" | "exit" | "timeout" | "spawn";
   outputTail: string;
+  /** RFC-0100: sha256 of the complete untruncated stdout+stderr stream in
+   *  arrival order — updated incrementally per chunk, so the integrity
+   *  binding never buffers full output. */
+  tailSha256: string;
+  /** RFC-0100: true when bytes were dropped by the bounded tail ring. */
+  tailTruncated: boolean;
 }
 
 export function checkRunArgv(template: string, file: string): string[] {
@@ -74,7 +97,7 @@ export function runOracle(opts: {
         timedOut: false,
         durationMs: 0,
         failureClass: "spawn",
-        outputTail: "empty checkRun",
+        ...tailEvidence("empty checkRun", false, hashText("empty checkRun")),
       });
       return;
     }
@@ -84,17 +107,20 @@ export function runOracle(opts: {
     // repo-committed binary as the runner (CX-126 e2e). Repo helpers are
     // invoked through a PATH binary (`node scripts/x.mjs`), never as argv[0].
     if (/[/\\]/.test(argv[0]!)) {
+      const msg = `checkRun argv[0] must be a PATH executable, not a path: ${argv[0]}`;
       resolve({
         command,
         exitCode: null,
         timedOut: false,
         durationMs: Date.now() - started,
         failureClass: "spawn",
-        outputTail: `checkRun argv[0] must be a PATH executable, not a path: ${argv[0]}`,
+        ...tailEvidence(msg, false, hashText(msg)),
       });
       return;
     }
-    let tail = "";
+    let totalBytes = 0;
+    let tailBuf = Buffer.alloc(0);
+    const hash = createHash("sha256");
     let settled = false;
     // Own process group so a timeout kills the whole tree (pnpm → vitest workers).
     let child: ReturnType<typeof spawn>;
@@ -108,19 +134,26 @@ export function runOracle(opts: {
     } catch (err) {
       // A NUL byte in a session-writable checkRun token throws synchronously
       // (CX-129) — report a spawn failure, never reject the gate promise.
+      const msg = err instanceof Error ? err.message : String(err);
       resolve({
         command,
         exitCode: null,
         timedOut: false,
         durationMs: Date.now() - started,
         failureClass: "spawn",
-        outputTail: err instanceof Error ? err.message : String(err),
+        ...tailEvidence(msg, false, hashText(msg)),
       });
       return;
     }
     if (child.pid !== undefined) liveOraclePids.add(child.pid);
+    // RFC-0100: continuous drain into a bounded byte ring — the pipe can
+    // never fill, and the incremental hash binds the tail to the complete
+    // stream without buffering it. The text is materialized once at resolve,
+    // never per chunk (a chunk boundary may split a multi-byte character).
     const keep = (chunk: Buffer) => {
-      tail = (tail + chunk.toString("utf8")).slice(-4000);
+      hash.update(chunk);
+      totalBytes += chunk.length;
+      tailBuf = Buffer.concat([tailBuf, chunk]).subarray(-TAIL_CAP_BYTES);
     };
     child.stdout?.on("data", keep);
     child.stderr?.on("data", keep);
@@ -141,7 +174,7 @@ export function runOracle(opts: {
         timedOut: true,
         durationMs: Date.now() - started,
         failureClass: "timeout",
-        outputTail: tail,
+        ...tailEvidence(tailBuf.toString("utf8"), totalBytes > tailBuf.length, hash.digest("hex")),
       });
     }, opts.timeoutMs);
     child.on("error", (err) => {
@@ -155,7 +188,11 @@ export function runOracle(opts: {
         timedOut: false,
         durationMs: Date.now() - started,
         failureClass: "spawn",
-        outputTail: err.message,
+        ...tailEvidence(
+          tailBuf.length > 0 ? tailBuf.toString("utf8") : err.message,
+          totalBytes > tailBuf.length,
+          hash.digest("hex"),
+        ),
       });
     });
     child.on("close", (code) => {
@@ -176,7 +213,7 @@ export function runOracle(opts: {
         timedOut: false,
         durationMs: Date.now() - started,
         failureClass: code === 0 ? "none" : "exit",
-        outputTail: tail,
+        ...tailEvidence(tailBuf.toString("utf8"), totalBytes > tailBuf.length, hash.digest("hex")),
       });
     });
   });

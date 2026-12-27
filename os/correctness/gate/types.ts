@@ -8,6 +8,7 @@ oracle origins, the `forge/oracle-review@1` record schema, and the
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>RFC-0100: outcome capture — OracleOutcome/OracleOutputTail/CoveredReason contracts, verifierTrailer on weakening records</item>
   <item>RFC-0094: bundle cost record vocabulary (oracleReferences/oracleRuns/gitReads/gitReadsMemoised/gitReadsByOp/elapsedMs) and optional reusedFrom on oracle records</item>
   <item>RFC-1580: initial gate contracts.</item>
   <item>RFC-1580: correctness.gate and the flow.integrate step
@@ -50,6 +51,35 @@ export const GATE_RULE_IDS: readonly GateRuleId[] = [
 
 export type OracleOrigin = "verified" | "requirement" | "self";
 
+/** RFC-0100: bundle-facing projection of the runner's `failureClass`
+ *  ("none" | "exit" | "timeout" | "spawn") — one computation, documented
+ *  mapping: none→pass, exit→fail, timeout→timeout, spawn→spawn-error. */
+export type OracleOutcome = "pass" | "fail" | "timeout" | "spawn-error";
+
+/** RFC-0100: bounded evidence of a failing oracle run — the merged
+ *  arrival-order tail (stdout+stderr, the runner's existing capture), a
+ *  truncation flag, and the sha256 of the complete untruncated stream. */
+export interface OracleOutputTail {
+  tail: string;
+  truncated: boolean;
+  combinedSha256: string;
+}
+
+/** RFC-0100: why an entry is not covered — the first matching cause in the
+ *  gate's judgement order (the enum order is normative). `origin-tier` and
+ *  `no-proof` complete the standard-tier-designed enum for high/formal
+ *  tiers, where coverage can fail on origin provenance or a missing proved
+ *  proof oracle even when every run passed. */
+export type CoveredReason =
+  | "no-oracles"
+  | "all-self"
+  | "no-proof"
+  | "origin-tier"
+  | "oracle-failing"
+  | "attestation-mismatch"
+  | "substrate-shortfall"
+  | "anchor-events-missing";
+
 export interface GateViolation {
   rule: GateRuleId;
   severity: "error" | "warning";
@@ -62,6 +92,14 @@ export interface Weakening {
   kind: string;
   subject: string;
   message: string;
+  /** RFC-0100: the verdict of the trailer-pair check for the weakening's
+   *  subject file. For `frozen-file`/`policy-file` the gate already performed
+   *  the check and a recorded weakening means it failed — the field is
+   *  definitionally false there (a trailer-present change is never recorded
+   *  as a weakening). For `oracle-removed` no check runs in the diff, so the
+   *  gate computes it: the check file's last touch may still be a verifier
+   *  commit even though the manifest lagged behind. */
+  verifierTrailer?: boolean;
 }
 
 export const ORACLE_REVIEW_SCHEMA = "forge/oracle-review@1" as const;
@@ -113,6 +151,14 @@ export interface BundleOracle {
       path. The reused record carries durationMs 0 and the executed run's
       command/exitCode/timedOut. */
   reusedFrom?: string;
+  /** RFC-0100: present whenever the run executed — the bundle-facing
+      projection of the runner's failureClass. Deduplicated references share
+      the owning run's outcome and outputTail exactly as they share its
+      command/exitCode/timedOut. */
+  outcome?: OracleOutcome;
+  /** RFC-0100: present exactly when outcome is not "pass" — bounded evidence
+      of the failure, captured once per executed process. */
+  outputTail?: OracleOutputTail;
 }
 
 export interface BundleEntry {
@@ -121,6 +167,9 @@ export interface BundleEntry {
   seam: string;
   covered: boolean;
   oracles: BundleOracle[];
+  /** RFC-0100: present exactly when covered is false — the first matching
+      cause in the gate's judgement order (the CoveredReason enum order). */
+  coveredReason?: CoveredReason;
 }
 
 export interface CorrectnessBundle {

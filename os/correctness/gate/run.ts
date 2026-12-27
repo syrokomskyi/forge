@@ -754,7 +754,30 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
       `a git read failed (${[...new Set(repo.unreadableReads)].slice(0, 3).join(", ")}${new Set(repo.unreadableReads).size > 3 ? " …" : ""}) — the weakening judgement is incomplete; refusing (fail closed)`,
     );
   }
-  const weakeningRecords = weakenings.map((w) => ({ ...w, accepted: acceptedReason !== null }));
+  // RFC-0100: the weakening records carry the verdict of the trailer-pair
+  // check for their subject. For `frozen-file`/`policy-file` the gate already
+  // performed the check inside the diff — a recorded weakening means it
+  // failed, so the field is definitionally false (a trailer-present change is
+  // never recorded as a weakening). For `oracle-removed` no check runs in the
+  // entry diff, so the gate computes it here: the check file's last touch may
+  // still be a verifier commit even though the manifest lagged behind. The
+  // reads are bounded by the weakening count.
+  const weakeningRecords: (Weakening & { accepted: boolean })[] = [];
+  for (const w of weakenings) {
+    let verifierTrailer: boolean | undefined;
+    if (w.kind === "frozen-file" || w.kind === "policy-file") {
+      verifierTrailer = false;
+    } else if (w.kind === "oracle-removed") {
+      const check = w.subject.slice(w.subject.indexOf(":") + 1);
+      const file = check ? checkTarget(check) : null;
+      verifierTrailer = file ? await repo.lastTouchIsVerifier(head, file) : false;
+    }
+    weakeningRecords.push({
+      ...w,
+      accepted: acceptedReason !== null,
+      ...(verifierTrailer !== undefined ? { verifierTrailer } : {}),
+    });
+  }
 
   // RFC-1615: --policy-only ends after the weakening verdict — no oracle
   // runs. Same for an exempt contour judging a declared policy surface
@@ -841,6 +864,11 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
       let anyTierOk = false;
       let anyRunOk = false;
       let anyAttested = false;
+      // RFC-0100: the more specific coverage-gap causes behind the generic
+      // flags — attestation mismatch (CORR-GATE-04), failed anchor events
+      // (CORR-GATE-05) — feed the coveredReason chain.
+      let anyAttestationMismatch = false;
+      let anyAnchorFail = false;
       for (const [i, oracle] of entry.oracles.entries()) {
         const file = checkTarget(oracle.check);
         const origin = await deriveOrigin({
@@ -914,6 +942,25 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         record.exitCode = run.exitCode;
         record.timedOut = run.timedOut;
         record.durationMs = reused ? 0 : run.durationMs;
+        // RFC-0100: outcome is the bundle-facing projection of the runner's
+        // failureClass (one computation, documented mapping); the bounded
+        // output tail rides exactly when the run did not pass. Deduplicated
+        // references share the owning run's capture like its exitCode.
+        record.outcome =
+          run.failureClass === "none"
+            ? "pass"
+            : run.failureClass === "exit"
+              ? "fail"
+              : run.failureClass === "timeout"
+                ? "timeout"
+                : "spawn-error";
+        if (run.failureClass !== "none") {
+          record.outputTail = {
+            tail: run.outputTail,
+            truncated: run.tailTruncated,
+            combinedSha256: run.tailSha256,
+          };
+        }
         if (run.failureClass !== "none") {
           add(
             "CORR-GATE-07",
@@ -931,6 +978,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
           const matches = !!att && att.level === oracle.substrate && hashes.has(att.schemaHash);
           record.attestation = att ? { ...att, matches } : null;
           if (!matches) {
+            anyAttestationMismatch = true;
             add(
               "CORR-GATE-04",
               `${entry.id}: oracle ${oracle.check} declares ${oracle.substrate} but ${att ? `its attestation (${att.level}, ${att.schemaHash.slice(0, 12)}) does not match the repository migrations` : "left no attestation (attestSubstrate)"} — counted as L0`,
@@ -963,6 +1011,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
           record.attestation = att ? { ...att, matches } : null;
           effective = matches ? att!.level : "L0";
           if (!matches) {
+            anyAttestationMismatch = true;
             add(
               "CORR-GATE-04",
               `${entry.id}: oracle ${oracle.check} declares L3 on a ${entry.seam} seam without a schema attestation matching the migrations — counted as L0`,
@@ -1027,6 +1076,7 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
             );
           }
           anchorsOk = failed.length === 0 && missing.length === 0;
+          if (!anchorsOk) anyAnchorFail = true;
         }
         const meetsSeam = substrateRank(effective) >= substrateRank(SEAM_MINIMUM[entry.seam]);
         if (meetsSeam && effective !== "L0") anyAttested = true;
@@ -1069,6 +1119,32 @@ export async function runCorrectnessGate(root: string, options: GateOptions): Pr
         );
       }
       bundleEntry.covered = formalOk && bundleEntry.oracles.some((o) => o.covers);
+      // RFC-0100: the first matching cause in the gate's judgement order —
+      // the CoveredReason enum order is normative and mirrors the conjunct
+      // structure of `covers` (origin provenance → run → attestation →
+      // anchors → formal proof). The final fallback is unreachable for the
+      // standard tier (anyAttested + no anchor failure implies some oracle
+      // covers) and defensive only.
+      if (!bundleEntry.covered) {
+        bundleEntry.coveredReason =
+          bundleEntry.oracles.length === 0
+            ? "no-oracles"
+            : !anyNonSelf
+              ? "all-self"
+              : tier === "formal" && !formalOk
+                ? "no-proof"
+                : tier !== "standard" && !anyTierOk
+                  ? "origin-tier"
+                  : !anyRunOk
+                    ? "oracle-failing"
+                    : anyAttestationMismatch
+                      ? "attestation-mismatch"
+                      : !anyAttested
+                        ? "substrate-shortfall"
+                        : anyAnchorFail
+                          ? "anchor-events-missing"
+                          : "substrate-shortfall";
+      }
       if (!bundleEntry.covered) {
         add(
           "CORR-GATE-08",

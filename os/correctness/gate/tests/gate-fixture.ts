@@ -95,6 +95,8 @@ export interface GateFixtureOptions {
   substrate?: "L1" | "L2";
   oracle?: string;
   review?: boolean;
+  /** RFC-0100: override the base checkRun template (default `node {file}`). */
+  checkRun?: string;
   /** RFC-1615: extra top-level YAML appended to the fixture's forge.yaml. */
   forgeYamlAppend?: string;
   /** RFC-1615: extra files written before the base commit. */
@@ -186,7 +188,7 @@ paths: {}
 bindings:
   schema: forge/bindings@1
   commands:
-    checkRun: "node {file}"
+    checkRun: ${JSON.stringify(opts.checkRun ?? "node {file}")}
     verify: "node scripts/verify.mjs"
   paths:
     compassDocs: [docs/requirements.xml]
