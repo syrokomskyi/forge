@@ -33,6 +33,7 @@ framing failure). collectCommittedReviews prefers it and keeps the
 sequential show loop for stubs. rfc.validate memoizes the index once
 per run and V-49 consumes it — identical diagnostics, one batched read.</item>
   <history> RFC-0029 </history>
+  <item>RFC-0107: content-keyed freshness oracle branch — hash-carrying reports close by content, never topology; hash-diff divergent-path refusal; candidateSurfaceHash extraction; certificationProjection extraction import</item>
 </CHANGE_SUMMARY>
 */
 
@@ -40,6 +41,8 @@ import { createHash } from "node:crypto";
 import { parse as yamlParse } from "yaml";
 import type { OriginGit } from "../verification-origin.ts";
 import { generatedEvidenceSurface, implementationSurface, reviewEvidenceRootValid, reviewEvidenceSurface, reviewDispatchReceiptSurface, validReviewDispatchReceipt, provenReviewDispatchReceiptBlob } from "../implementation-surface.ts";
+import { certificationProjection } from "../certification-projection.ts";
+import { implementationSurfaceHash, implementationSurfaceHashDiff } from "../implementation-surface-hash.ts";
 import { parseRfcFile } from "../frontmatter-io.ts";
 import { rfcIndexEntryFromFrontmatter } from "./index-graph.ts";
 import { programManifestSchema, programPacketCompletionSchema } from "../../program/schemas.ts";
@@ -72,6 +75,10 @@ export interface CommittedReview {
   contractSemantics?: string;
   contractImpactSurfaces?: string[];
   candidateSha?: string;
+  /** RFC-0107: the implementation-surface content hash of the reviewed tree —
+   * when present, the content hash is the freshness oracle and candidateSha is
+   * provenance only. */
+  candidateSurfaceHash?: string;
   reviewerSkill?: string;
   reviewerModel?: string;
   reviewerBackend?: string;
@@ -261,6 +268,7 @@ export function parseCommittedReview(
       ? (fm["contractImpactSurfaces"] as unknown[]).filter((x): x is string => typeof x === "string")
       : undefined,
     candidateSha: fm && typeof fm["candidateSha"] === "string" ? fm["candidateSha"] : undefined,
+    candidateSurfaceHash: fm && typeof fm["candidateSurfaceHash"] === "string" ? fm["candidateSurfaceHash"] : undefined,
     reviewerSkill:
       reviewer !== null && typeof reviewer === "object" && typeof (reviewer as Record<string, unknown>)["skill"] === "string"
         ? ((reviewer as Record<string, unknown>)["skill"] as string)
@@ -414,41 +422,6 @@ export async function evaluateDeviationGate(
 }
 
 
-function certificationProjection(text: string): string {
-  const lines = text.split("\n");
-  const out: string[] = [];
-  let inFrontmatter = false;
-  let frontmatterDone = false;
-  let inAcceptance = false;
-  let inFence = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (!frontmatterDone && i === 0 && line === "---") {
-      inFrontmatter = true;
-      out.push(line);
-      continue;
-    }
-    if (inFrontmatter && line === "---") {
-      inFrontmatter = false;
-      frontmatterDone = true;
-      out.push(line);
-      continue;
-    }
-    if (/^##\s+/.test(line) && !/^## Acceptance criteria\s*$/.test(line)) inAcceptance = false;
-    if (/^## Acceptance criteria\s*$/.test(line)) inAcceptance = true;
-    if (inAcceptance && /^```/.test(line)) inFence = !inFence;
-    if (inFrontmatter && /^(status|implementedAt|updatedAt):/.test(line)) continue;
-    if (inAcceptance && !inFence) {
-      const checkbox = /^(\s*- )\[[ xX]\](\s+.*)$/.exec(line);
-      if (checkbox) {
-        out.push(`${checkbox[1]}[ ]${checkbox[2]}`);
-        continue;
-      }
-    }
-    out.push(line);
-  }
-  return out.join("\n");
-}
 
 function acceptanceCheckboxStates(text: string): string[] {
   const states: string[] = [];
@@ -1144,6 +1117,23 @@ export async function evaluateIndependentReviewGate(input: {
   }
   if (!latest.candidateSha || !/^[0-9a-f]{40}$/i.test(latest.candidateSha)) {
     return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: newest review ${latest.reviewId} lacks a full reviewed candidateSha`, fixHint: "re-run fo-review against the final implementation HEAD and record candidateSha as that exact 40-character commit" }] };
+  }
+  // RFC-0107: a hash-carrying report is evaluated by content, never topology.
+  // Equality closes freshness outright — ancestry, rebase shape and the
+  // commit-sequence exemption lattice are not content questions. Inequality
+  // refuses with the divergent paths computed by direct hash-diff, which
+  // evaluates across rebases where range scans cannot run.
+  if (typeof latest.candidateSurfaceHash === "string" && /^[0-9a-f]{64}$/i.test(latest.candidateSurfaceHash)) {
+    const headHash = await implementationSurfaceHash(input.git, "HEAD", input.reviewsDir ?? undefined);
+    if (headHash === null) {
+      return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: content-hash oracle cannot read the HEAD tree — freshness is unverifiable`, fixHint: "repair the git evidence surface; an unreadable tree never closes freshness" }] };
+    }
+    if (headHash === latest.candidateSurfaceHash) {
+      return { errors: [], review: latest.path };
+    }
+    const diff = await implementationSurfaceHashDiff(input.git, latest.candidateSha, "HEAD", input.reviewsDir ?? undefined);
+    const paths = diff?.divergentPaths ?? [];
+    return { errors: [{ rule: "RFC-IMP-17", message: `${targetId}: implementation surface content hash changed after reviewed candidate ${latest.candidateSha}${paths.length > 0 ? `: ${paths.slice(0, 5).join(", ")}` : " (path detail unverifiable — the reviewed tree is unreadable)"}`, fixHint: "run a full independent re-review of the current implementation HEAD and commit its verdict" }] };
   }
   if (input.integrationBase && input.git.runExit) {
     const landedInBase = await input.git.runExit(["merge-base", "--is-ancestor", latest.candidateSha, input.integrationBase]);

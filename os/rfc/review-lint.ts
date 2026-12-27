@@ -6,7 +6,9 @@
   <item>No judgement of review quality — only the mechanical contract rules the gate will apply.</item>
 </non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0092: initial review lint module.</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0092: initial review lint module.</item>
+  <item>RFC-0107: REVIEW-LINT-09 copy-staleness — recomputed candidate surface hash verified against the embedded value with the correct mechanical value in the fixHint</item>
+</CHANGE_SUMMARY>
 */
 
 import { createHash } from "node:crypto";
@@ -30,6 +32,7 @@ import {
   type RemediationEventBytes,
 } from "../remediation/capture-gate.ts";
 import { createOriginGit, type OriginGit } from "./verification-origin.ts";
+import { implementationSurfaceHash } from "./implementation-surface-hash.ts";
 
 export type ReviewLintRule =
   | "REVIEW-LINT-01"
@@ -39,7 +42,8 @@ export type ReviewLintRule =
   | "REVIEW-LINT-05"
   | "REVIEW-LINT-06"
   | "REVIEW-LINT-07"
-  | "REVIEW-LINT-08";
+  | "REVIEW-LINT-08"
+  | "REVIEW-LINT-09";
 
 export interface ReviewLintFinding {
   rule: ReviewLintRule;
@@ -192,6 +196,34 @@ export async function lintReviewReport(input: ReviewLintInput): Promise<ReviewLi
         `candidateSha ${candidate} differs from the expected candidate ${expectResolved} (${expectRev})`,
         "re-run the review against the final candidate or pass --expect-candidate naming the reviewed revision",
       ));
+    }
+  }
+
+  // REVIEW-LINT-09 — RFC-0107 candidateSurfaceHash copy-staleness. A pasted or
+  // stale hash is a guaranteed gate loop: the oracle compares it against the
+  // HEAD hash and the mismatch reads as post-review mutation. Verified here,
+  // while fixing is a paste away.
+  const embeddedHash = review.candidateSurfaceHash;
+  if (typeof embeddedHash === "string" && embeddedHash.trim() !== "") {
+    if (!/^[0-9a-f]{64}$/i.test(embeddedHash)) {
+      findings.push(finding(
+        "REVIEW-LINT-09",
+        "candidateSurfaceHash is present but not a 64-character hex digest — the field is inert and the report evaluates by the legacy oracle",
+        "record the exact output of forge rfc.review.surface-hash --tree <candidateSha>",
+        "warning",
+      ));
+    } else if (candidate !== undefined && /^[0-9a-f]{40}$/i.test(candidate)) {
+      const recomputed = await implementationSurfaceHash(git, candidate, normalizedReviewsDir);
+      if (recomputed === null) {
+        notEvaluated.push({ rule: "REVIEW-LINT-09", reason: `the candidate tree ${candidate} is unreadable — hash comparison unverifiable` });
+      } else if (recomputed.toLowerCase() !== embeddedHash.toLowerCase()) {
+        findings.push(finding(
+          "REVIEW-LINT-09",
+          `candidateSurfaceHash does not match the candidate tree's implementation-surface hash — pasted or stale value`,
+          `the mechanically computed value is ${recomputed} (forge rfc.review.surface-hash --tree ${candidate}) — embed exactly this, or the gate refuses the report as post-review mutation`,
+          "warning",
+        ));
+      }
     }
   }
 

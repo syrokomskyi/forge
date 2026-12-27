@@ -3,7 +3,9 @@
 <purpose>RFC-0048 review dispatch command contract tests.</purpose>
 <non-goals><item>No semantic review prompt validation.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0048: cover mechanical dispatch outcomes and receipts</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0048: cover mechanical dispatch outcomes and receipts</item>
+  <item>RFC-0107: AC-7 probe — result surface carries the mechanical candidateSurfaceHash</item>
+</CHANGE_SUMMARY>
 */
 
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,6 +22,8 @@ import { FORGE_TELEMETRY_INVOCATION_ID_ENV } from "../../../src/telemetry/captur
 import { readTelemetryEvents } from "../../../src/telemetry/store.ts";
 import { writeMinimalBusiness } from "../../../src/tests/helpers/business-test.ts";
 import { runRfcReviewDispatch } from "./review-dispatch.ts";
+import { implementationSurfaceHash } from "../implementation-surface-hash.ts";
+import { createOriginGit } from "../verification-origin.ts";
 
 const dirs: string[] = [];
 const originalBin = process.env.OPENCODE_BIN;
@@ -104,6 +108,22 @@ describe("rfc.review.dispatch", () => {
     expect((result.data as { receiptSha256: string }).receiptSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
+
+  test("RFC-0107 AC-7: the result surface carries the mechanical candidateSurfaceHash of the reviewed tree", async () => {
+    const { root, input } = fixture("#!/bin/sh\nprintf approved\nexit 0\n");
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=T", ...args], { cwd: root, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    writeFileSync(path.join(root, "impl.ts"), "export const x = 1;\n");
+    git("add", "-A");
+    git("commit", "-qm", "fixture");
+    const result = await run(root, input);
+    expect(result.exitCode).toBe(0);
+    const data = result.data as { candidateSurfaceHash?: string };
+    expect(data.candidateSurfaceHash).toMatch(/^[0-9a-f]{64}$/);
+    const expected = await implementationSurfaceHash(createOriginGit(root), "HEAD", "docs/reviews");
+    expect(data.candidateSurfaceHash).toBe(expected);
+  });
 
   test("rejects aliased evidence paths before dispatch", async () => {
     const { root, input } = fixture("#!/bin/sh\nexit 0\n");

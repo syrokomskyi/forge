@@ -3,7 +3,9 @@
 <purpose>RFC-0048 — mechanical OpenCode review dispatch and forge/review-dispatch@1 receipt writer.</purpose>
 <non-goals><item>No semantic parsing of reviewer output and no review report assembly.</item></non-goals>
 </MODULE_CONTRACT>
-<CHANGE_SUMMARY><item>RFC-0052: correlated external-agent telemetry lifecycle and typed usage capture</item><item>RFC-0048: mechanical OpenCode review dispatch receipts</item></CHANGE_SUMMARY>
+<CHANGE_SUMMARY><item>RFC-0052: correlated external-agent telemetry lifecycle and typed usage capture</item><item>RFC-0048: mechanical OpenCode review dispatch receipts</item>
+  <item>RFC-0107: result surface carries the mechanically computed candidateSurfaceHash of the reviewed tree beside the receipt</item>
+</CHANGE_SUMMARY>
 */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -18,6 +20,8 @@ import type {
   WorkspaceIO,
 } from "../../../src/types.ts";
 import { ambientIo } from "../../../src/utils/io.ts";
+import { implementationSurfaceHash, reviewsDirFor } from "../implementation-surface-hash.ts";
+import { createOriginGit } from "../verification-origin.ts";
 import { authorityRootResolutionForSync } from "../../../src/business/runtime.ts";
 import { controlPlaneEnforcementActive } from "../../../src/business/dispatch.ts";
 import type { TelemetryEvent } from "../../../src/telemetry/events.ts";
@@ -317,6 +321,14 @@ async function runRfcReviewDispatchUncaptured(
   })]);
   if (terminalTelemetry.warning !== undefined) telemetryWarnings.push(terminalTelemetry.warning);
   const commandExit = outcome === "success" ? 0 : 1;
+  // RFC-0107: the mechanically computed implementation-surface content hash of
+  // the reviewed tree travels with the result so the assembling skill run
+  // embeds that exact value — the agent never hashes anything by hand. Advisory
+  // here; rfc.review.lint is the verification point.
+  const candidateSurfaceHash = await implementationSurfaceHash(createOriginGit(cwd), "HEAD", reviewsDirFor(cwd));
+  if (candidateSurfaceHash === null) {
+    telemetryWarnings.push("implementation-surface content hash of HEAD is unverifiable — the assembled report cannot bind candidateSurfaceHash");
+  }
   return {
     data: {
       command: "rfc.review.dispatch",
@@ -324,6 +336,7 @@ async function runRfcReviewDispatchUncaptured(
       outcome,
       receipt: receiptInput,
       receiptSha256,
+      ...(candidateSurfaceHash === null ? {} : { candidateSurfaceHash }),
       exitCode: commandExit,
       diagnostics: [
         ...(error === null ? [] : [{ ruleId: "RFC-REVIEW-DISPATCH-01", severity: "error", message: error }]),
