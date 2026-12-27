@@ -2,7 +2,8 @@
 <MODULE_CONTRACT>
 <purpose>Register the correctness contour commands (contract `correctness`)
 with the forge registry — RFC-1578 `correctness.manifest.validate`, RFC-1579
-`correctness.audit`, RFC-1580 `correctness.gate`.</purpose>
+`correctness.audit`, RFC-1580 `correctness.gate`, RFC-0101
+`correctness.value.report`.</purpose>
 <non-goals>
   <item>Do not implement handler logic here — delegate to handlers/.</item>
 </non-goals>
@@ -24,6 +25,7 @@ Measured on werkstatt (rollout step 3): 7 wrangler D1 configs, ~10 s per run, 3 
 Add os/correctness/gate (frozen set at --base, weakening diff incl. byte changes without verifier trailers and frozen exempt mode, git-derived oracle origin with forge/oracle-review@1 records, argv oracle runner with timeout, schema-hash substrate attestation, anchor events, tier high/formal, forge/correctness-bundle@1), the correctness.gate command, test-side helpers @warpgogol/forge/correctness, bindings.paths.oracleReviewsDir, and flow.integrate spawning the primary install's gate after hooks/integration-gate.sh (FLOW-INT-18, --accept-weakening with an X-Correctness-Weakening trailer commit). Flow and system test primaries get a stand-in forge binary; integration warnings now survive the cleanup report.</item>
   <item>RFC-1615: declare and freeze the policy surface at integration</item>
   <item>RFC-0090: correctness.gate declares --static</item>
+  <item>RFC-0101: correctness.value.report — observational value measurement</item>
   <history>RFC-1578</history>
 </CHANGE_SUMMARY>
 */
@@ -34,6 +36,7 @@ export async function createForgeCorrectnessModule(): Promise<ForgeModule> {
   const { runCorrectnessManifestValidate } = await import("./handlers/validate.ts");
   const { runCorrectnessAuditCommand } = await import("./handlers/audit.ts");
   const { runCorrectnessGateCommand } = await import("./handlers/gate.ts");
+  const { runCorrectnessValueReport } = await import("./handlers/value-report.ts");
   return {
     name: "forge-correctness",
     version: "0.1.0",
@@ -184,6 +187,48 @@ export async function createForgeCorrectnessModule(): Promise<ForgeModule> {
           },
         },
         execute: runCorrectnessGateCommand,
+      },
+      {
+        name: "correctness.value.report",
+        description:
+          "Observational value measurement over the correctness contour (RFC-0101). Pure " +
+          "projections over the cwd product's substrate — gate bundles, journal, git history, " +
+          "friction records — with a closed metric catalog and per-metric fidelity labels: " +
+          "oracle-execution-volume, failure-episodes with the normative catch-chain " +
+          "classification (genuine-catch | oracle-repair | environmental-or-flake | confounded " +
+          "| unresolved), ceremony-cost, weakening-shape, coverage-honesty, warn-invisibility, " +
+          "escape-proxy, shadow-enforcement. Read-only; --write refuses an existing path " +
+          "(committed baselines are evidence); --compare refuses cross-version recomputation. " +
+          "Observational only — no significance statistics, no causal claims, no per-agent " +
+          "scoreboards.",
+        scope: "workspace",
+        contract: "correctness",
+        rules: [],
+        mutatesState: false,
+        execOnReadOnly: true,
+        reads: ["forge.yaml"],
+        cacheable: false,
+        flags: {
+          window: {
+            kind: "string",
+            description: "Restrict the window: YYYY-MM-DD..YYYY-MM-DD (bundle run dates).",
+          },
+          baseline: {
+            kind: "boolean",
+            description: "Compute the report in baseline form for commitment (informational).",
+          },
+          write: {
+            kind: "string",
+            description:
+              "Write the report to the given path — refuses an existing path; re-baselining writes a new dated file.",
+          },
+          compare: {
+            kind: "string",
+            description:
+              "Compare against a persisted baseline — refuses a baseline of a different schema version.",
+          },
+        },
+        execute: runCorrectnessValueReport,
       },
     ],
     pipelines: [],
