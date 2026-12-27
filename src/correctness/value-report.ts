@@ -29,8 +29,9 @@ import {
 
 /** One parsed correctness bundle, with the run time parsed from the filename
  *  (the RFC-1532 `<branch>-<YYYYMMDDTHHMMSS>-<pid>` shape) — never a
- *  lexicographic filename sort, which interleaves sessions. */
-interface BundleRecord {
+ *  lexicographic filename sort, which interleaves sessions. Exported for the
+ *  episode-algorithm probes. */
+export interface BundleRecord {
   file: string;
   runMs: number;
   lowFidelityOrdering: boolean;
@@ -66,7 +67,7 @@ function parseRunMs(filename: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function readBundles(gateReportsDir: string): {
+function readBundles(root: string, gateReportsDir: string): {
   bundles: BundleRecord[];
   unparseable: number;
   lowFidelityOrdering: number;
@@ -92,11 +93,16 @@ function readBundles(gateReportsDir: string): {
     const runMs = parseRunMs(file);
     if (runMs === null) lowFidelityOrdering += 1;
     const entries = Array.isArray(b.entries) ? b.entries : [];
+    // RFC-0101: a bundle whose filename carries no parseable timestamp falls
+    // back to the head committer time and is labeled lower-fidelity in
+    // coverage metadata.
+    const head = typeof b.head === "string" ? b.head : null;
+    const effectiveMs = runMs ?? (head !== null ? commitTime(root, head) : 0);
     bundles.push({
       file,
-      runMs: runMs ?? 0,
+      runMs: effectiveMs,
       lowFidelityOrdering: runMs === null,
-      head: typeof b.head === "string" ? b.head : null,
+      head,
       mode: typeof b.mode === "string" ? b.mode : null,
       entries: entries.map((e) => {
         const entry = e as Record<string, unknown>;
@@ -292,7 +298,7 @@ export interface ValueReportInput {
 export function computeValueReport(input: ValueReportInput): CorrectnessValueReport {
   const root = input.root;
   const gateReportsDir = path.join(root, ".git", "forge", "gate-reports");
-  const { bundles, unparseable, lowFidelityOrdering } = readBundles(gateReportsDir);
+  const { bundles, unparseable, lowFidelityOrdering } = readBundles(root, gateReportsDir);
   const inWindow =
     input.window === undefined
       ? bundles

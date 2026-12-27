@@ -27,8 +27,6 @@ afterEach(() => {
 function tempRepo(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "value-report-"));
   dirs.push(root);
-  const git = (args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" });
   execFileSync("git", ["init", "-q", "-b", "develop"], { cwd: root });
   execFileSync("git", ["config", "user.email", "t@t.t"], { cwd: root });
   execFileSync("git", ["config", "user.name", "t"], { cwd: root });
