@@ -12,6 +12,7 @@
   <item>RFC-0053: classify product-local telemetry validation/export as context-targeted surfaces</item>
   <item>RFC-0048: classify product-shaped mechanical review dispatch</item>
   <item>RFC-0045: dual-scope optional-context classification for forge.doctor</item>
+  <item>RFC-0101/RFC-0105/RFC-0107: close the new-command topology catalog debt exposed by scoped verification</item>
 </CHANGE_SUMMARY>
 */
 
@@ -87,6 +88,7 @@ const ALLOW = [
   "rfc.next-id",
   "rfc.pipeline.status",
   "rfc.review.lint",
+  "rfc.review.surface-hash",
   "rfc.work.complete",
   "rfc.work.verify",
   "rfc.supersede.propose",
@@ -205,7 +207,9 @@ const DENY = [
   "compass.migrate",
   "compass.summary.record",
   "compass.summary.trim",
+  "correctness.value.report",
   "flow.backmerge",
+  "flow.cost.report",
   "flow.cut",
   "flow.digest",
   "flow.fix",
