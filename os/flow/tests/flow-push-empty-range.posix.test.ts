@@ -10,6 +10,7 @@ first push (hit bootstrapping the standalone forge repository).</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-0197: a main that exists only on the remote survives the push.</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
@@ -44,5 +45,29 @@ describe("flow.push verifier-trailer scan with a missing local branch line", () 
     const result = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: false });
     expect(result.diagnostics.some((d) => d.ruleId === "FLOW-PUSH-13")).toBe(false);
     expect(result.pushed).toBe(true);
+  }, 120_000);
+
+  it("a main that lives only on the remote survives the push — no deletion refspec (F-0197)", async () => {
+    const { repo } = await initRepoWithOrigin(dirs, { prefix: "push-remote-main-" });
+    const remoteSha = async (branch: string): Promise<string> =>
+      (await gitExec(repo, ["ls-remote", "origin", `refs/heads/${branch}`])).stdout.split("\t")[0]!;
+    await gitExec(repo, ["checkout", "develop"]);
+    await gitExec(repo, ["push", "origin", "main"]);
+    const mainBefore = await remoteSha("main");
+    expect(mainBefore).toMatch(/^[0-9a-f]{40}$/);
+    await gitExec(repo, ["branch", "-D", "main"]);
+    await writeFile(join(repo, "work.txt"), "w\n");
+    await gitExec(repo, ["add", "work.txt"]);
+    await gitExec(repo, ["commit", "-m", "add work.txt"]);
+
+    const digest = await collectDigest(repo, ambientIo, { fetch: false });
+    const refs = [`${digest.develop.local}:refs/heads/develop`];
+    const preview = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: true });
+    const result = await pushFlow(repo, ambientIo, { digest: digest.digestId, dryRun: false });
+    expect(result.pushed).toBe(true);
+    expect(await remoteSha("develop")).toBe(digest.develop.local);
+    expect(await remoteSha("main")).toBe(mainBefore);
+    expect(preview.refs).toEqual(refs);
+    expect(result.refs).toEqual(refs);
   }, 120_000);
 });

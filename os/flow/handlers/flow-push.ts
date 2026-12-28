@@ -17,6 +17,7 @@ path.</purpose>
   <item>Publication failures are FLOW-PUSH-05 per tag; the command continues with the next tag and exits non-zero at the end.</item>
 </KEY_DECISIONS>
 <CHANGE_SUMMARY>
+  <item>F-0197: a branch missing locally contributes no refspec, so a push never deletes a remote branch.</item>
   <item>F-0064: export publicationDependencyOverrides for flow.publication.retry and point the FLOW-PUSH-05 fixHint at the governed republication surface</item>
   <item>F-0070: the refs push retries bounded transport transients and never retries refusal-class failures.</item>
   <item>F-0055: the root-owned verifier review baseline is honored in business topology instead of being dropped with product-local policy.</item>
@@ -1075,9 +1076,11 @@ export async function pushFlow(
   // fabricated journal `push` record can never make an unpushed tag look
   // remote.
   const pushedTagNames = effectiveTags;
+  // A branch with no local ref contributes no refspec: an empty source
+  // (`:refs/heads/main`) tells git to delete that branch on the remote (F-0197).
   const refspecs = [
-    `${digest.develop.local}:refs/heads/develop`,
-    `${digest.main.local}:refs/heads/main`,
+    ...(digest.develop.local ? [`${digest.develop.local}:refs/heads/develop`] : []),
+    ...(digest.main.local ? [`${digest.main.local}:refs/heads/main`] : []),
     ...pushedTagNames.map((t) => `refs/tags/${t}:refs/tags/${t}`),
   ];
 

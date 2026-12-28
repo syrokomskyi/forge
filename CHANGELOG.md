@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- `flow.push` no longer sends a refspec for a branch that does not exist locally. In a repository without a local `main` it sent `:refs/heads/main`, which deletes `main` on the remote; now only existing branches are pushed, and the dry run lists the same refs.
+
 ## [12.7.3] — Unreleased
 
 ### Fixed
