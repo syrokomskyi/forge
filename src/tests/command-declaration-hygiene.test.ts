@@ -1,6 +1,6 @@
 /*
 <MODULE_CONTRACT>
-<purpose>RFC-0078: Forge's own command declarations pass the declaration hygiene that hosting kernels (werkstatt command.manifest.validate) apply to the artifact — a mutating command names its writes, a writing command declares generates, and a validator (.validate/.check/.lint) declares contract and rules.</purpose>
+<purpose>RFC-0078: Forge's own command declarations pass the declaration hygiene that hosting kernels (werkstatt command.manifest.validate) apply to the artifact — a mutating command names its writes, a writing command declares generates, and a validator (.validate/.check/.lint/.probe) declares contract and rules.</purpose>
 <non-goals>
   <item>No handler execution — declarations only.</item>
   <item>KNOWN_DECLARATION_DEBT is shrink-only; it is not a place to park new defects.</item>
@@ -8,6 +8,7 @@
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
   <item>RFC-0078: initial declaration hygiene ratchet over loadForgeCommandModules().</item>
+  <item>Include .probe commands in validator metadata hygiene and pin env.probe declaration.</item>
 </CHANGE_SUMMARY>
 */
 // Test-Reason: regression — werkstatt carried five Forge 11.4.2 declaration defects as upstream debt (RFC-0078)
@@ -34,7 +35,7 @@ function hygieneFindings(commands: readonly Decl[]): string[] {
     if ((isGenerate || (c.writes?.length ?? 0) > 0) && c.generates === undefined) {
       out.push(`GENERATES-MISSING ${c.name}`);
     }
-    if (/\.(validate|check|lint)$/.test(c.name)) {
+    if (/\.(validate|check|lint|probe)$/.test(c.name)) {
       if (c.contract === undefined) out.push(`VALIDATOR-CONTRACT-MISSING ${c.name}`);
       if (c.rules === undefined) out.push(`VALIDATOR-RULES-MISSING ${c.name}`);
     }
@@ -84,6 +85,9 @@ describe("command declaration hygiene (RFC-0078)", () => {
     const ci = byName.get("forge.ci.validate");
     expect(ci?.contract).toBe("forge");
     expect(ci?.rules).toEqual([]);
+    const envProbe = byName.get("env.probe");
+    expect(envProbe?.contract).toBe("forge");
+    expect(envProbe?.rules).toEqual([]);
   });
 
   it("flags each defect class on a synthetic declaration", () => {

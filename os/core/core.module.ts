@@ -41,6 +41,7 @@ clone, flow.push verifier-trailer hard stop (fail-closed on unreadable
 forge.yaml), project.owner + push.requireVerifierReview config, trust-boundary
 scaffold (CODEOWNERS + forge-policy workflow) and reference docs.</item>
   <item>RFC-1616: close r19 counterexamples CX-166 through CX-171</item>
+  <item>Declare env.probe contract/rules metadata for downstream validator-inventory regeneration.</item>
   <history>ADR-0021, RFC-0374, RFC-0521, RFC-0539, RFC-0542, RFC-0543, RFC-0544, RFC-0546, RFC-0640, RFC-0662, RFC-0674, RFC-0678, RFC-0679, RFC-0680, RFC-0711, RFC-0733, RFC-0877, RFC-0940, RFC-1080, RFC-1088, RFC-1089, RFC-1097, RFC-1173, RFC-1230, RFC-1231, RFC-1235, RFC-1248, RFC-1251, RFC-1254, RFC-1255, RFC-1351, RFC-1354, RFC-1360, RFC-1366, RFC-1461, RFC-1500, RFC-1505, RFC-1508, RFC-1517, RFC-1518, RFC-1522, RFC-1528, RFC-1535, RFC-1536</history>
 </CHANGE_SUMMARY>
 */
@@ -382,6 +383,8 @@ export async function createForgeCoreModule(): Promise<ForgeModule> {
         mutatesState: false,
         execOnReadOnly: true,
         cacheable: false,
+        contract: "forge",
+        rules: [],
         description:
           "Probe machine capabilities required, recommended, or optional for the standalone CLI; emits forge/env-probe@1 and exits non-zero only for required gaps.",
         scope: "workspace",
