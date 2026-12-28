@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.7.3] — Unreleased
+
+### Fixed
+
+- `env.probe` now declares its validator metadata (`contract: "forge"`, `rules: []`), so downstream validator-inventory generation can treat the probe as an explicitly rules-free environment probe instead of failing closed on undeclared validator surfaces. Probe behavior is unchanged.
+
 ## [12.7.2] — Unreleased
 
 ### Fixed
