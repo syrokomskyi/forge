@@ -33,6 +33,7 @@ at cleanup without moving develop again.</purpose>
 <item>RFC-1622: honor RFC-1622 receipt capability</item>
 <item>RFC-1622: revalidate RFC-1622 owner on retry</item>
 <item>F-0202: FLOW-INT-32 teardown-completion priority — fresh integrations defer to foreign half-applied teardowns</item>
+<item>F-0203: FLOW-INT-21 input-generation delta note is framed as informational — capture completeness binds committed content, which a rebase does not rewrite; the unframed delta had pattern-matched to a fleet-level wrong causal model</item>
 <item>RFC-1616: ride evidence-flux refusals through the integrate gate phase</item>
 <item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and the revert remedy (terminalViolationFixHint)</item>
 <item>RFC-0090: the dry-run evaluates the content-validation and correctness-static gates</item>
@@ -3312,8 +3313,15 @@ async function integrateFlowBranchAttempt(
         // RFC-0056 AC-4: when the frozen candidate's evidence inputs differ
         // from the preflight evaluation generation, the refusal names the
         // changed inputs explicitly — evidence divergence is never silent.
+        // F-0203: the delta is transparency, never the invalidation cause —
+        // any non-empty rebase rewrites headSha by construction, and naming
+        // the drift beside a capture-completeness refusal pattern-matches to
+        // "the rebase invalidated the evidence" although committed review and
+        // capture evidence binds content, not topology. The note says so
+        // explicitly because the misreading has already cost a fleet-level
+        // wrong diagnosis.
         const deltaNote = evidenceInputDelta !== undefined
-          ? ` — evidence inputs changed since the pre-rebase evaluation: ${evidenceInputDelta.changedInputs.join(", ")} (${evidenceInputDelta.before} -> ${evidenceInputDelta.after})`
+          ? ` — evidence inputs changed since the pre-rebase evaluation: ${evidenceInputDelta.changedInputs.join(", ")} (${evidenceInputDelta.before} -> ${evidenceInputDelta.after}); the delta is informational (RFC-0056), not the refusal cause — capture completeness binds committed report content, which a rebase does not rewrite`
           : "";
         return refuse(
           "FLOW-INT-21",
