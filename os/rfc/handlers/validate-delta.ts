@@ -22,7 +22,7 @@ at the FLOW-INT-19 integration refusal).</purpose>
 
 import path from "node:path";
 
-import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
+import { resolveIo } from "../../../src/utils/io.ts";
 import type { WorkspaceIO } from "../../../src/types.ts";
 import { scanBranchGovernanceDelta } from "../../flow/dup-id-scan.ts";
 import { currentBranch } from "../../flow/git.ts";
