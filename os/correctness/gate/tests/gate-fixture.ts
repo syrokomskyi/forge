@@ -10,6 +10,7 @@ optional committed oracle review record.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-0204: manifestEntries fixture option</item>
   <item>RFC-1580: initial fixture.</item>
   <item>RFC-1580: correctness.gate and the flow.integrate step
 
@@ -99,6 +100,8 @@ export interface GateFixtureOptions {
   checkRun?: string;
   /** RFC-1615: extra top-level YAML appended to the fixture's forge.yaml. */
   forgeYamlAppend?: string;
+  /** F-0204: extra manifest entries appended to the fixture manifest. */
+  manifestEntries?: string;
   /** RFC-1615: extra files written before the base commit. */
   extraFiles?: Record<string, string>;
 }
@@ -212,7 +215,7 @@ ${opts.forgeYamlAppend ?? ""}`,
     `export function dispatch(): void {\n  // ${MARK}[INV-dispatch-01]: dispatch moves an approved candidate to queued exactly once\n  //   (checked-by: test:${ORACLE_PATH})\n}\n`,
   );
   write(ORACLE_PATH, oracle);
-  write("docs/correctness.yaml", manifestYaml(opts));
+  write("docs/correctness.yaml", manifestYaml(opts, opts.manifestEntries ?? ""));
   for (const [rel, body] of Object.entries(opts.extraFiles ?? {})) write(rel, body);
   commit("product");
   if (opts.review !== false) {

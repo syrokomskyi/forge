@@ -12,6 +12,7 @@ capture and sidecar named by a base entry, every file matched by the base
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-0204: first-time invariantsFile adoption over a dna-free base contour is strictly additive, not a binding weakening — the file redirects no judgment authority and CORR-03 dna resolution is base-anchored; the flip-risk guard (dna entries at base, or unparseable base manifest) keeps the addition a weakening</item>
   <item>RFC-1615: close round-19 counterexamples — code-unit rank order, posix-normalize binding compare without backslash or whitespace folding</item>
   <item>RFC-1615: close round-20 counterexamples — PATH-only oracle runner, unforgeable cycle sentinel, execFile NUL guards</item>
   <item>RFC-1616: close verifier r1 counterexamples for the RFC-1616 trust boundary</item>
@@ -549,12 +550,33 @@ export function diffWeakenings(frozen: FrozenSet, now: CorrectnessSide): Weakeni
     // a session-bound checkRun runs its own runner, a planted reviewsDir
     // reads its own records, a rebound rfcsDir resolves planted RFCs
     // (CX-77/CX-78). A base with no contour is adopting, not weakening.
-    else if (before === null && after !== null && base.manifestPath !== null)
-      add(
-        "binding",
-        key,
-        `${key} added ${JSON.stringify(after)} where the base contour bound none`,
-      );
+    //
+    // F-0204: `invariantsFile` is the one binding whose addition is
+    // strictly additive when the base contour carries no `dna`-sourced
+    // manifest entries. Unlike the other four keys it redirects no
+    // judgment authority — the file is only the declaration universe for
+    // CORR-03 dna-ref resolution. The single relaxation path it could
+    // open is flipping the resolution of a `dna` entry that already
+    // existed at base, so when the base contour carries none (in a
+    // parseable manifest) nothing at base can flip: judgments at HEAD are
+    // the same or stricter, never weaker. Rigor theater needs no binding
+    // (a vacuous `domain` entry is available without it), exemptions are
+    // classified against base-static refs, and anchor-statement freezing
+    // covers only anchors bound by base entries. With any `dna` entry at
+    // base — or an unparseable base manifest, where absence is
+    // unprovable — the addition stays a weakening (fail closed).
+    else if (before === null && after !== null && base.manifestPath !== null) {
+      const additiveInvariantsAdoption =
+        key === "bindings.paths.invariantsFile" &&
+        base.manifest !== null &&
+        !(base.manifest.entries ?? []).some((entry) => entry.source === "dna");
+      if (!additiveInvariantsAdoption)
+        add(
+          "binding",
+          key,
+          `${key} added ${JSON.stringify(after)} where the base contour bound none`,
+        );
+    }
   }
   // The requirements-document binding is list-valued: any add, drop, or
   // reorder under a declared contour redirects CORR-03's requirement

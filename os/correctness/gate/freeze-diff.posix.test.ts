@@ -6,6 +6,7 @@
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-0204: additive invariantsFile-binding adoption lane probes</item>
   <item>RFC-1580: initial suite.</item>
   <item>RFC-1580: correctness.gate and the flow.integrate step
 
@@ -106,5 +107,62 @@ describe("frozen-set diff", () => {
     expect(mixed.violations.find((x) => x.rule === "CORR-GATE-02")?.message).toMatch(
       /mixed-weakening/,
     );
+  });
+});
+
+
+describe("F-0204 additive invariantsFile-binding adoption", () => {
+  const DNA_FILE = "docs/architecture-dna.md";
+  const bindInvariantsFile = (f: GateFixture) => {
+    f.write(
+      "forge.yaml",
+      f.read("forge.yaml").replace(
+        "    correctnessManifest: docs/correctness.yaml",
+        `    correctnessManifest: docs/correctness.yaml\n    invariantsFile: ${DNA_FILE}`,
+      ),
+    );
+    f.write(DNA_FILE, "# Architecture DNA\n\n## DNA-01 — dispatch moves once\n");
+  };
+
+  it("binding an invariants file where the base contour carries no dna entries is strictly additive — no CORR-GATE-02, no acceptance ceremony", async () => {
+    const f = fx();
+    bindInvariantsFile(f);
+    // the wave carries its own content beside the binding — the mixed-weakening
+    // trap of the naming incident is exactly what must not reappear.
+    f.write("apps/api/src/wave.ts", "export const wave = 1;\n");
+    f.commit("adopt the invariant binding alongside wave content");
+    const r = await gate(f);
+    const msgs = r.violations.filter((x) => x.rule === "CORR-GATE-02").map((x) => x.message);
+    expect(msgs.some((m) => /invariantsFile/.test(m)), msgs.join(" | ")).toBe(false);
+    // the friction's exact trap: binding plus wave content must need no
+    // acceptance ceremony at all — no weakening exists to accept.
+    expect(msgs, msgs.join(" | ")).toEqual([]);
+  });
+
+  it("the same addition stays a weakening when the base contour carries a dna-sourced entry — the CORR-03 flip risk is real there", async () => {
+    const f = fx({
+      manifestEntries:
+        "  - id: CM-dna-02\n    source: dna\n    ref: DNA-01\n    seam: data\n    anchors: [INV-dispatch-01]\n    oracles:\n      - check: test:test/dispatch.oracle.ts\n        substrate: L1\n",
+    });
+    bindInvariantsFile(f);
+    f.commit("adopt the invariant binding over a dna-carrying contour");
+    const r = await gate(f);
+    const msgs = r.violations.filter((x) => x.rule === "CORR-GATE-02").map((x) => x.message);
+    expect(msgs.some((m) => /bindings\.paths\.invariantsFile added/.test(m)), msgs.join(" | ")).toBe(true);
+  });
+
+  it("the lane is key-specific — planting an oracleReviewsDir binding is still a weakening under a dna-free contour", async () => {
+    const f = fx();
+    f.write(
+      "forge.yaml",
+      f.read("forge.yaml").replace(
+        "    correctnessManifest: docs/correctness.yaml",
+        "    correctnessManifest: docs/correctness.yaml\n    oracleReviewsDir: docs/planted-reviews",
+      ),
+    );
+    f.commit("plant a reviews-dir binding");
+    const r = await gate(f);
+    const msgs = r.violations.filter((x) => x.rule === "CORR-GATE-02").map((x) => x.message);
+    expect(msgs.some((m) => /oracleReviewsDir added/.test(m)), msgs.join(" | ")).toBe(true);
   });
 });

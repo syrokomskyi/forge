@@ -12,6 +12,7 @@ the expected verdict.</purpose>
 </non-goals>
 </MODULE_CONTRACT>
 <CHANGE_SUMMARY>
+  <item>F-0204: P-B2 re-pinned — additive adoption lane over a dna-free contour, weakening over a dna-carrying one</item>
   <item>Compass hygiene remediation — no product-local RFC governs this change; the work is central WP-1 validation substance clearance under the business control plane.</item>
 </CHANGE_SUMMARY>
 */
@@ -320,7 +321,12 @@ describe("r16: invariantsFile as judged binding (O-1)", () => {
   });
 
   // Add-direction: base bound no invariantsFile under a declared contour.
-  it("P-B2: invariantsFile added under a declared contour is judged", async () => {
+  // F-0204: over a dna-free base contour the addition is strictly additive —
+  // the file redirects no judgment authority and CORR-03 dna resolution is
+  // base-anchored, so nothing at base can flip. The weakening classification
+  // survives exactly where the flip risk is real: a base contour already
+  // carrying dna-sourced entries.
+  it("P-B2: invariantsFile added over a dna-free contour is additive, not a weakening (F-0204)", async () => {
     const f = fx();
     f.write(
       "forge.yaml",
@@ -332,7 +338,27 @@ describe("r16: invariantsFile as judged binding (O-1)", () => {
     f.write("docs/invariants.md", INVARIANTS);
     f.commit("session adds invariantsFile");
     const r = await gate(f);
-    expect(r.status).toBe("fail");
+    expect(
+      r.weakenings.some((w) => w.kind === "binding" && w.message.includes("invariantsFile")),
+    ).toBe(false);
+  });
+
+  it("P-B2b: invariantsFile added over a dna-carrying contour stays a weakening — the CORR-03 flip guard", async () => {
+    const f = fx({
+      extraFiles: {
+        "docs/correctness.yaml": manifestYaml({}, dnaEntry("CM-dna-01", "DNA-7")),
+      },
+    });
+    f.write(
+      "forge.yaml",
+      forgeYaml({
+        bindingsPaths:
+          "    compassDocs: [docs/requirements.xml]\n    correctnessManifest: docs/correctness.yaml\n    invariantsFile: docs/invariants.md",
+      }),
+    );
+    f.write("docs/invariants.md", INVARIANTS);
+    f.commit("session adds invariantsFile over a dna-carrying contour");
+    const r = await gate(f);
     expect(
       r.weakenings.some((w) => w.kind === "binding" && w.message.includes("invariantsFile")),
     ).toBe(true);
