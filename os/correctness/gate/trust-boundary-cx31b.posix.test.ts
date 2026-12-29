@@ -67,7 +67,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { evidenceAnchoredGit, evidenceRepoPreflight } from "../../../src/utils/verifier-git.ts";
+import {
+  closeEvidenceIndex,
+  evidenceAnchoredGit,
+  evidenceRepoPreflight,
+} from "../../../src/utils/verifier-git.ts";
 
 const tmpdirs: string[] = [];
 afterEach(() => {
@@ -211,6 +215,11 @@ describe("CX-r31-B: appended `link` tail on the claims fd forges the staged-set 
       let honest = 0;
       let lastErr = "";
       for (let attempt = 0; attempt < 30 && forged === 0; attempt++) {
+        // F-0205: the attempt's 256 MiB appended tail lives on the held
+        // claims inode — reclaimed only by closing the preflight fd, not by
+        // removing the fixture root. Close + sweep inside the loop so the
+        // peak stays one attempt wide instead of 30 x 256 MiB on tmpfs.
+        const tmpBase = tmpdirs.length;
         const root = mkRepo();
         mkdirSync(path.join(root, "d"), { recursive: true });
         writeFileSync(path.join(root, "d", "normal.txt"), "n\n");
@@ -308,6 +317,9 @@ describe("CX-r31-B: appended `link` tail on the claims fd forges the staged-set 
           }
         } finally {
           injector.stop();
+          closeEvidenceIndex(pre);
+          while (tmpdirs.length > tmpBase)
+            rmSync(tmpdirs.pop()!, { recursive: true, force: true });
         }
       }
       console.log(

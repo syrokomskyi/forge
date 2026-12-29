@@ -175,6 +175,10 @@ describe("CX-r31-C: claims-fd link-tail raced onto the read channel (`unprovenIg
       let refused = 0;
       let honest = 0;
       for (let attempt = 0; attempt < 30; attempt++) {
+        // F-0205: reclaim the attempt's fixture root + 256 MiB tail image
+        // when the race ends — afterEach-only cleanup accumulates up to
+        // 30 x 256 MiB against the tmpfs ceiling and dies ENOSPC mid-fixture.
+        const tmpBase = tmpdirs.length;
         const root = mkRepo();
         // Untracked session rule: `.gitignore` exists ONLY in the
         // worktree (never staged/committed) — honest answer: unproven.
@@ -240,6 +244,8 @@ describe("CX-r31-C: claims-fd link-tail raced onto the read channel (`unprovenIg
           else forged++;
         } finally {
           patcher.stop();
+          while (tmpdirs.length > tmpBase)
+            rmSync(tmpdirs.pop()!, { recursive: true, force: true });
         }
       }
       console.log(
