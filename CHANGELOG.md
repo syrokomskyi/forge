@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.7.5] — Unreleased
+
+### Added
+
+- Validate-time governance-id collision visibility (F-0201): the `rfc.validate` branch-delta evaluation gains V-62 — governance ids (RFC/ADR/friction/queue) the branch carries that already exist in the shared ledger or on `develop` surface at validation time, one full integration cycle earlier than the FLOW-INT-19 duplicate-id refusal that used to be the first oracle. The duplicate-id scanning core is shared verbatim between the validate-time probe and the integrate-time backstop.
+- Teardown-completion priority (F-0202): `flow.integrate` refuses a fresh integration fast with FLOW-INT-32 when a foreign branch is merged-but-uncleaned — the journal carries `integrate-teardown: pending` without a completed resolution and the physical remnants survive — naming the owed branch and the exact completion invocation. A run whose target is itself half-applied is completion work and never defers, so two outstanding completions cannot deadlock, and a debt whose branch no longer exists does not block the fleet. Teardown-completion retries no longer queue behind foreign fresh integrations (the observed lock-wait was 296486 ms).
+
+### Fixed
+
+- The FLOW-INT-21 refusal's RFC-0056 input-generation delta note now states explicitly that the drift is informational, not the refusal cause (F-0203). Any non-empty rebase rewrites headSha by construction, and the unframed note pattern-matched to "the rebase invalidated the evidence" — a fleet-level misdiagnosis that was filed as a topology-invalidation friction. Capture completeness binds committed report content, which a rebase does not rewrite; the remediation-lifecycle reference gains the capture-across-rebases doctrine, including the operational rule of report plus capture events in the same evidence commit.
+- `correctness.gate` no longer classifies first-time `bindings.paths.invariantsFile` adoption as a CORR-GATE-02 weakening when the base contour carries no `dna`-sourced manifest entries (F-0204). The invariants file redirects no judgment authority — it is only the declaration universe for the base-anchored CORR-03 dna resolution — so the addition is strictly additive, needs no acceptance ceremony, and content waves can carry first-time binding adoption instead of splitting into an isolated micro-session. Where the CORR-03 flip risk is real — a base contour already carrying `dna` entries, or an unparseable base manifest — the addition stays a binding weakening, fail closed; the judgment-authority keys (`checkRun`, `oracleReviewsDir`, `rfcsDir`, `correctnessManifest`) keep the full CX-77/78 uniform strength.
+- The cx31b/cx31c posix trust-boundary probes reclaim their tmp fixtures per attempt (F-0205): probe demand no longer peaks at ~7.7 GiB per file, so the pair fits the 8 GiB tmpfs of a loaded shared machine instead of failing fixture setup with ENOSPC.
+
 ## [12.7.4] — Unreleased
 
 ### Fixed
