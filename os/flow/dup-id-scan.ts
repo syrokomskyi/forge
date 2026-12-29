@@ -17,6 +17,7 @@ spawn.</purpose>
 <CHANGE_SUMMARY>
   <item>RFC-0028: fail closed on develop grep read errors distinct from no-match</item>
   <item>RFC-0028: same-branch duplicate evidence and task-id backstop</item>
+  <item>F-0201: scanBranchGovernanceDelta extraction — the raw branch-adds/base-inventory scan shared with the validate-time V-62 rule</item>
 </CHANGE_SUMMARY>
 */
 
@@ -69,22 +70,36 @@ const RULE_LITERAL = /\bid\s*[:=]\s*["']?(V-\d+|RFC-IMP-\d+|FLOW-(?:INT|CUT|OPEN
  */
 const GENERATED_PROJECTION = /\.generated\.[A-Za-z0-9]+$/;
 
+export interface BranchGovernanceDelta {
+  /** Status-A/R governance-doc files the branch adds (modified files are not allocations). */
+  adds: { id: string; path: string }[];
+  /** id → path of governance docs already present on the base ref. */
+  developIds: Map<string, string>;
+  /** Base-side paths the branch deletes — the honest rename/move exception. */
+  branchDeleted: Set<string>;
+  /** False when either underlying git read failed; the scan reports what it found. */
+  complete: boolean;
+}
+
 /**
- * Compare `base...head` inside `repo`: the branch's unique commits (three-dot
- * merge-base diff — rebase-replayed content counts once, and a same-id file
- * already on develop at ANY path collides only when the branch did not also
- * delete that develop path, i.e. an honest rename/move).
+ * Raw file-family governance scan over `base...head` — the shared evidence
+ * base of the FLOW-INT-19 integration scanner and the validate-time V-62
+ * early-visibility rule (F-0201): both must read the same branch-added ids,
+ * the same base-side inventory, and the same rename deletions.
  */
-export async function scanDuplicateGovernanceIds(
+export async function scanBranchGovernanceDelta(
   repo: string,
   io: WorkspaceIO,
   base: string,
   head: string,
-): Promise<DupIdScanResult> {
-  const violations: DupIdScanResult = { fileIds: [], ruleIds: [], complete: true };
+): Promise<BranchGovernanceDelta> {
   const range = `${base}...${head}`;
-
-  // -- file families -------------------------------------------------------
+  const result: BranchGovernanceDelta = {
+    adds: [],
+    developIds: new Map(),
+    branchDeleted: new Set(),
+    complete: true,
+  };
   const nameStatus = await git(repo, io, [
     "diff",
     "--name-status",
@@ -101,31 +116,52 @@ export async function scanDuplicateGovernanceIds(
     ...GOVERNANCE_DIRS,
   ]);
   if (nameStatus.exitCode !== 0 || developTree.exitCode !== 0) {
+    result.complete = false;
+    return result;
+  }
+  for (const line of developTree.stdout.split("\n")) {
+    const rel = line.trim();
+    if (!rel) continue;
+    const id = fileId(rel);
+    if (id) result.developIds.set(id, rel);
+  }
+  for (const line of nameStatus.stdout.split("\n")) {
+    const [status, ...paths] = line.split("\t");
+    if (!status || paths.length === 0) continue;
+    if (status === "D") {
+      result.branchDeleted.add(paths[0]!);
+      continue;
+    }
+    // A/M/R: the new side is the last path on the line.
+    const newPath = status.startsWith("R") ? paths[paths.length - 1]! : paths[0]!;
+    if (status.startsWith("R")) result.branchDeleted.add(paths[0]!);
+    const id = fileId(newPath);
+    if (id && status !== "M") result.adds.push({ id, path: newPath });
+  }
+  return result;
+}
+
+/**
+ * Compare `base...head` inside `repo`: the branch's unique commits (three-dot
+ * merge-base diff — rebase-replayed content counts once, and a same-id file
+ * already on develop at ANY path collides only when the branch did not also
+ * delete that develop path, i.e. an honest rename/move).
+ */
+export async function scanDuplicateGovernanceIds(
+  repo: string,
+  io: WorkspaceIO,
+  base: string,
+  head: string,
+): Promise<DupIdScanResult> {
+  const violations: DupIdScanResult = { fileIds: [], ruleIds: [], complete: true };
+  const range = `${base}...${head}`;
+
+  // -- file families -------------------------------------------------------
+  const fileScan = await scanBranchGovernanceDelta(repo, io, base, head);
+  if (!fileScan.complete) {
     violations.complete = false;
   } else {
-    // id → path on develop.
-    const developIds = new Map<string, string>();
-    for (const line of developTree.stdout.split("\n")) {
-      const rel = line.trim();
-      if (!rel) continue;
-      const id = fileId(rel);
-      if (id) developIds.set(id, rel);
-    }
-    const branchDeleted = new Set<string>();
-    const branchAdds: { id: string; path: string }[] = [];
-    for (const line of nameStatus.stdout.split("\n")) {
-      const [status, ...paths] = line.split("\t");
-      if (!status || paths.length === 0) continue;
-      if (status === "D") {
-        branchDeleted.add(paths[0]!);
-        continue;
-      }
-      // A/M/R: the new side is the last path on the line.
-      const newPath = status.startsWith("R") ? paths[paths.length - 1]! : paths[0]!;
-      if (status.startsWith("R")) branchDeleted.add(paths[0]!);
-      const id = fileId(newPath);
-      if (id && status !== "M") branchAdds.push({ id, path: newPath });
-    }
+    const { adds: branchAdds, developIds, branchDeleted } = fileScan;
     const branchAddsById = new Map<string, string[]>();
     for (const { id, path: newPath } of branchAdds) {
       const paths = branchAddsById.get(id) ?? [];

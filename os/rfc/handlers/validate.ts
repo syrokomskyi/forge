@@ -341,6 +341,7 @@ export async function runRfcValidate(
       noDelta: input.flags["no-delta"] === true,
       evidenceOnly: input.flags["delta-evidence-only"] === true,
       ...(targetId !== undefined ? { scope: targetId } : {}),
+      ...(context.io !== undefined ? { io: context.io } : {}),
     });
   }
 

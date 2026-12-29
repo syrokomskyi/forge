@@ -3,7 +3,11 @@
 <purpose>RFC-0088 branch-delta rules of rfc.validate — V-59 (evidence named by
 an RFC terminal at the base removed by the delta) and V-60 (terminal RFC
 mutation or terminal implementation claim in base..HEAD, the FLOW-INT-22
-verdicts reported early) — plus V-61 (`replaces:` integrity).</purpose>
+verdicts reported early) — plus V-61 (`replaces:` integrity) and V-62
+(F-0201: branch-added governance ids compared against the shared reservation
+ledger and the base inventory at validate time, so a foreign-session claim
+or landed collision surfaces while review evidence is still open rather than
+at the FLOW-INT-19 integration refusal).</purpose>
 <non-goals>
   <item>No FLOW-INT-22 judgment of its own — V-60 renders evaluateTerminalRfcDelta, the function the integration gate uses.</item>
   <item>No working-tree evidence check — V-37 owns that; the delta rules judge committed HEAD against the base.</item>
@@ -12,12 +16,19 @@ verdicts reported early) — plus V-61 (`replaces:` integrity).</purpose>
 <CHANGE_SUMMARY>
   <item>RFC-0088: V-59/V-60 delta rules, V-61 replaces integrity</item>
   <item>RFC-0088 review r1 F-2/F-4: delta rules report the whole corpus under --id; an unresolved base reports info delta-not-evaluated</item>
+  <item>F-0201: V-62 reservation-collision visibility — foreign ledger claims, landed base collisions, same-branch duplicates, and an unreadable ledger reported at validate time</item>
 </CHANGE_SUMMARY>
 */
 
 import path from "node:path";
 
+import { ambientIo, resolveIo } from "../../../src/utils/io.ts";
+import type { WorkspaceIO } from "../../../src/types.ts";
+import { scanBranchGovernanceDelta } from "../../flow/dup-id-scan.ts";
+import { currentBranch } from "../../flow/git.ts";
+import { commonGitDir } from "../../flow/registry.ts";
 import { readAndParseRfc, type RfcCorpusEntry } from "../frontmatter-io.ts";
+import { readReservations, type GovernanceKind, type ReservationEntry } from "../next-id.ts";
 import { RFC_DIR } from "../types.ts";
 import { createOriginGit, type OriginGit } from "../verification-origin.ts";
 import { evaluateTerminalRfcDelta, terminalViolationFixHint } from "../review-evidence-gate.ts";
@@ -63,6 +74,7 @@ export async function collectDeltaViolations(opts: {
   evidenceOnly?: boolean;
   scope?: string;
   git?: OriginGit;
+  io?: WorkspaceIO;
 }): Promise<DeltaOutcome> {
   if (opts.noDelta === true) return { evaluated: false, reason: "--no-delta" };
   const git = opts.git ?? createOriginGit(opts.workspaceRoot);
@@ -124,6 +136,74 @@ export async function collectDeltaViolations(opts: {
     for (const verdict of terminal.reverted) {
       if (!inScope(verdict.rfcId)) continue;
       opts.addViolation(verdict.rfcId, fileOf(verdict.rfcId, verdict.paths[0]), "V-60", `${verdict.rfcId}: ${verdict.reason ?? "terminal violation cleared by a verified revert"}`, "info");
+    }
+
+    // V-62 (F-0201): governance-id collision visibility — branch-added
+    // governance docs are compared against the shared reservation ledger and
+    // the base inventory at validate time, so a draft whose id another
+    // session reserved (or that the base already carries) surfaces while
+    // review evidence is still open instead of at the FLOW-INT-19
+    // integration refusal. Skipped under --delta-evidence-only: the
+    // integration preflight already judges the same ground through
+    // FLOW-INT-19 on the verdict-grade channel.
+    const io = resolveIo(opts.io);
+    const scan = await scanBranchGovernanceDelta(opts.workspaceRoot, io, base, "HEAD");
+    if (!scan.complete) {
+      opts.addViolation(opts.scope ?? "", RFC_DIR, "V-62",
+        `the branch governance-id scan over ${base}...HEAD could not be read completely — collision visibility is partial`, "warning");
+    }
+    const branchName = await currentBranch(opts.workspaceRoot, io).catch(() => null);
+    let ledger: ReservationEntry[] = [];
+    let ledgerError: string | null = null;
+    try {
+      ledger = await readReservations(await commonGitDir(io, opts.workspaceRoot));
+    } catch (error) {
+      ledgerError = (error as Error).message;
+    }
+    if (ledgerError !== null) {
+      opts.addViolation(opts.scope ?? "", RFC_DIR, "V-62",
+        `the shared governance reservation ledger is unreadable — id allocation is broken clone-wide and foreign-claim visibility is unprovable: ${ledgerError}`);
+    }
+    const ledgerKindOf = (id: string): GovernanceKind | null =>
+      id.startsWith("RFC-") ? "rfc"
+        : id.startsWith("ADR-") ? "adr"
+          : id.startsWith("F-") ? "friction"
+            : id.startsWith("T-") ? "system-task" : null;
+    const numberOf = (id: string): number => parseInt(id.split("-")[1] ?? "0", 10);
+    const foreignClaim = (id: string): ReservationEntry | undefined => {
+      const kind = ledgerKindOf(id);
+      if (kind === null) return undefined;
+      const num = numberOf(id);
+      return ledger.find((entry) =>
+        entry.kind === kind &&
+        entry.id === num &&
+        entry.state !== "pruned" &&
+        entry.session !== branchName
+      );
+    };
+    const addsById = new Map<string, string[]>();
+    for (const { id, path: addPath } of scan.adds) {
+      const paths = addsById.get(id) ?? [];
+      paths.push(addPath);
+      addsById.set(id, paths);
+    }
+    for (const [id, paths] of addsById) {
+      const file = paths[0] ?? RFC_DIR;
+      if (paths.length > 1) {
+        opts.addViolation(id, file, "V-62",
+          `${id} is added by this branch at more than one path (${paths.join(", ")}) — duplicate governance identity inside the branch itself; FLOW-INT-19 will refuse the integration`);
+      }
+      const claim = foreignClaim(id);
+      if (claim !== undefined) {
+        const who = claim.session ?? "(direct-mode reservation)";
+        opts.addViolation(id, file, "V-62",
+          `${id} is added by this branch at ${paths.join(", ")}, but the shared reservation ledger carries an active claim for it by '${who}' — one side bypassed rfc.create allocation or the claim is stale; the collision FLOW-INT-19 would first refuse at integration is visible now — renumber this draft or reconcile the foreign claim BEFORE closing review evidence (F-0201)`);
+      }
+      const developPath = scan.developIds.get(id);
+      if (developPath !== undefined && !scan.branchDeleted.has(developPath)) {
+        opts.addViolation(id, file, "V-62",
+          `${id} is added by this branch at ${paths.join(", ")}, but ${base} already carries it at ${developPath} — FLOW-INT-19 will refuse the integration; renumber before closing review evidence (F-0201)`);
+      }
     }
   }
   return { evaluated: true, base };
