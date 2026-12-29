@@ -394,7 +394,9 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           "(RFC-1528). Refusals: FLOW-INT-01..19 (FLOW-INT-19 duplicate " +
           "governance ids, RFC-1600). FLOW-INT-20 warns on primary dirt " +
           "and FLOW-INT-21 refuses RFC implementation evidence without a " +
-          "closable independent review (RFC-0029). " +
+          "closable independent review (RFC-0029). FLOW-INT-32 defers a " +
+          "fresh integration to a foreign half-applied teardown — " +
+          "teardown-completion priority (F-0202). " +
           "with live-session attribution (RFC-1599). RFC-1531 remediation " +
           "flags: --reattach recreates a vanished worktree, --auto-clean " +
           "deletes closed-class disposable dirt, --autocommit sweeps the " +
@@ -431,6 +433,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
           { id: "FLOW-INT-28", severity: "error" },
           { id: "FLOW-INT-30", severity: "warning" },
           { id: "FLOW-INT-31", severity: "warning" },
+          { id: "FLOW-INT-32", severity: "error" },
           { id: "FLOW-07", severity: "error" },
           { id: "WT-GATE-01", severity: "error" },
         ],

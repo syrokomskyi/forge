@@ -14,6 +14,7 @@ at cleanup without moving develop again.</purpose>
 </MODULE_CONTRACT>
 <KEY_DECISIONS>
   <item>The integration lock covers steps 1–5 — cleanup is idempotent, so a crashed holder cannot wedge the queue.</item>
+  <item>F-0202: a merged-but-uncleaned branch is a half-applied mutation and outranks mutations that have not begun — fresh integrations refuse fast with FLOW-INT-32 instead of queueing for integrate.lock ahead of the owed cleanup retry; a run whose target is itself half-applied is completion work and never defers, and a journal-pending state without surviving physical remnants is de-facto complete rather than a fleet blockade.</item>
   <item>Git calls after worktree removal run with -C &lt;primary&gt; — the caller's cwd may be the removed directory.</item>
   <item>Rerun detection is isAncestor(branchTip, develop) on a registered entry — a contained tip means merge done.</item>
   <item>A develop move between rebase and merge despite the lock lands FLOW-INT-07 — reruns rebase onto the new tip.</item>
@@ -31,6 +32,7 @@ at cleanup without moving develop again.</purpose>
 <item>RFC-1622: record RFC-1622 integration phase timings</item>
 <item>RFC-1622: honor RFC-1622 receipt capability</item>
 <item>RFC-1622: revalidate RFC-1622 owner on retry</item>
+<item>F-0202: FLOW-INT-32 teardown-completion priority — fresh integrations defer to foreign half-applied teardowns</item>
 <item>RFC-1616: ride evidence-flux refusals through the integrate gate phase</item>
 <item>RFC-0088: FLOW-INT-22 fixHint names the offending commit and the revert remedy (terminalViolationFixHint)</item>
 <item>RFC-0090: the dry-run evaluates the content-validation and correctness-static gates</item>
@@ -102,6 +104,7 @@ import {
   updateRegistry,
   type FlowRegistryEntry,
 } from "../registry.ts";
+import { scanHalfAppliedTeardowns } from "../teardown-priority.ts";
 import { runFlowScript, type FlowScriptResult } from "../scripts.ts";
 import {
   deletePhaseVerdict,
@@ -1640,6 +1643,36 @@ async function integrateFlowBranchAttempt(
 
   const primary = await primaryWorktree(io, repoRoot);
   const lockPath = join(common, INTEGRATE_LOCK_RELATIVE_PATH);
+
+  // F-0202: a merged-but-uncleaned branch is a half-applied mutation and
+  // outranks mutations that have not begun. A fresh integration that queues
+  // for integrate.lock ahead of the owed cleanup retry multiplies the window
+  // in which develop already carries the merged wave while the fleet reads
+  // the half-applied session as still open — observed as a 296 s lock-wait
+  // behind a foreign integration that had not even started. The completion
+  // for the half-applied branch itself never trips this scan because its own
+  // branch is excluded, and a journal-pending state with no surviving
+  // physical remnant is de-facto complete rather than a fleet blockade.
+  const halfApplied = await scanHalfAppliedTeardowns(primary, common, io);
+  // A run whose target is itself half-applied IS completion work, not a
+  // fresh mutation: it must never defer — otherwise two owed teardowns would
+  // each wait on the other and the fleet deadlocks.
+  const targetIsCompletion = halfApplied.some((h) => h.branch === branch);
+  const foreignHalfApplied = targetIsCompletion
+    ? []
+    : halfApplied.filter((h) => h.branch !== branch);
+  if (foreignHalfApplied.length > 0) {
+    const debts = foreignHalfApplied
+      .map((h) => `${h.branch} (${h.state}, remnants: ${h.remnants.join(", ")})`)
+      .join("; ");
+    return refuse(
+      "FLOW-INT-32",
+      `integration defers to ${foreignHalfApplied.length} half-applied teardown(s) still owed completion: ${debts} — a merged-but-uncleaned branch outranks integrations that have not begun`,
+      `complete the owed teardown first with flow.integrate --branch ${foreignHalfApplied[0]!.branch} — the resume is idempotent and any agent may run it — then re-run this integration`,
+      { branch },
+      { halfApplied: foreignHalfApplied.map((h) => ({ branch: h.branch, sha: h.sha, state: h.state, remnants: h.remnants })) },
+    );
+  }
 
   if (opts.dryRun) {
     const live = await worktreeList(primary, io);
