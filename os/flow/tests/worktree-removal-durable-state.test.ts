@@ -158,6 +158,66 @@ describe("worktree removal durable state (RFC-0035)", () => {
     expect(await ambientIo.exists(join(held.worktree!, "missions/m-held/mission.yaml"))).toBe(true);
   }, 25_000);
 
+  it("F-0544: a session archive tree merges leaf-by-leaf into the primary archive at teardown", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "archive-tree-merge");
+    await mkdir(join(session.worktree!, "missions/archive/aborted/m-aborted"), { recursive: true });
+    await writeFile(join(session.worktree!, "missions/archive/aborted/m-aborted/mission.yaml"), "state: aborted\n");
+    await writeFile(join(session.worktree!, "missions/archive/aborted/m-aborted/evidence.txt"), "aborted evidence\n");
+
+    const data = await integrate(repo, session.branch!);
+
+    expect(data.integrated, JSON.stringify(data.diagnostics)).toBe(true);
+    expect(data.cleanedUp, JSON.stringify(data.diagnostics)).toBe(true);
+    expect(await ambientIo.exists(join(repo, "missions/archive/aborted/m-aborted/mission.yaml"))).toBe(true);
+    expect((await readFile(join(repo, "missions/archive/aborted/m-aborted/evidence.txt"), "utf8")).trim()).toBe("aborted evidence");
+    expect(data.teardown?.durableStateRelocated.some((item) => item.id === "archive/aborted/m-aborted")).toBe(true);
+  }, 30_000);
+
+  it("F-0544: an archive leaf conflict refuses and leaves both copies unchanged", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "archive-leaf-conflict");
+    await mkdir(join(session.worktree!, "missions/archive/aborted/m-dup"), { recursive: true });
+    await writeFile(join(session.worktree!, "missions/archive/aborted/m-dup/mission.yaml"), "state: aborted\n");
+    await mkdir(join(repo, "missions/archive/aborted/m-dup"), { recursive: true });
+    await writeFile(join(repo, "missions/archive/aborted/m-dup/mission.yaml"), "state: aborted\n");
+    await writeFile(join(repo, "missions/archive/aborted/m-dup/evidence.txt"), "primary copy\n");
+
+    const data = await integrate(repo, session.branch!);
+
+    expect(data.cleanedUp).toBe(false);
+    expect(data.diagnostics.find((item) => item.ruleId === "WT-GATE-01")?.message).toContain("already exists");
+    expect(await ambientIo.exists(join(session.worktree!, "missions/archive/aborted/m-dup/mission.yaml"))).toBe(true);
+    expect((await readFile(join(repo, "missions/archive/aborted/m-dup/evidence.txt"), "utf8")).trim()).toBe("primary copy");
+  }, 30_000);
+
+  it("F-0544: a corrupt archive leaf (no mission.yaml) refuses as unreadable durable evidence", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "archive-leaf-corrupt");
+    await mkdir(join(session.worktree!, "missions/archive/aborted/m-broken"), { recursive: true });
+    await writeFile(join(session.worktree!, "missions/archive/aborted/m-broken/evidence.txt"), "orphaned\n");
+
+    const data = await integrate(repo, session.branch!);
+
+    // The corrupt leaf is teardown evidence, not integration content — the
+    // merge lands and the removal guard refuses cleanup, matching the
+    // production WT-GATE-01 semantics the archive-awareness repairs.
+    expect(data.cleanedUp).toBe(false);
+    expect(data.diagnostics.some((item) => item.ruleId === "WT-GATE-01" && item.message.includes("no readable mission.yaml"))).toBe(true);
+    expect(await ambientIo.exists(join(session.worktree!, "missions/archive/aborted/m-broken/evidence.txt"))).toBe(true);
+  }, 30_000);
+
+  it("F-0544: an empty archive skeleton proceeds quietly", async () => {
+    const repo = await governedRepo();
+    const session = await openSession(repo, "archive-empty-skeleton");
+    await mkdir(join(session.worktree!, "missions/archive/aborted"), { recursive: true });
+
+    const data = await discard(repo, session.branch!);
+
+    expect(data.discarded, JSON.stringify(data.diagnostics)).toBe(true);
+    expect(data.diagnostics.filter((item) => item.ruleId === "WT-GATE-01")).toEqual([]);
+  }, 20_000);
+
   it("AC-8/AC-9: discard reaches the shared guard and the operator docs name the override", async () => {
     const discardSource = await readFile(join(process.cwd(), "os/flow/handlers/flow-discard.ts"), "utf8");
     expect(discardSource).toContain("assertDurableStateSafeToRemove");
