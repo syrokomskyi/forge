@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.7.6] — Unreleased
+
+### Fixed
+
+- Postfix `<cmd> --help` renders help instead of dying on required-flag validation (werkstatt F-0540): the shared CLI kernel validated declared required flags before consulting the help flag, so `forge flow.integrate --help` — the natural discovery shape — errored with KERNEL-FLAG-03 naming the missing flags and never showed the help. The help check is hoisted ahead of required-flag validation; a missing required flag without `--help` stays a validation error.
+- The durable-state removal guard merges session archive trees leaf-by-leaf instead of deadlocking teardown (werkstatt F-0544): a session that aborted a mission in-flight carried a nested `missions/archive/<state>/<mission>` tree, and the guard scanned `missions/*` flat — treating `archive` as a mission directory, demanding a `mission.yaml` at its root, and refusing WT-GATE-01 after the merge had already landed, leaving the session unintegratable without manual relocation. Entries named `archive` now scan leaf by leaf: canonical leaves carrying a parseable `mission.yaml` relocate into the primary's archive at the matching nested target with per-leaf target-exists checks, non-conforming shapes refuse fail-closed as unreadable durable evidence, and archived missions are never state-judged — they are terminal by topology.
+
 ## [12.7.5] — Unreleased
 
 ### Added
