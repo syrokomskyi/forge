@@ -611,6 +611,15 @@ async function main(): Promise<void> {
   }
 
   const { flags, diagnostics } = resolveCliFlags(rest, command, registry.listCommandNames());
+  // F-0540: help renders before required-flag validation — the operator cannot
+  // discover a command's contract when discovering it already demands the
+  // mandatory flags the help text exists to explain. Help is documentation,
+  // never execution, so flag errors do not gate it.
+  if (flags["help"] === true) {
+    printCommandHelp(registry, commandName);
+    return;
+  }
+
   const flagErrors = diagnostics.filter((d) => d.severity === "error");
   if (flagErrors.length > 0) {
     if (flags["json"] === true) {
@@ -627,11 +636,6 @@ async function main(): Promise<void> {
       }
     }
     process.exit(1);
-  }
-
-  if (flags["help"] === true) {
-    printCommandHelp(registry, commandName);
-    return;
   }
 
   const admission = admitControlPlaneCommand(command, flags, workspaceRoot);
