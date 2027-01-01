@@ -11,6 +11,7 @@
 </CHANGE_SUMMARY>
 */
 
+import { spawnSync } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
@@ -109,6 +110,12 @@ async function writeMission(worktree: string, directoryId: string, content: stri
   await writeFile(file, content);
   return file;
 }
+
+const deadPid = (): number => {
+  const pid = spawnSync(process.execPath, ["-e", ""]).pid;
+  if (pid === undefined) throw new Error("spawn failed — cannot produce a dead pid");
+  return pid;
+};
 
 describe("RFC-0110 forge/peers@2 census", () => {
   it("emits the exact top-level schema shape for a clean empty repository", async () => {
@@ -274,17 +281,33 @@ describe("RFC-0110 forge/peers@2 census", () => {
     ]);
   }, 60_000);
 
+  it("reports an aged live same-host integrate lock as live", async () => {
+    const root = await repo();
+    const common = await commonGitDir(ambientIo, root);
+    await mkdir(join(common, "forge"), { recursive: true });
+    const at = "2000-01-01T00:00:00.000Z";
+    await writeFile(
+      join(common, INTEGRATE_LOCK_RELATIVE_PATH),
+      JSON.stringify({ pid: process.pid, host: hostname(), bootId: currentBootId(), at }),
+    );
+
+    const data = await runPeers(root);
+    expect(data.integrateLock).toMatchObject({ pid: process.pid, host: hostname(), at, disposition: "live" });
+    expect(data.degradations.map((item) => item.code)).not.toContain("PEERS-LOCK-NON-LIVE-RESIDUE");
+  }, 60_000);
+
   it("reports non-live integrate-lock residue as lock degradation", async () => {
     const root = await repo();
     const common = await commonGitDir(ambientIo, root);
     await mkdir(join(common, "forge"), { recursive: true });
+    const pid = deadPid();
     await writeFile(
       join(common, INTEGRATE_LOCK_RELATIVE_PATH),
-      JSON.stringify({ pid: process.pid, at: "2000-01-01T00:00:00.000Z" }),
+      JSON.stringify({ pid, host: hostname(), bootId: currentBootId(), at: "2000-01-01T00:00:00.000Z" }),
     );
 
     const data = await runPeers(root);
-    expect(data.integrateLock).toMatchObject({ pid: process.pid, disposition: "stale" });
+    expect(data.integrateLock).toMatchObject({ pid, disposition: "dead-holder" });
     expect(data.degradations.map((item) => item.code)).toContain("PEERS-LOCK-NON-LIVE-RESIDUE");
   }, 60_000);
 

@@ -47,6 +47,7 @@ import {
 } from "../git.ts";
 import { resolveFlowCommandTarget } from "../business-targeting.ts";
 import { describeHeldLock } from "../locks.ts";
+import { INTEGRATE_LOCK_STALE_MS } from "./flow-integrate.ts";
 import { lockHolderShapeValid, lockReleasePath } from "../../core/lock-holder.ts";
 import { isClaimLive, OP_CLAIM_SCHEMA, type OpClaim } from "../ops-registry.ts";
 import { parseFlowBranch } from "../branch-name.ts";
@@ -298,7 +299,7 @@ async function scanIntegrateLock(
   }
   const described = describeHeldLock(
     { pid, ...(host !== undefined ? { host } : {}), at: at ?? "", ...(bootId !== undefined ? { bootId } : {}) },
-    10 * 60_000,
+    INTEGRATE_LOCK_STALE_MS,
   );
   if (described.disposition !== "live") {
     degradations.push(
