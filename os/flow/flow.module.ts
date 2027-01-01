@@ -1285,10 +1285,11 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
       {
         name: "flow.peers",
         description:
-          "Read-only live resource map (RFC-1543): integrate.lock holder, " +
-          "live op-claims grouped by checkout, open missions per worktree " +
-          "and registered in-flight branches — the forge/peers@1 report a " +
-          "second session reads before waiting on a held primary.",
+          "Read-only mutation-occupancy census (RFC-0110): primary state, " +
+          "integrate.lock holder, live op-claims, registered and unregistered " +
+          "flow branches, linked worktrees, mission manifests, and explicit " +
+          "degradations — the forge/peers@2 report a consumer reads before " +
+          "claiming mutation-slot freedom.",
         scope: "workspace",
         contract: "flow",
         rules: [
@@ -1306,7 +1307,7 @@ export async function createForgeFlowModule(): Promise<ForgeModule> {
         execOnReadOnly: true,
         writes: [],
         coverage: "operator",
-        coverageNote: "shared-checkout visibility — RFC-1543",
+        coverageNote: "mutation-occupancy census — RFC-0110",
         reads: [".git/**"],
         cacheable: false,
         flags: {

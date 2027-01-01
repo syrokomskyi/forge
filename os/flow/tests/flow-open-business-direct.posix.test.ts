@@ -180,7 +180,7 @@ test("flow.version and flow.peers accept explicit managed product targets", asyn
 
   const peers = await runFlowPeers({ argv: [], flags: { product: "alpha" } }, context);
   expect(peers.exitCode).toBe(0);
-  expect(peers.data?.schema).toBe("forge/peers@1");
+  expect(peers.data?.schema).toBe("forge/peers@2");
 });
 
 test("flow.peers reports registry branches from the targeted product common git dir", async () => {
@@ -198,7 +198,7 @@ test("flow.peers reports registry branches from the targeted product common git 
 
   const peers = await runFlowPeers({ argv: [], flags: { product: "alpha" } }, context);
   expect(peers.exitCode).toBe(0);
-  expect(peers.data?.branchesInFlight).toContain(opened.data?.branch);
+  expect(peers.data?.flowSessions.map((session) => session.branch)).toContain(opened.data?.branch);
 });
 
 test("flow.swept list and gc inspect the targeted product repository", async () => {
