@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 For the full commit history, see the [GitHub releases page](https://github.com/syrokomskyi/forge/releases).
 
+## [12.8.0] — Unreleased
+
+_`flow.peers` becomes a versioned mutation-occupancy census: consumers can distinguish proven active mutation units from unknown or inconsistent state without scanning Forge internals themselves._
+
+### Added
+
+- Add the `forge/peers@2` operational census to `flow.peers` (RFC-0110): the report now covers registered and unregistered flow-session branches, branch/worktree existence, explicit tri-state lifecycle terminality (`false` proven non-terminal, `true` proven terminal, `null` unknown), held state, linked and registry-recorded worktrees, per-worktree mission directory identity and manifest-declared `manifestId`, mission-scan state, primary checkout dirt, the integrate-lock holder disposition, and live op-claims.
+- Add typed degradation diagnostics across target, git, registry, lifecycle, worktree, mission, primary, lock, and op-claim surfaces. Missing, unreadable, malformed, or inconsistent inputs remain visibly unknown instead of collapsing into falsely empty census arrays.
+
+### Changed
+
+- `flow.peers --json` now emits `schema: forge/peers@2` as a clean compatibility boundary. The command name, read-only behavior, and business targeting are unchanged, but the previous `forge/peers@1` report shape and its flat `branchesInFlight`, `openMissions`, and `claimsByCheckout` fields are no longer emitted.
+- Integrate-lock liveness follows the lock's authoritative no-age-break semantics: a same-host live holder does not become stale merely because it is older than a fixed time budget, while dead or non-live residue remains explicit degradation evidence.
+
+### Scope
+
+- This release provides point-in-time observation only. `flow.peers` does not decide quality admission, infer ownership or intent, acquire a mutation-slot lease, enforce serialization, clean residue, mutate locks/claims/registry/journal/missions/git refs, or guarantee freedom from a later concurrent mutation.
+- Consumers that require mutation-slot proof must feature-detect `forge/peers@2` and fail closed when the host cannot provide it or when the report carries relevant degradations. Atomic slot enforcement remains outside this release.
+
 ## [12.7.6] — Unreleased
 
 ### Fixed
